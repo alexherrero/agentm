@@ -197,7 +197,8 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
     the total); by_window instead attributes the delta since each pair's
     own previous capture to the window containing the current event, so a
     session spanning multiple 5h windows lands its cost in the windows it
-    was actually incurred in.
+    was actually incurred in. A total that drops is a correction: the pair's
+    earlier deltas are scaled to it, never booked as negative spend.
     """
     analyzer = analyzer if analyzer is not None else load_analyzer_module()
     if analyzer is None:
@@ -233,15 +234,29 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
     # walk each (session_id, model)'s captures in chronological order and
     # attribute the DELTA since its own previous capture to the window
     # containing the current event's own timestamp.
+    #
+    # A total that goes DOWN is a correction, not a refund: the same usage
+    # was measured again and found smaller (crickets tokens 0.10.0 stopped
+    # counting each message once per transcript line, so a live session's
+    # total about halved at its next capture). The pair's earlier deltas are
+    # scaled to the corrected total and the correction itself adds nothing,
+    # so no window goes negative and by_window still sums to by_model.
     _prev_cost_by_session_model: dict[tuple, float] = {}
+    _window_events_by_session_model: dict[tuple, list[dict]] = {}
     window_events: list[dict] = []
     for e in chrono:
         key = (e.get("session_id") or "", e.get("model") or "")
         cost, _, _ = _effective_cost_and_unpriced(e, analyzer)
-        delta = cost - _prev_cost_by_session_model.get(key, 0.0)
+        prev = _prev_cost_by_session_model.get(key, 0.0)
         _prev_cost_by_session_model[key] = cost
-        if delta != 0.0:
-            window_events.append({**e, "cost_usd": delta})
+        own = _window_events_by_session_model.setdefault(key, [])
+        if cost < prev:
+            for earlier in own:
+                earlier["cost_usd"] *= cost / prev
+        elif cost > prev:
+            window_event = {**e, "cost_usd": cost - prev}
+            own.append(window_event)
+            window_events.append(window_event)
 
     db_path = Path(db_path)
     if db_path.exists():
