@@ -125,9 +125,13 @@ class RealCricketsClassificationBridgeTests(unittest.TestCase):
         self.assertIn(c["tier_source"], ("ROLE-MATCH", "FRONTMATTER", "UNCLASSIFIED-DEFAULT"))
 
     def test_real_crickets_declared_frontmatter_wins(self):
-        item = dp.WorkItem(plan="p", task="1", prompt="x", declared={"model": "claude-opus-4-8", "effort": "high"})
+        # The current opus id is crickets' to name: a literal here went stale
+        # when crickets moved to the 5.x models.
+        ids = [m for m, a in dp.load_classify_module().MODEL_ID_TO_AGENT_ALIAS.items() if a == "opus"]
+        self.assertEqual(len(ids), 1, ids)
+        item = dp.WorkItem(plan="p", task="1", prompt="x", declared={"model": ids[0], "effort": "high"})
         c = dp.resolve_dispatch_classification(item)
-        self.assertEqual(c["model_id"], "claude-opus-4-8")
+        self.assertEqual(c["model_id"], ids[0])
         self.assertEqual(c["effort"], "high")
         self.assertEqual(c["tier_source"], "FRONTMATTER")
         self.assertEqual(c["model_alias"], "opus")

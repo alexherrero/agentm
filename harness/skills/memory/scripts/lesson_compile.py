@@ -72,6 +72,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import engine_state  # noqa: E402
+import markup_gate  # noqa: E402
 
 STATE_SUBDIR = "lesson-compile"
 GENERAL = "general"
@@ -1392,6 +1393,16 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         rep["actions"].append({"action": str(kind), "title": _cut(str(act.get("title") or ""), 120),
                                "target": str(act.get("target") or ""), "why": _cut(str(act.get("why") or ""), 300)})
         if kind not in ("new", "augment") or writes >= night.settings.max_lessons:
+            rep["dropped"] += 1
+            continue
+        # One lesson with leaked tool-call markup is dropped; the rest still land.
+        try:
+            evidence = act.get("evidence")
+            text = [act.get("added" if kind == "augment" else "body") or "",
+                    *(evidence if isinstance(evidence, list) else [])]
+            markup_gate.check("\n".join(map(str, text)), title=str(act.get("title") or ""))
+        except markup_gate.RefusedMarkup as e:
+            rep["actions"][-1]["why"] = f"refused: {e}"
             rep["dropped"] += 1
             continue
         if kind == "augment":

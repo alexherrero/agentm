@@ -68,6 +68,14 @@ func TestToolCallXMLMarkupIsRefusedOutsideCode(t *testing.T) {
 	}
 
 	_, err = c.Do(Request{
+		Text:         "Clean body text.",
+		Instructions: `tag: x</text> <parameter name="why">reason`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "instructions") {
+		t.Fatalf("expected instructions XML refusal naming field, got: %v", err)
+	}
+
+	_, err = c.Do(Request{
 		Title: "Bad",
 		Text:  `Body leaked </summary> <parameter name="why">reason`,
 	})
@@ -75,8 +83,8 @@ func TestToolCallXMLMarkupIsRefusedOutsideCode(t *testing.T) {
 		t.Fatalf("expected text XML refusal, got: %v", err)
 	}
 
-	if got := c.RefusedCaptures(); got != 2 {
-		t.Errorf("RefusedCaptures() = %d, want 2", got)
+	if got := c.RefusedCaptures(); got != 3 {
+		t.Errorf("RefusedCaptures() = %d, want 3", got)
 	}
 
 	// Code-quoted examples and ordinary HTML must not trip the gate.

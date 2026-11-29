@@ -255,12 +255,10 @@ func (s *Supervisor) runOnce(ctx context.Context) (served bool, err error) {
 		"-ub", strconv.Itoa(s.ctxN),
 		"-ngl", "99",
 	}
+	// The child stays in this process's group. launchd kills a job's whole group
+	// when the job dies, so a daemon killed outright takes its model server with
+	// it; a child moved to a group of its own outlives it.
 	cmd := exec.CommandContext(ctx, s.binary, args...)
-	setProcessGroup(cmd)
-	cmd.Cancel = func() error {
-		killProcessGroup(cmd.Process)
-		return nil
-	}
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
@@ -281,7 +279,9 @@ func (s *Supervisor) runOnce(ctx context.Context) (served bool, err error) {
 			return
 		}
 		reaped = true
-		killProcessGroup(cmd.Process)
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 		<-waitErr
 	}
 	defer reap()
@@ -297,7 +297,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (served bool, err error) {
 	s.client = client
 	s.started = time.Now()
 	s.fails = 0
-	s.killChild = func() { killProcessGroup(cmd.Process) }
+	s.killChild = func() { _ = cmd.Process.Kill() }
 	s.mu.Unlock()
 	s.log.Info("reranker warm", "model", s.model.Name, "port", port)
 
