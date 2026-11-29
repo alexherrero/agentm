@@ -213,6 +213,14 @@ def build_hooks(prefix: Path) -> dict:
                     events.setdefault(ag_event, []).extend(
                         h for _, hs in handlers_by_matcher for h in hs
                     )
+        if "PostToolUse" in events:
+            # agy drops a PostToolUse hook's output; the adapter queues it and
+            # this handler gives it to the next model call.
+            events.setdefault("PreInvocation", []).append({
+                "type": "command",
+                "command": f"AGENTM_HOST={HOST} python3 ./{ADAPTER_REL} PostToolUseFeedback",
+                "timeout": 5,
+            })
         if not events:
             raise EmitError(f"{name}: declares {HOST} but its fragment registers no command")
         out[name] = {"enabled": True, **events}

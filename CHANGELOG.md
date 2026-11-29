@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Release binaries and Claude Code's memory tools (task 208).** `scripts/build-daemon-release.sh` cross-compiles `agentmd` and `agentmdream`, and publishing a release attaches them. `install.sh` registers the memory tools with Claude Code at user scope when the daemon answers, and touches neither host under `AGENTM_INSTALL_PREFIX`. The install pages are corrected to match.
-- **Two more hooks on Antigravity (task 208).** `vault-worktree-guard` and `verify-dispatch` run there.
+- **Two more hooks on Antigravity (task 208).** `vault-worktree-guard` and `verify-dispatch` run there. A failing `verify.sh` reaches the model on its next call, because `agy` takes no output from a `PostToolUse` hook.
 
 ### Changed
 
@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A session measured again and found smaller no longer books negative spend.** crickets `tokens` 0.10.0 stopped counting each message twice, so every live session's total fell by about half at its next capture, and the rollup subtracted the fall from that window (-$2,098 on 2026-11-28). The session's earlier windows now scale to the corrected total.
 - **A model server dies with a daemon killed outright (task 208).** Each child is back in the daemon's process group, which is the one launchd ends.
 - **The Go end-to-end suite writes to its own recall ledger.** Its daemons are the shipped binary, so the ledger's test guard never saw them: 18,294 of the 18,365 `mcp:unknown` rows in the live ledger on 2026-11-28 were written within a minute of its fixture searches.
 - **The dispatch test asks crickets for the current opus id** instead of naming one that went stale.

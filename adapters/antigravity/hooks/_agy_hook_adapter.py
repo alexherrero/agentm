@@ -26,6 +26,14 @@ PreInvocation (which fires before every model call, not only before a new
 user message); the adapter lets it through once per user message and answers
 `{}` for the rest.
 
+agy reads no output from a PostToolUse hook (1.5.18 rejects `injectSteps`
+there: "unknown field", so the text is lost). What such a hook says is queued
+for its conversation, and the emitters register a second handler,
+
+    python3 ./hooks/_agy_hook_adapter.py PostToolUseFeedback
+
+on PreInvocation, which hands the queued text to the next model call.
+
 "No opinion" is spelled differently per event, and getting it wrong is not
 harmless: agy reads a bare `{}` from a PreToolUse hook as a DENY (measured on
 agy 1.4.11: the tool call is refused with an empty reason). So a PreToolUse
@@ -42,13 +50,18 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
 CHILD_TIMEOUT_SECONDS = 25
+FEEDBACK_EVENT = "PostToolUseFeedback"
+# Per queued message. A failing check prints its verdict last, so keep the tail.
+FEEDBACK_MAX_CHARS = 8_000
 
 # agy tool names (the lowercased step type) -> the Claude tool name a script expects.
 _CLAUDE_TOOL = {
@@ -129,6 +142,64 @@ def already_seen_prompt(p: dict) -> bool:
     return False
 
 
+def _feedback_dir(conversation_id: str) -> Path | None:
+    """This conversation's queue, or None when there is nowhere safe to keep it.
+
+    The text ends up in the model's context, so a directory another user could
+    write to is not used.
+    """
+    if not conversation_id:
+        return None  # nothing to tell one conversation's messages from another's
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    base = Path(tempfile.gettempdir()) / f"crickets-agy-feedback-{'user' if uid is None else uid}"
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if uid is not None:
+        st = base.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid or st.st_mode & 0o077:
+            return None
+    key = hashlib.sha256(conversation_id.encode("utf-8")).hexdigest()[:16]
+    return base / key
+
+
+def queue_feedback(p: dict, text: str) -> None:
+    """Keep a PostToolUse hook's message for the conversation's next model call."""
+    d = _feedback_dir(p.get("conversationId") or "")
+    if d is None or not text:
+        return
+    if len(text) > FEEDBACK_MAX_CHARS:
+        text = "[earlier output cut]\n" + text[-FEEDBACK_MAX_CHARS:]
+    d.mkdir(mode=0o700, exist_ok=True)
+    # Written under another name and renamed, so a reader never sees half of it.
+    name = f"{time.time_ns()}-{os.getpid()}"
+    tmp = d / f"{name}.tmp"
+    tmp.write_text(text, encoding="utf-8")
+    tmp.rename(d / f"{name}.msg")
+
+
+def take_feedback(p: dict) -> str:
+    """The queued messages, oldest first, each handed over once."""
+    d = _feedback_dir(p.get("conversationId") or "")
+    if d is None or not d.is_dir():
+        return ""
+    texts = []
+    for f in sorted(d.glob("*.msg")):
+        try:
+            text = f.read_text(encoding="utf-8")
+            f.unlink()  # first reader wins; a second one gets FileNotFoundError
+        except OSError:
+            continue
+        texts.append(text)
+    return "\n".join(texts)
+
+
+def feedback_text(code: int, stdout: str, stderr: str) -> str:
+    """What a PostToolUse hook said; a silent failure still says that it failed."""
+    parts = [s.strip() for s in (stdout, stderr) if s and s.strip()]
+    if not parts and code != 0:
+        parts = [f"hook exited with status {code}"]
+    return "\n".join(parts)
+
+
 def run_child(cmd: list[str], stdin_json: dict, workspace: str, plugin_dir: str):
     """Run the original hook script the way Claude Code would."""
     resolved = [os.path.join(plugin_dir, a[2:]) if a.startswith("./hooks/") else a for a in cmd]
@@ -192,13 +263,7 @@ def translate(event: str, code: int, stdout: str, stderr: str) -> dict | None:
     if event == "PreToolUse":
         return _tool_decision(code, stdout, stderr)
     if event == "PostToolUse":
-        parts = [s.strip() for s in (stdout, stderr) if s and s.strip()]
-        if not parts:
-            if code != 0:
-                parts = [f"hook exited with status {code}"]
-            else:
-                return {}
-        return {"injectSteps": [{"ephemeralMessage": "\n".join(parts)}]}
+        return {}  # agy takes nothing else here; main() queues the text
     if event == "SessionStart":
         text = _context(stdout) if code == 0 else ""
         return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}
@@ -223,7 +288,7 @@ def _answer(result: dict | None) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 3:
+    if len(argv) < 3 and argv[1:] != [FEEDBACK_EVENT]:
         print("usage: _agy_hook_adapter.py <ClaudeEvent> <command> [args...]", file=sys.stderr)
         _answer(no_opinion(argv[1]) if len(argv) > 1 else {})
         return 0
@@ -234,11 +299,17 @@ def main(argv: list[str]) -> int:
         payload = json.loads(raw) if raw.strip() else {}
         if not isinstance(payload, dict):
             payload = {}
+        if event == FEEDBACK_EVENT:
+            text = take_feedback(payload)
+            _answer({"injectSteps": [{"ephemeralMessage": text}]} if text else {})
+            return 0
         if event == "UserPromptSubmit" and already_seen_prompt(payload):
             _answer(no_opinion(event))
             return 0
         workspace = _workspace(payload)
         proc = run_child(cmd, claude_payload(event, payload, workspace), workspace, plugin_dir)
+        if event == "PostToolUse":
+            queue_feedback(payload, feedback_text(proc.returncode, proc.stdout, proc.stderr))
         _answer(translate(event, proc.returncode, proc.stdout, proc.stderr))
     except Exception:  # fail open: a broken hook must never stall the agent
         traceback.print_exc(file=sys.stderr)

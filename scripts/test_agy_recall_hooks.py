@@ -100,8 +100,9 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(set(hooks), set(_REGISTERED))
         for name, event in _REGISTERED.items():
             self.assertTrue(hooks[name]["enabled"], name)
-            self.assertEqual(
-                [k for k in hooks[name] if k != "enabled"], [event], name)
+            # A PostToolUse hook also gets the handler that delivers what it said.
+            expected = [event, "PreInvocation"] if event == "PostToolUse" else [event]
+            self.assertEqual([k for k in hooks[name] if k != "enabled"], expected, name)
             self.assertEqual(len(hooks[name][event]), 1, name)
 
     def test_claude_only_hooks_are_not_registered(self) -> None:
@@ -138,6 +139,9 @@ class GeneratorTests(unittest.TestCase):
             # The Claude event name is what the adapter is told: it maps payloads by it.
             self.assertIn(f"_agy_hook_adapter.py {claude_event} bash", h["command"])
         self.assertEqual(hooks["vault-worktree-guard"]["PreToolUse"][0]["matcher"], "run_command")
+        self.assertEqual(
+            [h["command"] for h in hooks["verify-dispatch"]["PreInvocation"]],
+            ["AGENTM_HOST=antigravity python3 ./hooks/_agy_hook_adapter.py PostToolUseFeedback"])
         self.assertEqual(
             hooks["verify-dispatch"]["PostToolUse"][0]["matcher"],
             "write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content",
@@ -290,9 +294,8 @@ class _AgyFixture(unittest.TestCase):
         env.update(over)
         return env
 
-    def _command(self, hook: str) -> str:
-        (_event, entries), = ((k, v) for k, v in self.hooks[hook].items() if k != "enabled")
-        entry = entries[0]
+    def _command(self, hook: str, event: str | None = None) -> str:
+        entry = self.hooks[hook][event or _REGISTERED[hook]][0]
         return entry["hooks"][0]["command"] if "hooks" in entry else entry["command"]
 
     def _payload(self, *, prompt: str = "", transcript: Path | None = None,
@@ -638,10 +641,14 @@ class TestToolHooksChain(_AgyFixture):
         payload = self._payload()
         payload["toolCall"] = {"name": "write_file", "args": {"Path": str(target)}}
         r = self._run(cmd, payload)
-        ans = self._answer(r)
+        # agy rejects any field in a PostToolUse answer, so the failure is
+        # delivered by the hook's own PreInvocation handler, once.
+        self.assertEqual(self._answer(r), {})
         self.assertEqual(log.read_text(encoding="utf-8").strip(), str(target))
-        self.assertIn("ephemeralMessage", ans.get("injectSteps", [{}])[0])
+        feedback = self._command("verify-dispatch", "PreInvocation")
+        ans = self._answer(self._run(feedback, self._payload()))
         self.assertIn("lint failed on line 1", ans["injectSteps"][0]["ephemeralMessage"])
+        self.assertEqual(self._answer(self._run(feedback, self._payload())), {})
 
 
 if __name__ == "__main__":

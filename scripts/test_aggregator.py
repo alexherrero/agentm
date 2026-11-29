@@ -235,6 +235,39 @@ class BuildRollupTests(unittest.TestCase):
             self.assertAlmostEqual(by_model["a"][0], 9.0, places=6)
             self.assertEqual(by_model["a"][1], 1)
 
+    def test_a_total_that_drops_is_a_correction_not_negative_spend(self):
+        # A live session whose capture was re-measured smaller (the double
+        # count fix): 8.0 + 4.0 recorded, then re-measured at 6.0, then +1.0
+        # of new usage. The second session is untouched by the correction.
+        events = [
+            _event("2026-07-07T00:00:00Z", "a", 8.0, session_id="s1"),
+            _event("2026-07-07T01:00:00Z", "a", 5.0, session_id="s2"),
+            _event("2026-07-07T06:00:00Z", "a", 12.0, session_id="s1"),
+            _event("2026-07-07T12:00:00Z", "a", 6.0, session_id="s1"),
+            _event("2026-07-07T13:00:00Z", "a", 7.0, session_id="s1"),
+        ]
+        with TemporaryDirectory() as td:
+            db_path = Path(td) / "rollup.db"
+            aggregator.build_rollup(events, db_path, analyzer=_ANALYZER)
+            rows = self._query_all(db_path)
+            costs = [r[1] for r in rows["by_window"]]
+            self.assertTrue(all(c >= 0 for c in costs), costs)
+            # s1's 8.0 and 4.0 halve; s2's 5.0 stays; then the +1.0.
+            self.assertEqual([round(c, 6) for c in costs], [9.0, 2.0, 1.0])
+            self.assertAlmostEqual(sum(costs), sum(r[1] for r in rows["by_model"]), places=6)
+
+    def test_totals_that_alternate_still_sum_to_the_latest_capture(self):
+        # Two writers on one session, one of them double counting.
+        events = [
+            _event(f"2026-07-07T00:0{i}:00Z", "a", c, session_id="s1")
+            for i, c in enumerate((2.0, 1.0, 4.0, 2.0))
+        ]
+        with TemporaryDirectory() as td:
+            db_path = Path(td) / "rollup.db"
+            aggregator.build_rollup(events, db_path, analyzer=_ANALYZER)
+            rows = self._query_all(db_path)
+            self.assertAlmostEqual(sum(r[1] for r in rows["by_window"]), 2.0, places=6)
+
     def test_events_with_no_plan_tag_skip_by_plan_and_by_task_but_count_in_by_model(self):
         events = [_event("2026-07-07T10:00:00Z", "claude-sonnet-5", 1.0, plan=None, task=None)]
         with TemporaryDirectory() as td:
