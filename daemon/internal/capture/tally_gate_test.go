@@ -56,3 +56,37 @@ func TestTheRefusalIsCountedAndNothingIsWritten(t *testing.T) {
 		t.Errorf("refusal not counted: RefusedCaptures() = %d, want 1", got)
 	}
 }
+
+func TestToolCallXMLMarkupIsRefusedOutsideCode(t *testing.T) {
+	c := &Capturer{}
+	_, err := c.Do(Request{
+		Text:    "Clean body text.",
+		Summary: `Short summary.</summary> <parameter name="why">reason`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "summary") {
+		t.Fatalf("expected summary XML refusal naming field, got: %v", err)
+	}
+
+	_, err = c.Do(Request{
+		Title: "Bad",
+		Text:  `Body leaked </summary> <parameter name="why">reason`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "text") {
+		t.Fatalf("expected text XML refusal, got: %v", err)
+	}
+
+	if got := c.RefusedCaptures(); got != 2 {
+		t.Errorf("RefusedCaptures() = %d, want 2", got)
+	}
+
+	// Code-quoted examples and ordinary HTML must not trip the gate.
+	for _, body := range []string{
+		"Ordinary <div>HTML</div> stays valid.",
+		"Inline `<parameter name=\"why\">` example is allowed.",
+		"```xml\n</summary> <parameter name=\"why\">\n```\nReal prose.",
+	} {
+		if err := checkToolCallXML(Request{Text: body}, body); err != nil {
+			t.Errorf("unexpected XML refusal on %q: %v", body, err)
+		}
+	}
+}

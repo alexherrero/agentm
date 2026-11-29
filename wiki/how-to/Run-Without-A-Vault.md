@@ -11,9 +11,9 @@ Single-repo mode lets you drive the full phase workflow on a machine with no mem
 1. Opt the machine into local mode at install time:
 
    ```bash
-   bash /path/to/agentm/install.sh --local-state /path/to/your-project
+   bash ~/agentm/install.sh --local-state
    # Windows / PowerShell 7+:
-   #   install.ps1 -LocalState C:\path\to\your-project
+   #   install.ps1 -LocalState
    ```
 
    The installer writes `"state_mode": "local"` to `.agentm-config.json` and prints `state_mode: local (repo-local, vault-less); skipping vault detection`.

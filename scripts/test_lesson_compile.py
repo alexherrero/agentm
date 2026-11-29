@@ -1119,11 +1119,21 @@ class TestAntigravity(_Base):
         self.assertIn("adding Y fixed it", runner.prompts("Draft the durable lessons")[0])
         self.assertEqual(self.pending("alpha"), [])
 
-    def stage(self, project: str, session: str, collected: datetime) -> None:
+    def stage(self, project: str, session: str, collected: datetime, *, relayed: bool = False) -> None:
         rec = {"host": lc.AGY, "project": project, "session": session, "cwd": "", "hints": [],
-               "relayed": False, "collected": collected.isoformat(timespec="seconds"),
+               "relayed": relayed, "collected": collected.isoformat(timespec="seconds"),
                "text": f"REQUESTER: work in {session}." + " It fails on the widget step." * 30}
         lc._append_jsonl(lc.pending_dir() / f"{project}.jsonl", rec)
+
+    def test_operator_slices_are_digested_ahead_of_older_relayed_slices(self) -> None:
+        self.stage("general", "relayed-old", _NOW - timedelta(days=2), relayed=True)
+        self.stage("agentm", "operator-new", _NOW - timedelta(hours=1), relayed=False)
+        runner = FakeRunner(candidates=[])
+        with mock.patch.object(lc, "AGY_NIGHT_LIMIT", 1):
+            out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
+        (digest_call,) = [a for a, _ in runner.calls if a[:2] == ["agy", "-p"]]
+        self.assertIn("work in operator-new.", digest_call[2])
+        self.assertEqual(out["pending"], {"general": 1})
 
     def test_the_oldest_slice_is_digested_first_whatever_its_project(self) -> None:
         # 2026-11-08: a busy project early in the alphabet took the whole

@@ -702,3 +702,25 @@ func TestEnrichmentDoesNotResetACardsAge(t *testing.T) {
 		t.Errorf("enrichment moved the card's age from %.0f to %.0f days", before, after)
 	}
 }
+
+func TestLightPassPreservesExistingRelated(t *testing.T) {
+	prev := "---\ntitle: Existing Note\ntype: semantic\naltitude: artifact\nstatus: active\nconfidence: 0.7\nrelated:\n  - Existing Link\ncreated: 2026-09-01\n---\nOld body.\n"
+	resp := Response{
+		Title:      "Existing Note",
+		Type:       "semantic",
+		Body:       "Updated body.",
+		Confidence: 0.8,
+		Related:    []string{"Ignored Link"},
+	}
+	stamp := Stamp{At: time.Date(2026, 9, 12, 9, 0, 0, 0, time.UTC)}
+	next, _, err := Compose(prev, resp, stamp, DepthLight, nil)
+	if err != nil {
+		t.Fatalf("Compose failed: %v", err)
+	}
+	if !strings.Contains(next, "Existing Link") {
+		t.Errorf("light pass dropped existing related link:\n%s", next)
+	}
+	if strings.Contains(next, "Ignored Link") {
+		t.Errorf("light pass wrote new related link:\n%s", next)
+	}
+}

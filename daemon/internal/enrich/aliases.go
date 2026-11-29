@@ -50,9 +50,10 @@ func (g *Aliases) Check(_ context.Context, req Request, body string) error {
 		return nil
 	}
 
-	// What counts as derivable: the note, and nothing else. There is nobody to
-	// ask, and invention must not stand in for evidence.
-	source := sourceBody(req.Raw)
+	// What counts as derivable: the note, and nothing else. Derive against
+	// judgeSource so capture-written frontmatter (tags, source_id, etc.)
+	// counts while earlier pass-written fields do not ground themselves.
+	source := judgeSource(req.Raw)
 
 	var invented []string
 	for _, a := range r.Aliases {

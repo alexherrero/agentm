@@ -123,12 +123,14 @@ func ComposeRecord(previous string, r Response, s Stamp, depth Depth, offered []
 		fields[key] = value
 	}
 	set("summary", yamlScalarOrEmpty(r.Summary))
-	if ids := relatedIDs(r.Related, offered); len(ids) > 0 {
-		links := make([]string, 0, len(ids))
-		for _, id := range ids {
-			links = append(links, `"[[`+id+`]]"`)
+	if depth == DepthDeep {
+		if ids := relatedIDs(r.Related, offered); len(ids) > 0 {
+			links := make([]string, 0, len(ids))
+			for _, id := range ids {
+				links = append(links, `"[[`+id+`]]"`)
+			}
+			set("related", "["+strings.Join(links, ", ")+"]")
 		}
-		set("related", "["+strings.Join(links, ", ")+"]")
 	}
 	for _, key := range []string{"tags", "aliases"} {
 		if blocks[key] {

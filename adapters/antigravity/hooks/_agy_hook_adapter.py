@@ -51,7 +51,16 @@ from pathlib import Path
 CHILD_TIMEOUT_SECONDS = 25
 
 # agy tool names (the lowercased step type) -> the Claude tool name a script expects.
-_CLAUDE_TOOL = {"run_command": "Bash", "view_file": "Read", "read_file": "Read"}
+_CLAUDE_TOOL = {
+    "run_command": "Bash",
+    "view_file": "Read",
+    "read_file": "Read",
+    "write_file": "Write",
+    "write_to_file": "Write",
+    "edit_file": "Edit",
+    "replace_file_content": "Edit",
+    "multi_replace_file_content": "Edit",
+}
 
 
 def _workspace(payload: dict) -> str:
@@ -79,6 +88,9 @@ def claude_payload(event: str, p: dict, workspace: str) -> dict:
             args = {**args, "file_path": args.get("Path", args.get("file_path", ""))}
         elif name == "view_file":
             args = {**args, "file_path": args.get("AbsolutePath", args.get("file_path", ""))}
+        elif name in ("write_file", "write_to_file", "edit_file", "replace_file_content", "multi_replace_file_content"):
+            fp = args.get("Path", args.get("TargetFile", args.get("file_path", "")))
+            args = {**args, "file_path": fp}
         out["tool_name"] = _CLAUDE_TOOL.get(name, name)
         out["tool_input"] = args
     elif event == "UserPromptSubmit":
@@ -180,7 +192,13 @@ def translate(event: str, code: int, stdout: str, stderr: str) -> dict | None:
     if event == "PreToolUse":
         return _tool_decision(code, stdout, stderr)
     if event == "PostToolUse":
-        return {}
+        parts = [s.strip() for s in (stdout, stderr) if s and s.strip()]
+        if not parts:
+            if code != 0:
+                parts = [f"hook exited with status {code}"]
+            else:
+                return {}
+        return {"injectSteps": [{"ephemeralMessage": "\n".join(parts)}]}
     if event == "SessionStart":
         text = _context(stdout) if code == 0 else ""
         return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}

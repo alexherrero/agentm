@@ -38,10 +38,10 @@ Obsidian itself is a separate, optional add-on that sits on top of *either* a Dr
 
    Wait for the Drive app to report the folder fully uploaded before continuing.
 
-3. **Point agentm at the moved vault** so the engine resolves the new location:
+3. **Point agentm at the moved vault** so the engine resolves the new location (assuming your clone is at `~/agentm`):
 
    ```sh
-   python3 scripts/agentm_config.py --vault-path "$HOME/Library/CloudStorage/GoogleDrive-<your-account>/My Drive/Obsidian/Vault"
+   python3 ~/agentm/scripts/agentm_config.py --vault-path "$HOME/Library/CloudStorage/GoogleDrive-<your-account>/My Drive/Obsidian/Vault"
    ```
 
 4. **Confirm the derived stores stay out of Drive.** agentm keeps its derived SQLite stores device-local at `~/.agentm/memory/_meta/` — outside the vault, so Drive never syncs them and there is nothing to exclude. SQLite on cloud sync is a known corruption pattern, which is why the split exists. Verify they're there, not under *My Drive*:

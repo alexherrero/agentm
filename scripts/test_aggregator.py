@@ -67,6 +67,15 @@ class _FakeAnalyzer:
             return None
 
     @classmethod
+    def cost_usd_or_none(cls, usage, model):
+        if model == "claude-opus-5-5":
+            return (
+                int(usage.get("input_tokens", 0)) * 4.0 / 1_000_000
+                + int(usage.get("output_tokens", 0)) * 20.0 / 1_000_000
+            )
+        return None
+
+    @classmethod
     def _compute_windows(cls, messages):
         if not messages:
             return []
@@ -297,6 +306,34 @@ class BuildRollupTests(unittest.TestCase):
             rows = self._query_all(db_path)
             plans = {r[0] for r in rows["by_plan"]}
             self.assertEqual(plans, {"p2"})
+
+    def test_reprices_zero_cost_token_events_and_tracks_unpriced_models(self):
+        # Historical $0 captures with tokens must be re-priced into the window
+        # where the tokens happened rather than dumping a spike into a later
+        # window once pricing is added; unpriced models with tokens appear in
+        # unpriced_models while <synthetic> and 0-token events are ignored.
+        e1 = _event("2026-07-07T00:00:00Z", "claude-opus-5-5", 0.0, session_id="s1")
+        e1["tokens_by_kind"] = {"input": 1_000_000, "cache_write": 0, "cache_read": 0, "output": 0}
+        e2 = _event("2026-07-07T06:00:00Z", "claude-opus-5-5", 6.0, session_id="s1")
+        e2["tokens_by_kind"] = {"input": 1_000_000, "cache_write": 0, "cache_read": 0, "output": 100_000}
+        u1 = _event("2026-07-07T06:00:00Z", "claude-opus-future", 0.0, session_id="s2")
+        u1["tokens_by_kind"] = {"input": 500, "cache_write": 0, "cache_read": 0, "output": 250}
+        syn = _event("2026-07-07T06:00:00Z", "<synthetic>", 0.0, session_id="s2")
+        zero = _event("2026-07-07T06:00:00Z", "claude-zero-tok", 0.0, session_id="s3")
+
+        with TemporaryDirectory() as td:
+            db_path = Path(td) / "rollup.db"
+            aggregator.build_rollup([e1, e2, u1, syn, zero], db_path, analyzer=_ANALYZER)
+            conn = sqlite3.connect(str(db_path))
+            try:
+                windows = conn.execute("SELECT window_start, cost_usd FROM by_window ORDER BY window_start").fetchall()
+                unpriced = conn.execute("SELECT model, total_tokens, event_count FROM unpriced_models ORDER BY model").fetchall()
+            finally:
+                conn.close()
+            self.assertEqual(len(windows), 2)
+            self.assertAlmostEqual(windows[0][1], 4.0, places=6)
+            self.assertAlmostEqual(windows[1][1], 2.0, places=6)
+            self.assertEqual(unpriced, [("claude-opus-future", 750, 1)])
 
 
 class LoadAnalyzerModuleResolutionTests(unittest.TestCase):

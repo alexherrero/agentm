@@ -45,7 +45,6 @@
 #              memory server, which was retired when the Go daemon took over
 #              port 7821. The flag now refuses rather than installing a second
 #              agent that would fight the real one for the port. Use --daemon.
-#              the operator runs the commands. macOS only.
 #
 # Re-running is idempotent and is the supported way to refresh an install.
 
@@ -97,7 +96,7 @@ while [[ $# -gt 0 ]]; do
         "harness hooks install automatically now. The per-project verify/precompact hooks it used to install are being re-homed machine-wide; see PLAN-user-scope-hook-gaps."
       ;;
     -h|--help)
-      sed -n 's/^# \{0,1\}//p' "$0" | head -23
+      awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"
       exit 0
       ;;
     -*)
@@ -356,6 +355,8 @@ with open(sys.argv[2], 'w', encoding='utf-8') as fh:
 # per-project is created: state lives in the vault (V4 #26), and the
 # per-project install flow is retired.
 
+_CUSTOM_INSTALL_PREFIX=0
+[[ -n "${AGENTM_INSTALL_PREFIX:-}" ]] && _CUSTOM_INSTALL_PREFIX=1
 USER_INSTALL_PREFIX="${AGENTM_INSTALL_PREFIX:-$HOME/.claude}"
 mkdir -p "$USER_INSTALL_PREFIX"
 echo "==> installing agentm into: $USER_INSTALL_PREFIX (version $HARNESS_VERSION)"
@@ -926,6 +927,24 @@ if [[ "$DAEMON_MODE" != "none" ]]; then
     fi
   fi
 fi
+if [[ $_CUSTOM_INSTALL_PREFIX -eq 0 ]] && command -v claude >/dev/null 2>&1; then
+  _claude_port="$(python3 "$HARNESS_ROOT/scripts/agentm_config.py" --get daemon.port 2>/dev/null || true)"
+  [[ "$_claude_port" =~ ^[0-9]+$ ]] || _claude_port=7821
+  if curl -fsS -m 2 "http://127.0.0.1:$_claude_port/health" >/dev/null 2>&1; then
+    _claude_url="http://127.0.0.1:$_claude_port/mcp"
+    if claude mcp get agentmemory 2>/dev/null | grep -qF "$_claude_url"; then
+      echo "    Claude Code memory tools → agentmemory already registered at $_claude_url"
+    else
+      echo "    Claude Code memory tools → claude mcp add --scope user (agentmemory at $_claude_url)"
+      claude mcp add --scope user --transport http agentmemory "$_claude_url" >/dev/null 2>&1 \
+        || echo "    WARN: could not register the memory daemon with claude (continuing); run: claude mcp add --scope user --transport http agentmemory $_claude_url" >&2
+    fi
+    unset _claude_url
+  else
+    echo "    Claude Code memory tools: skipped — no memory daemon answering on port $_claude_port"
+  fi
+  unset _claude_port
+fi
 # Antigravity MCP — the memory daemon's two tools, memory_search and
 # memory_capture, registered as a user-level MCP server so `agy` can search and
 # write the vault the way Claude Code does. The GEMINI.md section further up
@@ -942,7 +961,7 @@ fi
 # healthy once that section has waited for it. The port is the daemon's own key
 # (daemon.port), read the way the daemon reads it, not 7821 recalled. The
 # PowerShell installer has no counterpart: no daemon, so nothing to register.
-if [[ -d "$HOME/.gemini" ]] && command -v agy >/dev/null 2>&1; then
+if [[ $_CUSTOM_INSTALL_PREFIX -eq 0 && -d "$HOME/.gemini" ]] && command -v agy >/dev/null 2>&1; then
   _agy_port="$(python3 "$HARNESS_ROOT/scripts/agentm_config.py" --get daemon.port 2>/dev/null || true)"
   [[ "$_agy_port" =~ ^[0-9]+$ ]] || _agy_port=7821
   if curl -fsS -m 2 "http://127.0.0.1:$_agy_port/health" >/dev/null 2>&1; then
@@ -966,7 +985,7 @@ fi
 # plugin the operator disabled disabled, so `agy plugin disable agentm` is a
 # durable opt-out and a re-run of this installer does not undo it. The PowerShell
 # installer has no counterpart: agy runs a hook through `sh -c`.
-if [[ -d "$HOME/.gemini" ]] && command -v agy >/dev/null 2>&1; then
+if [[ $_CUSTOM_INSTALL_PREFIX -eq 0 && -d "$HOME/.gemini" ]] && command -v agy >/dev/null 2>&1; then
   _agy_rc=0
   _agy_stage="$(mktemp -d "${TMPDIR:-/tmp}/agentm-agy-plugin.XXXXXX" 2>/dev/null)" || _agy_rc=4
   if [[ "$_agy_rc" -eq 0 ]]; then

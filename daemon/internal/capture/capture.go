@@ -271,6 +271,48 @@ func New(cfg *config.Config, idx *index.Index) *Capturer {
 // a real capture.
 var tallyTemplate = regexp.MustCompile("The `[^`]+` tool was invoked [0-9]+ times during this session\\.")
 
+var (
+	toolCallShortRe = regexp.MustCompile(`(?i)<\s*(?:parameter\s+name=|/?invoke\b|/?antml:)|</(?:summary|why|title|text|tags|aliases)\s*>\s*<`)
+	toolCallBodyRe  = regexp.MustCompile(`(?i)</(?:summary|why|title|text|tags|aliases)\s*>\s*<parameter\b|<\s*parameter\s+name=`)
+	fencedCodeRe    = regexp.MustCompile("(?ms)^[ \\t]*`{3,}.*?^[ \\t]*`{3,}[^\\n]*$|^[ \\t]*~{3,}.*?^[ \\t]*~{3,}[^\\n]*$")
+	inlineCodeRe    = regexp.MustCompile("`[^`\n]+`")
+)
+
+func stripMarkdownCode(s string) string {
+	s = fencedCodeRe.ReplaceAllString(s, " ")
+	return inlineCodeRe.ReplaceAllString(s, " ")
+}
+
+func checkToolCallXML(req Request, trimmedText string) error {
+	shortFields := []struct {
+		name string
+		vals []string
+	}{
+		{"title", []string{req.Title}},
+		{"summary", []string{req.Summary}},
+		{"why", []string{req.Why}},
+		{"project", []string{req.Project}},
+		{"task", []string{req.Task}},
+		{"source", []string{req.Source}},
+		{"source_id", []string{req.SourceID}},
+		{"source_url", []string{req.SourceURL}},
+		{"tags", req.Tags},
+		{"aliases", req.Aliases},
+		{"related", req.Related},
+	}
+	for _, f := range shortFields {
+		for _, v := range f.vals {
+			if v != "" && toolCallShortRe.MatchString(v) {
+				return fmt.Errorf("capture refused: %s contains leaked tool-call XML markup — resend clean text without <parameter>/<invoke> tags", f.name)
+			}
+		}
+	}
+	if toolCallBodyRe.MatchString(stripMarkdownCode(trimmedText)) {
+		return errors.New("capture refused: text contains leaked tool-call XML markup outside code blocks — resend clean text")
+	}
+	return nil
+}
+
 func (c *Capturer) Do(req Request) (Result, error) {
 	text := strings.TrimSpace(req.Text)
 	if text == "" {
@@ -281,6 +323,10 @@ func (c *Capturer) Do(req Request) (Result, error) {
 		return Result{}, errors.New("this body is the retired miner's tool-tally template, " +
 			"which counts a tool without recording the sequence or when to use it. It is not " +
 			"captured. If there is a workflow here, capture the steps")
+	}
+	if err := checkToolCallXML(req, text); err != nil {
+		c.refused.Add(1)
+		return Result{}, err
 	}
 
 	var notes []string

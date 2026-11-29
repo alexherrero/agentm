@@ -652,6 +652,9 @@ def section_retrieval(repo: Path) -> Section:
         (f"gold-set R@{k}", "r_at_k",
          lambda d: f"{_shown(d.get('r_at_k'))} ({d.get('hits')} of {d.get('scored')})",
          f"{run.get('hits')} of {run.get('scored')} scored questions"),
+        (f"gold-set gate R@{k}", "r_at_k_gate",
+         lambda d: f"{_shown(d.get('r_at_k_gate'))} ({d.get('gate_hits')} of {d.get('gate_scored')})",
+         f"{run.get('gate_hits')} of {run.get('gate_scored')} gate questions"),
         ("gold-set R@1", "r_at_1",
          lambda d: f"{_shown(d.get('r_at_1'))} ({d.get('hits_at_1')} first-slot hits)",
          f"{run.get('hits_at_1')} first-slot hits — informational; the "
@@ -723,16 +726,27 @@ def gate_reading(out_dir) -> "Reading":
 def trend_reading(section: Section, out_dir, day: str) -> Reading:
     """Whether the weekly hit rate is sliding (task 205): the earlier nights
     from the history beside the page, tonight's from the row just measured.
+    Prefers the 31-question gate-only row once present so expected-low report
+    questions do not trigger a false slide; falls back to the combined row
+    when no gate-only reading exists.
     Advisory, beside the gate rather than instead of it: the gate's verdict,
     the pinned baseline and the registered test are not touched."""
     label = "hit rate, week by week"
     source = "retrieval_trend.py"
     texts = [(d, t) for d, t, _name in scorecard_texts(out_dir)]
     texts.append((day, "\n".join(r.render() for r in section.readings)))
-    result = retrieval_trend.trend(retrieval_trend.nights_from(texts))
-    if len(result.weeks) < 2:
-        return Reading.unavailable(
-            label, f"{len(result.weeks)} week(s) of live readings; the trend needs two", source=source)
+    gate_nights = retrieval_trend.gate_nights_from(texts)
+    if gate_nights:
+        result = retrieval_trend.trend(
+            gate_nights, drop_points=retrieval_trend.GATE_SLIDE_DROP_POINTS)
+        if len(result.weeks) < 2:
+            return Reading.unavailable(
+                label, f"{len(result.weeks)} week(s) of live gate readings; the trend needs two", source=source)
+    else:
+        result = retrieval_trend.trend(retrieval_trend.nights_from(texts))
+        if len(result.weeks) < 2:
+            return Reading.unavailable(
+                label, f"{len(result.weeks)} week(s) of live readings; the trend needs two", source=source)
     shown = " · ".join(f"{w.key[5:]} {w.rate * 100:.1f}%" for w in result.weeks)
     newest = result.weeks[-1]
     if result.sliding:

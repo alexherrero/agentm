@@ -173,6 +173,31 @@ class ScorecardRowTests(unittest.TestCase):
         self.assertTrue(r.note.startswith("SLIDING"))
         self.assertEqual(hashlib.sha256(baseline.read_bytes()).hexdigest(), before)
 
+    def test_gate_row_prefers_gate_only_trend_with_9_7_point_threshold(self):
+        # 20 of 31 -> 18 of 31 is 6.45 pts (< 9.7 pts): should NOT warn on gate-only.
+        def gate_row(hits, day):
+            return f"| gold-set gate R@5 | {hits / 31:.4f} | {hits} of 31 gate questions; measured {day} on 3500 documents; pinned 0.6452 |"
+
+        for w, hits in enumerate((20, 18)):
+            for n in range(3):
+                day = (MONDAY + timedelta(weeks=w, days=n)).strftime("%Y-%m-%d")
+                sc.report_history.record(self.out, sc.HISTORY_REPORT, day, {"body": gate_row(hits, day)})
+        tonight = (MONDAY + timedelta(weeks=2)).strftime("%Y-%m-%d")
+        s = sc.Section("Retrieval")
+        s.readings.append(sc.Reading.measured(
+            "gold-set gate R@5", 18 / 31, source=sc.EVAL_SCRIPT,
+            note=f"18 of 31 gate questions; measured {tonight} on 3500 documents; pinned 0.6452"))
+        r = sc.trend_reading(s, self.out, tonight)
+        self.assertTrue(r.note.startswith("steady:"), r.note)
+
+        # Drop to 16 of 31 (12.9 pts >= 9.7 pts): must warn SLIDING.
+        s2 = sc.Section("Retrieval")
+        s2.readings.append(sc.Reading.measured(
+            "gold-set gate R@5", 16 / 31, source=sc.EVAL_SCRIPT,
+            note=f"16 of 31 gate questions; measured {tonight} on 3500 documents; pinned 0.6452"))
+        r2 = sc.trend_reading(s2, self.out, tonight)
+        self.assertTrue(r2.note.startswith("SLIDING:"), r2.note)
+
 
 class GateHistoryTests(unittest.TestCase):
     def test_the_p_value_is_read_from_the_gates_tail(self):

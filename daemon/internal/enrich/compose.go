@@ -159,7 +159,13 @@ func relatedIDs(ids []string, offered []Neighbour) []string {
 func Compose(previous string, r Response, s Stamp, depth Depth, offered []Neighbour) (string, FilingVerdict, error) {
 	_, prevBody := splitNote(previous)
 	captured, oldSection, after := splitDreaming(prevBody)
-	r.Related = relatedIDs(r.Related, offered)
+	if depth == DepthDeep {
+		r.Related = relatedIDs(r.Related, offered)
+	} else {
+		// #828: light pass drops `related` in code (without bumping the prompt)
+		// so existing carried `related` links stay intact.
+		r.Related = nil
+	}
 	// The card keeps its author's date: its own `updated`, else its `created`
 	// (task 190). Enrichment's date is `enriched_at`; moving `updated` reset
 	// the card's age on the night of every pass.

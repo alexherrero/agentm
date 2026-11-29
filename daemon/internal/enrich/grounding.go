@@ -228,8 +228,15 @@ func carriedFrontmatter(fm string) string {
 			strings.HasPrefix(trimmed, "\t") || strings.HasPrefix(trimmed, "-"):
 			// A continuation: it keeps the previous key's decision.
 		default:
-			k, _, ok := strings.Cut(trimmed, ":")
-			keep = !ok || !passWrittenFields[strings.ToLower(strings.TrimSpace(k))]
+			k, val, ok := strings.Cut(trimmed, ":")
+			lower := strings.ToLower(strings.TrimSpace(k))
+			keep = !ok || !passWrittenFields[lower]
+			if lower == "status" {
+				sval := strings.ToLower(strings.Trim(strings.TrimSpace(val), `"'`))
+				if sval != "" && sval != "active" && sval != "unfiled" {
+					keep = true
+				}
+			}
 		}
 		if keep {
 			b.WriteString(line)

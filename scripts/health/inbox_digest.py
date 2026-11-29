@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -132,9 +133,27 @@ def read_recent_history(history_path: "Path | None", *, now: datetime, lookback_
     return sorted(out, key=lambda r: r["ts"])
 
 
+def _read_unpriced_models(db_path: "str | Path") -> list[dict]:
+    """Read `unpriced_models` from `rollup.db` when present (graceful on older rollups)."""
+    p = Path(db_path)
+    if not p.is_file():
+        return []
+    conn = sqlite3.connect(str(p))
+    try:
+        rows = conn.execute(
+            "SELECT model, total_tokens, event_count FROM unpriced_models ORDER BY model"
+        ).fetchall()
+        return [{"model": r[0], "total_tokens": r[1], "event_count": r[2]} for r in rows]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+
+
 def render_digest_body(cadence: str, slice_data: "dict | None", *, now: datetime,
                         trend_rows: "list[dict] | None" = None,
-                        total_slice: "dict | None" = None) -> str:
+                        total_slice: "dict | None" = None,
+                        unpriced_models: "list[dict] | None" = None) -> str:
     """Render the digest note's markdown body. Deterministic given its inputs."""
     label = _CADENCE_LABELS[cadence]
     lines = [f"# Observability digest — {cadence} ({label})", ""]
@@ -146,7 +165,7 @@ def render_digest_body(cadence: str, slice_data: "dict | None", *, now: datetime
         if not rows:
             lines.append("No digest history recorded yet this month.")
         else:
-            lines.append("| Date | Cadence | Cost | Events |")
+            lines.append("| Date | Cadence | Cost (list prices) | Events |")
             lines.append("|---|---|---:|---:|")
             for r in rows:
                 lines.append(f"| {r['date']} | {r['cadence']} | ${r['cost_usd']:.4f} | {r['event_count']} |")
@@ -161,12 +180,16 @@ def render_digest_body(cadence: str, slice_data: "dict | None", *, now: datetime
         assert total_slice is not None
         lines.append("")
         lines.append(f"**Total spend, last 30 days: ${total_slice['cost_usd']:.4f}** "
-                      f"({total_slice['window_count']} 5h windows, {total_slice['event_count']} events)")
+                      f"(list prices; {total_slice['window_count']} 5h windows, {total_slice['event_count']} events)")
     else:
         assert slice_data is not None
-        lines.append(f"- Spend: ${slice_data['cost_usd']:.4f}")
+        lines.append(f"- Spend: ${slice_data['cost_usd']:.4f} (list prices)")
         lines.append(f"- Events: {slice_data['event_count']}")
         lines.append(f"- 5h windows in range: {slice_data['window_count']}")
+
+    if unpriced_models:
+        summary = ", ".join(f"{m['model']} ({m['total_tokens']:,} tok / {m['event_count']} sess)" for m in unpriced_models)
+        lines.append(f"- Unpriced models: {summary}")
 
     lines.append("")
     return "\n".join(lines) + "\n"
@@ -308,19 +331,24 @@ def run_digest(cadence: str, db_path: "str | Path", vault_path: "str | Path", *,
     except ValueError:
         return None
 
+    unpriced_models = _read_unpriced_models(db_path)
+
     if cadence == "monthly":
         trend_rows = read_recent_history(history_path, now=now, lookback_seconds=30 * 86400)
         total_slice = compute_window_slice(rollup["by_window"], now=now, lookback_seconds=30 * 86400)
         if is_empty(total_slice) and not trend_rows:
             return None
-        body = render_digest_body(cadence, None, now=now, trend_rows=trend_rows, total_slice=total_slice)
+        body = render_digest_body(
+            cadence, None, now=now, trend_rows=trend_rows,
+            total_slice=total_slice, unpriced_models=unpriced_models,
+        )
     else:
         lookback = _CADENCE_LOOKBACK_SECONDS[cadence]
         slice_data = compute_window_slice(rollup["by_window"], now=now, lookback_seconds=lookback)
         if is_empty(slice_data):
             return None
         append_digest_history(cadence, slice_data, now=now, history_path=history_path)
-        body = render_digest_body(cadence, slice_data, now=now)
+        body = render_digest_body(cadence, slice_data, now=now, unpriced_models=unpriced_models)
 
     return write_digest_note(vault_path, cadence, body, now=now)
 

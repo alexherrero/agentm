@@ -450,6 +450,17 @@ func TestDroppingAKeyDropsTheLinesThatBelongToIt(t *testing.T) {
 	}
 }
 
+func TestOperatorStatusesSurviveCarriedFrontmatter(t *testing.T) {
+	fm := "---\ntitle: T\nstatus: parked\nenriched_at: \"2026-09-12T00:00:00Z\"\n---\n"
+	if got := carriedFrontmatter(fm); !strings.Contains(got, "status: parked") {
+		t.Errorf("operator status `parked` was stripped from judge source:\n%s", got)
+	}
+	activeFM := "---\ntitle: T\nstatus: active\nenriched_at: \"2026-09-12T00:00:00Z\"\n---\n"
+	if got := carriedFrontmatter(activeFM); strings.Contains(got, "status: active") {
+		t.Errorf("pass-written status `active` leaked into judge source:\n%s", got)
+	}
+}
+
 // The register the filter reads has to know every field the render can write,
 // or a newly added field quietly becomes evidence for itself.
 func TestEveryFieldTheRenderWritesIsInThePassWrittenRegister(t *testing.T) {

@@ -2,7 +2,7 @@
 name: verify-dispatch
 description: "PostToolUse hook, registered once machine-wide, that runs the edited file's OWN project verification script. Reads the Write|Edit payload from stdin, resolves the project by walking up from the edited file's path (never the cwd), and runs that project's .harness/verify.sh with the path as $1. Silent no-op when the project has no verify script. Replaces the retired per-project --hooks registration."
 kind: hook
-supported_hosts: [claude-code]
+supported_hosts: [claude-code, antigravity]
 version: 0.1.0
 ---
 

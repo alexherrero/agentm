@@ -55,18 +55,19 @@ emit = importlib.util.module_from_spec(_spec)
 sys.modules["emit_agy_hooks"] = emit
 _spec.loader.exec_module(emit)
 
-# The three hooks that declare antigravity, and the agy event each is registered on.
+# The five hooks that declare antigravity, and the agy event each is registered on.
 _REGISTERED = {
     "memory-recall-session-start": "SessionStart",
     "project-brief-session-start": "SessionStart",
     "memory-recall-prompt-submit": "PreInvocation",
+    "vault-worktree-guard": "PreToolUse",
+    "verify-dispatch": "PostToolUse",
 }
-# Claude Code's alone: every one is either bound to Claude's transcript, to its
-# tool/compaction events, or is reached only as a sibling of a registered hook.
+# Claude Code's alone: bound to Claude's transcript, compaction events, or reached
+# only as a sibling of a registered hook.
 _CLAUDE_ONLY = (
     "memory-reflect-stop", "memory-reflect-idle", "harness-context-session-start",
-    "compaction-marker", "compaction-reanchor", "verify-dispatch", "vault-worktree-guard",
-    "memory-automemory-note",
+    "compaction-marker", "compaction-reanchor", "memory-automemory-note",
 )
 
 _ALWAYS_LOAD_SENTINEL = "ALWAYS_LOAD_SENTINEL_BODY"
@@ -111,26 +112,36 @@ class GeneratorTests(unittest.TestCase):
     def test_every_handler_carries_the_host_the_off_switch_and_the_adapter(self) -> None:
         hooks = self._emit()
         for name, event in _REGISTERED.items():
-            h = hooks[name][event][0]
+            entry = hooks[name][event][0]
+            h = entry["hooks"][0] if event in ("PreToolUse", "PostToolUse") else entry
             self.assertEqual(h["type"], "command")
             cmd = h["command"]
             self.assertIn("AGENTM_HOST=antigravity", cmd, name)
-            self.assertIn('[ "${AGENTM_AGY_RECALL:-}" = off ]', cmd, name)
-            expected_budget = "5000" if event == "PreInvocation" else "10000"
-            self.assertIn(f'RECALL_TOKEN_BUDGET="${{RECALL_TOKEN_BUDGET:-{expected_budget}}}"', cmd, name)
             self.assertIn("python3 ./hooks/_agy_hook_adapter.py", cmd, name)
+            if event in ("PreToolUse", "PostToolUse"):
+                self.assertNotIn("AGENTM_AGY_RECALL", cmd, name)
+            else:
+                self.assertIn('[ "${AGENTM_AGY_RECALL:-}" = off ]', cmd, name)
+                expected_budget = "5000" if event == "PreInvocation" else "10000"
+                self.assertIn(f'RECALL_TOKEN_BUDGET="${{RECALL_TOKEN_BUDGET:-{expected_budget}}}"', cmd, name)
 
     def test_handlers_run_the_installed_script_and_keep_the_fragments_timeout(self) -> None:
         hooks = self._emit()
         for name, event in _REGISTERED.items():
-            h = hooks[name][event][0]
+            entry = hooks[name][event][0]
+            h = entry["hooks"][0] if event in ("PreToolUse", "PostToolUse") else entry
             script = self.prefix / "hooks" / name / f"{name}.sh"
             self.assertTrue(h["command"].endswith(f"bash {script}"), h["command"])
             frag = json.loads((_HOOKS / name / "settings-fragment-bash.json").read_text("utf-8"))
-            claude_event = "UserPromptSubmit" if event == "PreInvocation" else "SessionStart"
+            claude_event = "UserPromptSubmit" if event == "PreInvocation" else event
             self.assertEqual(h["timeout"], frag["hooks"][claude_event][0]["hooks"][0]["timeout"])
             # The Claude event name is what the adapter is told: it maps payloads by it.
             self.assertIn(f"_agy_hook_adapter.py {claude_event} bash", h["command"])
+        self.assertEqual(hooks["vault-worktree-guard"]["PreToolUse"][0]["matcher"], "run_command")
+        self.assertEqual(
+            hooks["verify-dispatch"]["PostToolUse"][0]["matcher"],
+            "write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content",
+        )
 
     def test_the_vendored_adapter_ships_whole_and_the_manifest_names_the_plugin(self) -> None:
         self._emit(version="9.9.9")
@@ -152,7 +163,8 @@ class GeneratorTests(unittest.TestCase):
             os.chdir(here)
         hooks = json.loads((self.out / "hooks.json").read_text(encoding="utf-8"))
         for name, event in _REGISTERED.items():
-            cmd = hooks[name][event][0]["command"]
+            entry = hooks[name][event][0]
+            cmd = entry["hooks"][0]["command"] if event in ("PreToolUse", "PostToolUse") else entry["command"]
             self.assertIn("bash /", cmd)
             self.assertNotIn("bash rel", cmd)
 
@@ -173,9 +185,9 @@ class GeneratorTests(unittest.TestCase):
             (d / "settings-fragment-bash.json").write_text(json.dumps(fragment), encoding="utf-8")
         return prefix
 
-    def test_a_declared_hook_on_an_event_agy_has_no_flat_twin_for_is_an_error(self) -> None:
+    def test_a_declared_hook_on_an_event_agy_has_no_twin_for_is_an_error(self) -> None:
         # A registration that quietly lacks a handler is how a guard goes missing.
-        prefix = self._fake_prefix("[claude-code, antigravity]", {"hooks": {"PreToolUse": [
+        prefix = self._fake_prefix("[claude-code, antigravity]", {"hooks": {"PreCompact": [
             {"matcher": ".*", "hooks": [{"type": "command", "command": "bash x.sh"}]}]}})
         with self.assertRaises(emit.EmitError):
             emit.build_hooks(prefix)
@@ -251,8 +263,9 @@ class _AgyFixture(unittest.TestCase):
         return env
 
     def _command(self, hook: str) -> str:
-        (_event, handlers), = ((k, v) for k, v in self.hooks[hook].items() if k != "enabled")
-        return handlers[0]["command"]
+        (_event, entries), = ((k, v) for k, v in self.hooks[hook].items() if k != "enabled")
+        entry = entries[0]
+        return entry["hooks"][0]["command"] if "hooks" in entry else entry["command"]
 
     def _payload(self, *, prompt: str = "", transcript: Path | None = None,
                  conversation: str = "conv-1") -> dict:
@@ -557,6 +570,50 @@ class TestWorkspaceIsData(_AgyFixture):
                            env=self._env(), input=json.dumps(payload),
                            capture_output=True, text=True)
         self.assertIn("recall.py", self.ran.read_text(encoding="utf-8"))
+
+
+@unittest.skipIf(os.name == "nt", "bash hooks run through `sh -c` — POSIX only")
+class TestToolHooksChain(_AgyFixture):
+    """vault-worktree-guard (PreToolUse) and verify-dispatch (PostToolUse) through agy."""
+
+    def test_vault_worktree_guard_blocks_git_worktree_add_inside_vault(self) -> None:
+        cmd = self._command("vault-worktree-guard")
+        payload = self._payload()
+        payload["toolCall"] = {
+            "name": "run_command",
+            "args": {"CommandLine": f"git worktree add {self.vault / 'wt-bad'} -b test-wt"},
+        }
+        r = self._run(cmd, payload)
+        ans = self._answer(r)
+        self.assertEqual(ans.get("decision"), "deny", ans)
+        self.assertIn("vault", ans.get("reason", "").lower())
+
+    def test_vault_worktree_guard_allows_non_worktree_bash_with_empty_stdout(self) -> None:
+        cmd = self._command("vault-worktree-guard")
+        payload = self._payload()
+        payload["toolCall"] = {"name": "run_command", "args": {"CommandLine": "git status"}}
+        r = self._run(cmd, payload)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "", f"PreToolUse no-opinion must print nothing; got {r.stdout!r}")
+
+    def test_verify_dispatch_runs_project_verify_script_and_surfaces_failure(self) -> None:
+        harness = self.ws / ".harness"
+        harness.mkdir(parents=True, exist_ok=True)
+        log = self.root / "verify-called.txt"
+        target = self.ws / "foo.py"
+        target.write_text("print('hi')\n", encoding="utf-8")
+        verify = harness / "verify.sh"
+        verify.write_text(f"#!/usr/bin/env bash\necho \"$1\" > {log}\necho 'lint failed on line 1' >&2\nexit 1\n",
+                          encoding="utf-8")
+        verify.chmod(0o755)
+        cmd = self._command("verify-dispatch")
+        payload = self._payload()
+        payload["toolCall"] = {"name": "write_file", "args": {"Path": str(target)}}
+        r = self._run(cmd, payload)
+        ans = self._answer(r)
+        self.assertEqual(log.read_text(encoding="utf-8").strip(), str(target))
+        self.assertIn("ephemeralMessage", ans.get("injectSteps", [{}])[0])
+        self.assertIn("lint failed on line 1", ans["injectSteps"][0]["ephemeralMessage"])
 
 
 if __name__ == "__main__":

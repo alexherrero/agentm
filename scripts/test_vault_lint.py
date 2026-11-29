@@ -265,6 +265,27 @@ class TestChecks(unittest.TestCase):
             _, findings = _lint(v)
             self.assertIn("schema-drift", _ids(findings, "warn"))
 
+    def test_schema_drift_allows_card_shape_and_trace_fields_but_flags_retired(self):
+        with _Vault() as v:
+            _write(v, "memory/episodic/t1.md", [
+                "title: Session trace",
+                "kind: session-trace",
+                "status: active",
+                "created: 2026-11-28",
+                "updated: 2026-11-28",
+                "day: 2026-11-28",
+                "session: abc-123",
+                "touched: [\"[[agentm]]\"]",
+                "enriched_by: enrich/1+prompt/aaa",
+                "slug: t1",
+            ])
+            _write(v, "memory/semantic/old.md", _clean("old") + ["always_load: true"])
+            _, findings = _lint(v)
+            drift = [f for f in findings if f.check_id == "schema-drift"]
+            self.assertEqual(len(drift), 1)
+            self.assertIn("old.md", drift[0].entry_path)
+            self.assertIn("always_load", drift[0].message)
+
     def test_wikilink_resolution(self):
         with _Vault() as v:
             _write(v, "memory/_always-load/real-slug.md", _clean("real-slug"))

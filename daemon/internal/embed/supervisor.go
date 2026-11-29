@@ -312,6 +312,11 @@ func (s *Supervisor) runOnce(ctx context.Context) (served bool, err error) {
 		"-ngl", "99",
 	}
 	cmd := exec.CommandContext(ctx, s.binary, args...)
+	setProcessGroup(cmd)
+	cmd.Cancel = func() error {
+		killProcessGroup(cmd.Process)
+		return nil
+	}
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
@@ -331,17 +336,15 @@ func (s *Supervisor) runOnce(ctx context.Context) (served bool, err error) {
 	waitErr := make(chan error, 1)
 	go func() { waitErr <- cmd.Wait() }()
 
-	// reap kills the child if it is still running and blocks until it is gone, so
-	// no path out of this function leaves a model process behind.
+	// reap kills the child process group if it is still running and blocks until
+	// it is gone, so no path out of this function leaves a model process behind.
 	reaped := false
 	reap := func() {
 		if reaped {
 			return
 		}
 		reaped = true
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+		killProcessGroup(cmd.Process)
 		<-waitErr
 	}
 	defer reap()
@@ -357,7 +360,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (served bool, err error) {
 	s.client = client
 	s.started = time.Now()
 	s.fails = 0
-	s.killChild = func() { _ = cmd.Process.Kill() }
+	s.killChild = func() { killProcessGroup(cmd.Process) }
 	s.mu.Unlock()
 	s.log.Info("embedder warm", "model", s.model.Name, "dim", s.model.Dim, "port", port)
 

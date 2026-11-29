@@ -258,17 +258,16 @@ Agree when all of these hold:
   - the tags name the same things — a spelling, a plural or a synonym is the
     same tag, and an extra tag is fine when it names something the card is
     about;
-  - the related sets overlap on the neighbours that bear on the card: the
-    same closest neighbours, not necessarily the same list in the same order;
+  - ignore differences in related links (the light pass leaves existing
+    related links unchanged in code);
   - the title and type are the same, or both left as the card states them;
   - confidence falls on the same side of the filing floor of %.2f — the vault
     files a card at or above it and sends one below it to review.
 
 Disagree when either answer would file the card differently: a summary about
 a different subject or making a different claim, tags that name different
-subjects, a related set that drops a neighbour the other answer rightly kept,
-a title or type moved by one answer and not the other, or confidence on
-opposite sides of the floor.
+subjects, a title or type moved by one answer and not the other, or
+confidence on opposite sides of the floor.
 
 Byte equality is not the question. Two answers that would file and rank the
 card the same way agree.

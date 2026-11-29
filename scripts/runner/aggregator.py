@@ -118,6 +118,54 @@ def load_events(telemetry_dir: "str | Path | None" = None) -> list[dict]:
     return events
 
 
+def _usage_from_tokens(tokens: "dict | None") -> "dict | None":
+    """Convert event-log `tokens_by_kind` into `pricing.cost_usd_or_none` keys,
+    or None when the event carries zero tokens."""
+    if not isinstance(tokens, dict):
+        return None
+    it = int(tokens.get("input", 0) or 0)
+    cw = int(tokens.get("cache_write", 0) or 0)
+    cr = int(tokens.get("cache_read", 0) or 0)
+    ot = int(tokens.get("output", 0) or 0)
+    if it + cw + cr + ot <= 0:
+        return None
+    return {
+        "input_tokens": it,
+        "cache_creation_input_tokens": cw,
+        "cache_read_input_tokens": cr,
+        "output_tokens": ot,
+    }
+
+
+def _effective_cost_and_unpriced(event: dict, analyzer) -> "tuple[float, bool, int]":
+    """Return `(cost_usd, is_unpriced, total_tokens)` for a `session-cost` event.
+
+    When an event carries tokens at $0 (logged before a model's price was
+    added to `pricing.py`), re-price it from its tokens via `analyzer` so
+    historical spend lands in its original 5h windows rather than spiking when
+    prices land later. Skips `<synthetic>` and 0-token events from unpriced.
+    """
+    cost = float(event.get("cost_usd") or 0.0)
+    model = event.get("model") or "unknown"
+    tokens = event.get("tokens_by_kind")
+    usage = _usage_from_tokens(tokens)
+    total_tokens = (
+        usage["input_tokens"] + usage["cache_creation_input_tokens"]
+        + usage["cache_read_input_tokens"] + usage["output_tokens"]
+    ) if usage else 0
+    if model == "<synthetic>" or usage is None:
+        return cost, False, total_tokens
+    if cost == 0.0:
+        cost_fn = getattr(analyzer, "cost_usd_or_none", None)
+        if callable(cost_fn):
+            repriced = cost_fn(usage, model)
+            if repriced is not None:
+                return float(repriced), False, total_tokens
+            return 0.0, True, total_tokens
+        return 0.0, True, total_tokens
+    return cost, False, total_tokens
+
+
 def _windows_for(events: list[dict], analyzer) -> list:
     """Bucket `events` (already sorted by `ts`) into five-hour windows via
     crickets' `analyzer._compute_windows()`, adapting each event into the
@@ -189,7 +237,7 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
     window_events: list[dict] = []
     for e in chrono:
         key = (e.get("session_id") or "", e.get("model") or "")
-        cost = float(e.get("cost_usd") or 0.0)
+        cost, _, _ = _effective_cost_and_unpriced(e, analyzer)
         delta = cost - _prev_cost_by_session_model.get(key, 0.0)
         _prev_cost_by_session_model[key] = cost
         if delta != 0.0:
@@ -218,19 +266,23 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
             CREATE TABLE by_window (
                 window_start TEXT PRIMARY KEY, cost_usd REAL NOT NULL, event_count INTEGER NOT NULL
             );
+            CREATE TABLE unpriced_models (
+                model TEXT PRIMARY KEY, total_tokens INTEGER NOT NULL, event_count INTEGER NOT NULL
+            );
             """
         )
 
         by_plan: dict[str, list] = {}
         by_task: dict[tuple, list] = {}
         by_model: dict[str, list] = {}
+        unpriced_models: dict[str, list] = {}
 
         for e in ordered:
             tags = e.get("tags") or {}
             plan = tags.get("plan")
             task = tags.get("task")
             model = e.get("model") or "unknown"
-            cost = float(e.get("cost_usd") or 0.0)
+            cost, is_unpriced, total_tokens = _effective_cost_and_unpriced(e, analyzer)
 
             if plan:
                 agg = by_plan.setdefault(plan, [0.0, 0])
@@ -245,6 +297,11 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
             magg[0] += cost
             magg[1] += 1
 
+            if is_unpriced:
+                uagg = unpriced_models.setdefault(model, [0, 0])
+                uagg[0] += total_tokens
+                uagg[1] += 1
+
         for plan in sorted(by_plan):
             cost, count = by_plan[plan]
             conn.execute("INSERT INTO by_plan VALUES (?, ?, ?)", (plan, cost, count))
@@ -254,6 +311,9 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
         for model in sorted(by_model):
             cost, count = by_model[model]
             conn.execute("INSERT INTO by_model VALUES (?, ?, ?)", (model, cost, count))
+        for model in sorted(unpriced_models):
+            total_tokens, count = unpriced_models[model]
+            conn.execute("INSERT INTO unpriced_models VALUES (?, ?, ?)", (model, total_tokens, count))
 
         for w in _windows_for(window_events, analyzer):
             conn.execute(

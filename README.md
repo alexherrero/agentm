@@ -49,11 +49,14 @@ AgentM installs alongside your coding agent — Claude Code or Antigravity — s
 Install AgentM and crickets with the recommended configuration and a Google Drive vault:
 
 ```bash
-# Point the vault at a Google Drive folder named "Agent" (the recommended default)
-export MEMORY_ROOT="<your-google-drive>/agent"
+# Clone AgentM locally
+git clone https://github.com/alexherrero/agentm.git ~/agentm
 
-# Install AgentM for every project on this machine
-bash ~/agentm/install.sh
+# Point MEMORY_ROOT at the agent/ memory root inside your Google Drive vault
+export MEMORY_ROOT="<your-google-drive>/Vault/agent"
+
+# Install AgentM for every project on this machine (add --daemon on macOS for search + dreaming)
+bash ~/agentm/install.sh --daemon
 
 # Add the crickets plugins (Claude Code + Antigravity)
 curl -fsSL https://raw.githubusercontent.com/alexherrero/crickets/main/bootstrap.sh | bash

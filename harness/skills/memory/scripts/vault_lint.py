@@ -49,6 +49,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import save  # noqa: E402  (schema source of truth — same skill dir)
+import card_shape  # noqa: E402  (card field orders — same skill dir)
 import arc_registry  # noqa: E402  (2026-07-18 arc-as-metadata convention)
 import kind_registry  # noqa: E402  (the vocabulary registry, read from the storage rules)
 import storage_rules  # noqa: E402  (the filing contract, asked of the daemon)
@@ -521,10 +522,19 @@ def check_placeholder_values(entry: Entry, model: VaultModel) -> list:
     return out
 
 
+_TRACE_SCHEMA_KEYS = ("day", "session", "touched")
+_KNOWN_SCHEMA_KEYS = (
+    frozenset(save.FRONTMATTER_FIELD_ORDER)
+    | frozenset(card_shape.READ_ORDER)
+    | frozenset(card_shape.MACHINE_ORDER)
+    | frozenset(_TRACE_SCHEMA_KEYS)
+)
+
+
 def check_schema_drift(entry: Entry, model: VaultModel) -> list:
     out = []
     for k in entry.fm_keys:
-        if k not in save.FRONTMATTER_FIELD_ORDER:
+        if k not in _KNOWN_SCHEMA_KEYS:
             out.append(Finding(
                 "schema-drift", "warn", entry.rel,
                 f"unknown frontmatter key `{k}` (not in the locked schema)",

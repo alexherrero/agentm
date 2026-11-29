@@ -103,7 +103,17 @@ class RenderDigestBodyTests(unittest.TestCase):
     def test_daily_body_shows_slice_figures(self):
         body = idg.render_digest_body("daily", {"cost_usd": 3.5, "event_count": 4, "window_count": 2}, now=_NOW)
         self.assertIn("$3.5000", body)
+        self.assertIn("(list prices)", body)
         self.assertIn("4", body)
+
+    def test_body_includes_unpriced_models_when_present(self):
+        body = idg.render_digest_body(
+            "daily",
+            {"cost_usd": 1.0, "event_count": 2, "window_count": 1},
+            now=_NOW,
+            unpriced_models=[{"model": "claude-opus-future", "total_tokens": 1200, "event_count": 3}],
+        )
+        self.assertIn("Unpriced models: claude-opus-future (1,200 tok / 3 sess)", body)
 
     def test_monthly_body_shows_trend_table(self):
         trend = [
@@ -256,6 +266,7 @@ class RunDigestEndToEndTests(unittest.TestCase):
         target = idg.run_digest("monthly", self.db_path, self.vault, now=_NOW, history_path=self.history_path)
         content = target.read_text(encoding="utf-8")
         self.assertIn("Total spend, last 30 days: $10.0000", content)
+        self.assertIn("list prices", content)
         self.assertNotIn("$30.0000", content)
 
     def test_missing_rollup_is_a_clean_noop(self):

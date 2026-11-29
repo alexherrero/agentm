@@ -1901,6 +1901,7 @@ func cmdEnrich(args []string) error {
 	// what makes a refusal survive a run that is killed; compacting is what
 	// stops the file growing by the whole refused set each time the prompt
 	// moves. A failure here costs a larger file and nothing else.
+	refusals.PruneMissing(cfg.VaultPath)
 	if cerr := refusals.Compact(); cerr != nil {
 		fmt.Fprintf(os.Stderr, "enrich: compacting %s: %v\n", refusals.Path(), cerr)
 	}

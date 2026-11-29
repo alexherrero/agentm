@@ -84,8 +84,19 @@ PLUGIN_NAME = "agentm"
 AGY_SESSION_START_TOKEN_BUDGET = 10_000
 AGY_PROMPT_SUBMIT_TOKEN_BUDGET = 5_000
 
-# Claude event -> agy event. Both take a flat list of handlers in hooks.json.
-EVENT_MAP = {"SessionStart": "SessionStart", "UserPromptSubmit": "PreInvocation"}
+# Claude event -> (agy event, True when agy wants matcher groups).
+EVENT_MAP = {
+    "SessionStart": ("SessionStart", False),
+    "UserPromptSubmit": ("PreInvocation", False),
+    "PreToolUse": ("PreToolUse", True),
+    "PostToolUse": ("PostToolUse", True),
+}
+_AG_TOOL = {
+    "Bash": "run_command",
+    "Read": "read_file|view_file",
+    "Write": "write_file|write_to_file",
+    "Edit": "edit_file|replace_file_content|multi_replace_file_content",
+}
 
 _FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---", re.S)
 _HOSTS_RE = re.compile(r"^supported_hosts:\s*\[(.*?)\]\s*$", re.M)
@@ -109,8 +120,26 @@ def supported_hosts(hook_md: Path) -> list[str]:
     return [h.strip().strip("'\"") for h in m.group(1).split(",") if h.strip()]
 
 
+def _ag_matcher(matcher: str | None) -> str:
+    if matcher in (None, "", ".*", "*"):
+        return "*"
+    s = matcher.strip()
+    if s.startswith("^(") and s.endswith(")$"):
+        s = s[2:-2]
+    elif s.startswith("^"):
+        s = s[1:]
+    if s.endswith("$"):
+        s = s[:-1]
+    mapped = [_AG_TOOL[t] for t in s.split("|") if t in _AG_TOOL]
+    if mapped:
+        return "|".join(mapped)
+    return "|".join(_AG_TOOL.get(t, t) for t in s.split("|"))
+
+
 def handler_command(event: str, script: Path) -> str:
     """The shell line agy runs for one handler (agy runs it with `sh -c`)."""
+    if event in ("PreToolUse", "PostToolUse"):
+        return f"AGENTM_HOST={HOST} python3 ./{ADAPTER_REL} {event} bash {shlex.quote(str(script))}"
     budget = (
         AGY_PROMPT_SUBMIT_TOKEN_BUDGET
         if event == "UserPromptSubmit"
@@ -153,8 +182,10 @@ def build_hooks(prefix: Path) -> dict:
                 raise EmitError(
                     f"{name}: declares {HOST} but registers on {event}, which this generator "
                     f"has no agy event for (it handles {', '.join(sorted(EVENT_MAP))})")
-            handlers = []
+            ag_event, grouped = EVENT_MAP[event]
+            handlers_by_matcher: list[tuple[str | None, list[dict]]] = []
             for entry in entries:
+                handlers = []
                 for h in entry.get("hooks", []):
                     if "command" not in h:
                         continue
@@ -162,8 +193,18 @@ def build_hooks(prefix: Path) -> dict:
                     if "timeout" in h:
                         handler["timeout"] = h["timeout"]
                     handlers.append(handler)
-            if handlers:
-                events.setdefault(EVENT_MAP[event], []).extend(handlers)
+                if handlers:
+                    handlers_by_matcher.append((entry.get("matcher"), handlers))
+            if handlers_by_matcher:
+                if grouped:
+                    events.setdefault(ag_event, []).extend(
+                        {"matcher": _ag_matcher(m), "hooks": hs}
+                        for m, hs in handlers_by_matcher
+                    )
+                else:
+                    events.setdefault(ag_event, []).extend(
+                        h for _, hs in handlers_by_matcher for h in hs
+                    )
         if not events:
             raise EmitError(f"{name}: declares {HOST} but its fragment registers no command")
         out[name] = {"enabled": True, **events}

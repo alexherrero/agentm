@@ -398,3 +398,27 @@ func TestARefusedCardCostsNothingOnTheNextRun(t *testing.T) {
 		t.Errorf("open = %d, want 1", n)
 	}
 }
+
+func TestPruneMissingDropsAbsentFiles(t *testing.T) {
+	dir := t.TempDir()
+	rec, err := NewRefusals(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := filepath.Join(dir, "present.md")
+	if err := os.WriteFile(present, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = rec.Record(Refusal{Rel: "present.md", Key: "h1", Gates: "g1", Gate: "schema", Reason: "r"})
+	_ = rec.Record(Refusal{Rel: "missing.md", Key: "h2", Gates: "g1", Gate: "schema", Reason: "r"})
+
+	if dropped := rec.PruneMissing(dir); dropped != 1 {
+		t.Fatalf("PruneMissing dropped %d, want 1", dropped)
+	}
+	if _, ok := rec.Standing("present.md", "h1", "g1"); !ok {
+		t.Error("present.md was pruned unexpectedly")
+	}
+	if _, ok := rec.Standing("missing.md", "h2", "g1"); ok {
+		t.Error("missing.md was not pruned")
+	}
+}

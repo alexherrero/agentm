@@ -2039,8 +2039,10 @@ On the current corpus 8,845 of 8,864 notes carry neither field, so their dates c
 
 ## Registering it
 
+`install.sh` registers `agentmemory` automatically for both Claude Code (`--scope user`) and Antigravity when the daemon answers `/health` (and skips host registrations when `AGENTM_INSTALL_PREFIX` is set). By hand for Claude Code:
+
 ```bash
-claude mcp add --transport http agentmemory http://127.0.0.1:7821/mcp
+claude mcp add --scope user --transport http agentmemory http://127.0.0.1:7821/mcp
 ```
 
 For Antigravity, `install.sh` does the equivalent on its own when `~/.gemini/` exists and `agy` is on your path, and it only registers a daemon that answers `/health`. By hand:

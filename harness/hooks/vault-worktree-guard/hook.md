@@ -2,7 +2,7 @@
 name: vault-worktree-guard
 description: "PreToolUse hook, registered once machine-wide, that refuses a tool call which would create a git worktree in the vault: a background-task chip whose session would start there, EnterWorktree, a subagent with worktree isolation, or a Bash command that adds a worktree. Keys strictly on the vault, resolved through harness_memory.vault_path(): its repository by git common dir and its root by resolved path. Worktrees anywhere else, agentm's and crickets' included, pass untouched. Fails open."
 kind: hook
-supported_hosts: [claude-code]
+supported_hosts: [claude-code, antigravity]
 version: 0.1.0
 ---
 

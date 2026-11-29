@@ -175,3 +175,19 @@ func TestAnInventedAliasLeavesTheNoteUnfiled(t *testing.T) {
 		t.Error("a rejected response reported the note enriched")
 	}
 }
+
+func TestAliasesMayBeDerivedFromCarriedFrontmatter(t *testing.T) {
+	raw := "---\ntitle: Staging Gate\n---\nThe deploy workflow.\n"
+	p := passWith(t, withAliases(t, "Staging Gate. The deploy workflow.", "staging gate"))
+	p.AddPost(DefaultAliases())
+
+	out, err := p.Run(context.Background(), Request{
+		Rel: "x.md", Raw: raw, Trigger: TriggerBatch,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error deriving alias from carried frontmatter: %v", err)
+	}
+	if !out.Enriched {
+		t.Error("expected note to be enriched")
+	}
+}

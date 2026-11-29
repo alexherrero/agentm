@@ -1575,12 +1575,13 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                 fresh_by[project].append(s)
             else:
                 dropped.append(_dropped(project, s, f"waited over {PENDING_MAX_DAYS} days"))
-    # Tonight's digests go to the oldest slices first, whatever their project:
-    # in project order, a busy project's backlog took the whole allowance night
-    # after night and a project later in the alphabet was never digested.
+    # Tonight's digests go to operator conversations first (oldest first), and
+    # relayed unattended runs take any remaining slots under AGY_NIGHT_LIMIT.
+    # Across projects, oldest-first prevents one busy project from starving the
+    # rest of the alphabet.
     agy_queue = sorted((s for p in projects for s in fresh_by[p]
                         if s.get("host") == AGY and len(s.get("text") or "") >= AGY_MIN_SLICE_CHARS),
-                       key=lambda s: str(s.get("collected") or ""))
+                       key=lambda s: (bool(s.get("relayed")), str(s.get("collected") or "")))
     tonight = {id(s) for s in agy_queue[:AGY_NIGHT_LIMIT]}
     for project in projects:
         slices = []

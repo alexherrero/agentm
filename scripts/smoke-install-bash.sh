@@ -317,15 +317,14 @@ if HOME="$FAKE_HOME" CI=true AGENTM_INSTALL_PREFIX="$PREFIX" \
 fi
 echo "    --scope / --update / --hooks / positional target all rejected"
 
-# ── agy gets the memory daemon and the recall hooks, but only where they can be used ──
-# Stand-in `agy` and `curl` on PATH: nothing real is touched, and the log shows
-# exactly what the installer asked agy to do. Last in the file because it creates
-# $FAKE_HOME/.gemini, which the earlier "no project-scope leak" checks must not see.
-echo "==> agy gets the memory daemon and the recall hooks — only when they can be used"
+# ── agy + claude get the memory daemon and the recall hooks, only when used ──
+# Stand-in `agy`, `claude`, and `curl` on PATH: nothing real is touched, and
+# the logs show exactly what the installer asked each host to do. Also verifies
+# AGENTM_INSTALL_PREFIX suppresses host-wide MCP/plugin registrations. Last in
+# the file because it creates $FAKE_HOME/.gemini and writes $FAKE_HOME/.claude.
+echo "==> host MCP + agy recall hooks — skipped under AGENTM_INSTALL_PREFIX, wired otherwise"
 SHIM="$SCRATCH/shim"
 mkdir -p "$SHIM"
-# `agy plugin install <dir>` is logged and the directory copied aside, because the
-# installer deletes its staging directory as soon as agy returns.
 cat > "$SHIM/agy" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$AGY_LOG"
@@ -334,30 +333,58 @@ if [[ "${1:-}" == "plugin" && "${2:-}" == "install" ]]; then
   cp -R "$3" "$AGY_PLUGIN_COPIES/$n"
 fi
 SH
+cat > "$SHIM/claude" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "mcp" && "${2:-}" == "get" ]]; then
+  [[ -s "$CLAUDE_MCP_STATE" ]] && cat "$CLAUDE_MCP_STATE" && exit 0
+  exit 1
+fi
+printf '%s\n' "$*" >> "$CLAUDE_LOG"
+if [[ "${1:-}" == "mcp" && "${2:-}" == "add" ]]; then
+  printf '%s\n' "$*" > "$CLAUDE_MCP_STATE"
+fi
+SH
 cat > "$SHIM/curl" <<'SH'
 #!/usr/bin/env bash
 exit "${FAKE_CURL_EXIT:-0}"
 SH
-chmod +x "$SHIM/agy" "$SHIM/curl"
+chmod +x "$SHIM/agy" "$SHIM/claude" "$SHIM/curl"
 export AGY_LOG="$SCRATCH/agy.log"
+export CLAUDE_LOG="$SCRATCH/claude.log"
+export CLAUDE_MCP_STATE="$SCRATCH/claude-mcp.state"
 export AGY_PLUGIN_COPIES="$SCRATCH/agy-plugin-copies"
 mkdir -p "$AGY_PLUGIN_COPIES"
 : > "$AGY_LOG"
+: > "$CLAUDE_LOG"
+: > "$CLAUDE_MCP_STATE"
 
-# 1. No ~/.gemini: the operator does not use Antigravity, so agy is never called.
+run_install_default_prefix() {
+  HOME="$FAKE_HOME" CI=true bash "$HARNESS_ROOT/install.sh" --no-daemon "$@"
+}
+
+# 0. Custom AGENTM_INSTALL_PREFIX skips both claude and agy registrations even
+#    when ~/.gemini exists and /health answers.
+mkdir -p "$FAKE_HOME/.gemini"
 PATH="$SHIM:$PATH" run_install >/dev/null 2>&1
-if [[ -s "$AGY_LOG" ]]; then
-  echo "FAIL: agy was called although ~/.gemini does not exist: $(cat "$AGY_LOG")" >&2
+if [[ -s "$AGY_LOG" || -s "$CLAUDE_LOG" ]]; then
+  echo "FAIL: custom AGENTM_INSTALL_PREFIX mutated host registrations (agy: $(cat "$AGY_LOG"); claude: $(cat "$CLAUDE_LOG"))" >&2
+  exit 1
+fi
+rm -rf "$FAKE_HOME/.gemini"
+
+# 1. No ~/.gemini: agy is never called; unhealthy daemon skips claude mcp add too.
+FAKE_CURL_EXIT=22 PATH="$SHIM:$PATH" run_install_default_prefix >/dev/null 2>&1
+if [[ -s "$AGY_LOG" || -s "$CLAUDE_LOG" ]]; then
+  echo "FAIL: host registered without ~/.gemini or /health (agy: $(cat "$AGY_LOG"); claude: $(cat "$CLAUDE_LOG"))" >&2
   exit 1
 fi
 
 # 2. ~/.gemini exists but no daemon answers: registering the daemon would leave a
-#    dead server in agy's list, so no MCP server is added. The recall hooks need no
-#    daemon, so they are still installed.
+#    dead server in agy/claude, so no MCP server is added. Recall hooks still install.
 mkdir -p "$FAKE_HOME/.gemini"
-FAKE_CURL_EXIT=22 PATH="$SHIM:$PATH" run_install >/dev/null 2>&1
-if grep -q '^mcp ' "$AGY_LOG"; then
-  echo "FAIL: agy was asked to register the daemon although none answers: $(cat "$AGY_LOG")" >&2
+FAKE_CURL_EXIT=22 PATH="$SHIM:$PATH" run_install_default_prefix >/dev/null 2>&1
+if grep -q '^mcp ' "$AGY_LOG" || [[ -s "$CLAUDE_LOG" ]]; then
+  echo "FAIL: host registered daemon although none answers: agy=$(cat "$AGY_LOG") claude=$(cat "$CLAUDE_LOG")" >&2
   exit 1
 fi
 if [[ "$(grep -c '^plugin install ' "$AGY_LOG")" -ne 1 ]]; then
@@ -366,22 +393,29 @@ if [[ "$(grep -c '^plugin install ' "$AGY_LOG")" -ne 1 ]]; then
   exit 1
 fi
 : > "$AGY_LOG"
+: > "$CLAUDE_LOG"
 rm -rf "$AGY_PLUGIN_COPIES" && mkdir -p "$AGY_PLUGIN_COPIES"
 
-# 3. Both true: registered, by name, at the daemon's own address — and a second
-#    install registers it again by the same name (agy updates in place).
-PATH="$SHIM:$PATH" run_install >/dev/null 2>&1
-PATH="$SHIM:$PATH" run_install >/dev/null 2>&1
+# 3. Both true: agy updated each run; claude added once at user scope and skipped
+#    idempotently on the second run when `claude mcp get agentmemory` matches.
+PATH="$SHIM:$PATH" run_install_default_prefix >/dev/null 2>&1
+PATH="$SHIM:$PATH" run_install_default_prefix >/dev/null 2>&1
 want='mcp add agentmemory http://127.0.0.1:7821/mcp'
 if [[ "$(grep -cFx "$want" "$AGY_LOG")" -ne 2 ]]; then
   echo "FAIL: expected '$want' twice (once per install), agy was asked:" >&2
   cat "$AGY_LOG" >&2
   exit 1
 fi
-echo "    skipped without ~/.gemini and without a daemon; registered once per install otherwise"
+want_claude='mcp add --scope user --transport http agentmemory http://127.0.0.1:7821/mcp'
+if [[ "$(grep -cFx "$want_claude" "$CLAUDE_LOG")" -ne 1 ]]; then
+  echo "FAIL: expected '$want_claude' once (idempotent on second run), claude was asked:" >&2
+  cat "$CLAUDE_LOG" >&2
+  exit 1
+fi
+echo "    AGENTM_INSTALL_PREFIX skips hosts; claude user-scope MCP + agy wired idempotently"
 
 # 4. The recall hooks: installed once per install, from a plugin that is the one
-#    the generator writes — named agentm, carrying the three recall hooks on agy's
+#    the generator writes — named agentm, carrying the declared hooks on agy's
 #    events, each handler running the installed script through the vendored
 #    adapter, and nothing that is Claude Code's alone.
 if [[ "$(grep -c '^plugin install ' "$AGY_LOG")" -ne 2 ]]; then
@@ -390,18 +424,24 @@ if [[ "$(grep -c '^plugin install ' "$AGY_LOG")" -ne 2 ]]; then
   exit 1
 fi
 PLUGIN="$AGY_PLUGIN_COPIES/1"
-python3 - "$PLUGIN" "$PREFIX" <<'PY'
+python3 - "$PLUGIN" "$FAKE_HOME/.claude" <<'PY'
 import json, sys
 from pathlib import Path
 plugin, prefix = Path(sys.argv[1]), sys.argv[2]
 manifest = json.loads((plugin / "plugin.json").read_text())
 assert manifest["name"] == "agentm", manifest
 hooks = json.loads((plugin / "hooks.json").read_text())
-want = {"memory-recall-session-start": "SessionStart", "project-brief-session-start": "SessionStart",
-        "memory-recall-prompt-submit": "PreInvocation"}
+want = {
+    "memory-recall-session-start": "SessionStart",
+    "project-brief-session-start": "SessionStart",
+    "memory-recall-prompt-submit": "PreInvocation",
+    "vault-worktree-guard": "PreToolUse",
+    "verify-dispatch": "PostToolUse",
+}
 assert set(hooks) == set(want), sorted(hooks)
 for name, event in want.items():
-    (handler,) = hooks[name][event]
+    entry = hooks[name][event][0]
+    handler = entry["hooks"][0] if event in ("PreToolUse", "PostToolUse") else entry
     cmd = handler["command"]
     assert f"bash {prefix}/hooks/{name}/{name}.sh" in cmd, cmd
     assert "AGENTM_HOST=antigravity" in cmd and "_agy_hook_adapter.py" in cmd, cmd

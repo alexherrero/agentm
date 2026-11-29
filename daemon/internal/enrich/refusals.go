@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -66,7 +67,7 @@ import (
 // one. The alias gate is deterministic code rather than wording, and so is the
 // composition of the judge's source, so a change to either is a change to the
 // leading number, made by hand in the same commit.
-var GatesVersion = "gates/1+faith/" + gatesHash()
+var GatesVersion = "gates/2+faith/" + gatesHash()
 
 func gatesHash() string {
 	h := sha256.New()
@@ -253,6 +254,26 @@ func (r *Refusals) Retag(fn func(Refusal) (Refusal, bool)) int {
 		}
 	}
 	return n
+}
+
+// PruneMissing drops standing refusal rows whose backing file no longer exists
+// on disk under `vaultRoot`, keeping open refusal counts accurate after moves
+// or deletions.
+func (r *Refusals) PruneMissing(vaultRoot string) int {
+	if strings.TrimSpace(vaultRoot) == "" {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	pruned := 0
+	for rel := range r.rows {
+		p := filepath.Join(vaultRoot, filepath.FromSlash(rel))
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			delete(r.rows, rel)
+			pruned++
+		}
+	}
+	return pruned
 }
 
 // Compact rewrites the file as the one standing row per card.

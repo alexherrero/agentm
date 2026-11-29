@@ -151,7 +151,9 @@ var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 func (g *Schema) Check(_ context.Context, _ Request, body string) error {
 	r, _, err := decodeResponse(body)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNotEligible, err)
+		// Malformed JSON or an invented field is a retryable model failure,
+		// not a durable refusal against the card.
+		return err
 	}
 	return g.Validate(r)
 }

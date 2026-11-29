@@ -35,6 +35,7 @@ from typing import Optional
 
 SLIDE_STEPS = 3
 SLIDE_DROP_POINTS = 5.0
+GATE_SLIDE_DROP_POINTS = 9.7
 SLIDE_WEEKS = 8
 
 # The scorecard's gold-set row, as it renders: label, value, then the note,
@@ -42,6 +43,9 @@ SLIDE_WEEKS = 8
 # continues "measured YYYY-MM-DD on N documents".
 _ROW_RE = re.compile(
     r"^\|\s*gold-set R@\d+\s*\|\s*[\d.]+\s*\|\s*(\d+) of (\d+) scored questions"
+    r"(?P<rest>[^\n]*)$", re.M)
+_GATE_ROW_RE = re.compile(
+    r"^\|\s*gold-set gate R@\d+\s*\|\s*[\d.]+\s*\|\s*(\d+) of (\d+) gate questions"
     r"(?P<rest>[^\n]*)$", re.M)
 _LIVE_RE = re.compile(r"measured \d{4}-\d{2}-\d{2} on \d+ documents")
 
@@ -81,12 +85,32 @@ def reading_of(text: str) -> "Optional[tuple]":
     return (hits, scored) if scored > 0 else None
 
 
+def gate_reading_of(text: str) -> "Optional[tuple]":
+    """(hits, scored) from a scorecard's text when its gate-only gold-set row
+    is a live reading; None for a dash, a reprinted pin, or no row."""
+    m = _GATE_ROW_RE.search(text or "")
+    if not m or not _LIVE_RE.search(m.group("rest")):
+        return None
+    hits, scored = int(m.group(1)), int(m.group(2))
+    return (hits, scored) if scored > 0 else None
+
+
 def nights_from(days_and_texts) -> list:
     """Every live night from (day, scorecard text) pairs, oldest first; a
     later text for the same day replaces an earlier one."""
     by_day = {}
     for day, text in days_and_texts:
         got = reading_of(text)
+        if got:
+            by_day[str(day)] = Night(str(day), *got)
+    return [by_day[d] for d in sorted(by_day)]
+
+
+def gate_nights_from(days_and_texts) -> list:
+    """Every live gate-only night from (day, scorecard text) pairs, oldest first."""
+    by_day = {}
+    for day, text in days_and_texts:
+        got = gate_reading_of(text)
         if got:
             by_day[str(day)] = Night(str(day), *got)
     return [by_day[d] for d in sorted(by_day)]

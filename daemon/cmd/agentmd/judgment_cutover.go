@@ -222,7 +222,8 @@ func cutoverJudgmentHash(ctx context.Context, cfg *config.Config, led *ledger.Le
 			r.RulesHash = j
 			return r, true
 		})
-		if retagged > 0 {
+		pruned := refusals.PruneMissing(cfg.VaultPath)
+		if retagged > 0 || pruned > 0 {
 			if err := refusals.Compact(); err != nil {
 				return fmt.Errorf("ledger: writing the translated refusals: %w", err)
 			}

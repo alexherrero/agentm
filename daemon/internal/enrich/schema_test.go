@@ -188,3 +188,19 @@ func TestASchemaRejectionLeavesTheNoteUnfiled(t *testing.T) {
 		t.Errorf("a rejected response returned a body: %q", out.Body)
 	}
 }
+
+func TestDecodeFailureIsRetryableNotErrNotEligible(t *testing.T) {
+	p := passWith(t, "not json at all")
+	p.AddPost(testSchema())
+
+	out, err := p.Run(context.Background(), Request{Rel: "x.md", Raw: "raw"})
+	if err == nil {
+		t.Fatal("expected decode error")
+	}
+	if errors.Is(err, ErrNotEligible) {
+		t.Errorf("decode error must not wrap ErrNotEligible: %v", err)
+	}
+	if out.RefusedBy != "" {
+		t.Errorf("decode error should be retryable, got RefusedBy=%q", out.RefusedBy)
+	}
+}

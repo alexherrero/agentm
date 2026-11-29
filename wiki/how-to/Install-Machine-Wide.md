@@ -9,26 +9,26 @@ AgentM installs once, for your whole machine. Its customizations go into `~/.cla
 ## Prerequisites
 
 - A coding agent installed — Claude Code or Antigravity ([see requirements](Compatibility)).
-- A local clone of the agentm repo (this guide assumes it's at `~/agentm`).
+- A local clone of the agentm repo (this guide assumes it's at `~/agentm`: `git clone https://github.com/alexherrero/agentm.git ~/agentm`).
 - _Recommended:_ a Google Drive folder for the vault, so memory syncs across devices ([back the vault with Drive](Back-The-Vault-With-Drive)).
 
 ## Steps
 
-1. **Point the vault at a Google Drive folder.** Create a folder named `Agent` in your Google Drive (the recommended default) and set it as the vault path:
+1. **Point at the `agent/` memory root inside your Google Drive vault.** `MEMORY_ROOT` names the memory subdirectory (not the vault root), so for a vault at `<your-google-drive>/Vault`:
 
    ```bash
-   export MEMORY_ROOT="<your-google-drive>/Agent"
+   export MEMORY_ROOT="<your-google-drive>/Vault/agent"
    ```
 
-   The install below persists this path into your config, so you only set it once. `$MEMORY_ROOT` also stays available afterward as a per-invocation override.
+   You can also set the vault root directly after cloning via `python3 ~/agentm/scripts/agentm_config.py --vault-path "<your-google-drive>/Vault"`. The install persists the resolved vault path into config, while `$MEMORY_ROOT` stays available afterward as a per-invocation override.
 
-2. **Install.** Run the installer — it takes no target path:
+2. **Install.** Run the installer — it takes no target path (add `--daemon` on macOS to build the Go memory daemon, register its `launchd` agent, and auto-wire the `agentmemory` MCP server for Claude Code at `--scope user` and Antigravity once `/health` answers):
 
    ```bash
-   bash ~/agentm/install.sh
+   bash ~/agentm/install.sh --daemon
    ```
 
-   The customizations land in `~/.claude/`, so they apply to every project. The harness hooks install and register themselves as part of this. Re-run the same command any time to refresh.
+   The customizations land in `~/.claude/`, so they apply to every project. The harness hooks install and register themselves as part of this. Re-run the same command (or `bash ~/agentm/install.sh`) any time to refresh.
 
 3. **Add the crickets plugins.** AgentM pairs with the crickets toolkit — install its plugins for both hosts:
 
@@ -42,7 +42,7 @@ AgentM installs once, for your whole machine. Its customizations go into `~/.cla
 
 | Symptom | Fix |
 |---|---|
-| The vault path isn't picked up | Make sure `MEMORY_ROOT` points at the real Drive folder and that it exists. The install persists it; if you set it afterward, re-run the install or set it with `agentm_config --vault-path <path>`. |
+| The vault path isn't picked up | Make sure `MEMORY_ROOT` points at the `agent/` folder inside an existing vault (or pass the vault root directly with `python3 ~/agentm/scripts/agentm_config.py --vault-path <path>`). If you set `MEMORY_ROOT` afterward, re-run the install or set it via `agentm_config.py`. |
 | You want AgentM in only one project | There is no per-project install any more. AgentM's customizations are machine-wide; what varies per project is its *state* (`PLAN.md`, `progress.md`), which lives in the vault under that project's slug — or in `<repo>/.harness/` if you set [single-repo state mode](Single-Repo-State-Mode). |
 
 ## Related
