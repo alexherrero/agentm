@@ -689,8 +689,23 @@ var (
 // else removed them: every run of this package left an `agentmd-build-*` and an
 // `agentmdream-e2e-*` directory in the temporary directory, a compiled binary
 // in each. One machine held 411 of the first by 2026-10-03.
+// suiteLedger is where every daemon this suite starts writes its recalls.
+var suiteLedger string
+
 func TestMain(m *testing.M) {
+	// The daemons this suite starts are the shipped binary, not a test binary,
+	// so the ledger's own test guard does not see them. Without this every run
+	// appended its fixture searches to the machine's recall ledger.
+	ledgerDir, err := os.MkdirTemp("", "agentmd-e2e-ledger-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	suiteLedger = filepath.Join(ledgerDir, "recall-history.jsonl")
+	os.Setenv("AGENTM_RECALL_HISTORY", suiteLedger)
+
 	code := m.Run()
+	os.RemoveAll(ledgerDir)
 	for _, dir := range []string{buildDir, dreamerDir} {
 		if dir != "" {
 			os.RemoveAll(dir)

@@ -344,6 +344,8 @@ def decide(vault: "Path | str", *, title: str, body: str, slug: str, type_hint: 
             "this body is the retired miner's tool-tally template, which counts a tool "
             "without recording the sequence or when to use it. It is not filed. If there "
             "is a workflow here, capture the steps.")
+    import markup_gate  # noqa: E402  (same skill dir)
+    markup_gate.check(body, title=title)
     rules = rules or storage_rules.rules()
     corpus = corpus or CorpusIndex(vault)
     mtype, reasons = _resolve_type(rules, type_hint, kind_hint)

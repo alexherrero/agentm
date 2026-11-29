@@ -60,7 +60,8 @@ embedder, one reranker — health-checks them, restarts them with backoff, and
 reports them on its own status surface: `embedder ok (warm)` or `embedder
 DEGRADED — hybrid off, lexical-only`. Loopback only, no config surface, no MCP
 exposure. A model crash degrades retrieval visibly and never touches the
-committer, the watcher, or the gate.
+committer, the watcher, or the gate. Each child stays in the daemon's own
+process group, so when launchd ends a job it ends the job's children too.
 
 In-process inference was considered and declined. Every credible engine is
 cgo, and `CGO_ENABLED=0` is what makes the static binary, the toolchain-free
@@ -379,6 +380,18 @@ it.
   — the cross-system findings this design absorbs and corrects.
 
 ## Amendment log
+- **2026-11-28 · A model server stays in the daemon's process group (task 208,
+  A4).** An orphaned `llama-server` was found on 2026-11-27, and the first fix
+  gave each child a process group of its own. That made one case worse. launchd
+  kills a job's process group when the job dies, and a child outside the group
+  survives a daemon that is killed outright. Both supervisors are back to the
+  shared group and a test holds it.
+  - **Why not a group of its own.** It only helps a supervisor that is alive to
+    kill the group, and a live supervisor already reaps its one child.
+  - **What is still open.** A daemon killed outright outside launchd, such as a
+    scratch one, leaves its child behind, as it did before. macOS has no signal
+    for a parent's death.
+  - **Re-audit** if an orphan appears again, or a model server starts children.
 - **2026-11-01 · A rejection floor is measured on the near-miss questions, and
   closed (task 197).** The shipped scorecard script ran read-only against the
   live daemon, on 4,127 notes, and read 42 of 60 and 3 of 10. Nothing was

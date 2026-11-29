@@ -398,6 +398,27 @@ class TestCompile(_Base):
         self.assertEqual(self.pending("alpha"), [], "a compiled project's slices are consumed")
         self.assertAlmostEqual(out["total_cost_usd"], 0.10)
 
+    def test_a_lesson_with_leaked_tool_markup_is_dropped_and_the_rest_land(self) -> None:
+        existing = self.vault / "memory" / "procedural" / "warm-the-widget-cache.md"
+        original = "---\ntitle: Warm the widget cache\ntype: workflow\n---\n\nWarm the cache first.\n"
+        existing.write_text(original, encoding="utf-8")
+        self.stage()
+        leak = 'A cold cache fails.</text> <parameter name="why">it was lost'
+        runner = FakeRunner(
+            candidates=[_cand()],
+            search={"widget": [{"path": "memory/procedural/warm-the-widget-cache.md", "title": "Warm the widget cache",
+                                "type": "workflow", "lifecycle": "active", "summary": "warm first"}]},
+            actions=[{"candidate": 1, "action": "new", "title": "Leaked", "type": "fix", "body": leak},
+                     {"candidate": 1, "action": "augment", "target": "N1.1", "kind": "evidence", "added": leak},
+                     {"candidate": 1, "action": "new", "title": "Gauges drift in the rain", "type": "fix",
+                      "body": "A wet gauge reads low until it dries."}])
+        out = self.compile(runner)
+        rep = out["projects"][0]
+        self.assertEqual(existing.read_text(encoding="utf-8"), original, "the card is untouched")
+        self.assertEqual([c.name for c in self.cards() if c != existing], ["gauges-drift-in-the-rain.md"])
+        self.assertEqual((rep["dropped"], len(rep["new"]), rep["error"]), (2, 1, ""))
+        self.assertIn("leaked tool-call", rep["actions"][0]["why"])
+
     def test_a_quiet_day_writes_nothing_and_makes_one_call(self) -> None:
         self.stage()
         runner = FakeRunner(candidates=[])

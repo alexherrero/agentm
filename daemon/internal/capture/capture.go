@@ -271,6 +271,12 @@ func New(cfg *config.Config, idx *index.Index) *Capturer {
 // a real capture.
 var tallyTemplate = regexp.MustCompile("The `[^`]+` tool was invoked [0-9]+ times during this session\\.")
 
+// A malformed tool call leaks its own markup into a field: on 2026-11-27 a
+// `summary` swallowed `</summary> <parameter name="why">` and the `why` behind
+// it. Refused rather than cleaned, so the caller resends with the lost field
+// intact. Code is stripped before the body is read, so a note about the markup
+// still lands. `markup_gate.py` holds the same patterns for the Python doors,
+// and `test_markup_gate.py` holds the two together.
 var (
 	toolCallShortRe = regexp.MustCompile(`(?i)<\s*(?:parameter\s+name=|/?invoke\b|/?antml:)|</(?:summary|why|title|text|tags|aliases)\s*>\s*<`)
 	toolCallBodyRe  = regexp.MustCompile(`(?i)</(?:summary|why|title|text|tags|aliases)\s*>\s*<parameter\b|<\s*parameter\s+name=`)
@@ -291,6 +297,7 @@ func checkToolCallXML(req Request, trimmedText string) error {
 		{"title", []string{req.Title}},
 		{"summary", []string{req.Summary}},
 		{"why", []string{req.Why}},
+		{"instructions", []string{req.Instructions}},
 		{"project", []string{req.Project}},
 		{"task", []string{req.Task}},
 		{"source", []string{req.Source}},

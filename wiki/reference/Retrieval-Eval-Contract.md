@@ -87,6 +87,11 @@ task 205). It averages the scorecard's live nightly readings by ISO week and
 warns when the weekly rate fell in each of the last three week-to-week steps,
 or when the newest week is 5 points or more under the best of the last eight.
 
+Since 2026-11-28 the scorecard also prints **gold-set gate R@k**, the 31 questions
+that decide the gate. Once a night carries that row the slide is read from it,
+with a 9.7-point bar (three questions), so a report question expected to score
+low cannot look like a slide. It needs two weeks of those readings first.
+
 It exists because a slow slide never reaches six flips on any one night. From
 late October to mid-November 2026 the rate went from 42 of 63 to 35 of 60, the
 gate's p-value drifted from about 0.5 to 0.09, and every night passed.

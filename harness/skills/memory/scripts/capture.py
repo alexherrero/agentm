@@ -224,6 +224,12 @@ def capture(
         resolved_slug = _kebab(slug or _slugify(content, now=now))
         import dedup_guard  # same skill dir
         import filing_engine  # same skill dir
+        import markup_gate  # same skill dir
+
+        # Before any of the three ways a capture lands (an idea, a source
+        # updated in place, a new card), since only the last reaches `decide`.
+        markup_gate.check(content, tags=tags, why=why, instructions=instructions, project=project,
+                          source=source, source_url=source_url, source_id=source_id)
 
         title = content.strip().splitlines()[0].strip()[:120]
         if (type_hint or ("idea" if kind == "idea" else None)) == "idea":

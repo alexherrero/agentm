@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Release binaries and Claude Code's memory tools (task 208).** `scripts/build-daemon-release.sh` cross-compiles `agentmd` and `agentmdream`, and publishing a release attaches them. `install.sh` registers the memory tools with Claude Code at user scope when the daemon answers, and touches neither host under `AGENTM_INSTALL_PREFIX`. The install pages are corrected to match.
+- **Two more hooks on Antigravity (task 208).** `vault-worktree-guard` and `verify-dispatch` run there.
+
+### Changed
+
+- **The night digests your own Antigravity conversations first (task 208).** Relayed slices, another agent's work, take what is left of the 30.
+- **Leaked tool-call markup is refused at every write door (task 208).** The daemon's capture, the capture script, the filing engine and the lesson compile refuse it and name the field, `instructions` included. One bad lesson is dropped and the rest of its project's still land.
+- **The light pass leaves `related` alone** ([#828](https://github.com/alexherrero/agentm/issues/828)), and four causes of needless enrichment refusals are fixed.
+- **The scorecard's slide is read from the 31 gate questions**, with a 9.7-point bar, once two weeks of them exist.
+- **Spend is labelled as list prices** and a session logged before its model had a price is priced in its own window; models with no price are named.
+
+### Fixed
+
+- **A model server dies with a daemon killed outright (task 208).** Each child is back in the daemon's process group, which is the one launchd ends.
+- **The Go end-to-end suite writes to its own recall ledger.** Its daemons are the shipped binary, so the ledger's test guard never saw them: 18,294 of the 18,365 `mcp:unknown` rows in the live ledger on 2026-11-28 were written within a minute of its fixture searches.
+- **The dispatch test asks crickets for the current opus id** instead of naming one that went stale.
+- **The vault lint knows the card's and the session trace's own fields.**
+
 ## [10.11.0] - 2026-11-26
 
 Paired with [crickets v8.2.0](https://github.com/alexherrero/crickets/releases/tag/v8.2.0). Nightly lesson compilation replaces per-stop mining (task 199), one weekly HTML email with an urgent lane replaces the stream of status emails (task 200), machine reports move from dated notes to one page plus a history file (task 201), and a vault note is checked against the three vault gates when saved (task 195). Retrieval measurements run on the live index and age lowers rank only where the contract says (task 196); silent runners and lapsed `claude` logins alert the same day (task 198); entity pages stay limited to repositories and listed people (task 202); session traces get real titles (task 203); status words follow a short fixed list tied to state (task 204); and the scorecard flags sliding retrieval and stale front pages (task 205). Projects can keep other projects' notes out of their sessions (`recall_excludes`) or keep their own notes to their own folders (`recall_cwd_match`), every shipped sub-agent states its `tools:` allowlist (`check-agent-tools`, `adapt-evaluator`), and Antigravity gains memory tools, automatic recall, and an aligned operating contract and hook adapter (task 207).

@@ -79,8 +79,8 @@ The `morning-note` job writes it as the last step of the night, order 5 in the `
 4. **Read *hit rate, week by week* under Retrieval before the gate's verdict.** The gate
    passes unless one night is significantly worse than the pin, so a slow slide passes every
    night. This row averages the live readings by week and says `SLIDING` when the rate fell
-   three weeks running or the newest week is 5 points under the best of the last eight. It
-   changes nothing on its own; it says it is time to look at what changed in the vault.
+   three weeks running or the newest week is 9.7 points (three of the 31 gate questions) under
+   the best of the last eight. It changes nothing on its own; it says it is time to look at what changed in the vault.
 
 5. **Read *Front pages* for what has fallen behind.** It checks each project's `charter.md` and
    `tracker.md` and each system's `system.md` against the newest record beneath it, by the dates in
