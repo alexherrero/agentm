@@ -76,6 +76,14 @@ SCRIPTED_REL = "hooks/agentm_scripted_run.py"
 
 HOST = "antigravity"
 PLUGIN_NAME = "agentm"
+_SKILL_BODY_LIMIT_BYTES = 23_000
+_AGENTM_SKILLS = frozenset(
+    {p.name for p in (REPO_ROOT / "harness" / "skills").iterdir() if p.is_dir()}
+    | {p.name for p in (REPO_ROOT / "adapters" / "claude-code" / "skills").iterdir() if p.is_dir()}
+)
+_AGENTM_AGENTS = frozenset(
+    p.name for p in (REPO_ROOT / "harness" / "agents").glob("*.md") if p.is_file()
+)
 
 # Estimated tokens (the engine counts characters / 4) one agy injection may carry:
 # about 40 KB, under the 49,309-character cut agy makes. See the module docstring.
@@ -211,6 +219,93 @@ def build_hooks(prefix: Path) -> dict:
     return out
 
 
+def _split_frontmatter(text: str) -> tuple[str | None, str]:
+    if not text.startswith("---\n"):
+        return None, text
+    end = text.find("\n---", 4)
+    if end == -1:
+        return None, text
+    return text[4:end], text[end + 4:]
+
+
+def _join_frontmatter(fm: str, rest: str) -> str:
+    return "---\n" + fm + "\n---" + rest
+
+
+def _drop_keys(fm: str, keys: set[str]) -> str:
+    out: list[str] = []
+    skipping = False
+    for line in fm.split("\n"):
+        m = re.match(r"([A-Za-z_][\w-]*):", line)
+        if m:
+            skipping = m.group(1) in keys
+        elif skipping and (not line.strip() or line[0] in " \t-"):
+            continue
+        else:
+            skipping = False
+        if not skipping:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _split_long_skill(skill_dir: Path) -> None:
+    manifest = skill_dir / "SKILL.md"
+    if not manifest.is_file():
+        return
+    fm, rest = _split_frontmatter(manifest.read_text(encoding="utf-8"))
+    if fm is None or len(rest.encode("utf-8")) <= _SKILL_BODY_LIMIT_BYTES:
+        return
+    ref = skill_dir / "references"
+    ref.mkdir(exist_ok=True)
+    (ref / "SKILL.full.md").write_text(rest.lstrip("\n"), encoding="utf-8")
+    stub = (
+        f"The full instructions for the `{skill_dir.name}` skill exceed Antigravity's inline "
+        f"SKILL.md size limit, so they sit in `references/SKILL.full.md` next to this file.\n\n"
+        f"Before doing anything else, read `references/SKILL.full.md` and follow it exactly.\n"
+    )
+    manifest.write_text(_join_frontmatter(fm, "\n\n" + stub), encoding="utf-8")
+
+
+def emit_skills(prefix: Path, out_dir: Path) -> None:
+    skills_dir = prefix / "skills"
+    if not skills_dir.is_dir():
+        return
+    dest_root = out_dir / "skills"
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", ".pytest_cache")
+    for src in sorted(skills_dir.iterdir()):
+        if not src.is_dir() or src.name not in _AGENTM_SKILLS:
+            continue
+        skill_md = src / "SKILL.md"
+        if not skill_md.is_file():
+            continue
+        hosts = supported_hosts(skill_md)
+        if hosts and HOST not in hosts:
+            continue
+        dest_root.mkdir(parents=True, exist_ok=True)
+        dest = dest_root / src.name
+        shutil.copytree(src, dest, dirs_exist_ok=True, ignore=ignore)
+        _split_long_skill(dest)
+
+
+def emit_agents(prefix: Path, out_dir: Path) -> None:
+    agents_dir = prefix / "agents"
+    if not agents_dir.is_dir():
+        return
+    dest_root = out_dir / "agents"
+    for src in sorted(agents_dir.glob("*.md")):
+        if not src.is_file() or src.name not in _AGENTM_AGENTS:
+            continue
+        hosts = supported_hosts(src)
+        if hosts and HOST not in hosts:
+            continue
+        text = src.read_text(encoding="utf-8")
+        fm, rest = _split_frontmatter(text)
+        if fm is not None:
+            text = _join_frontmatter(_drop_keys(fm, {"tools", "model"}), rest)
+        dest_root.mkdir(parents=True, exist_ok=True)
+        (dest_root / src.name).write_text(text, encoding="utf-8")
+
+
 def emit(prefix: Path, out_dir: Path, version: str) -> int:
     hooks = build_hooks(prefix)
     if not hooks:
@@ -223,14 +318,16 @@ def emit(prefix: Path, out_dir: Path, version: str) -> int:
     manifest = {
         "name": PLUGIN_NAME,
         "version": version,
-        "description": ("agentm's memory recall for Antigravity: the session-start brief and the "
-                        "per-message recall, run from the same hooks Claude Code runs."),
+        "description": ("agentm for Antigravity: recall hooks, worktree/verify guards, "
+                        "memory/console/doctor skills, and adapt-evaluator sub-agent."),
         "author": {"name": "alexherrero", "url": "https://github.com/alexherrero/agentm"},
     }
     (out_dir / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out_dir / "hooks.json").write_text(json.dumps(hooks, indent=2) + "\n", encoding="utf-8")
     shutil.copyfile(ADAPTER_SRC, out_dir / ADAPTER_REL)
     shutil.copyfile(SCRIPTED_SRC, out_dir / SCRIPTED_REL)
+    emit_skills(prefix, out_dir)
+    emit_agents(prefix, out_dir)
     return 0
 
 

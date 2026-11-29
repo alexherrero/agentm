@@ -446,6 +446,11 @@ for name, event in want.items():
     assert f"bash {prefix}/hooks/{name}/{name}.sh" in cmd, cmd
     assert "AGENTM_HOST=antigravity" in cmd and "_agy_hook_adapter.py" in cmd, cmd
 assert (plugin / "hooks" / "_agy_hook_adapter.py").is_file()
+for s in ("console", "doctor", "memory"):
+    assert (plugin / "skills" / s / "SKILL.md").is_file(), s
+assert (plugin / "skills" / "memory" / "references" / "SKILL.full.md").is_file()
+agent_text = (plugin / "agents" / "adapt-evaluator.md").read_text()
+assert "\ntools:" not in agent_text, agent_text
 PY
 echo "    recall hooks: the agentm plugin is installed once per install, from the installed hook scripts"
 

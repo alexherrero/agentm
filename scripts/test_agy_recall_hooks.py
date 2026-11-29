@@ -209,6 +209,34 @@ class GeneratorTests(unittest.TestCase):
         for name in _CLAUDE_ONLY:
             self.assertNotIn("antigravity", emit.supported_hosts(_HOOKS / name / "hook.md"), name)
 
+    def test_emits_agentm_skills_and_agent_while_ignoring_third_party_skills(self) -> None:
+        skills_dir = self.prefix / "skills"
+        skills_dir.mkdir()
+        (skills_dir / "console").symlink_to(_REPO / "harness" / "skills" / "console")
+        (skills_dir / "memory").symlink_to(_REPO / "harness" / "skills" / "memory")
+        (skills_dir / "doctor").symlink_to(_REPO / "adapters" / "claude-code" / "skills" / "doctor")
+        unrelated = skills_dir / "my-personal-skill"
+        unrelated.mkdir()
+        (unrelated / "SKILL.md").write_text("---\nname: my-personal-skill\n---\n", encoding="utf-8")
+
+        agents_dir = self.prefix / "agents"
+        agents_dir.mkdir()
+        (agents_dir / "adapt-evaluator.md").symlink_to(_REPO / "harness" / "agents" / "adapt-evaluator.md")
+
+        self._emit()
+        for name in ("console", "doctor", "memory"):
+            self.assertTrue((self.out / "skills" / name / "SKILL.md").is_file(), name)
+        self.assertFalse((self.out / "skills" / "my-personal-skill").exists())
+
+        mem_skill = (self.out / "skills" / "memory" / "SKILL.md").read_text(encoding="utf-8")
+        _fm, mem_body = emit._split_frontmatter(mem_skill)
+        self.assertLessEqual(len(mem_body.encode("utf-8")), emit._SKILL_BODY_LIMIT_BYTES)
+        self.assertTrue((self.out / "skills" / "memory" / "references" / "SKILL.full.md").is_file())
+
+        agent_text = (self.out / "agents" / "adapt-evaluator.md").read_text(encoding="utf-8")
+        self.assertNotIn("\ntools:", agent_text)
+        self.assertNotIn("\nmodel:", agent_text)
+
 
 @unittest.skipIf(os.name == "nt", "bash hooks run through `sh -c` — POSIX only")
 class _AgyFixture(unittest.TestCase):
