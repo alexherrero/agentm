@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path, PurePosixPath
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, TextIO, Tuple
 
 RELEASES_URL = "https://github.com/alexherrero/agentm/releases"
 KEEP = 3
@@ -829,13 +829,14 @@ def load_runner(stopped: Path, problems: List[str]) -> None:
 
 # ── the command ──────────────────────────────────────────────────────────────
 
-def lock() -> object:
-    """Held for the whole run; released with the process."""
+def lock() -> TextIO:
+    """Held until it is closed, or the process ends."""
     share().mkdir(parents=True, exist_ok=True)
     fh = open(share() / ".update.lock", "w")
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
+        fh.close()
         raise UpdateError("another agentm-update is running")
     return fh
 
@@ -857,20 +858,20 @@ def update(args: argparse.Namespace) -> List[str]:
     if os.environ.get("AGENTM_INSTALL_PREFIX"):
         raise UpdateError("AGENTM_INSTALL_PREFIX is set, and a release is installed for the whole machine; "
                           "unset it, or try one in a scratch HOME")
-    _held = lock()
-    if args.rollback:
-        back = pointed_at(share() / "previous")
-        if back is None or back == pointed_at(current()) or not (releases() / back).is_dir():
-            raise UpdateError("there is no earlier release to go back to")
-        health(releases() / back, version_in(back))
-        return activate(back)
-    if args.version and not args.from_file:
-        kept = kept_release(args.version)
-        if kept is not None:
-            return activate(kept)
-    with tempfile.TemporaryDirectory(dir=share(), prefix=".download-") as tmp:
-        name = stage(*obtain(args.version, args.from_file, Path(tmp)))
-    return activate(name)
+    with lock():
+        if args.rollback:
+            back = pointed_at(share() / "previous")
+            if back is None or back == pointed_at(current()) or not (releases() / back).is_dir():
+                raise UpdateError("there is no earlier release to go back to")
+            health(releases() / back, version_in(back))
+            return activate(back)
+        if args.version and not args.from_file:
+            kept = kept_release(args.version)
+            if kept is not None:
+                return activate(kept)
+        with tempfile.TemporaryDirectory(dir=share(), prefix=".download-") as tmp:
+            name = stage(*obtain(args.version, args.from_file, Path(tmp)))
+        return activate(name)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
