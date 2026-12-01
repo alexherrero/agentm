@@ -19,10 +19,10 @@
 # jobs fail separately, and the watchdog parks them separately.
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
-# `.harness/jobs/` is gitignored (per-project runtime state, like every other
-# `.harness/*` file), so this templates/ copy is the tracked, shipped source.
-# Register it by copying to `.harness/jobs/corpus-scorecard.yaml` in a repo
-# that runs the agentm runner (scripts/agentm-runner.sh).
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying to
+# `~/.agentm/runner/jobs/corpus-scorecard.yaml` on the machine that runs the
+# agentm runner (scripts/agentm-runner.sh).
 schedule: daily
 lookback: 24h
 

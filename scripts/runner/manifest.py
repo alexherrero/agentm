@@ -1,6 +1,6 @@
 """Job manifest schema + loader for the AgentM runner (agentm-runner.md).
 
-Loads `.harness/jobs/*.yaml` into `JobManifest` objects. Read-only — this
+Loads the runner's `jobs/*.yaml` (home.py says where) into `JobManifest` objects. Read-only — this
 module never runs a job, it only describes one. A malformed manifest fails
 loud (raises `ManifestError` naming the offending file) rather than silently
 dropping a job from the cycle, matching the seam's own never-demote

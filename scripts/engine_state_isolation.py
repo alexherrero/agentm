@@ -60,11 +60,13 @@ from pathlib import Path
 # here is a leak this helper silently fails to close. The device-local root
 # holds `graph_snapshot.py`'s snapshots in its `_meta/`, one directory per
 # vault, so a test that lints, dreams or rebuilds a snapshot writes under it.
-# The cache root moves the vault locks, the dream revert log and the runner's
-# markers (`vault_lock._default_lock_root()`, `revert_log._default_log_root()`
-# and `runner.state.default_state_root()`), each reading `XDG_CACHE_HOME` on
-# every call; a resolver that read it once at import would sit still.
-GOVERNED = ("AGENTM_STATE_DIR", "XDG_CACHE_HOME", "AGENTM_RECALL_HISTORY", "AGENTM_DEVICE_LOCAL_ROOT")
+# The cache root moves the vault locks and the dream revert log
+# (`vault_lock._default_lock_root()`, `revert_log._default_log_root()`), and the
+# runner home moves the runner's jobs and markers
+# (`runner.state.default_state_root()`), each read on every call; a resolver
+# that read one once at import would sit still.
+GOVERNED = ("AGENTM_STATE_DIR", "XDG_CACHE_HOME", "AGENTM_RECALL_HISTORY", "AGENTM_DEVICE_LOCAL_ROOT",
+            "AGENTM_RUNNER_HOME")
 
 _WRAPPED = "_agentm_engine_state_isolated"
 
@@ -89,6 +91,8 @@ def redirect(base: Path) -> dict:
     # file is not created: `record_recall` makes the directory it writes into.
     os.environ["AGENTM_RECALL_HISTORY"] = str(cache / "agentm" / "telemetry" / "recall-history.jsonl")
     os.environ["AGENTM_DEVICE_LOCAL_ROOT"] = str(device_local)
+    # Not created: a read of a job that never ran makes nothing.
+    os.environ["AGENTM_RUNNER_HOME"] = str(base / "runner")
     return previous
 
 

@@ -12,7 +12,7 @@ A `SessionStart` hook. agentm-vault § Projects and tasks decides that a session
 
 ## Behavior
 
-- **Reads `cwd` from the SessionStart event JSON on stdin**, like harness-context-session-start, and resolves `scripts/project_brief.py` from `~/.claude/.agentm-config.json` → `source_clones.agentm`, falling back to `~/Antigravity/agentm`.
+- **Reads `cwd` from the SessionStart event JSON on stdin**, like harness-context-session-start, and resolves `scripts/project_brief.py` through the shared lookup, [`../lib/locate-agentm.sh`](../lib/locate-agentm.sh).
 - **The binding** is the directory's `.harness/project.json` (the vault project) and `.harness/active-plan` (the task), read by `session_binding.py`. An unbound directory has no brief.
 - **The brief** (at most 20 lines, each clipped to 160 characters): a header naming the project and task, the project tracker's State (two lines) and Next (one), the task tracker's status, State (four lines) and Next (three), the last three progress lines, the count of open follow-ups (the project's `followups.md`: unchecked boxes and table rows not marked ✅) and of `status: unfiled` cards carrying this `project:`, and the plan's path. The header asks the session to pass the project and task when it captures, which is how the in-session writer stamps them.
 - **The fallback.** With no tracker for the task or the project, `project_brief.py` prints nothing and exits 3, and this hook runs harness-context-session-start with `AGENTM_PLAN_BLOCK_ONLY=1`: that hook's own plan block — the named-plan block, the singleton block, or the setup nudge — and nothing after it. Before the migration writes trackers, a session therefore opens on exactly the lines it opens on today.

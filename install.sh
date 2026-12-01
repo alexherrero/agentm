@@ -46,9 +46,69 @@
 #              port 7821. The flag now refuses rather than installing a second
 #              agent that would fight the real one for the port. Use --daemon.
 #
-# Re-running is idempotent and is the supported way to refresh an install.
+#   --release [X]  Install the released package instead (the latest, or X), with
+#              no clone involved: download it, check it against its checksum, and
+#              hand it to the agentm-update inside it. Works piped, on a machine
+#              with nothing: curl -fsSL <this file> | bash -s -- --release
+#
+# Re-running is idempotent and is the supported way to refresh an install. A
+# machine that runs a released package is refreshed by agentm-update instead.
 
 set -euo pipefail
+
+# ── --release: no clone, no source tree ─────────────────────────────────────
+# Before anything below reads this file's own directory: piped, it has none.
+_agentm_release_install() {
+  local version="${1:-}" base="${AGENTM_RELEASES_URL:-https://github.com/alexherrero/agentm/releases}"
+  local tmp pkg os arch daemon
+  command -v python3 >/dev/null 2>&1 || { echo "Error: agentm requires python3 on PATH" >&2; return 1; }
+  command -v curl >/dev/null 2>&1 || { echo "Error: --release requires curl" >&2; return 1; }
+  case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;;
+    *) echo "Error: no release package for $(uname -s)" >&2; return 1 ;; esac
+  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;;
+    *) echo "Error: no release package for $(uname -m)" >&2; return 1 ;; esac
+  # https, or a server on this machine; and a redirect no further than that.
+  local proto='=https'
+  if [[ "$base" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$) ]]; then proto='=http'; fi
+  [[ "$proto" == '=http' || "$base" == https://* ]] || { echo "Error: $base is not an https address" >&2; return 1; }
+  if [[ -n "$version" ]]; then base="$base/download/v$version"; else base="$base/latest/download"; fi
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/agentm-release.XXXXXX")"
+  # shellcheck disable=SC2064  # the path, now
+  trap "rm -rf '$tmp'" EXIT
+  curl -fsSL --proto "$proto" --proto-redir "$proto" -o "$tmp/SHA256SUMS.txt" "$base/SHA256SUMS.txt" \
+    || { echo "Error: no release package at $base" >&2; return 1; }
+  pkg="$(sed -nE 's/^[0-9a-f]{64}  (agentm-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz)$/\1/p' "$tmp/SHA256SUMS.txt")"
+  [[ "$pkg" =~ ^agentm-[0-9.]+\.tar\.gz$ ]] \
+    || { echo "Error: SHA256SUMS.txt does not name one agentm package" >&2; return 1; }
+  daemon="${pkg%.tar.gz}-$os-$arch.tar.gz"
+  for f in "$pkg" "$daemon"; do
+    curl -fsSL --proto "$proto" --proto-redir "$proto" -o "$tmp/$f" "$base/$f" || { echo "Error: could not download $f" >&2; return 1; }
+  done
+  # Checked before a line of it runs. agentm-update checks both files again.
+  python3 - "$tmp" "$pkg" <<'PY' || return 1
+import hashlib, pathlib, sys, tarfile
+tmp, pkg = pathlib.Path(sys.argv[1]), sys.argv[2]
+want = [l.split()[0] for l in (tmp / "SHA256SUMS.txt").read_text().splitlines() if l.split()[1:] == [pkg]]
+if want != [hashlib.sha256((tmp / pkg).read_bytes()).hexdigest()]:
+    sys.exit(f"Error: {pkg} does not match its checksum")
+top = pkg[:-len(".tar.gz")]
+with tarfile.open(tmp / pkg) as tar:
+    (tmp / "agentm_update.py").write_bytes(tar.extractfile(f"{top}/scripts/agentm_update.py").read())
+PY
+  python3 "$tmp/agentm_update.py" --from "$tmp/$pkg"
+}
+
+if [[ "${1:-}" == "--release" ]]; then
+  _agentm_release_install "${2:-}"
+  exit $?
+fi
+# A bare run would link a clone's hooks, skills and launcher beside the installed
+# plugin's, and each hook would run twice.
+if [[ -z "${AGENTM_INSTALL_PREFIX:-}" && -d "$HOME/.local/share/agentm/current" && "${1:-}" != "-h" && "${1:-}" != "--help" ]]; then
+  echo "Error: this machine runs agentm from a released package ($HOME/.local/share/agentm/current)." >&2
+  echo "  Refresh it with agentm-update. Nothing was changed." >&2
+  exit 1
+fi
 
 # Installer boundary: this script copies ONLY from $HARNESS_ROOT/harness/,
 # $HARNESS_ROOT/adapters/, and $HARNESS_ROOT/templates/. The top-level

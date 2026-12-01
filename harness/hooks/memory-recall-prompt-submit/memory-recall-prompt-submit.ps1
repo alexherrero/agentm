@@ -6,7 +6,12 @@
 # NOTE: no `$ErrorActionPreference = 'Stop'` — graceful-skip pattern; hook must
 # never block the user prompt. Errors are caught + swallowed inline.
 
-$RecallPy = ".claude/skills/memory/scripts/recall.py"
+# Find agentm the one way every hook does (../lib/locate-agentm.ps1). Not found
+# is a quiet skip; an AGENTM_HOME that names no agentm tree is an error.
+$agentmRoot = & (Join-Path $PSScriptRoot '../lib/locate-agentm.ps1') | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
+if (-not $agentmRoot) { exit 0 }
+$RecallPy = Join-Path $agentmRoot 'harness/skills/memory/scripts/recall.py'
 if (-not (Test-Path $RecallPy)) {
     # Memory skill not installed; nothing to do.
     exit 0

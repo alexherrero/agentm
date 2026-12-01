@@ -2,12 +2,12 @@
 # (PLAN-wave-e-scheduled-surfaces task 2, agentm-runner.md).
 #
 # Per agentm-runner.md's job-manifest contract — the as-built schema is
-# scripts/runner/manifest.py. .harness/jobs/ is gitignored (per-project
-# runtime state), so this templates/ copy is the tracked, shipped source.
-# Register it by copying to .harness/jobs/docs-drift.yaml in a repo that
-# runs the agentm runner (scripts/agentm-runner.sh). No capability has an
-# install-time auto-seeding step for runner jobs yet — wiring install.sh is
-# a separate, not-yet-decided follow-up, same as every sibling template.
+# scripts/runner/manifest.py. ~/.agentm/runner/jobs/ is per-machine data, so
+# this templates/ copy is the tracked, shipped source. Register it by copying
+# to ~/.agentm/runner/jobs/docs-drift.yaml on the machine that runs the agentm
+# runner (scripts/agentm-runner.sh). No capability has an install-time
+# auto-seeding step for runner jobs yet — wiring install.sh is a separate,
+# not-yet-decided follow-up, same as every sibling template.
 #
 # Scope-drop correction (Consolidation arc, CONS-9 exit-gate census,
 # 2026-07-11): docs_drift_job.py shipped fully built (PLAN-wave-e-
@@ -62,7 +62,7 @@ tier: T2
 # zero unexpected errors — a candidate list is fine, a crash or a
 # mis-resolved repo path is not). No code currently counts this
 # automatically; the operator (or whichever session reviews
-# .harness/jobs/docs-drift.yaml's dry-run output) confirms the 3rd clean
-# run before flipping this line to false, same manual-promotion pattern as
-# vault-lint.yaml and dream.yaml.
+# ~/.agentm/runner/jobs/docs-drift.yaml's dry-run output) confirms the 3rd
+# clean run before flipping this line to false, same manual-promotion pattern
+# as vault-lint.yaml and dream.yaml.
 dry_run: true

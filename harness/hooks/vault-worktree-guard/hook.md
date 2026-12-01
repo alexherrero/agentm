@@ -56,4 +56,4 @@ The same reasoning sets the pre-filter in `vault-worktree-guard.sh`. A payload t
 
 ## Dependencies
 
-`python3` and `git`. `vault_worktree_guard.py` uses only the standard library, plus `harness_memory` from the agentm clone. It finds the clone from its own resolved path first, then from `source_clones.agentm` in the install config.
+`python3` and `git`. `vault_worktree_guard.py` uses only the standard library, plus `harness_memory` from the agentm tree the shared lookup ([`../lib/locate_agentm.py`](../lib/locate_agentm.py)) names.

@@ -8,7 +8,7 @@
 # The machine-wide verify-dispatch PostToolUse hook walks up from every file a
 # Claude Code session writes or edits to the nearest `.harness/verify.sh`, and
 # for a note in the vault that is this script. It hands the note to
-# `scripts/vault_note_check.py` in the AgentM clone, which asks it the three
+# `scripts/vault_note_check.py` in the AgentM tree, which asks it the three
 # vault gates' questions: does the header parse, is its type registered, and
 # does a tracker hold.
 #
@@ -25,24 +25,26 @@ file="${1:-}"
 [[ "$file" == *.md && -f "$file" ]] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
-# The clone, from the install config, the way the memory hooks find it.
-prefix="${AGENTM_INSTALL_PREFIX:-$HOME/.claude}"
-clone="$(python3 -c '
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    sys.exit(0)
-print((d.get("source_clones") or {}).get("agentm") or "")
-' "$prefix/.agentm-config.json" 2>/dev/null || true)"
-check="$clone/scripts/vault_note_check.py"
-[[ -n "$clone" && -f "$check" ]] || exit 0
+# The agentm tree, found by its own lookup: AGENTM_HOME's when that is set, the
+# installed release's, else (until task 211) the one the source install linked.
+lib="${AGENTM_HOME:-$HOME/.local/share/agentm/current}/harness/hooks/lib"
+if [[ -z "${AGENTM_HOME:-}" && ! -f "$lib/locate-agentm.sh" ]]; then
+    lib="${AGENTM_INSTALL_PREFIX:-$HOME/.claude}/hooks/lib"
+fi
+if [[ ! -f "$lib/locate-agentm.sh" ]]; then
+    [[ -z "${AGENTM_HOME:-}" ]] && exit 0
+    echo "agentm: AGENTM_HOME is set to $AGENTM_HOME, which is not an agentm tree" >&2
+    exit 1
+fi
+root="$(bash "$lib/locate-agentm.sh")" || { [[ $? -eq 2 ]] && exit 1; exit 0; }
+check="$root/scripts/vault_note_check.py"
+[[ -f "$check" ]] || exit 0
 
 # The interpreter the memory hooks run on, and the daemon that reads the
 # filing contract: a hook's PATH is often thinner than a terminal's.
 py="python3"
-if [[ -r "$prefix/hooks/lib/resolve-python.sh" ]]; then
-    py="$(bash "$prefix/hooks/lib/resolve-python.sh" 2>/dev/null || true)"
+if [[ -r "$lib/resolve-python.sh" ]]; then
+    py="$(bash "$lib/resolve-python.sh" 2>/dev/null || true)"
     [[ -n "$py" ]] || py="python3"
 fi
 if [[ -z "${AGENTMD:-}" && -x "$HOME/.local/bin/agentmd" ]]; then

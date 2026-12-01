@@ -192,10 +192,11 @@ class TestAggregateFilenameCoupling(unittest.TestCase):
         # The three per-OS Python workflows and the Go daemon workflow (added
         # 2026-09-05: `aggregate` is the one required check, and a workflow
         # missing from this list gates nothing — #554 merged with the Go
-        # suite red).
+        # suite red). The clone-free install and the release build joined with
+        # task 209.
         self.assertEqual(
             sorted(names),
-            ["daemon", "tests-linux", "tests-mac", "tests-windows"],
+            ["clone-free", "daemon", "release", "tests-linux", "tests-mac", "tests-windows"],
             "ci-all.yml's WORKFLOWS list changed — update this test + the CI design",
         )
         for name in names:

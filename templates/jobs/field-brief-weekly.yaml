@@ -9,10 +9,11 @@
 # Per agentm-runner.md's job-manifest contract — the as-built schema is
 # scripts/runner/manifest.py, which this file follows.
 #
-# .harness/jobs/ is gitignored (per-project runtime state), so this templates/
-# copy is the tracked, shipped source. Register it by copying it to
-# .harness/jobs/field-brief-weekly.yaml on the machine that runs the runner, and
-# edit the live file in place afterwards: a second copy overwrites it.
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying it to
+# ~/.agentm/runner/jobs/field-brief-weekly.yaml on the machine that runs the
+# runner, and edit the live file in place afterwards: a second copy overwrites
+# it.
 #
 # Register it on the day the first brief should run, not before. The runner has
 # no weekday key: `weekly` means last run plus seven days, snapped to the window,
@@ -47,7 +48,8 @@ command: python3 ../harness/skills/memory/scripts/field_brief.py
 tier: T3
 
 # Declared so the runner knows this job spends: the fleet's daily dollar ceiling
-# (`.harness/budget.yaml`, $30 when unset) gates only jobs that declare a budget.
+# (`~/.agentm/runner/budget.yaml`, $30 when unset) gates only jobs that
+# declare a budget.
 #
 # The number is this job's own line. The measurement behind it is task 185's
 # engine-check: a Sonnet run of the whole question cost $1.08 and read about 1.2

@@ -37,6 +37,14 @@ _TRANSCRIPT = (
 )
 
 
+def _engine(root: Path, memory_scripts: Path) -> Path:
+    """A tree the shared lookup accepts (AGENTM_HOME), holding the real memory scripts."""
+    engine = root / "engine"
+    shutil.copytree(memory_scripts, engine / "harness" / "skills" / "memory" / "scripts")
+    (engine / "scripts").mkdir()
+    shutil.copy2(_REPO / "scripts" / "harness_memory.py", engine / "scripts" / "harness_memory.py")
+    return engine
+
 @unittest.skipIf(_PWSH is None, "pwsh not on PATH")
 class TestMemoryReflectStopHookPwsh(unittest.TestCase):
 
@@ -61,8 +69,7 @@ class TestMemoryReflectStopHookPwsh(unittest.TestCase):
         (self.vault / "_inbox").mkdir(parents=True)
         self.proj = self.root / "proj"
         (self.proj / ".harness").mkdir(parents=True)
-        dst = self.proj / ".claude" / "skills" / "memory" / "scripts"
-        shutil.copytree(self._skills_dst, dst)
+        self.engine = _engine(self.root, self._skills_dst)
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
 
@@ -72,6 +79,7 @@ class TestMemoryReflectStopHookPwsh(unittest.TestCase):
     def _env(self, with_vault: bool = True, **over) -> dict:
         env = {**os.environ, "HOME": str(self.fake_home)}
         env.pop("AGENTM_INSTALL_PREFIX", None)
+        env["AGENTM_HOME"] = str(self.engine)
         if with_vault:
             env["MEMORY_VAULT_PATH"] = str(self.vault)
         else:

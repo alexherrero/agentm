@@ -5,8 +5,8 @@
 # past morning-note.yaml.
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
-# .harness/jobs/ is gitignored; register by copying this template to
-# .harness/jobs/observability-email-daily.yaml.
+# ~/.agentm/runner/jobs/ is per-machine data; register by copying this
+# template to ~/.agentm/runner/jobs/observability-email-daily.yaml.
 #
 # The script itself is opt-in-gated (plugins.autonomy.email_to +
 # plugins.autonomy.email_smtp_url both required — see scripts/agentm_config.py

@@ -13,12 +13,13 @@ if (-not $payload) { exit 0 }
 $norm = $payload -replace '\\\\', '/'
 if (-not ($norm -like '*/.claude/projects/*/memory/*')) { exit 0 }
 
-$prefix = if ($env:AGENTM_INSTALL_PREFIX) { $env:AGENTM_INSTALL_PREFIX } else { Join-Path $HOME '.claude' }
-$script = Join-Path $prefix 'skills/memory/scripts/lesson_compile.py'
-if (-not (Test-Path -LiteralPath $script)) {
-    $script = Join-Path $PSScriptRoot '../../skills/memory/scripts/lesson_compile.py'
-    if (-not (Test-Path -LiteralPath $script)) { exit 0 }
-}
+# Find agentm the one way every hook does (../lib/locate-agentm.ps1). Not found
+# is a quiet skip; an AGENTM_HOME that names no agentm tree is an error.
+$agentmRoot = & (Join-Path $PSScriptRoot '../lib/locate-agentm.ps1') | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
+if (-not $agentmRoot) { exit 0 }
+$script = Join-Path $agentmRoot 'harness/skills/memory/scripts/lesson_compile.py'
+if (-not (Test-Path -LiteralPath $script)) { exit 0 }
 
 $python = $null
 foreach ($name in @('python3', 'python')) {

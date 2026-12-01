@@ -423,6 +423,9 @@ class RunnerJobsSectionTests(unittest.TestCase):
         self.repo_root = Path(self._tmp.name) / "repo"
         self.jobs_dir = self.repo_root / ".harness" / "jobs"
         self.jobs_dir.mkdir(parents=True)
+        runner_home = patch.dict(os.environ, {"AGENTM_RUNNER_HOME": str(self.jobs_dir.parent)})
+        runner_home.start()
+        self.addCleanup(runner_home.stop)
         self.state_root = Path(self._tmp.name) / "state"
 
     def tearDown(self):

@@ -1,0 +1,81 @@
+name: "[T] Clone-free Install"
+
+# An installed agentm must never depend on a clone (task 209). This builds the
+# release package, deletes the checkout, installs the package into a fresh HOME
+# where neither repository exists, and then runs every hook, one runner pass and
+# a capture, search and recall round trip. scripts/clone_free_test.py is the test;
+# `ci-all` gates on this workflow.
+on:
+  pull_request: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  clone-free:
+    name: clone-free (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/daemon/go.mod
+          cache: false  # its post step looks for the checkout this job deletes
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the package and this platform's daemon
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 src/scripts/build_release.py --version 0.0.1 --out "$RUNNER_TEMP/dist"
+          bash src/scripts/build-daemon-release.sh --version 0.0.1 --out "$RUNNER_TEMP/dist" \
+            --targets "$(go env GOOS)/$(go env GOARCH)"
+          cp src/scripts/clone_free_test.py src/install.sh "$RUNNER_TEMP/"
+
+      # The test below has to notice a package that is short a file.
+      - name: Build one more package, with a runtime file left out
+        run: |
+          mkdir "$RUNNER_TEMP/short"
+          cp "$RUNNER_TEMP"/dist/agentm-0.0.1-*.tar.gz "$RUNNER_TEMP/short/"
+          cd src/scripts
+          python3 - "$RUNNER_TEMP/short" <<'PY'
+          import pathlib, sys
+          import build_release as br
+          out = pathlib.Path(sys.argv[1])
+          br.INCLUDE = tuple(p for p in br.INCLUDE if p != "scripts/project_brief.py")
+          br.build(br.REPO, "0.0.1", out)
+          for daemon in out.glob("agentm-0.0.1-*.tar.gz"):
+              br.add_checksum(out, daemon)
+          PY
+
+      - name: Delete the checkout
+        run: rm -rf src && test ! -e "$HOME/Antigravity"
+
+      - name: Install and run
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 clone_free_test.py --dist dist --install-sh install.sh
+
+      - name: A package short a file fails
+        run: |
+          cd "$RUNNER_TEMP"
+          if python3 clone_free_test.py --dist short --install-sh install.sh; then
+            echo "the test passed without scripts/project_brief.py" >&2
+            exit 1
+          fi

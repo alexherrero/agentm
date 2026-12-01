@@ -8,8 +8,8 @@
 # the daemon itself not answering. It emails once per condition until it
 # clears, and logs each send where the weekly email reads "Emailed you …".
 #
-# Register it by copying it to .harness/jobs/urgent-lane.yaml on the machine
-# that runs the runner (see weekly-email.yaml).
+# Register it by copying it to ~/.agentm/runner/jobs/urgent-lane.yaml on the
+# machine that runs the runner (see weekly-email.yaml).
 schedule: daily
 lookback: 24h
 

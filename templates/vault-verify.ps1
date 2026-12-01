@@ -12,20 +12,27 @@ $file = if ($args.Count -ge 1) { $args[0] } else { '' }
 if (-not $file -or -not $file.EndsWith('.md')) { exit 0 }
 if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { exit 0 }
 
-$prefix = if ($env:AGENTM_INSTALL_PREFIX) { $env:AGENTM_INSTALL_PREFIX } else { Join-Path $HOME '.claude' }
-$clone = $null
-try {
-    $cfg = Get-Content -Raw -LiteralPath (Join-Path $prefix '.agentm-config.json') | ConvertFrom-Json
-    $clone = $cfg.source_clones.agentm
-} catch {
-    exit 0
+$homeDir = if ($env:HOME) { $env:HOME } else { $HOME }
+$base = if ($env:AGENTM_HOME) { $env:AGENTM_HOME } else { Join-Path $homeDir '.local/share/agentm/current' }
+$lib = Join-Path $base 'harness/hooks/lib'
+if (-not $env:AGENTM_HOME -and -not (Test-Path -LiteralPath (Join-Path $lib 'locate-agentm.ps1'))) {
+    $prefix = if ($env:AGENTM_INSTALL_PREFIX) { $env:AGENTM_INSTALL_PREFIX } else { Join-Path $homeDir '.claude' }
+    $lib = Join-Path $prefix 'hooks/lib'
 }
-if (-not $clone) { exit 0 }
-$check = Join-Path $clone 'scripts/vault_note_check.py'
+$locate = Join-Path $lib 'locate-agentm.ps1'
+if (-not (Test-Path -LiteralPath $locate)) {
+    if (-not $env:AGENTM_HOME) { exit 0 }
+    [Console]::Error.WriteLine("agentm: AGENTM_HOME is set to $($env:AGENTM_HOME), which is not an agentm tree")
+    exit 1
+}
+$root = & $locate | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
+if (-not $root) { exit 0 }
+$check = Join-Path $root 'scripts/vault_note_check.py'
 if (-not (Test-Path -LiteralPath $check)) { exit 0 }
 
 $py = $null
-$resolver = Join-Path $prefix 'hooks/lib/resolve-python.ps1'
+$resolver = Join-Path $lib 'resolve-python.ps1'
 if (Test-Path -LiteralPath $resolver) {
     try { $py = & $resolver 2>$null | Select-Object -First 1 } catch { $py = $null }
 }

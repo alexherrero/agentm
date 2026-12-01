@@ -28,6 +28,15 @@ trap 'rm -f "$JSONL_TMP"' EXIT
 
 run_suite() {  # run_suite <label> <cmd...>
   local label="$1"; shift
+  # The suites whose subject is the repository (its wiki, its own battery) are
+  # not in an installed release, and have nothing to check there. VERSION is the
+  # release's; in a checkout a missing suite is a failure, as it was.
+  if [[ ! -f "$2" && -f "$SCRIPTS_DIR/../VERSION" ]]; then
+    case "$label" in check-wiki|check-slop|verify-battery-integrity)
+      echo "run-fast-tier: ${label} is not in a release; skipped" >&2
+      return ;;
+    esac
+  fi
   # Braced deliberately. Bash can read the following ellipsis's bytes as
   # identifier characters, so an unbraced expansion here names a variable with
   # the ellipsis glued onto the end — unbound, and `set -u` above then kills

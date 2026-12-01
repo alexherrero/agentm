@@ -25,7 +25,7 @@ if ($payload) {
 if (-not $eventCwd) { $eventCwd = (Get-Location).Path }
 if (-not (Test-Path -LiteralPath $eventCwd -PathType Container)) { Write-Skip "event cwd not a directory" }
 
-# ── Resolve harness_memory.py: recorded agentm source clone → fallback ──
+# ── The home directory this hook reads settings from ──
 # $HOME (the automatic variable) is populated from the OS user-profile API at
 # session startup, not a live read of the HOME env var -- on Windows this is
 # USERPROFILE-derived and does NOT follow a HOME env var set on the process
@@ -34,22 +34,12 @@ if (-not (Test-Path -LiteralPath $eventCwd -PathType Container)) { Write-Skip "e
 # platform, so prefer it; fall back to $HOME for real end-user machines that
 # don't set HOME at all (the common case on Windows).
 $HomeDir = if ($env:HOME) { $env:HOME } else { $HOME }
-$resolver = ""
-$cfg = Join-Path $HomeDir ".claude/.agentm-config.json"
-if (Test-Path -LiteralPath $cfg) {
-    try {
-        $clone = [string]((Get-Content -Raw -LiteralPath $cfg | ConvertFrom-Json).source_clones.agentm)
-        if ($clone) {
-            $cand = Join-Path $clone "scripts/harness_memory.py"
-            if (Test-Path -LiteralPath $cand) { $resolver = $cand }
-        }
-    } catch { }
-}
-if (-not $resolver) {
-    $fallback = Join-Path $HomeDir "Antigravity/agentm/scripts/harness_memory.py"
-    if (Test-Path -LiteralPath $fallback) { $resolver = $fallback }
-}
-if (-not $resolver) { Write-Skip "harness_memory.py resolver unavailable" }
+# Find agentm the one way every hook does (../lib/locate-agentm.ps1). Not found
+# is a quiet skip; an AGENTM_HOME that names no agentm tree is an error.
+$agentmRoot = & (Join-Path $PSScriptRoot '../lib/locate-agentm.ps1') | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
+if (-not $agentmRoot) { Write-Skip "harness_memory.py resolver unavailable" }
+$resolver = Join-Path $agentmRoot 'scripts/harness_memory.py'
 
 # ── V5-5: route plan discovery through the bridge (harness_memory.py list-plans) ──
 # Output: plan paths (one per line) + "active-binding=<slug>" when binding set.
@@ -97,7 +87,7 @@ if ($planPath) {
 # plan block once it is registered; see the bash twin.
 $briefRegistered = $false
 if ($env:AGENTM_PLAN_BLOCK_ONLY -ne '1') {
-    foreach ($settings in @((Join-Path $HomeDir '.claude/settings.json'), (Join-Path $eventCwd '.claude/settings.json'), (Join-Path $eventCwd '.claude/settings.local.json'))) {
+    foreach ($settings in @((Join-Path $HomeDir '.claude/settings.json'), (Join-Path $eventCwd '.claude/settings.json'), (Join-Path $eventCwd '.claude/settings.local.json'), (Join-Path (Split-Path -Parent $PSScriptRoot) 'hooks.json'))) {
         if ((Test-Path -LiteralPath $settings) -and (Select-String -LiteralPath $settings -SimpleMatch 'project-brief-session-start' -Quiet)) {
             $briefRegistered = $true
             break

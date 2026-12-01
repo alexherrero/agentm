@@ -2,8 +2,8 @@
 # (recall-verdict task 8; contract at wiki/reference/Retrieval-Eval-Contract.md).
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
-# .harness/jobs/ is gitignored; register by copying this template to
-# .harness/jobs/retrieval-gate-nightly.yaml.
+# ~/.agentm/runner/jobs/ is per-machine data; register by copying this
+# template to ~/.agentm/runner/jobs/retrieval-gate-nightly.yaml.
 #
 # Why a local job and not CI: the gate needs the daemon, the live vault and a
 # warm embedder, none of which a CI runner has — in CI it prints an annotated

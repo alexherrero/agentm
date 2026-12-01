@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""agentm's Claude plugin (scripts/build_claude_plugin.py) and the Antigravity
+plugin built from it.
+
+Run: python3 scripts/test_build_claude_plugin.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+_REPO = _HERE.parent
+sys.path.insert(0, str(_HERE))
+
+import build_claude_plugin as bcp  # noqa: E402
+
+_CLAUDE = shutil.which("claude")
+_BASH = shutil.which("bash")
+
+
+class _Built(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="agentm-plugin-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(os.path.realpath(tmp.name))
+        self.home = self.root / "home"
+        self.release = self.home / ".local" / "share" / "agentm" / "releases" / "1.2.3"
+        self.out = self.release / "claude"
+        bcp.build(_REPO, self.out, "1.2.3")
+        self.plugin = self.out / "agentm"
+        self.hooks = json.loads((self.plugin / "hooks" / "hooks.json").read_text())["hooks"]
+
+    def current(self) -> Path:
+        link = self.home / ".local" / "share" / "agentm" / "current"
+        link.symlink_to(self.release, target_is_directory=True)
+        return link
+
+    def env(self, **extra: str) -> dict:
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("CLAUDE", "AGENTM_HOME", "AGENTM_INSTALL"))}
+        return {**env, "HOME": str(self.home), "USERPROFILE": str(self.home),
+                "CLAUDE_CONFIG_DIR": str(self.root / "cfg"), **extra}
+
+
+class TestPlugin(_Built):
+    def fragments(self) -> list[tuple]:
+        """(event, matcher, timeout, hook) for every entry the fragments register."""
+        out = []
+        for p in sorted((_REPO / "harness" / "hooks").glob("*/settings-fragment-bash.json")):
+            for event, groups in json.loads(p.read_text())["hooks"].items():
+                for g in groups:
+                    for h in g["hooks"]:
+                        out.append((event, g.get("matcher"), h.get("timeout"), p.parent.name))
+        return out
+
+    def test_every_fragment_entry_is_there_exactly_once(self) -> None:
+        got = []
+        for event, groups in self.hooks.items():
+            for g in groups:
+                for h in g["hooks"]:
+                    m = re.fullmatch(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/([\w-]+)/\1\.sh"', h["command"])
+                    self.assertIsNotNone(m, h["command"])
+                    got.append((event, g.get("matcher"), h.get("timeout"), m.group(1)))
+        want = self.fragments()
+        self.assertEqual(len(want), 11)
+        self.assertEqual(Counter(got), Counter(want))
+
+    def test_every_hook_dir_is_registered(self) -> None:
+        self.assertEqual({d.name for d in bcp.hook_dirs(_REPO)}, {f[3] for f in self.fragments()})
+
+    def test_scripts_and_their_lookup_are_inside_the_plugin(self) -> None:
+        for d in bcp.hook_dirs(_REPO):
+            self.assertTrue((self.plugin / "hooks" / d.name / f"{d.name}.sh").is_file())
+        for name in ("locate-agentm.sh", "locate_agentm.py", "resolve-python.sh"):
+            self.assertTrue((self.plugin / "hooks" / "lib" / name).is_file())
+
+    def test_skills_and_agents(self) -> None:
+        self.assertEqual(sorted(p.parent.name for p in self.plugin.glob("skills/*/SKILL.md")),
+                         ["console", "doctor", "memory"])
+        self.assertEqual([p.name for p in self.plugin.glob("agents/*")], ["adapt-evaluator.md"])
+        # The engine is found by the locator; a second copy would drift from it.
+        self.assertEqual(list(self.plugin.rglob("recall.py")), [])
+
+    def test_manifests(self) -> None:
+        market = json.loads((self.out / ".claude-plugin" / "marketplace.json").read_text())
+        plugin = json.loads((self.plugin / ".claude-plugin" / "plugin.json").read_text())
+        self.assertEqual((market["name"], market["plugins"][0]["name"]), ("agentm", "agentm"))
+        self.assertEqual((market["plugins"][0]["version"], plugin["version"]), ("1.2.3", "1.2.3"))
+        self.assertEqual((self.out / market["plugins"][0]["source"]).resolve(), self.plugin)
+
+    def test_a_rebuild_drops_what_is_gone(self) -> None:
+        (self.plugin / "hooks" / "stale").mkdir()
+        bcp.build(_REPO, self.out, "1.2.4")
+        self.assertFalse((self.plugin / "hooks" / "stale").exists())
+
+    def test_a_hook_without_a_fragment_is_an_error(self) -> None:
+        repo = self.root / "repo"
+        shutil.copytree(_REPO / "harness" / "hooks", repo / "harness" / "hooks")
+        (repo / "harness" / "hooks" / "verify-dispatch" / "settings-fragment-bash.json").unlink()
+        with self.assertRaisesRegex(bcp.BuildError, "verify-dispatch"):
+            bcp.hooks_json(repo)
+
+
+@unittest.skipIf(_BASH is None or os.name == "nt", "bash hooks")
+class TestPlanBlockPrintsOnce(_Built):
+    def test_the_context_hook_leaves_the_block_to_the_brief_in_its_own_plugin(self) -> None:
+        cwd = self.root / "work"
+        cwd.mkdir()
+        script = self.plugin / "hooks" / "harness-context-session-start" / "harness-context-session-start.sh"
+        run = lambda: subprocess.run(  # noqa: E731
+            [_BASH, str(script)], input=json.dumps({"cwd": str(cwd)}), cwd=cwd, text=True, capture_output=True,
+            env=self.env(AGENTM_HOME=str(_REPO), MEMORY_ROOT=str(self.root / "m"),
+                         AGENTM_STATE_DIR=str(self.root / "s")), timeout=60)
+        self.assertIn("plan block left to project-brief-session-start", run().stderr)
+        (self.plugin / "hooks" / "hooks.json").unlink()
+        self.assertNotIn("plan block left to", run().stderr)
+
+
+@unittest.skipIf(os.name == "nt", "agy runs hooks with sh")
+class TestAntigravity(_Built):
+    def test_its_handlers_run_from_current_and_none_from_dot_claude(self) -> None:
+        current = self.current()
+        out = self.root / "agy"
+        r = subprocess.run([sys.executable, str(_HERE / "emit_agy_hooks.py"), "--prefix", str(current / "claude" / "agentm"),
+                            "--out", str(out), "--version", "1.2.3"], capture_output=True, text=True, env=self.env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = (out / "hooks.json").read_text()
+        scripts = re.findall(r"bash (\S+\.sh)", text)
+        self.assertTrue(scripts)
+        for s in scripts:
+            self.assertTrue(s.startswith(f"{current}/claude/agentm/hooks/"), s)
+            self.assertTrue(Path(s).is_file(), s)
+        self.assertNotIn(".claude/hooks", text)
+        self.assertEqual(sorted(p.name for p in (out / "skills").iterdir()), ["console", "doctor", "memory"])
+
+
+@unittest.skipIf(_CLAUDE is None or os.name == "nt", "claude is not on PATH")
+class TestClaudeLoadsIt(_Built):
+    """The real `claude`, in a scratch HOME and config dir."""
+
+    def claude(self, *argv: str) -> str:
+        r = subprocess.run([_CLAUDE, "plugin", *argv], capture_output=True, text=True, env=self.env(),
+                           cwd=self.root, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def test_validates_installs_and_reads_through_current(self) -> None:
+        self.assertIn("Validation passed", self.claude("validate", str(self.out)))
+        provides = self.claude("validate", str(self.plugin))
+        for d in bcp.hook_dirs(_REPO):
+            self.assertEqual(provides.count(f"/hooks/{d.name}/{d.name}.sh"), 1, d.name)
+        for part in ("agentm:console", "agentm:doctor", "agentm:memory", "agentm:adapt-evaluator"):
+            self.assertIn(part, provides)
+
+        current = self.current()
+        self.claude("marketplace", "add", str(current / "claude"))
+        self.claude("install", "agentm@agentm")
+        row = next(p for p in json.loads(self.claude("list", "--json")) if p["id"] == "agentm@agentm")
+        self.assertEqual((row["enabled"], row["version"]), (True, "1.2.3"))
+        self.assertEqual(row["readFromFolder"], str(current / "claude" / "agentm"))
+        details = self.claude("details", "agentm@agentm")
+        for line in ("Skills (3)", "Agents (1)", "Hooks (6)"):
+            self.assertIn(line, details)
+
+
+if __name__ == "__main__":
+    unittest.main()

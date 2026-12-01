@@ -12,18 +12,27 @@ version: 0.1.0
 
 **Not for:** a live/continuously-refreshing view (there is no daemon behind this — re-run the skill to refresh), or a substitute for any of the deeper commands it composes (`/doctor` for install-health, `/memory` for the memory engine's own sub-commands, `/report-board-drift` for the operator-confirmed drift-correction cycle). `/console` is the glance; the composed commands are where you go deeper.
 
+## Where agentm is
+
+Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, else, on a machine still installed from a clone, that clone. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+
+```bash
+AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
+[ -n "${AGENTM_HOME:-}" ] || [ -d "$AGENTM" ] || AGENTM="$(bash ~/.claude/hooks/lib/locate-agentm.sh)"
+```
+
 ## Modes
 
 | Mode | What it does |
 |---|---|
-| `python3 harness/skills/console/scripts/console.py` (or the installed equivalent, e.g. `.claude/skills/console/scripts/console.py`) | Terminal report: five sections (Health, Plans, Board drift, Spend, Memory activity), each on its own heading. |
+| `python3 "$AGENTM/harness/skills/console/scripts/console.py"` | Terminal report: five sections (Health, Plans, Board drift, Spend, Memory activity), each on its own heading. |
 | `python3 .../console.py --html [--output PATH]` | Renders the same five sections as a single self-contained static HTML page, extending `scripts/health/observability_console.py`'s already-built spend page (its exact rendered tables are reused, not re-implemented) with the other four sections wrapped around it. Default output path matches the existing console's own convention: `~/.cache/agentm/telemetry/console.html`. |
 
 Both modes are read-only: nothing here mutates the repo, the vault, or the GitHub project board. The board-drift section calls the read-only drift *detector* only (one `gh issue list` read) — never the comment-posting `/report-board-drift` cycle. The heat-policy section always runs in dry-run mode (never passes `--apply`).
 
 ## What each section composes (and where to look if a section says "n/a")
 
-- **Health** — `scripts/status.py`, which reads `scripts/health/health_score.py`'s health-history ledger (the vault, when one resolves, else a device-local fallback — `resolve_history_path()`). Says "n/a" outside an agentm dev checkout, or if no scorecard has ever been recorded (run `bash scripts/health/run-fast-tier.sh | python3 scripts/health/health_score.py --history` once).
+- **Health** — `scripts/status.py`, which reads `scripts/health/health_score.py`'s health-history ledger (the vault, when one resolves, else a device-local fallback — `resolve_history_path()`). Says "n/a" outside an agentm dev checkout, or if no scorecard has ever been recorded (run `bash scripts/health/run-fast-tier.sh | python3 $AGENTM/scripts/health/health_score.py --history` once).
 - **Plans** — `scripts/queue_status_lite.py`, the coordinator's read-only glance over every active plan: a project's open tasks, or a repo-local `.harness/` pair for a project with no vault.
 - **Board drift** — crickets' `src/github-projects/scripts/check_project_sync.py` (a sibling crickets checkout is required; the plugin's own `.harness/project.json` must resolve a `github.repo`). Says "n/a" if no crickets sibling is found, or reports the detector's own graceful-skip line if this repo isn't board-synced.
 - **Spend** — `scripts/runner/aggregator.py` refreshes the SQLite rollup (best-effort; a missing crickets sibling means no refresh, not a failure) and `scripts/health/observability_console.py` reads it.

@@ -6,19 +6,28 @@
 # Runs from scripts/ as cwd so `runner.cli`'s sibling-module import of
 # `vault_lock` (scripts/vault_lock.py) resolves via sys.path.
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$HERE/.." && pwd)"
+# Resolved physically, so a run stays on one release when `current` is flipped
+# under it.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "$HERE/.." && pwd -P)"
+# The runner is agentm: with AGENTM_HOME unset it runs its own tree, which is
+# the one its trigger named (`current` on an installed machine). AGENTM_HOME
+# overrides that the way it does everywhere (harness/hooks/lib/locate-agentm.sh),
+# and one that names no agentm tree is an error.
+if [[ -n "${AGENTM_HOME:-}" ]]; then
+    _asked="$(bash "$REPO_ROOT/harness/hooks/lib/locate-agentm.sh")"
+    _asked="$(cd "$_asked" && pwd -P)"
+    if [[ "$_asked" != "$REPO_ROOT" ]]; then
+        exec bash "$_asked/scripts/agentm-runner.sh" "$@"
+    fi
+fi
+# The tree a job's command runs from, for a command that names an engine file
+# by more than the `../harness/...` its working directory gives it.
+export AGENTM_ROOT="$REPO_ROOT"
 cd "$HERE"
-# `runner.cli`'s --jobs-dir/--harness-dir default to CWD-relative paths
-# (".harness/jobs", ".harness"), which only resolve correctly from the repo
-# root. Since this script must cd into scripts/ for the sibling import above,
-# those defaults would silently resolve to scripts/.harness/jobs -- a
-# directory that never exists, so `manifest.load_manifests()` returns []
-# (its own documented "fresh install, no jobs configured" contract, not an
-# error) instead of failing loud. Every launchd-triggered cycle since this
-# script was first built (2026-07-05) has run clean with zero jobs discovered
-# for exactly this reason -- pass the repo-root-anchored paths explicitly so
-# job discovery no longer depends on the cd above.
+# Where the jobs and their state live is runner/home.py's to say. Neither default
+# is relative to a working directory: until 2026-07 the jobs folder was, this
+# script's `cd` above moved it, and every cycle ran clean with zero jobs found.
 # A launchd LaunchAgent gets no shell profile and no environment beyond what
 # the plist's own EnvironmentVariables block sets (PATH only, on this
 # machine) -- MEMORY_ROOT is never one of them. A job manifest's own
@@ -60,7 +69,7 @@ if [[ -n "${MEMORY_ROOT:-}" ]]; then
     export MEMORY_VAULT_PATH="$MEMORY_ROOT"
 fi
 
-python3 -m runner.cli "$@" --jobs-dir "$REPO_ROOT/.harness/jobs" --harness-dir "$REPO_ROOT/.harness"
+python3 -m runner.cli "$@"
 _runner_exit=$?
 
 # Commit the engine state repo, if it is one (filing-v2 part 2a). Machine

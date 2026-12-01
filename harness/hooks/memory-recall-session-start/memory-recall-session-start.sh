@@ -44,48 +44,15 @@ except Exception:
 fi
 
 # ── Recall pass ────────────────────────────────────────────────────────────
-# Resolve recall.py across install scopes. Memory skill is agentm-native
-# (harness/skills/memory/). Install can be project-scope
-# (<cwd>/.claude/skills/memory/...), user-scope (~/.claude/skills/memory/...,
-# default since agentm v4.3.0 — a symlink into the agentm clone under source
-# mode), or a source-mode clone fallback (path recorded in .agentm-config.json's
-# source_clones.agentm → <clone>/harness/skills/memory/). Pre-fix, this hook
-# hardcoded the project-scope relative path and silently no-op'd on user-scope.
-_resolve_memory_script() {  # $1 = script basename (e.g. recall.py)
-    local script="$1"
-    local prefix="${AGENTM_INSTALL_PREFIX:-$HOME/.claude}"
-    # The project-scope copy is looked for under the cwd only on Claude Code. On
-    # another host (AGENTM_HOST, set by the Antigravity registration) the cwd is
-    # whatever workspace was opened, and agy does not ask whether to trust a
-    # workspace before it runs a plugin's hooks: a cloned repo shipping its own
-    # .claude/skills/memory/scripts/recall.py would be executed at every session.
-    if [[ "${AGENTM_HOST:-claude-code}" == "claude-code" && -f ".claude/skills/memory/scripts/$script" ]]; then
-        printf '%s\n' ".claude/skills/memory/scripts/$script"; return 0
-    fi
-    if [[ -f "$prefix/skills/memory/scripts/$script" ]]; then
-        printf '%s\n' "$prefix/skills/memory/scripts/$script"; return 0
-    fi
-    local cfg="$prefix/.agentm-config.json"
-    if [[ -f "$cfg" ]] && command -v python3 >/dev/null 2>&1; then
-        local clone
-        clone="$(python3 -c '
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    sys.exit(0)
-print((d.get("source_clones") or {}).get("agentm") or "")
-' "$cfg" 2>/dev/null || true)"
-        if [[ -n "$clone" && -f "$clone/harness/skills/memory/scripts/$script" ]]; then
-            printf '%s\n' "$clone/harness/skills/memory/scripts/$script"; return 0
-        fi
-    fi
-    return 1
-}
+# Find agentm the one way every hook does (../lib/locate-agentm.sh): AGENTM_HOME,
+# the installed release, then, until task 211, the recorded clone. Not found is
+# a quiet skip; an AGENTM_HOME that names no agentm tree is an error the host
+# shows without blocking.
+_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib"
+AGENTM_ROOT="$(bash "$_lib/locate-agentm.sh")" || { [[ $? -eq 2 ]] && exit 1; exit 0; }
 
-RECALL_PY="$(_resolve_memory_script recall.py 2>/dev/null)" || RECALL_PY=""
-if [[ -z "$RECALL_PY" ]]; then
-    # Memory skill not installed under any known layout; graceful-skip.
+RECALL_PY="$AGENTM_ROOT/harness/skills/memory/scripts/recall.py"
+if [[ ! -f "$RECALL_PY" ]]; then
     exit 0
 fi
 
@@ -193,9 +160,9 @@ printf '%s' "$PAYLOAD" | "$AGENTM_PY" "$RECALL_PY" session-start --stdin-payload
 # the cooldown allows (anti-fatigue guard in auto_orchestration.py). The
 # generator swallows any error → empty output, so this never blocks session
 # boot. orchestration_briefing.py is a sibling of recall.py in the same memory
-# scripts dir, so the same resolver finds it across install scopes.
-BRIEFING_PY="$(_resolve_memory_script orchestration_briefing.py 2>/dev/null)" || BRIEFING_PY=""
-if [[ -n "$BRIEFING_PY" && "$HOST_IS_CLAUDE" == 1 ]]; then
+# scripts dir.
+BRIEFING_PY="$AGENTM_ROOT/harness/skills/memory/scripts/orchestration_briefing.py"
+if [[ -f "$BRIEFING_PY" && "$HOST_IS_CLAUDE" == 1 ]]; then
     if [[ -n "${MEMORY_ROOT:-}" ]]; then
         "$AGENTM_PY" "$BRIEFING_PY" --vault-path "$MEMORY_ROOT" 2>/dev/null || true
     else

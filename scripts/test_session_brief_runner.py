@@ -84,14 +84,14 @@ class TheBriefReadsTheCycleWhereTheRunnerWritesIt(unittest.TestCase):
     elsewhere, so a moved cache root left the brief reading a file the runner
     no longer wrote."""
 
-    def test_it_follows_the_cache_root(self):
-        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": td}):
+    def test_it_follows_the_runner_home(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": td}):
             self.assertEqual(session_brief.default_runner_cycle_path(),
-                             Path(td) / "agentm" / "runner" / "last-cycle.json")
+                             Path(td) / "state" / "last-cycle.json")
             self.assertEqual(session_brief.default_runner_cycle_path(), runner_state.cycle_summary_path())
 
-    def test_with_no_cache_root_it_is_the_path_the_live_runner_writes(self):
-        without = {k: v for k, v in os.environ.items() if k != "XDG_CACHE_HOME"}
+    def test_with_nothing_set_it_is_the_path_the_live_runner_writes(self):
+        without = {k: v for k, v in os.environ.items() if k not in ("XDG_CACHE_HOME", "AGENTM_RUNNER_HOME")}
         with tempfile.TemporaryDirectory() as td, \
                 mock.patch.dict(os.environ, without, clear=True), \
                 mock.patch.object(Path, "home", return_value=Path(td)):
@@ -99,13 +99,13 @@ class TheBriefReadsTheCycleWhereTheRunnerWritesIt(unittest.TestCase):
                              Path(td) / ".cache" / "agentm" / "runner" / "last-cycle.json")
 
     def test_a_refusal_the_runner_left_reaches_the_brief_by_default(self):
-        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": td}):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": td}):
             cycle = runner_state.cycle_summary_path()
             # Refuse before writing: were the runner's root ever to stop
             # following the variable, this would write the live runner's own
             # record on a real machine.
             self.assertIn(Path(td), cycle.parents,
-                          f"the runner's cycle summary no longer follows XDG_CACHE_HOME ({cycle}); "
+                          f"the runner's cycle summary no longer follows AGENTM_RUNNER_HOME ({cycle}); "
                           "refusing to write where the live runner keeps its records")
             cycle.parent.mkdir(parents=True)
             cycle.write_text(json.dumps({"at": 1.0, "loaded": 0, "refused": [
@@ -113,7 +113,7 @@ class TheBriefReadsTheCycleWhereTheRunnerWritesIt(unittest.TestCase):
             self.assertEqual([r["file"] for r in session_brief.runner_refusals()], ["a.yaml"])
 
     def test_no_cycle_reads_as_no_refusal_and_makes_nothing(self):
-        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": td}):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": td}):
             self.assertEqual(session_brief.runner_refusals(), [])
             self.assertEqual(session_brief.parked_jobs(), [])
             self.assertFalse(runner_state.default_state_root().exists(),

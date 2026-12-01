@@ -158,6 +158,18 @@ The four feed each other. **Experience** writes into **Memory** and, over time, 
 
 One rule holds across all four: the dependency arrow points one way. The pillars and their components rest on the substrate; crickets tools reach *up* into the pillars — drawing on Memory, asking Opinions by name, wielded by Personas — and the substrate reaches for nothing below it. A bare agentm — all four pillars, no tools bolted on — is whole on its own.
 
+## How it is installed
+
+agentm runs from a released package, never from the clone it was built in. A release is one archive, checked against its checksum and unpacked to `~/.local/share/agentm/releases/<version>/`. `current` is a link to the release in use, and everything reads through it:
+
+- **Hooks, skills and jobs** find the engine with one lookup, `harness/hooks/lib/locate-agentm.sh` and its Python and PowerShell twins: `AGENTM_HOME`, then `current`. An `AGENTM_HOME` that is wrong is an error. Until task 211 the lookup ends in the clone the installer recorded, which is how a machine that has not moved keeps running.
+- **Claude Code** reads the `agentm` plugin from a directory marketplace at `current/claude`. The plugin holds the hooks, the skills and the agent, and no engine code. Pointing `current` at another release moves all of them together.
+- **Antigravity** gets a plugin whose handlers run the same hook scripts through `current`.
+- **The daemon** is copied out of the release into `~/.local/bin`, so a rollback takes it back too.
+- **The runner's** jobs and history are this machine's, in `~/.agentm/runner` ([Runner](agentm-runner.md)).
+
+`agentm-update` installs, selects and rolls back. A candidate and the release it becomes are the same files: the version inside is plain, and only the git tag carries a candidate number. CI installs the package into a fresh HOME with no clone, on macOS and Linux, and runs every hook, a runner pass and a memory round trip.
+
 ## References
 
 The component-level sources now live in each pillar's child design (linked above). This parent keeps the high-level map.
@@ -193,6 +205,8 @@ The component-level sources now live in each pillar's child design (linked above
 - **V8 — Collective memory, multi-agent concurrency (speculative tail):** a multi-agent dispatcher over one shared vault (queue/lease coordination, briefing/unblock flows, worktree-per-claim).
 
 ## Amendment log
+
+**2026-11-30 — agentm installs from a package (task 209).** The body gains *How it is installed*. The package is an explicit list of runtime files, built to the same bytes twice; a test fails when a packaged file needs one that is not listed. Why not only a Claude plugin: the runner, the daemon and Antigravity need the engine outside Claude. Why a plugin read through `current` and not bare files in `~/.claude`: one link flip moves hooks, skills and engine together, and a user-level skill cannot be replaced for one folder, so its development copy could not be tried. The skills are `/agentm:memory`, `/agentm:doctor` and `/agentm:console` there. Why the updater is one standard-library file copied out of the release: it has to run when the release `current` names does not. Why an older install's files are moved to a backup only after the plugin that replaces them is in: a failed plugin install must leave the hooks that were running. Why the clone's lookups and the installer's source mode stay: task 211 switches the machine and removes them. *Re-audit triggers:* a Claude Code release that stops reading a directory marketplace in place; a runtime file that the package test does not see because its name is computed; a Windows package.
 
 **2026-10-03 — forward learning's retirement is reconciled into this body (task 185, step 1).** Wording only; the decision and its reasons are in the [Experience design](agentm-experience-and-dreaming.md)'s amendment log. *Re-audit trigger:* none of its own.
 

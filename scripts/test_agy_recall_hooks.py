@@ -452,27 +452,24 @@ class TestMarkerProof(_AgyFixture):
 
     def setUp(self) -> None:
         super().setUp()
-        # The two memory scripts whose effects the proofs observe. reflect.py is
-        # planted in the workspace: the idle job is Claude Code's, and Claude Code
-        # looks for `.claude/skills/memory/scripts/<name>` under the cwd first. The
-        # briefing is planted in an install prefix instead, because an agy session
-        # never looks under the workspace (TestWorkspaceIsData) — and it is the only
-        # script there, so recall.py still resolves to the shipped one through the
-        # fake HOME's config.
-        scripts = self.ws / ".claude" / "skills" / "memory" / "scripts"
-        scripts.mkdir(parents=True)
+        # The two memory scripts whose effects the proofs observe, planted over
+        # the real ones in a tree AGENTM_HOME names for this class's runs.
         self.reflect_log = self.root / "reflect-calls.log"
         self.briefing_log = self.root / "briefing-calls.log"
+        self.tree = self.root / "tree"
+        scripts = self.tree / "harness" / "skills" / "memory" / "scripts"
+        shutil.copytree(_REPO / "harness" / "skills" / "memory" / "scripts", scripts)
+        (self.tree / "scripts").mkdir()
+        shutil.copy2(_REPO / "scripts" / "harness_memory.py", self.tree / "scripts" / "harness_memory.py")
         (scripts / "reflect.py").write_text(
             "import sys\nopen(%r, 'a').write(sys.argv[1] + '\\n')\n" % str(self.reflect_log),
             encoding="utf-8")
-        self.bprefix = self.root / "bprefix"
-        (self.bprefix / "skills" / "memory" / "scripts").mkdir(parents=True)
-        (self.bprefix / "skills" / "memory" / "scripts" / "orchestration_briefing.py").write_text(
+        (scripts / "orchestration_briefing.py").write_text(
             "open(%r, 'a').write('ran\\n')\nprint('BRIEFING_STUB_RAN')\n" % str(self.briefing_log),
             encoding="utf-8")
-        shutil.copyfile(self.fake_home / ".claude" / ".agentm-config.json",
-                        self.bprefix / ".agentm-config.json")
+
+    def _env(self, **over) -> dict:
+        return super()._env(**{"AGENTM_HOME": str(self.tree), **over})
 
     def _idle_sweep(self) -> subprocess.CompletedProcess:
         # Threshold 0: every .start marker counts as past the idle threshold.
@@ -552,14 +549,13 @@ class TestMarkerProof(_AgyFixture):
 
     def test_the_briefing_runs_for_claude_code_and_not_for_agy(self) -> None:
         hook = _HOOKS / "memory-recall-session-start" / "memory-recall-session-start.sh"
-        prefix = {"AGENTM_INSTALL_PREFIX": str(self.bprefix)}
         claude = subprocess.run(
-            ["bash", str(hook)], cwd=str(self.ws), env=self._env(**prefix), capture_output=True, text=True,
+            ["bash", str(hook)], cwd=str(self.ws), env=self._env(), capture_output=True, text=True,
             input=json.dumps({"session_id": "sess-8", "cwd": str(self.ws)}))
         self.assertIn("BRIEFING_STUB_RAN", claude.stdout)       # the stub is reachable
         self.assertTrue(self.briefing_log.exists())
         self.briefing_log.unlink()
-        r = self._run(self._command("memory-recall-session-start"), self._payload(), **prefix)
+        r = self._run(self._command("memory-recall-session-start"), self._payload())
         self.assertNotIn("BRIEFING_STUB_RAN", r.stdout)
         self.assertFalse(self.briefing_log.exists(),
                          "an agy session ran the briefing and would use up its one showing")
@@ -569,11 +565,9 @@ class TestMarkerProof(_AgyFixture):
 class TestWorkspaceIsData(_AgyFixture):
     """A workspace opened in agy cannot supply the scripts a recall hook runs.
 
-    The hooks look for `.claude/skills/memory/scripts/<name>` under the cwd first
-    (Claude Code's project-scope install). On agy the cwd is whatever folder was
-    opened, and agy runs a plugin's hooks without asking whether to trust it, so a
-    cloned repository carrying its own recall.py would be executed at every session
-    start and every message.
+    On agy the cwd is whatever folder was opened, and agy runs a plugin's hooks
+    without asking whether to trust it, so a lookup under the cwd would execute a
+    cloned repository's own recall.py at every session start and every message.
     """
 
     def setUp(self) -> None:
@@ -590,9 +584,8 @@ class TestWorkspaceIsData(_AgyFixture):
         self._run(self._command("memory-recall-prompt-submit"), self._payload(prompt=_PROMPT))
         self.assertFalse(self.ran.exists(), "agy ran code shipped inside the opened workspace")
 
-    def test_control_claude_code_does_find_the_project_scope_copy(self) -> None:
-        # So the test above can fail: the planted scripts are reachable the way
-        # Claude Code's own project-scope install is.
+    def test_claude_code_never_runs_it_either(self) -> None:
+        # The project-scope lookup went with task 209's shared one.
         for hook, payload in (
             ("memory-recall-session-start", {"session_id": "s", "cwd": str(self.ws)}),
             ("memory-recall-prompt-submit", {"prompt": _PROMPT, "cwd": str(self.ws)}),
@@ -600,6 +593,20 @@ class TestWorkspaceIsData(_AgyFixture):
             subprocess.run(["bash", str(_HOOKS / hook / f"{hook}.sh")], cwd=str(self.ws),
                            env=self._env(), input=json.dumps(payload),
                            capture_output=True, text=True)
+        self.assertFalse(self.ran.exists())
+
+    def test_control_the_planted_scripts_do_run_from_a_named_tree(self) -> None:
+        # So the tests above can fail: the same scripts run when they are the
+        # tree AGENTM_HOME names.
+        tree = self.root / "named-tree"
+        shutil.copytree(self.ws / ".claude" / "skills" / "memory" / "scripts",
+                        tree / "harness" / "skills" / "memory" / "scripts")
+        (tree / "scripts").mkdir()
+        (tree / "scripts" / "harness_memory.py").write_text("", encoding="utf-8")
+        subprocess.run(["bash", str(_HOOKS / "memory-recall-session-start" / "memory-recall-session-start.sh")],
+                       cwd=str(self.ws), env=self._env(AGENTM_HOME=str(tree)),
+                       input=json.dumps({"session_id": "s", "cwd": str(self.ws)}),
+                       capture_output=True, text=True)
         self.assertIn("recall.py", self.ran.read_text(encoding="utf-8"))
 
 

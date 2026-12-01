@@ -81,6 +81,7 @@ if str(_HERE / "health") not in sys.path:
     sys.path.insert(0, str(_HERE / "health"))
 
 from runner import manifest as manifest_mod  # noqa: E402
+from runner import home as home_mod  # noqa: E402
 from runner import state as state_mod  # noqa: E402
 from runner import watchdog as watchdog_mod  # noqa: E402
 # The autonomy channels' own config readers — reused, never re-derived, so a
@@ -268,7 +269,7 @@ def check_runner_job(repo: Path, job_name: str, *, state_root: Optional[Path] = 
     template_path = repo / "templates" / "jobs" / f"{job_name}.yaml"
     if not template_path.is_file():
         return Check(job_name, "UNVERIFIED", f"no shipped template at {template_path}")
-    registered_path = repo / ".harness" / "jobs" / f"{job_name}.yaml"
+    registered_path = home_mod.jobs_dir(repo) / f"{job_name}.yaml"
     marker = state_mod.read_marker(job_name, state_root=state_root)
     last_run = state_mod.last_run_epoch(marker)
     if not registered_path.is_file():
@@ -442,7 +443,7 @@ def check_job_config(
 ) -> Check:
     """Registration says the job runs; this says it can do something when it does."""
     name = f"{job_name}:config"
-    registered_path = repo / ".harness" / "jobs" / f"{job_name}.yaml"
+    registered_path = home_mod.jobs_dir(repo) / f"{job_name}.yaml"
     if not registered_path.is_file():
         return Check(
             name, "UNVERIFIED",
@@ -529,12 +530,12 @@ def check_unattended_merge_gate(
     `ask`, the remedy (and the whole where-to-provision ruling) should be
     re-audited — see the design's re-audit trigger."""
     name = "unattended-merge-gate"
-    registered = repo / ".harness" / "jobs" / f"{_UNATTENDED_DISPATCH_JOB}.yaml"
+    registered = home_mod.jobs_dir(repo) / f"{_UNATTENDED_DISPATCH_JOB}.yaml"
     if not registered.is_file():
         return Check(
             name, "OK",
             f"no unattended-dispatch job registered ({_UNATTENDED_DISPATCH_JOB}.yaml "
-            "absent from .harness/jobs/) — the merge gate isn't exercised on this machine",
+            "absent from the runner's jobs folder) — the merge gate isn't exercised on this machine",
         )
     path = settings_path if settings_path is not None else global_claude_settings_path()
     remedy = (

@@ -2,8 +2,8 @@
 # (agentm-vault plan 04, task 6).
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
-# .harness/jobs/ is gitignored; register by copying this template to
-# .harness/jobs/morning-note.yaml.
+# ~/.agentm/runner/jobs/ is per-machine data; register by copying this
+# template to ~/.agentm/runner/jobs/morning-note.yaml.
 #
 # One page, <memory root>/diagnostics/morning/latest_morning_note.md,
 # rewritten each morning, with the morning's row in history.jsonl beside it

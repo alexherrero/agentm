@@ -7,13 +7,13 @@
 # by hand. This is the first registration.
 #
 # Per agentm-runner.md's job-manifest contract — the as-built schema is
-# scripts/runner/manifest.py, which this file follows. .harness/jobs/ is
-# gitignored (per-project runtime state, same as every other .harness/*
-# file), so this templates/ copy is the tracked, shipped source. Register it
-# by copying to .harness/jobs/vault-lint.yaml in a repo that runs the agentm
-# runner (scripts/agentm-runner.sh). No capability has an install-time
-# auto-seeding step for runner jobs yet — wiring install.sh is a separate,
-# not-yet-decided follow-up, same as every sibling template.
+# scripts/runner/manifest.py, which this file follows. ~/.agentm/runner/jobs/
+# is per-machine data, so this templates/ copy is the tracked, shipped source.
+# Register it by copying to ~/.agentm/runner/jobs/vault-lint.yaml on the
+# machine that runs the agentm runner (scripts/agentm-runner.sh). No
+# capability has an install-time auto-seeding step for runner jobs yet —
+# wiring install.sh is a separate, not-yet-decided follow-up, same as every
+# sibling template.
 #
 # Cadence: "weekly" — a lint audit over the whole vault is a low-urgency,
 # operator-review surface (the same shape as a dependency audit), not a

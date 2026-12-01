@@ -18,11 +18,13 @@ and the session brief — plus the reset itself.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "scripts"))
@@ -186,6 +188,9 @@ class TheDoctorsRow(unittest.TestCase):
                     "command: echo hello\ntier: T2\ndry_run: false\n")
         (tmp / "templates" / "jobs" / f"{name}.yaml").write_text(manifest, encoding="utf-8")
         (tmp / ".harness" / "jobs" / f"{name}.yaml").write_text(manifest, encoding="utf-8")
+        runner_home = mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": str(tmp / ".harness")})
+        runner_home.start()
+        self.addCleanup(runner_home.stop)
         return tmp
 
     def test_a_parked_job_fails_the_row_and_names_the_remedy(self):

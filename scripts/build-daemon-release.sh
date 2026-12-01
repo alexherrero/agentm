@@ -3,18 +3,27 @@
 # release archives with build metadata stamped by scripts/daemon-ldflags.sh.
 #
 # Usage:
-#   scripts/build-daemon-release.sh [--out DIR] [--targets "os/arch ..."]
+#   scripts/build-daemon-release.sh --version X.Y.Z [--out DIR] [--targets "os/arch ..."]
+#
+# The version is the plain one it is given, never `git describe`'s: a candidate
+# and the release it becomes are the same files. Each archive's line is put in
+# DIR/SHA256SUMS.txt beside whatever is already listed there.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DAEMON_SRC="$REPO_ROOT/daemon"
 OUT_DIR="$REPO_ROOT/dist/daemon-release"
+VERSION=""
 TARGETS="darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out)
       OUT_DIR="${2:?missing directory after --out}"
+      shift 2
+      ;;
+    --version)
+      VERSION="${2:?missing version after --version}"
       shift 2
       ;;
     --targets)
@@ -32,8 +41,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-VERSION="$(git -C "$REPO_ROOT" describe --tags --always 2>/dev/null || echo "dev")"
-LDFLAGS="$("$REPO_ROOT/scripts/daemon-ldflags.sh" "$REPO_ROOT" 2>/dev/null || true)"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "build-daemon-release: --version must be a plain X.Y.Z (got '$VERSION')" >&2
+  exit 2
+fi
+LDFLAGS="$("$REPO_ROOT/scripts/daemon-ldflags.sh" "$REPO_ROOT" "v$VERSION")"
 
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
@@ -75,19 +87,23 @@ PY
     fi
   else
     archive="$OUT_DIR/agentm-${VERSION}-${goos}-${goarch}.tar.gz"
-    tar -C "$STAGING" -czf "$archive" "agentm-${VERSION}-${goos}-${goarch}"
+    # macOS tar would add an AppleDouble file beside each one.
+    COPYFILE_DISABLE=1 tar -C "$STAGING" -czf "$archive" "agentm-${VERSION}-${goos}-${goarch}"
   fi
   artifacts+=("$(basename "$archive")")
 done
 
-(
-  cd "$OUT_DIR"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "${artifacts[@]}" > SHA256SUMS.txt
-  else
-    shasum -a 256 "${artifacts[@]}" > SHA256SUMS.txt
-  fi
-)
+PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO_ROOT/scripts" "$OUT_DIR" "${artifacts[@]}" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import build_release
+
+out = Path(sys.argv[2])
+for name in sys.argv[3:]:
+    build_release.add_checksum(out, out / name)
+PY
 
 echo "==> release artifacts in $OUT_DIR:"
 ls -lh "$OUT_DIR"

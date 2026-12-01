@@ -2,8 +2,8 @@
 # observability ledger's digest ladder (PLAN-observability-console task 2).
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
-# .harness/jobs/ is gitignored; register by copying this template to
-# .harness/jobs/observability-digest-3day.yaml.
+# ~/.agentm/runner/jobs/ is per-machine data; register by copying this
+# template to ~/.agentm/runner/jobs/observability-digest-3day.yaml.
 #
 # Siblings: observability-digest-weekly.yaml (7d) and observability-digest-
 # monthly.yaml (trend-only, reads the digest-history ledger rather than the
