@@ -97,15 +97,9 @@ func (s sidecarFiles) Rekey(from, to string) (bool, error) {
 					moved = true
 					return 1
 				}
-				// The note's own record wins; it only gains what it lacks, so a
-				// clock the daemon wrote with a date alone gets its fingerprint.
 				if have, ok := there.(map[string]any); ok {
 					if rec, ok := old.(map[string]any); ok {
-						for k, v := range rec {
-							if _, has := have[k]; !has {
-								have[k] = v
-							}
-						}
+						foldRecord(have, rec)
 					}
 				}
 				return 1
@@ -120,6 +114,32 @@ func (s sidecarFiles) Rekey(from, to string) (bool, error) {
 		}
 	}
 	return learned, nil
+}
+
+// foldRecord folds one sidecar record into another for the same note: the later
+// of each date, the sum of each counter, and whatever only the folded one has. The
+// record already at the path can be the older of the two, when a note comes back to
+// where it once was, so neither side is taken whole.
+func foldRecord(into, from map[string]any) {
+	for k, v := range from {
+		have, taken := into[k]
+		if !taken {
+			into[k] = v
+			continue
+		}
+		switch v := v.(type) {
+		case float64:
+			if n, ok := have.(float64); ok {
+				into[k] = n + v
+			}
+		case string:
+			// ISO dates, so the later sorts last. The fingerprint stays the
+			// record's own.
+			if d, ok := have.(string); ok && strings.HasPrefix(k, "last_") && v > d {
+				into[k] = v
+			}
+		}
+	}
 }
 
 // PlanReconcile pairs every record the engine holds for a path that is gone

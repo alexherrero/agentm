@@ -278,6 +278,41 @@ func TestANoteRecalledAtItsNewPathIsNotAMoveToReport(t *testing.T) {
 	}
 }
 
+// A note that comes back to where it once was has a stale record waiting there.
+// Folding keeps the later date and every hit, whichever record held them.
+func TestFoldingARecordKeepsTheLaterDateAndEveryHit(t *testing.T) {
+	vault, root := nestedVault(t)
+	state := t.TempDir()
+	cfg := &config.Config{VaultPath: vault, MemoryRoot: "agent", EngineStateDir: state}
+
+	print := writeBaseNote(t, root, "memory/procedural/a.md", "a body")
+	const from, to = "agent/memory/semantic/a.md", "agent/memory/procedural/a.md"
+	for name, blob := range map[string]string{
+		".lifecycle.json": `{"version": 2, "entries": {
+			"` + from + `": {"last_access": "2026-11-30", "fingerprint": "` + print + `"},
+			"` + to + `": {"last_access": "2026-07-01"}}}`,
+		".heat.json": `{"version": 2, "entries": {
+			"` + from + `": {"hits": 40, "hit_sessions": 8, "last_hit": "2026-11-30"},
+			"` + to + `": {"hits": 2, "hit_sessions": 1, "last_hit": "2026-07-01"}}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(state, name), []byte(blob), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := Run(cfg, Options{Apply: true, Force: true,
+		Now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := sidecarEntries(t, state, ".lifecycle.json")[to]; rec["last_access"] != "2026-11-30" {
+		t.Errorf("the clock went back to %v", rec["last_access"])
+	}
+	rec := sidecarEntries(t, state, ".heat.json")[to]
+	if rec["hits"] != 42.0 || rec["hit_sessions"] != 9.0 || rec["last_hit"] != "2026-11-30" {
+		t.Errorf("the counters folded to %v", rec)
+	}
+}
+
 // A report pass reads and writes nothing, so the sidecar is as it was.
 func TestAReportPassLeavesTheSidecarAlone(t *testing.T) {
 	vault, root := nestedVault(t)
