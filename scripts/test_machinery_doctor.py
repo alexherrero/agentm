@@ -321,11 +321,29 @@ class CrossRepoChecksTests(unittest.TestCase):
             root = Path(td)
             scripts_dir = root / "src" / "development-lifecycle" / "scripts"
             scripts_dir.mkdir(parents=True)
-            for n in ("preflight_reconcile.py", "check-plan-grounding.py", "escalation_tripwire.py",
+            # check-plan-grounding.py is absent on purpose: crickets retired it
+            # (its test_dead_weight_retired.py fails if the script comes back),
+            # so wanting it made this row FAIL on a healthy checkout.
+            for n in ("preflight_reconcile.py", "escalation_tripwire.py",
                       "agentm_bridge.py", "doctor_worktrees.py"):
                 (scripts_dir / n).write_text("", encoding="utf-8")
             c = md.check_crickets_coordination_suite(root)
             self.assertEqual(c.status, "OK")
+
+    def test_coordination_suite_names_each_script_that_goes_missing(self):
+        wanted = ("preflight_reconcile.py", "escalation_tripwire.py",
+                  "agentm_bridge.py", "doctor_worktrees.py")
+        for gone in wanted:
+            with self.subTest(gone), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                scripts_dir = root / "src" / "development-lifecycle" / "scripts"
+                scripts_dir.mkdir(parents=True)
+                for n in wanted:
+                    if n != gone:
+                        (scripts_dir / n).write_text("", encoding="utf-8")
+                c = md.check_crickets_coordination_suite(root)
+                self.assertEqual(c.status, "FAIL")
+                self.assertIn(gone, c.detail)
 
     def test_coordination_suite_fail_when_missing(self):
         with tempfile.TemporaryDirectory() as td:

@@ -9,6 +9,7 @@ from an instrument known to drift.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import pathlib
 import sys
@@ -137,6 +138,116 @@ class TheAccumulation(unittest.TestCase):
         self._serve(same_hash)
         got = job.run(self.vault, cap=10.0)
         self.assertEqual(got["judged_tonight"], 2)
+
+
+class AFailedCallIsNotAVerdict(TheAccumulation):
+    """A call with no verdict is kept apart, retried a little, and never
+    counted. Inherits the whole accumulation contract: none of it may bend."""
+
+    NOW = 1_800_000_000.0
+
+    @staticmethod
+    def _fails(_p, **_kw):
+        return {"result": "Not logged in", "total_cost_usd": 0.0}
+
+    @staticmethod
+    def _answers(_p, **_kw):
+        return {"result": '{"verdict": "sufficient"}', "total_cost_usd": 0.20}
+
+    def _judge_with(self, fn):
+        sc.completeness_grade._call_claude_json = fn
+
+    def _turns(self, n, days_old=1, start=0):
+        ts = datetime.datetime.fromtimestamp(
+            self.NOW - days_old * 86400, datetime.timezone.utc)
+        return [{**t, "ts": ts.isoformat().replace("+00:00", "Z")}
+                for t in turns(n, start)]
+
+    def _pool(self):
+        return json.loads(job.pool_path(self.vault).read_text())
+
+    def test_a_failed_call_is_not_counted_and_is_asked_again(self):
+        self._serve(self._turns(1))
+        self._judge_with(self._fails)
+        got = job.run(self.vault, cap=10.0, now=self.NOW)
+        self.assertEqual((got["judged_tonight"], got["pool_total"]), (0, 0))
+        self.assertEqual((got["failed_tonight"], got["pool_failed"]), (1, 1))
+        self._judge_with(self._answers)
+        got = job.run(self.vault, cap=10.0, now=self.NOW + 86400)
+        self.assertEqual((got["judged_tonight"], got["pool_total"]), (1, 1))
+        # And having answered, it is done.
+        got = job.run(self.vault, cap=10.0, now=self.NOW + 2 * 86400)
+        self.assertEqual(got["judged_tonight"], 0)
+
+    def test_an_old_pools_failed_rows_leave_the_count_and_are_kept(self):
+        # The live pool on 2026-11-30: failures sitting among the verdicts.
+        path = job.pool_path(self.vault)
+        path.parent.mkdir(parents=True)
+        bad = [{"turn_key": f"s{i}:t{i}", "verdict": None, "ts": f"t{i}",
+                "failures": 1} for i in range(4)]
+        good = [{"turn_key": f"s{i}:t{i}", "verdict": v, "ts": f"t{i}"}
+                for i, v in enumerate(("sufficient", "insufficient", "n/a"),
+                                      start=4)]
+        path.write_text(json.dumps({"rows": bad + good, "runs": []}))
+        self._serve([])
+        got = job.run(self.vault, cap=10.0, now=self.NOW)
+        self.assertEqual((got["pool_total"], got["pool_failed"]), (3, 4))
+        self.assertEqual(self._pool()["rows"], good)
+        self.assertEqual(self._pool()["failed"], bad)
+        # A second load moves nothing and duplicates nothing.
+        job.run(self.vault, cap=10.0, now=self.NOW)
+        self.assertEqual(self._pool()["failed"], bad)
+
+    def test_old_failures_are_not_retried_and_do_not_return_as_new(self):
+        old = self._turns(50, days_old=job.RETRY_DAYS + 1)
+        path = job.pool_path(self.vault)
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"rows": [
+            {"turn_key": sc.turn_key(t), "verdict": None, "ts": t["ts"]}
+            for t in old], "runs": []}))
+        self._serve(old + self._turns(2, start=100))
+        self._judge_with(self._answers)
+        got = job.run(self.vault, cap=10.0, now=self.NOW)
+        self.assertEqual(got["judged_tonight"], 2)
+
+    def test_retries_cannot_take_the_night(self):
+        path = job.pool_path(self.vault)
+        path.parent.mkdir(parents=True)
+        recent = self._turns(40)
+        path.write_text(json.dumps({"rows": [
+            {"turn_key": sc.turn_key(t), "verdict": None, "ts": t["ts"]}
+            for t in recent], "runs": []}))
+        self._serve(recent + self._turns(40, start=100))
+        self._judge_with(self._answers)
+        # Just under $2, so ten calls at $0.20 reach it whatever the rounding.
+        job.run(self.vault, cap=1.95, now=self.NOW)
+        keys = [r["turn_key"].split(":")[0] for r in self._pool()["rows"]]
+        self.assertEqual(len(keys), 10)
+        retried = [k for k in keys if int(k[1:]) < 100]
+        self.assertEqual(len(retried), job.RETRIES_PER_NIGHT)
+
+    def test_a_turn_that_always_fails_is_given_up_on(self):
+        self._serve(self._turns(1))
+        self._judge_with(self._fails)
+        calls = []
+        for _ in range(job.MAX_ATTEMPTS + 2):
+            calls.append(
+                job.run(self.vault, cap=10.0, now=self.NOW)["failed_tonight"])
+        self.assertEqual(calls, [1] * job.MAX_ATTEMPTS + [0, 0])
+
+    def test_a_dead_login_ends_the_night_early(self):
+        # The night of 2026-10-31 asked 1,928 turns and every call failed.
+        self._serve(self._turns(60))
+        self._judge_with(self._fails)
+        got = job.run(self.vault, cap=2.0, now=self.NOW)
+        self.assertEqual(got["failed_tonight"], job.STOP_AFTER_FAILURES)
+        self.assertTrue(got["stopped_on_failures"])
+        self.assertEqual(got["unjudged_remaining"],
+                         60 - job.STOP_AFTER_FAILURES)
+        # The turns it never asked are untouched and come first-class tomorrow.
+        self._judge_with(self._answers)
+        got = job.run(self.vault, cap=100.0, now=self.NOW)
+        self.assertGreaterEqual(got["judged_tonight"], 55)
 
 
 if __name__ == "__main__":
