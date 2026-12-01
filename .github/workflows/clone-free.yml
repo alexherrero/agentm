@@ -1,0 +1,57 @@
+name: "[T] Clone-free Install"
+
+# An installed agentm must never depend on a clone (task 209). This builds the
+# release package, deletes the checkout, installs the package into a fresh HOME
+# where neither repository exists, and then runs every hook, one runner pass and
+# a capture, search and recall round trip. scripts/clone_free_test.py is the test;
+# `ci-all` gates on this workflow.
+on:
+  pull_request: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  clone-free:
+    name: clone-free (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/daemon/go.mod
+          cache: false  # its post step looks for the checkout this job deletes
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the package and this platform's daemon
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 src/scripts/build_release.py --version 0.0.1 --out "$RUNNER_TEMP/dist"
+          bash src/scripts/build-daemon-release.sh --version 0.0.1 --out "$RUNNER_TEMP/dist" \
+            --targets "$(go env GOOS)/$(go env GOARCH)"
+          cp src/scripts/clone_free_test.py src/install.sh "$RUNNER_TEMP/"
+
+      - name: Delete the checkout
+        run: rm -rf src && test ! -e "$HOME/Antigravity"
+
+      - name: Install and run
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 clone_free_test.py --dist dist --install-sh install.sh

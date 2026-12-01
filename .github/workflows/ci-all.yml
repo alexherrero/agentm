@@ -1,8 +1,8 @@
 name: "[T] CI All"
 
-# Aggregator workflow that waits for the 3 per-OS test workflows and the Go
-# daemon workflow on the same commit, then reports a combined
-# success/failure. `aggregate` is the one check branch protection requires,
+# Aggregator workflow that waits for the 3 per-OS test workflows, the Go daemon
+# workflow, the clone-free install and the release build on the same commit, then reports a
+# combined success/failure. `aggregate` is the one check branch protection requires,
 # so a workflow missing from WORKFLOWS gates nothing: daemon.yml was missing
 # until 2026-09-05, and #554 auto-merged over a red Go suite. The README + wiki Home
 # badge points at this workflow only, so it's not affected by other apps'
@@ -31,7 +31,7 @@ jobs:
   aggregate:
     name: aggregate
     runs-on: ubuntu-latest
-    timeout-minutes: 25  # safety net; usually completes in ~3-8 min
+    timeout-minutes: 40  # safety net; usually completes in ~3-8 min
     permissions:
       actions: read
 
@@ -56,10 +56,10 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -e
-          WORKFLOWS="tests-linux tests-mac tests-windows daemon"
+          WORKFLOWS="tests-linux tests-mac tests-windows daemon clone-free release"
 
           # Poll until all of them reach 'completed' status, or timeout via job-level setting.
-          for attempt in $(seq 1 45); do
+          for attempt in $(seq 1 60); do
             all_done=true
             for wf in $WORKFLOWS; do
               status=$(gh run list \
@@ -80,7 +80,7 @@ jobs:
             if $all_done; then
               break
             fi
-            echo "  ... waiting 30s (attempt $attempt / 45)"
+            echo "  ... waiting 30s (attempt $attempt / 60)"
             sleep 30
           done
 
