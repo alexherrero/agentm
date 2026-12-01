@@ -83,6 +83,14 @@ _PROMPT = f"how does the {_QUERY_TERM} protocol handle widget alignment?"
 _DISTRACTOR_SLUG = "unrelated-entry"
 
 
+def _engine(root: Path, memory_scripts: Path) -> Path:
+    """A tree the shared lookup accepts (AGENTM_HOME), holding the real memory scripts."""
+    engine = root / "engine"
+    shutil.copytree(memory_scripts, engine / "harness" / "skills" / "memory" / "scripts")
+    (engine / "scripts").mkdir()
+    shutil.copy2(_REPO / "scripts" / "harness_memory.py", engine / "scripts" / "harness_memory.py")
+    return engine
+
 @unittest.skipIf(_PWSH is None, "pwsh not on PATH")
 class TestMemoryRecallPromptSubmitHookPwsh(unittest.TestCase):
 
@@ -107,9 +115,7 @@ class TestMemoryRecallPromptSubmitHookPwsh(unittest.TestCase):
         (self.vault / "memory").mkdir(parents=True)
         self.proj = self.root / "proj"
         self.proj.mkdir(parents=True)
-        # Lay out .claude/skills/memory/scripts/ the way a real install does
-        # (the hook resolves recall.py relative to cwd).
-        shutil.copytree(self._skills_dst, self.proj / ".claude" / "skills" / "memory" / "scripts")
+        self.engine = _engine(self.root, self._skills_dst)
         self.fake_home = self.root / "home"
         self.fake_home.mkdir()
 
@@ -144,6 +150,7 @@ class TestMemoryRecallPromptSubmitHookPwsh(unittest.TestCase):
     def _env(self, with_vault: bool = True, **over) -> dict:
         env = {**os.environ, "HOME": str(self.fake_home)}
         env.pop("AGENTM_INSTALL_PREFIX", None)
+        env["AGENTM_HOME"] = str(self.engine)
         env["AGENTM_RECALL_HISTORY"] = str(self.root / "recall-history.jsonl")
         env["RECALL_BUDGET_MS"] = str(_TEST_BUDGET_MS)
         if with_vault:

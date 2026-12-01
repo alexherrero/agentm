@@ -48,26 +48,13 @@ fi
 [[ -d "$EVENT_CWD" ]] || exit 0
 [[ -n "$TRIGGER" ]] || TRIGGER="unknown"
 
-# ── Resolve harness_memory.py: recorded agentm source clone → fallback ────────
-RESOLVER=""
-CFG="$HOME/.claude/.agentm-config.json"
-if [[ -f "$CFG" ]]; then
-    AGENTM_CLONE="$(python3 -c '
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    sys.exit(0)
-print((d.get("source_clones") or {}).get("agentm") or "")
-' "$CFG" 2>/dev/null || true)"
-    if [[ -n "$AGENTM_CLONE" && -f "$AGENTM_CLONE/scripts/harness_memory.py" ]]; then
-        RESOLVER="$AGENTM_CLONE/scripts/harness_memory.py"
-    fi
-fi
-if [[ -z "$RESOLVER" && -f "$HOME/Antigravity/agentm/scripts/harness_memory.py" ]]; then
-    RESOLVER="$HOME/Antigravity/agentm/scripts/harness_memory.py"
-fi
-[[ -n "$RESOLVER" ]] || exit 0
+# Find agentm the one way every hook does (../lib/locate-agentm.sh): AGENTM_HOME,
+# the installed release, then, until task 211, the recorded clone. Not found is
+# a quiet skip; an AGENTM_HOME that names no agentm tree is an error the host
+# shows without blocking.
+_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib"
+AGENTM_ROOT="$(bash "$_lib/locate-agentm.sh")" || { [[ $? -eq 2 ]] && exit 1; exit 0; }
+RESOLVER="$AGENTM_ROOT/scripts/harness_memory.py"
 
 TIMEOUT_CMD=""
 if command -v gtimeout >/dev/null 2>&1; then

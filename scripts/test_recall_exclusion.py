@@ -268,8 +268,7 @@ class _Hooks(_Vault):
         super().setUp()
         self.home = self.root / "home"
         self.prefix = self.home / ".claude"
-        (self.prefix / "skills" / "memory").mkdir(parents=True)
-        (self.prefix / "skills" / "memory" / "scripts").symlink_to(_SCRIPTS)
+        self.prefix.mkdir(parents=True)
         self.state = self.root / "state"
         self.state.mkdir()
         self.bin = self.root / "bin"
@@ -286,6 +285,7 @@ class _Hooks(_Vault):
                if k not in ("MEMORY_VAULT_PATH", "AGENTM_HOST", "AGENTMD_SCOPE")}
         env.update(HOME=str(self.home), MEMORY_ROOT=str(self.memory),
                    AGENTM_INSTALL_PREFIX=str(self.prefix), AGENTM_STATE_DIR=str(self.state),
+                   AGENTM_HOME=str(_REPO),
                    XDG_STATE_HOME=str(self.state), PYTHONDONTWRITEBYTECODE="1",
                    RECALL_BUDGET_MS="5000",
                    PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}")

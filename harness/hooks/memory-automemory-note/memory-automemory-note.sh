@@ -20,20 +20,14 @@ payload="$(cat 2>/dev/null || true)"
 
 command -v python3 >/dev/null 2>&1 || exit 0
 
-_resolve_memory_script() {  # $1 = script basename
-    local script="$1"
-    local prefix="${AGENTM_INSTALL_PREFIX:-$HOME/.claude}"
-    if [[ -f "$prefix/skills/memory/scripts/$script" ]]; then
-        printf '%s\n' "$prefix/skills/memory/scripts/$script"; return 0
-    fi
-    local here
-    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || return 1
-    if [[ -f "$here/../../skills/memory/scripts/$script" ]]; then
-        printf '%s\n' "$here/../../skills/memory/scripts/$script"; return 0
-    fi
-    return 1
-}
-COMPILE_PY="$(_resolve_memory_script lesson_compile.py 2>/dev/null)" || exit 0
+# Find agentm the one way every hook does (../lib/locate-agentm.sh): AGENTM_HOME,
+# the installed release, then, until task 211, the recorded clone. Not found is
+# a quiet skip; an AGENTM_HOME that names no agentm tree is an error the host
+# shows without blocking.
+_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib"
+AGENTM_ROOT="$(bash "$_lib/locate-agentm.sh")" || { [[ $? -eq 2 ]] && exit 1; exit 0; }
+COMPILE_PY="$AGENTM_ROOT/harness/skills/memory/scripts/lesson_compile.py"
+[[ -f "$COMPILE_PY" ]] || exit 0
 
 printf '%s' "$payload" | PYTHONDONTWRITEBYTECODE=1 python3 "$COMPILE_PY" note-automemory >/dev/null 2>&1 || true
 exit 0

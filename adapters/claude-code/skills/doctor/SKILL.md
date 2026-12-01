@@ -11,6 +11,15 @@ You are running the `doctor` skill. Full canonical spec: `harness/skills/doctor.
 - **`--live`** → default checks plus live probes (one dispatch per sub-agent, one dry-run per skill).
 - **`--live --verbose`** → same as `--live` but print raw probe output on each row.
 
+## Where agentm is
+
+Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, else, on a machine still installed from a clone, that clone. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+
+```bash
+AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
+[ -n "${AGENTM_HOME:-}" ] || [ -d "$AGENTM" ] || AGENTM="$(bash ~/.claude/hooks/lib/locate-agentm.sh)"
+```
+
 ## Host + adapter detection
 
 `doctor` ships to all three agentm host adapters from one source — **detect which host you're in from disk first**, then run that host's structural battery. The expected NAME sets (phase commands, sub-agents, skills) are identical across hosts; only the paths and hook-applicability differ.
@@ -49,12 +58,12 @@ For each expected file:
 
 Then:
 4. **State files (agentm-vault plan 15)**: A project's state root is its own directory. Resolve through the resolver, never by composing a path:
-   - **List the plans** — `python3 <agentm-repo>/scripts/harness_memory.py list-plans --project-root <project>`. On a synced backend (the vault) it prints each open task's `tasks/<name>/plan.md`; for a project with no vault it prints the repo-local `.harness/PLAN.md` and each `PLAN-<name>.md`. Report the set, e.g. `state files [OK] vault-resident — 2 open tasks: tasks/042-build-the-brief, tasks/043-ship-the-brief`.
+   - **List the plans** — `python3 $AGENTM/scripts/harness_memory.py list-plans --project-root <project>`. On a synced backend (the vault) it prints each open task's `tasks/<name>/plan.md`; for a project with no vault it prints the repo-local `.harness/PLAN.md` and each `PLAN-<name>.md`. Report the set, e.g. `state files [OK] vault-resident — 2 open tasks: tasks/042-build-the-brief, tasks/043-ship-the-brief`.
    - **Dangling active-plan marker** — if `<project>/.harness/active-plan` exists, confirm `harness_memory.py resolve-active-plan --project-root <project>` exits 0. Exit 2 is **`[WARN] .harness/active-plan -> <name> is dangling`** — never FAIL. A bare call with no marker exits 4 on a project that keeps its plans in tasks; that is the expected shape, not a finding.
    - (The `vault-state-path` subcommand this step used to call was removed when the per-project state directory was retired, agentm-vault plan 15; it now exits 2 as an unknown command.)
-   - Note: `scripts/telemetry.sh` is not a state file (v4.6.2+). It's a user-scope helper — see check 4b below.
-4b. **Helper scripts (user-scope; v4.6.2+).** Check `<prefix>/scripts/telemetry.sh` exists + is executable. Report `[OK] telemetry.sh installed` if present. Report `[WARN] telemetry.sh not installed — re-run install.sh` if absent (graceful, never FAIL). The script roots across multiple projects (`--all` scans `~/Antigravity`, `~/Claude`, `~/Projects`), so a single copy at the install prefix is the right shape for it.
-4c. **Storage-backend preview (V5-1).** Shell out to `python3 <agentm-repo>/scripts/backend_selection.py --doctor` — the same resolver the memory engine selects through, reusing the identical install-the-plugin message the fail-loud guard raises. It resolves the selected backend (explicit `storage.backend` → existing `vault_path` → fresh `device-local`), confirms that protocol's plugin is registered, and (for `device-local`) that its root is writable — read-only, never constructing a backend. Print its single status line and map: `[OK]` (exit 0) ready; `[WARN]` (exit 0) `device-local` root not writable — preventive, never FAIL; `[FAIL]` (exit 1) unregistered plugin (prints the verbatim install-the-plugin message), `vault` with no `vault_path`, or a corrupt / non-string config. **The one structural check that legitimately FAILs** — it's the fail-loud preview shown *before* the engine refuses.
+   - Note: `scripts/telemetry.sh` is not a state file (v4.6.2+). It runs from the agentm tree — see check 4b below.
+4b. **Helper scripts.** Check `$AGENTM/templates/scripts/telemetry.sh` exists. PASS if present, WARN if absent. It is part of the agentm tree and runs from there (`bash "$AGENTM/templates/scripts/telemetry.sh" --all`); a source install also links it at `<prefix>/scripts/telemetry.sh` until task 211.
+4c. **Storage-backend preview (V5-1).** Shell out to `python3 $AGENTM/scripts/backend_selection.py --doctor` — the same resolver the memory engine selects through, reusing the identical install-the-plugin message the fail-loud guard raises. It resolves the selected backend (explicit `storage.backend` → existing `vault_path` → fresh `device-local`), confirms that protocol's plugin is registered, and (for `device-local`) that its root is writable — read-only, never constructing a backend. Print its single status line and map: `[OK]` (exit 0) ready; `[WARN]` (exit 0) `device-local` root not writable — preventive, never FAIL; `[FAIL]` (exit 1) unregistered plugin (prints the verbatim install-the-plugin message), `vault` with no `vault_path`, or a corrupt / non-string config. **The one structural check that legitimately FAILs** — it's the fail-loud preview shown *before* the engine refuses.
 4d. **Memory MCP surface.** Nothing to shell out to here. The Python FastMCP server this step used to probe was retired on 2026-09-07 (agentm-vault design, landing group 11a); the Go daemon serves the two memory tools, and `4a`'s daemon checks above already cover it. The payload copies the daemon's surfaces read from are reported by `machinery_doctor.py` in step 7.
 5. `AGENTS.md` + `CLAUDE.md` exist at repo root.
 6. **Hook wiring (V4 #39 — a real check, not "absent block is fine"). _Claude Code only — on Antigravity/Gemini report `[SKIP] no hook surface` and move on._** Hooks install at `~/.claude/hooks/<name>/`; the installer MUST merge each hook's `settings-fragment-bash.json` into `<prefix>/settings.json` (V4 #39 task 1). Resolve the prefix (`$AGENTM_INSTALL_PREFIX` → `~/.claude`) and apply this truth table against `<prefix>/hooks/` + `<prefix>/settings.json`:
@@ -70,7 +79,7 @@ Then:
 
    Also confirm bash-installed commands are bash-shell (not pwsh). The pre-V4 #39 behavior — treating an absent `hooks` block as "opt-in, OK" — was a **false-clean**: it masked the exact regression where hook dirs were installed but never registered.
 
-7. **Machinery integrity (Consolidation follow-ups batch).** Shell out to `python3 <agentm-repo>/scripts/machinery_doctor.py` (only meaningful inside an agentm dev checkout — `[SKIP] not an agentm dev checkout` otherwise). This asks a different question than the checks above: not "is agentm's harness distribution installed," but "is THIS repo's own dev-loop machinery — its Stop hook, its scheduled runner jobs, its cross-repo bridges — actually wired on this machine right now," the exact class of gap that let the session-cost-capture hook and crickets' cross-review Gemini fallback sit merged-but-never-installed / silently-degraded for weeks. Report the script's own summary line (`N OK, N WARN, N FAIL, N UNVERIFIED`) plus every non-OK row verbatim:
+7. **Machinery integrity (Consolidation follow-ups batch).** Shell out to `python3 $AGENTM/scripts/machinery_doctor.py` (only meaningful inside an agentm dev checkout — `[SKIP] not an agentm dev checkout` otherwise). This asks a different question than the checks above: not "is agentm's harness distribution installed," but "is THIS repo's own dev-loop machinery — its Stop hook, its scheduled runner jobs, its cross-repo bridges — actually wired on this machine right now," the exact class of gap that let the session-cost-capture hook and crickets' cross-review Gemini fallback sit merged-but-never-installed / silently-degraded for weeks. Report the script's own summary line (`N OK, N WARN, N FAIL, N UNVERIFIED`) plus every non-OK row verbatim:
    - `[WARN]` rows (an optional git hook not installed, a shipped job template not yet registered) never escalate to FAIL — expected on a fresh clone.
    - `[FAIL]` rows are real: e.g. `.claude/settings.json`'s `Stop` block no longer references `session-cost-capture.sh`, or does but the script file went missing.
    - `[UNVERIFIED]` rows (with an `owner:`) mean this repo alone can't confirm a cross-repo piece (no crickets sibling reachable) — surface plainly, never drop.
@@ -141,7 +150,7 @@ The project-state block belongs to `project-brief-session-start` whenever that h
 
 **Additionally** assert `memory-recall-session-start` emits **non-empty stdout** when the always-load tier has entries:
 
-- The tier is the `.md` files directly under `<vault>/standards/`. Resolve the vault root with `python3 -c "import harness_memory; print(harness_memory.vault_path())"` from `<agentm-repo>/scripts`, never by composing it; `standards/voice/` is on-demand and not counted. Count: `find "<vault>/standards" -maxdepth 1 -name '*.md' | wc -l`.
+- The tier is the `.md` files directly under `<vault>/standards/`. Resolve the vault root with `python3 -c "import harness_memory; print(harness_memory.vault_path())"` from `$AGENTM/scripts`, never by composing it; `standards/voice/` is on-demand and not counted. Count: `find "<vault>/standards" -maxdepth 1 -name '*.md' | wc -l`.
 - If count > 0 AND the probe's stdout is empty → **`[FAIL] memory-recall-session-start exits 0 but emits nothing despite N always-load entries in vault — script-path or vault-path resolution silently failing`**. This is the silent-broken shape (V4.7 / agentm-hooks regression).
 - If count == 0 → empty stdout is correctly OK.
 
@@ -149,7 +158,7 @@ Pass: `project-brief-session-start` (or, where it is not registered, `harness-co
 
 ### 8. Capability resolver sanity (V5-8) — always runs
 
-`python3 <agentm-repo>/scripts/capability_resolver.py "nonexistent-capability-doctor-probe"`.
+`python3 $AGENTM/scripts/capability_resolver.py "nonexistent-capability-doctor-probe"`.
 
 Pass: exit 1 (unavailable — no plugin declares that name) or exit 0, with no Python traceback. Exit 2 or a traceback is FAIL. Never skipped; it reads no files on an empty host.
 
@@ -172,7 +181,7 @@ doctor: claude-code — <PASS|FAIL>     (host: claude-code | antigravity | gemin
     storage           [OK]  selected backend 'vault' (existing vault_path) — registered; seeded from <vault>
     host wiring       [OK]  AGENTS.md + CLAUDE.md
     hooks             [OK]  6 hooks wired (memory-recall-session-start, harness-context-session-start, …)
-    machinery         [OK]  3 OK, 12 WARN, 0 FAIL, 0 UNVERIFIED (python3 scripts/machinery_doctor.py)
+    machinery         [OK]  3 OK, 12 WARN, 0 FAIL, 0 UNVERIFIED (python3 $AGENTM/scripts/machinery_doctor.py)
 
   live probes (--live):
     explorer          [SKIP] crickets development-lifecycle not installed

@@ -7,7 +7,12 @@
 # NOTE: no `$ErrorActionPreference = 'Stop'` — graceful-skip pattern; hook
 # must never block session end.
 
-$TracePy = ".claude/skills/memory/scripts/episodic_trace.py"
+# Find agentm the one way every hook does (../lib/locate-agentm.ps1). Not found
+# is a quiet skip; an AGENTM_HOME that names no agentm tree is an error.
+$agentmRoot = & (Join-Path $PSScriptRoot '../lib/locate-agentm.ps1') | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
+if (-not $agentmRoot) { exit 0 }
+$TracePy = Join-Path $agentmRoot 'harness/skills/memory/scripts/episodic_trace.py'
 if (-not (Test-Path $TracePy)) {
     exit 0
 }

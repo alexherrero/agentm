@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
 """Hook-firing tests for harness/hooks/memory-recall-session-start/memory-recall-session-start.ps1 (GH #72).
 
-pwsh twin of test_memory_recall_hook.py. Real, load-bearing difference from
-the bash hook found while writing this: memory-recall-session-start.ps1
-resolves recall.py via a RELATIVE path from the invocation cwd
-(.claude/skills/memory/scripts/recall.py), not the source_clones.agentm
-config-bridge the bash hook and its test fixture use. The fixture here
-copies the real memory scripts tree into the fixture project's
-.claude/skills/memory/scripts/ instead of faking HOME, so recall.py finds
-its sibling modules the same way a real
-install lays them out.
+pwsh twin of test_memory_recall_hook.py. The fixture is an engine tree holding
+the real memory scripts, named by AGENTM_HOME.
 
 Skipped when pwsh isn't on PATH (runs on macOS CI too, not Windows-only).
 
@@ -34,6 +27,14 @@ _PWSH = shutil.which("pwsh")
 _SENTINEL = "ALWAYS_LOAD_SENTINEL_BODY"
 
 
+def _engine(root: Path, memory_scripts: Path) -> Path:
+    """A tree the shared lookup accepts (AGENTM_HOME), holding the real memory scripts."""
+    engine = root / "engine"
+    shutil.copytree(memory_scripts, engine / "harness" / "skills" / "memory" / "scripts")
+    (engine / "scripts").mkdir()
+    shutil.copy2(_REPO / "scripts" / "harness_memory.py", engine / "scripts" / "harness_memory.py")
+    return engine
+
 @unittest.skipIf(_PWSH is None, "pwsh not on PATH")
 class TestMemoryRecallSessionStartHookPwsh(unittest.TestCase):
 
@@ -57,10 +58,7 @@ class TestMemoryRecallSessionStartHookPwsh(unittest.TestCase):
         (self.vault / "desk/projects").mkdir(parents=True)
         self.proj = self.root / "proj"
         (self.proj / ".harness").mkdir(parents=True)
-        # Lay out .claude/skills/memory/scripts/ the way a real install does
-        # (memory-recall-session-start.ps1 resolves recall.py relative to cwd).
-        dst = self.proj / ".claude" / "skills" / "memory" / "scripts"
-        shutil.copytree(self._skills_dst, dst)
+        self.engine = _engine(self.root, self._skills_dst)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -77,6 +75,7 @@ class TestMemoryRecallSessionStartHookPwsh(unittest.TestCase):
     def _env(self, with_vault: bool = True, **over) -> dict:
         env = {**os.environ}
         env.pop("AGENTM_INSTALL_PREFIX", None)
+        env["AGENTM_HOME"] = str(self.engine)
         if with_vault:
             env["MEMORY_VAULT_PATH"] = str(self.vault)
         else:
@@ -138,7 +137,7 @@ class TestMemoryRecallSessionStartHookPwsh(unittest.TestCase):
 
     def _plant_briefing_stub(self) -> Path:
         calls = self.root / "briefing-calls.log"
-        scripts = self.proj / ".claude" / "skills" / "memory" / "scripts"
+        scripts = self.engine / "harness" / "skills" / "memory" / "scripts"
         (scripts / "orchestration_briefing.py").write_text(
             "open(%r, 'a').write('ran\\n')\nprint('BRIEFING_STUB_RAN')\n" % str(calls),
             encoding="utf-8")

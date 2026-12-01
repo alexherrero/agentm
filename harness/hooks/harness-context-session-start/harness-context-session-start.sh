@@ -33,29 +33,17 @@ if [[ ! -d "$EVENT_CWD" ]]; then
     exit 0
 fi
 
-# ── Resolve harness_memory.py: recorded agentm source clone → fallback ─────────
-RESOLVER=""
-CFG="$HOME/.claude/.agentm-config.json"
-if [[ -f "$CFG" ]]; then
-    AGENTM_CLONE="$(python3 -c '
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    sys.exit(0)
-print((d.get("source_clones") or {}).get("agentm") or "")
-' "$CFG" 2>/dev/null || true)"
-    if [[ -n "$AGENTM_CLONE" && -f "$AGENTM_CLONE/scripts/harness_memory.py" ]]; then
-        RESOLVER="$AGENTM_CLONE/scripts/harness_memory.py"
-    fi
-fi
-if [[ -z "$RESOLVER" && -f "$HOME/Antigravity/agentm/scripts/harness_memory.py" ]]; then
-    RESOLVER="$HOME/Antigravity/agentm/scripts/harness_memory.py"
-fi
-if [[ -z "$RESOLVER" ]]; then
+# Find agentm the one way every hook does (../lib/locate-agentm.sh): AGENTM_HOME,
+# the installed release, then, until task 211, the recorded clone. Not found is
+# a quiet skip; an AGENTM_HOME that names no agentm tree is an error the host
+# shows without blocking.
+_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib"
+AGENTM_ROOT="$(bash "$_lib/locate-agentm.sh")" || {
+    [[ $? -eq 2 ]] && exit 1
     echo "[harness-context] harness_memory.py resolver unavailable — skipped" >&2
     exit 0
-fi
+}
+RESOLVER="$AGENTM_ROOT/scripts/harness_memory.py"
 
 # ── 500ms budget wrapper (gtimeout/timeout if present; bare otherwise) ─────────
 TIMEOUT_CMD=""
@@ -106,10 +94,12 @@ _plan_label() {
 # The opening brief (project-brief-session-start, agentm-vault plan 09) owns the
 # plan block once it is registered: it prints a tracker brief, or this block by
 # running this hook with AGENTM_PLAN_BLOCK_ONLY=1. While it is registered this
-# hook leaves the block to it, so the block never prints twice.
+# hook leaves the block to it, so the block never prints twice. It is registered
+# in a settings file, or in the hooks.json of the plugin this hook is part of.
 BRIEF_REGISTERED=""
+_hooks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
 if [[ "${AGENTM_PLAN_BLOCK_ONLY:-}" != "1" ]]; then
-    for _settings in "$HOME/.claude/settings.json" "$EVENT_CWD/.claude/settings.json" "$EVENT_CWD/.claude/settings.local.json"; do
+    for _settings in "$HOME/.claude/settings.json" "$EVENT_CWD/.claude/settings.json" "$EVENT_CWD/.claude/settings.local.json" "$_hooks_dir/hooks.json"; do
         if [[ -f "$_settings" ]] && grep -q 'project-brief-session-start' "$_settings" 2>/dev/null; then
             BRIEF_REGISTERED=1
             break

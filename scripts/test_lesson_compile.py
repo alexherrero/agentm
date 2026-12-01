@@ -868,7 +868,8 @@ class TestAutomemory(_Base):
         p = self.note("-x", "lesson.md", "x")
         payload = json.dumps({"session_id": "s", "tool_name": "Write", "tool_input": {"file_path": str(p)}})
         r = subprocess.run(["bash", str(_HOOK)], input=payload, capture_output=True, text=True,
-                           env={**os.environ, "AGENTM_INSTALL_PREFIX": str(self.root / "no-prefix")})
+                           env={**os.environ, "AGENTM_INSTALL_PREFIX": str(self.root / "no-prefix"),
+                                "AGENTM_HOME": str(_REPO)})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([q["path"] for q in lc._read_jsonl(lc.automemory_queue())], [str(p)])
         other = json.dumps({"tool_name": "Write", "tool_input": {"file_path": str(self.root / "a.py")}})

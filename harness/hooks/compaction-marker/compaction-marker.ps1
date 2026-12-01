@@ -29,24 +29,12 @@ if ($payload) {
 if (-not $eventCwd) { $eventCwd = (Get-Location).Path }
 if (-not (Test-Path -LiteralPath $eventCwd -PathType Container)) { exit 0 }
 
-# Resolve harness_memory.py: recorded agentm source clone -> fallback.
-$resolver = $null
-$cfg = Join-Path $HOME '.claude/.agentm-config.json'
-if (Test-Path -LiteralPath $cfg) {
-    try {
-        $c = Get-Content -Raw -LiteralPath $cfg | ConvertFrom-Json
-        $clone = $c.source_clones.agentm
-        if ($clone) {
-            $cand = Join-Path $clone 'scripts/harness_memory.py'
-            if (Test-Path -LiteralPath $cand) { $resolver = $cand }
-        }
-    } catch { }
-}
-if (-not $resolver) {
-    $cand = Join-Path $HOME 'Antigravity/agentm/scripts/harness_memory.py'
-    if (Test-Path -LiteralPath $cand) { $resolver = $cand }
-}
-if (-not $resolver) { exit 0 }
+# Find agentm the one way every hook does (../lib/locate-agentm.ps1). Not found
+# is a quiet skip; an AGENTM_HOME that names no agentm tree is an error.
+$agentmRoot = & (Join-Path $PSScriptRoot '../lib/locate-agentm.ps1') | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
+if (-not $agentmRoot) { exit 0 }
+$resolver = Join-Path $agentmRoot 'scripts/harness_memory.py'
 
 $ts = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 $branch = 'unknown'

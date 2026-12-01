@@ -110,35 +110,33 @@ class Spawn(NamedTuple):
 
 # ── the vault ────────────────────────────────────────────────────────────────
 
-def _agentm_scripts_candidates() -> list:
-    here = Path(__file__).resolve()
-    out = []
-    if len(here.parents) > 3:
-        out.append(here.parents[3] / "scripts")  # <clone>/harness/hooks/<name>/<file>
-    prefix = Path(os.environ.get("AGENTM_INSTALL_PREFIX") or Path.home() / ".claude")
-    try:
-        cfg = json.loads((prefix / ".agentm-config.json").read_text(encoding="utf-8"))
-        clone = (cfg.get("source_clones") or {}).get("agentm")
-        if clone:
-            out.append(Path(clone) / "scripts")
-    except (OSError, ValueError, AttributeError):
-        pass
-    out.append(Path.home() / "Antigravity" / "agentm" / "scripts")
-    return out
-
-
 def _harness_memory():
-    for scripts in _agentm_scripts_candidates():
-        if not (scripts / "harness_memory.py").is_file():
-            continue
-        sys.path.insert(0, str(scripts))
-        try:
-            import harness_memory  # noqa: PLC0415
-            return harness_memory
-        except Exception:  # noqa: BLE001 — a broken clone is a reason to try the next
-            sys.path.pop(0)
-            sys.modules.pop("harness_memory", None)
-    return None
+    """agentm's harness_memory, found by the shared lookup beside this hook.
+    None when agentm is missing or will not import; a bad AGENTM_HOME says so on
+    stderr, and the guard stays open."""
+    lib = str(Path(__file__).resolve().parents[1] / "lib")
+    sys.path.insert(0, lib)
+    try:
+        import locate_agentm  # noqa: PLC0415
+    except ImportError:  # a partial install: the hook without its lib
+        return None
+    finally:
+        sys.path.remove(lib)
+    try:
+        root = locate_agentm.locate()
+    except locate_agentm.AgentmHomeError as e:
+        print(e, file=sys.stderr)
+        return None
+    if root is None:
+        return None
+    sys.path.insert(0, str(root / "scripts"))
+    try:
+        import harness_memory  # noqa: PLC0415
+        return harness_memory
+    except Exception:  # noqa: BLE001 — a broken tree must not block the session
+        sys.path.pop(0)
+        sys.modules.pop("harness_memory", None)
+        return None
 
 
 def resolve_vault() -> Optional[Vault]:

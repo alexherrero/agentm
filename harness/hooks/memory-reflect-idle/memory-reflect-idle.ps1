@@ -29,6 +29,12 @@ function Resolve-AgentmPython {
 }
 $Py = Resolve-AgentmPython
 
+# Find agentm the one way every hook does (../lib/locate-agentm.ps1). Not found
+# leaves the marker cleanup below to run alone; an AGENTM_HOME that names no
+# agentm tree is an error.
+$agentmRoot = & (Join-Path $PSScriptRoot '../lib/locate-agentm.ps1') | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
+
 # ── Retired markers (task 199) ─────────────────────────────────────────────
 # Nothing writes or reads a session marker any more; a marker was a pointer to a
 # transcript, so deleting one loses nothing.
@@ -52,9 +58,9 @@ if (Test-Path ".harness") {
 # NEXT session via the task-3 briefing. Graceful-skip if MEMORY_ROOT (or its
 # deprecated alias MEMORY_VAULT_PATH)
 # unset / driver absent.
-$OrchIdlePy = ".claude/skills/memory/scripts/orchestration_idle.py"
+$OrchIdlePy = if ($agentmRoot) { Join-Path $agentmRoot 'harness/skills/memory/scripts/orchestration_idle.py' }
 $VaultEnv = if ($env:MEMORY_ROOT) { $env:MEMORY_ROOT } else { $env:MEMORY_VAULT_PATH }
-if ((Test-Path $OrchIdlePy) -and $VaultEnv) {
+if ($OrchIdlePy -and (Test-Path -LiteralPath $OrchIdlePy) -and $VaultEnv) {
     try {
         Start-Process -FilePath $Py -ArgumentList @($OrchIdlePy, "--vault-path", $VaultEnv) -WindowStyle Hidden -ErrorAction SilentlyContinue | Out-Null
     } catch {

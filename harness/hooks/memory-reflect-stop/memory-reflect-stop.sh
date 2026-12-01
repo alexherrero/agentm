@@ -16,37 +16,15 @@
 
 set -uo pipefail  # NOTE: no -e — graceful-skip pattern; hook must never block session end.
 
-# Resolve reflect.py across install scopes (project → user → source-clone).
-# See memory-recall-session-start.sh for the rationale + bug history.
-_resolve_memory_script() {  # $1 = script basename
-    local script="$1"
-    local prefix="${AGENTM_INSTALL_PREFIX:-$HOME/.claude}"
-    if [[ -f ".claude/skills/memory/scripts/$script" ]]; then
-        printf '%s\n' ".claude/skills/memory/scripts/$script"; return 0
-    fi
-    if [[ -f "$prefix/skills/memory/scripts/$script" ]]; then
-        printf '%s\n' "$prefix/skills/memory/scripts/$script"; return 0
-    fi
-    local cfg="$prefix/.agentm-config.json"
-    if [[ -f "$cfg" ]] && command -v python3 >/dev/null 2>&1; then
-        local clone
-        clone="$(python3 -c '
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    sys.exit(0)
-print((d.get("source_clones") or {}).get("agentm") or "")
-' "$cfg" 2>/dev/null || true)"
-        if [[ -n "$clone" && -f "$clone/harness/skills/memory/scripts/$script" ]]; then
-            printf '%s\n' "$clone/harness/skills/memory/scripts/$script"; return 0
-        fi
-    fi
-    return 1
-}
+# Find agentm the one way every hook does (../lib/locate-agentm.sh): AGENTM_HOME,
+# the installed release, then, until task 211, the recorded clone. Not found is
+# a quiet skip; an AGENTM_HOME that names no agentm tree is an error the host
+# shows without blocking.
+_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib"
+AGENTM_ROOT="$(bash "$_lib/locate-agentm.sh")" || { [[ $? -eq 2 ]] && exit 1; exit 0; }
 
-TRACE_PY="$(_resolve_memory_script episodic_trace.py 2>/dev/null)" || TRACE_PY=""
-if [[ -z "$TRACE_PY" ]]; then
+TRACE_PY="$AGENTM_ROOT/harness/skills/memory/scripts/episodic_trace.py"
+if [[ ! -f "$TRACE_PY" ]]; then
     exit 0
 fi
 

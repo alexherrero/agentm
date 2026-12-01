@@ -22,22 +22,14 @@ if ($payload) {
 }
 if (-not $eventCwd) { $eventCwd = (Get-Location).Path }
 
-# ── Resolve project_brief.py: recorded agentm source clone → fallback ──
-$HomeDir = if ($env:HOME) { $env:HOME } else { $HOME }
+# Find agentm the one way every hook does (../lib/locate-agentm.ps1). Not found
+# falls to the plan block below; an AGENTM_HOME that names no agentm tree is an error.
+$agentmRoot = & (Join-Path $PSScriptRoot '../lib/locate-agentm.ps1') | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
 $brief = ""
-$cfg = Join-Path $HomeDir ".claude/.agentm-config.json"
-if (Test-Path -LiteralPath $cfg) {
-    try {
-        $clone = [string]((Get-Content -Raw -LiteralPath $cfg | ConvertFrom-Json).source_clones.agentm)
-        if ($clone) {
-            $cand = Join-Path $clone "scripts/project_brief.py"
-            if (Test-Path -LiteralPath $cand) { $brief = $cand }
-        }
-    } catch { }
-}
-if (-not $brief) {
-    $fallback = Join-Path $HomeDir "Antigravity/agentm/scripts/project_brief.py"
-    if (Test-Path -LiteralPath $fallback) { $brief = $fallback }
+if ($agentmRoot) {
+    $cand = Join-Path $agentmRoot "scripts/project_brief.py"
+    if (Test-Path -LiteralPath $cand) { $brief = $cand }
 }
 
 # ── The brief, when a tracker exists ──

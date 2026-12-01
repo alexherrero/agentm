@@ -16,6 +16,15 @@ The first toolkit skill that integrates with the user's own personal note-taking
 
 **Position vs. session transcripts**: Claude Code transcripts capture everything that happened. MemoryVault captures what's worth keeping forever — the durable preferences / workflows / fixes that make Day 2 better than Day 1.
 
+## Where agentm is
+
+Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, else, on a machine still installed from a clone, that clone. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+
+```bash
+AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
+[ -n "${AGENTM_HOME:-}" ] || [ -d "$AGENTM" ] || AGENTM="$(bash ~/.claude/hooks/lib/locate-agentm.sh)"
+```
+
 ## When to reach for which sub-command
 
 | You want to... | Reach for |
@@ -222,7 +231,7 @@ Saved entry to personal-private/_always-load/paragraph-long-status-narratives.md
 
 #### Python-side script (`scripts/save.py`)
 
-In parallel with the agent-driven skill body, this part also ships a standalone Python script at `crickets/skills/memory/scripts/save.py` that implements the same save logic for **hooks** (which run as standalone Python scripts, not as skill bodies) + **operator-debug** (manual `python3 ...` invocation) + **testing** (deterministic fixture tests that don't require an agent).
+In parallel with the agent-driven skill body, this part also ships a standalone Python script at `harness/skills/memory/scripts/save.py` that implements the same save logic for **hooks** (which run as standalone Python scripts, not as skill bodies) + **operator-debug** (manual `python3 ...` invocation) + **testing** (deterministic fixture tests that don't require an agent).
 
 The script exposes:
 
@@ -240,7 +249,7 @@ Canonical implementation: `scripts/capture.py`'s `capture()` function, writing v
 #### Invocation
 
 ```
-python3 skills/memory/scripts/capture.py "<content>" \
+python3 "$AGENTM/harness/skills/memory/scripts/capture.py" "<content>" \
   [--vault-path <path>] [--kind capture|idea] [--slug <slug>] \
   [--source <transport>] [--surface <device>] [--tags <t1> <t2> ...] \
   [--instructions <text>] [--source-url <url>]
@@ -290,9 +299,9 @@ The review pass over `agent/inbox/` — the fourth standard child of `agent/`, w
 #### Invocation
 
 ```
-python3 harness/skills/memory/scripts/inbox_review.py [--memory-root <path>] [--json]
-python3 harness/skills/memory/scripts/inbox_review.py --file <name> [--type <t>] [--project <p>] [--why <w>]
-python3 harness/skills/memory/scripts/inbox_review.py --file <name> --type idea --area <group> [--why <w>]
+python3 "$AGENTM/harness/skills/memory/scripts/inbox_review.py" [--memory-root <path>] [--json]
+python3 "$AGENTM/harness/skills/memory/scripts/inbox_review.py" --file <name> [--type <t>] [--project <p>] [--why <w>]
+python3 "$AGENTM/harness/skills/memory/scripts/inbox_review.py" --file <name> --type idea --area <group> [--why <w>]
 ```
 
 - **(no flags)** — the rendered review: each card's fields in the card's own order, a quoted lead of its body, then anything the pass could not read and any DriveFS conflict copy it found.
@@ -324,7 +333,7 @@ Canonical implementation: `scripts/ingest.py`'s `ingest()` function. The documen
 #### Invocation
 
 ```
-python3 skills/memory/scripts/ingest.py <url-or-file> \
+python3 "$AGENTM/harness/skills/memory/scripts/ingest.py" <url-or-file> \
   [--vault-path <path>] [--topic <slug>]
 ```
 
@@ -540,7 +549,7 @@ Evolved entry:
 
 #### Python-side script (`scripts/evolve.py`)
 
-Canonical implementation at `crickets/skills/memory/scripts/evolve.py`. Same patterns as `save.py`:
+Canonical implementation at `harness/skills/memory/scripts/evolve.py`. Same patterns as `save.py`:
 
 - **Function**: `evolve_entry(vault_path, old_path, new_body, reason, *, new_slug=None) -> tuple[Path, Path]` — returns `(new_entry_path, archive_path)`. Raises `FileNotFoundError` (old missing), `ValueError` (validation, status≠active, frontmatter unparseable), `FileExistsError` (archive collision after max retries).
 - **CLI entry point**: `python3 evolve.py <old-path> <reason> [--new-slug <slug>] [--body-file <p-or-->] [--vault-path <p>]`.
@@ -628,7 +637,7 @@ Batched paced walk over **all historical transcripts** at `~/.claude/projects/*/
 #### Invocation shape
 
 ```
-python3 ~/Antigravity/crickets/skills/memory/scripts/reflect.py corpus \
+python3 "$AGENTM/harness/skills/memory/scripts/reflect.py" corpus \
   [--projects-root <dir>] [--vault-path <path>] \
   [--batch-size N] [--max-batches M] \
   [--execute] [--reset] [--route-mode auto|silent|interactive]
@@ -687,7 +696,7 @@ Atomic writes via tempfile + rename — Ctrl-C mid-write can't leave a half-writ
 The agent's in-context mining (steps 3-4 above) follows the same heuristic as `skills/memory/scripts/reflect.py`. Operators can invoke the Python script directly for scripting / dogfooding / hook execution:
 
 ```bash
-python3 ~/Antigravity/crickets/skills/memory/scripts/reflect.py \
+python3 "$AGENTM/harness/skills/memory/scripts/reflect.py" \
   ~/.claude/projects/<repo>/<session-id>.jsonl \
   --summary
 ```
@@ -809,7 +818,7 @@ Auto-fires from the idle-time hook (`memory-reflect-idle`) with `--cadence-check
 #### Invocation shape
 
 ```
-python3 ~/Antigravity/crickets/skills/memory/scripts/discover_skills.py \
+python3 "$AGENTM/harness/skills/memory/scripts/discover_skills.py" \
   [--vault-path <path>] [--cadence-days N] [--cadence-check] \
   [--dry-run] [--max-sources N]
 ```
@@ -901,7 +910,7 @@ Adapt-don't-import workflow (plan #7b task 4). **Two-pass architecture**: Pass 1
 **Pass 1 — Python pipeline** (deterministic; safe to run repeatedly):
 
 ```
-python3 ~/Antigravity/crickets/skills/memory/scripts/adapt_skills.py \
+python3 "$AGENTM/harness/skills/memory/scripts/adapt_skills.py" \
   [--vault-path <path>] [--source <slug>] [--skip-network] [--dry-run]
 ```
 
@@ -985,7 +994,7 @@ The weekly field brief (task 185): one note a week of at most ten items, each a 
 #### Invocation shape
 
 ```
-python3 ~/Antigravity/agentm/harness/skills/memory/scripts/field_brief.py \
+python3 "$AGENTM/harness/skills/memory/scripts/field_brief.py" \
   [--ask "<question>"] [--deep] [--no-mail] [--mail-pending] [--vault-path <memory root>]
 python3 .../field_brief.py keep <note> <item> --why "<why>" [--vault-path <memory root>]
 ```
@@ -1047,7 +1056,7 @@ A diary line for today, or a paragraph on any facet of the daily register (filin
 
 **Step 1 — Resolve the memory root** the way every other verb does (`--vault-path` → `MEMORY_ROOT` → the kernel config). The register sits at the vault root beside `projects/`, discovered through the Obsidian witness, never conjured.
 
-**Step 2 — Run the writer.** `python3 ~/Antigravity/agentm/harness/skills/memory/scripts/calendar_facets.py --vault <memory-root> quick --text "<text>"` for the diary; `append --facet <f> --text "<text>" [--day …]` otherwise. The writer takes the vault mutex, appends, and regenerates the day index.
+**Step 2 — Run the writer.** `python3 "$AGENTM/harness/skills/memory/scripts/calendar_facets.py" --vault <memory-root> quick --text "<text>"` for the diary; `append --facet <f> --text "<text>" [--day …]` otherwise. The writer takes the vault mutex, appends, and regenerates the day index.
 
 **Step 3 — Report** the path it printed, or the refusal verbatim (`ClosedDay`, an unregistered facet). Never retry a refused closed day with a different date.
 
@@ -1060,8 +1069,8 @@ Evaluates the heat-based always-load curation policy: entries in `_always-load/`
 #### Invocation
 
 ```
-python3 harness/skills/memory/scripts/recall.py heat-policy [--apply] [--vault-path <path>]
-python3 harness/skills/memory/scripts/recall.py heat-pin <slug> [--vault-path <path>]
+python3 "$AGENTM/harness/skills/memory/scripts/recall.py" heat-policy [--apply] [--vault-path <path>]
+python3 "$AGENTM/harness/skills/memory/scripts/recall.py" heat-pin <slug> [--vault-path <path>]
 ```
 
 - **`heat-policy`** — dry-run by default: reports demotion/promotion candidates to stderr without moving anything. Pass `--apply` to actually move files (patches `always_load` frontmatter + relocates the entry). A safety floor (`MIN_ALWAYS_LOAD`) always keeps a minimum number of always-load entries regardless of how many candidates qualify; `heat_pin: true` entries are never demoted. Since the memory-root trims the pen is gone: the policy still reports its candidates (`pen_retired: true` in the result) but moves nothing — the tier is `standards/`, yours — and never recreates the pen.
@@ -1085,7 +1094,7 @@ Reports vault-wide rot the write-time guards can't catch on their own: orphans (
 #### Invocation
 
 ```
-python3 harness/skills/memory/scripts/lint.py [--vault-path <path>] [--apply]
+python3 "$AGENTM/harness/skills/memory/scripts/lint.py" [--vault-path <path>] [--apply]
 ```
 
 - **(no flags)** — read-only report to stdout: finding counts by severity, orphan/contradiction counts, the mean quality score, then every finding.
@@ -1155,7 +1164,7 @@ Manual query against the vault — the read primitive that complements `/memory 
 Which runs:
 
 ```bash
-python3 harness/skills/memory/scripts/recall.py query "<query>" -k 5
+python3 "$AGENTM/harness/skills/memory/scripts/recall.py" query "<query>" -k 5
 ```
 
 The same engine the hook uses: a BM25 walk with frontmatter filtering, rank-merged through RRF, deduped, top-5 by default. On a daemon-backed machine the hook asks `agentmd` first and falls back to this engine. `_inbox/` is excluded unless you pass `--include-inbox`; archived notes are excluded unless you pass `--include-archive`, which is the explicit archive query.
@@ -1173,7 +1182,7 @@ A different question: *where did that note go?* Ordinary search is about what is
 Which runs:
 
 ```bash
-python3 harness/skills/memory/scripts/deep_search.py "<query>" --vault <memory-root>
+python3 "$AGENTM/harness/skills/memory/scripts/deep_search.py" "<query>" --vault <memory-root>
 ```
 
 1. **The archive** — `archive/memory/<class>/<slug>.md`, where the night moves a note past the contract's `archive_after_days`. Still a file, still readable; it left everyday search and nothing else.
@@ -1246,7 +1255,7 @@ Bring an archived note back.
 Which runs:
 
 ```bash
-python3 harness/skills/memory/scripts/lifecycle_transitions.py --vault <memory-root> revive <slug>
+python3 "$AGENTM/harness/skills/memory/scripts/lifecycle_transitions.py" --vault <memory-root> revive <slug>
 ```
 
 The note moves from `archive/memory/<class>/` back to its class folder, its `lifecycle:` is set to `active` with today's `lifecycle_since`, and the move is journaled like every other transition. A slug, not a path, because the slug is what you have — it is what the morning note printed, what a lesson's `consolidated_from` links, and what Obsidian shows you.
@@ -1266,7 +1275,7 @@ Keep a note out of the lifecycle entirely.
 Which runs:
 
 ```bash
-python3 harness/skills/memory/scripts/recall.py heat-pin <slug>
+python3 "$AGENTM/harness/skills/memory/scripts/recall.py" heat-pin <slug>
 ```
 
 A pinned note never decays and never sinks, whatever its clock says, and it is restored to the always-load directory if the heat policy had demoted it. This is the same `heat_pin: true` the always-load curation reads — one field, one meaning, rather than a second pin that would have to agree with the first.

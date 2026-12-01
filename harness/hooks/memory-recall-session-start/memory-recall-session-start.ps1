@@ -68,7 +68,12 @@ except Exception:
 }
 
 # ── Recall pass ────────────────────────────────────────────────────────────
-$RecallPy = ".claude/skills/memory/scripts/recall.py"
+# Find agentm the one way every hook does (../lib/locate-agentm.ps1). Not found
+# is a quiet skip; an AGENTM_HOME that names no agentm tree is an error.
+$agentmRoot = & (Join-Path $PSScriptRoot '../lib/locate-agentm.ps1') | Select-Object -First 1
+if ($LASTEXITCODE -eq 2) { exit 1 }
+if (-not $agentmRoot) { exit 0 }
+$RecallPy = Join-Path $agentmRoot 'harness/skills/memory/scripts/recall.py'
 if (-not (Test-Path $RecallPy)) {
     exit 0
 }
@@ -85,7 +90,7 @@ $Payload | & $Py $RecallPy session-start --stdin-payload
 # last shown AND the cooldown allows. The generator swallows any error → empty
 # output, so this never blocks session boot. orchestration_briefing.py is a
 # sibling of recall.py in the same memory scripts dir.
-$BriefingPy = ".claude/skills/memory/scripts/orchestration_briefing.py"
+$BriefingPy = Join-Path $agentmRoot 'harness/skills/memory/scripts/orchestration_briefing.py'
 if ($HostIsClaude -and (Test-Path $BriefingPy)) {
     try {
         $VaultEnv = if ($env:MEMORY_ROOT) { $env:MEMORY_ROOT } else { $env:MEMORY_VAULT_PATH }

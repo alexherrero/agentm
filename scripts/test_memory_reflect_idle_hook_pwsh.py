@@ -39,6 +39,14 @@ _IDLE = 3600       # default MEMORY_IDLE_THRESHOLD_SEC (1h)
 _GC = 2592000      # default MEMORY_REFLECTED_GC_SEC (30d)
 
 
+def _engine(root: Path, memory_scripts: Path) -> Path:
+    """A tree the shared lookup accepts (AGENTM_HOME), holding the real memory scripts."""
+    engine = root / "engine"
+    shutil.copytree(memory_scripts, engine / "harness" / "skills" / "memory" / "scripts")
+    (engine / "scripts").mkdir()
+    shutil.copy2(_REPO / "scripts" / "harness_memory.py", engine / "scripts" / "harness_memory.py")
+    return engine
+
 @unittest.skipIf(_PWSH is None, "pwsh not on PATH")
 class TestMemoryReflectIdleHookPwsh(unittest.TestCase):
 
@@ -70,8 +78,7 @@ class TestMemoryReflectIdleHookPwsh(unittest.TestCase):
         self.proj = self.root / "proj"
         self.hdir = self.proj / ".harness"
         self.hdir.mkdir(parents=True)
-        dst = self.proj / ".claude" / "skills" / "memory" / "scripts"
-        shutil.copytree(self._skills_dst, dst)
+        self.engine = _engine(self.root, self._skills_dst)
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
 
@@ -81,6 +88,7 @@ class TestMemoryReflectIdleHookPwsh(unittest.TestCase):
     def _env(self, with_vault: bool = True, **over) -> dict:
         env = {**os.environ, "HOME": str(self.fake_home)}
         env.pop("AGENTM_INSTALL_PREFIX", None)
+        env["AGENTM_HOME"] = str(self.engine)
         if with_vault:
             env["MEMORY_VAULT_PATH"] = str(self.vault)
         else:
@@ -151,7 +159,9 @@ class TestMemoryReflectIdleHookPwsh(unittest.TestCase):
         (bare_proj / ".harness").mkdir(parents=True)
         m = bare_proj / ".harness" / "session-id-orphan2.start"
         m.write_text("session_id: orphan2\ntranscript: x\n", encoding="utf-8")
-        r = self._run_hook(self._env(), cwd=bare_proj)
+        env = self._env()
+        del env["AGENTM_HOME"]
+        r = self._run_hook(env, cwd=bare_proj)
         self.assertEqual(r.returncode, 0)
         self.assertFalse(m.exists(), "a retired marker is cleared without the memory skill too")
 

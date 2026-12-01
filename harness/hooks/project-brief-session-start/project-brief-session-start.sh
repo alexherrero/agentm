@@ -29,25 +29,13 @@ print(d.get("cwd") or "")
 fi
 [[ -z "$EVENT_CWD" ]] && EVENT_CWD="$(pwd)"
 
-# ── Resolve project_brief.py: recorded agentm source clone → fallback ──────────
+# Find agentm the one way every hook does (../lib/locate-agentm.sh). Not found
+# falls to the plan block below, which skips in its own words; an AGENTM_HOME
+# that names no agentm tree is an error the host shows without blocking.
+_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib"
+AGENTM_ROOT="$(bash "$_lib/locate-agentm.sh")" || { [[ $? -eq 2 ]] && exit 1; }
 BRIEF=""
-CFG="$HOME/.claude/.agentm-config.json"
-if [[ -f "$CFG" ]]; then
-    AGENTM_CLONE="$(python3 -c '
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    sys.exit(0)
-print((d.get("source_clones") or {}).get("agentm") or "")
-' "$CFG" 2>/dev/null || true)"
-    if [[ -n "$AGENTM_CLONE" && -f "$AGENTM_CLONE/scripts/project_brief.py" ]]; then
-        BRIEF="$AGENTM_CLONE/scripts/project_brief.py"
-    fi
-fi
-if [[ -z "$BRIEF" && -f "$HOME/Antigravity/agentm/scripts/project_brief.py" ]]; then
-    BRIEF="$HOME/Antigravity/agentm/scripts/project_brief.py"
-fi
+[[ -n "$AGENTM_ROOT" && -f "$AGENTM_ROOT/scripts/project_brief.py" ]] && BRIEF="$AGENTM_ROOT/scripts/project_brief.py"
 
 # ── The always-load ceiling, when the live tier is over it ──────────────────────
 # Printed here rather than by the loader, and printed before either branch below

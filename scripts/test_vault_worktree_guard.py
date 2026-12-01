@@ -62,7 +62,8 @@ class _Fixture(unittest.TestCase):
                     if k not in ("MEMORY_ROOT", "MEMORY_VAULT_PATH", "AGENTM_INSTALL_PREFIX",
                                  "GIT_DIR", "GIT_WORK_TREE")}
         self.env.update({"HOME": str(self.home), "GIT_CONFIG_GLOBAL": str(empty),
-                         "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+                         "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1",
+                         "AGENTM_HOME": str(_REPO)})
 
         # The vault: its git directory lives outside it, behind a pointer file.
         self.vault = self.root / "vault"

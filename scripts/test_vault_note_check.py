@@ -306,6 +306,8 @@ class VerifyScriptEndToEnd(unittest.TestCase):
         self.prefix = self.root / "prefix"
         self.prefix.mkdir()
         self.vault.mkdir()
+        (self.prefix / "hooks").mkdir()
+        (self.prefix / "hooks" / "lib").symlink_to(_HERE.parent / "harness" / "hooks" / "lib")
         (self.prefix / ".agentm-config.json").write_text(json.dumps({
             "source_clones": {"agentm": str(_HERE.parent)},
             "plugins.obsidian-vault.vault_path": str(self.vault),
@@ -320,8 +322,9 @@ class VerifyScriptEndToEnd(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         env = {k: v for k, v in os.environ.items()
-               if k not in ("MEMORY_ROOT", "MEMORY_VAULT_PATH", "AGENTM_STATE_DIR")}
+               if k not in ("MEMORY_ROOT", "MEMORY_VAULT_PATH", "AGENTM_STATE_DIR", "AGENTM_HOME")}
         env["AGENTM_INSTALL_PREFIX"] = str(self.prefix)
+        env["HOME"] = str(self.root)
         return subprocess.run(["bash", str(self.vault / ".harness" / "verify.sh"), str(path)],
                               capture_output=True, text=True, env=env, timeout=60)
 
