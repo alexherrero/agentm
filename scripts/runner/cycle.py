@@ -63,6 +63,10 @@ class CycleReport:
     # How the primary clone stood against the local origin/main when the cycle
     # started (`clone_drift.Drift.as_dict()`), or None when no clone was named.
     clone: Optional[dict] = None
+    # The slots found to have gone by with no run since the last cycle
+    # (`gaps.check`), or the error that stopped the check.
+    missed: list = field(default_factory=list)
+    missed_error: Optional[str] = None
 
 
 def report_summary(report: "CycleReport", *, now: Optional[float] = None) -> dict:
@@ -84,6 +88,10 @@ def report_summary(report: "CycleReport", *, now: Optional[float] = None) -> dic
     }
     if report.clone is not None:
         out["clone"] = report.clone
+    if report.missed:
+        out["missed"] = list(report.missed)
+    if report.missed_error:
+        out["missed_error"] = report.missed_error
     return out
 
 
@@ -573,6 +581,15 @@ def run_cycle(
     spend = _spend_so_far(state_root, now)
 
     report = CycleReport(refused=refused, loaded=len(jobs), clone=clone)
+    # Before anything runs: a job that runs below rewrites the marker its
+    # missed slot is read from, and `is_due` re-anchors one beyond its lookback.
+    try:
+        from . import gaps as gaps_mod  # noqa: PLC0415  (it imports this module)
+        report.missed = gaps_mod.check(
+            jobs, now=now, state_root=state_root,
+            refused=tuple(Path(r["file"]).stem for r in refused))
+    except Exception as exc:  # a reading must never stop the cycle
+        report.missed_error = f"could not check for missed runs: {exc}"
     # `order` first, name second: the loader's filename order is what a job
     # without an `order` keeps, and the night's steps run in the order they
     # declare.
