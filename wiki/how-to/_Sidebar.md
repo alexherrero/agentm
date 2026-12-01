@@ -6,6 +6,7 @@
 - [Your first Agent View dispatch](02-First-Agent-View-Dispatch)
 - [Configure a new project](Configure-A-New-Project)
 - [Re-detect a configured project](Re-Detect-A-Configured-Project)
+- [Install, update and roll back a release](Install-Update-And-Roll-Back)
 - [Update an installed harness](Update-Installed-Harness)
 - [Use auto-context in phases](Use-Auto-Context-In-Harness-Phases)
 - [Audit the vault](Audit-The-Vault)

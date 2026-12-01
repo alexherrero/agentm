@@ -4,6 +4,8 @@
 > **Goal:** Pull a newer AgentM version onto a machine that already has one installed, without losing anything you configured.
 > **Prereqs:** AgentM installed (see [Install AgentM](Install-Machine-Wide)), and — for source installs — the agentm repo cloned on your machine.
 
+This page is for a machine installed from a clone or an unpacked tree. A machine that runs a released package is refreshed by [agentm-update](Install-Update-And-Roll-Back), and the installer refuses to run there.
+
 Re-running the installer **is** the refresh. There is no separate update flag: `--update` was retired along with the per-project install, and passing it now fails rather than being silently ignored.
 
 ## Steps

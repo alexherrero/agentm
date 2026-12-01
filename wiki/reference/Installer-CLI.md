@@ -103,6 +103,32 @@ Re-running is idempotent, and it is how you refresh: in source mode the
 customizations are symlinks into your clone, and in release mode they are
 re-copied each run.
 
+## The released package
+
+`install.sh --release [X]` and `agentm-update` install the [released package](Install-Update-And-Roll-Back) instead of linking a clone.
+
+| Command | What it does |
+|---|---|
+| `install.sh --release [X]` | Downloads the latest release, or `X`, checks it and installs it. Works piped, with no clone. A bare `install.sh` refuses on a machine installed this way |
+| `agentm-update` | Installs the latest release that is not a prerelease |
+| `agentm-update --version X` | Installs `X`; no download when it is one of the three kept |
+| `agentm-update --rollback` | Goes back to the release in use before this one |
+| `agentm-update --from FILE` | Installs a downloaded `agentm-X.tar.gz`, with `SHA256SUMS.txt` and the daemon archive beside it |
+
+| Path | Contents |
+|---|---|
+| `~/.local/share/agentm/releases/<X>/` | One unpacked release, with its daemon binaries in `bin/`. The last three are kept |
+| `~/.local/share/agentm/current` | Link to the release in use; `previous` links to the one before |
+| `~/.local/bin/` | `agentmd`, `agentmdream` and `agentm-update`, copied from the release |
+| `~/.agentm/runner/` | `jobs/`, `budget.yaml` and `state/`: this machine's scheduled jobs and their history |
+| `~/.agentm/backups/` | What a package install took out of `~/.claude` |
+
+| Variable | Effect |
+|---|---|
+| `AGENTM_HOME` | The AgentM tree that hooks, skills and jobs use instead of `current`. Naming a folder that is not one is an error, never a fall-back to the installed release |
+| `AGENTM_RUNNER_HOME` | The runner's folder instead of `~/.agentm/runner` |
+| `AGENTM_RELEASES_URL` | Where releases are downloaded from; https, or a server on this machine |
+
 ## Phase commands
 
 The agentm installer does **not** ship the phase loop (`/setup` `/plan` `/work` `/review` `/release` `/bugfix`). You will find this loop in the crickets **development-lifecycle** plugin. You can read about the V5 unbundling in the [AgentM HLD](agentm-hld). agentm installs the memory engine and its customizations machine-wide; the phases run against that, and `/setup` writes a project's own `.harness/` state when you start one.
