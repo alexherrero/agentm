@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cycle as cycle_mod
+from . import gaps as gaps_mod
 from . import manifest as manifest_mod
 from . import state as state_mod
 from . import watchdog as watchdog_mod
@@ -51,6 +52,10 @@ def _build_parser() -> argparse.ArgumentParser:
     health = sub.add_parser("health", help="what the watchdog has parked, and why")
     health.add_argument("--state-root", default=None)
     health.add_argument("--json", action="store_true")
+
+    gaps = sub.add_parser("gaps", help="the runs that went missing, newest first")
+    gaps.add_argument("--state-root", default=None)
+    gaps.add_argument("--json", action="store_true")
 
     resume = sub.add_parser("resume", help="clear a job's watchdog stop and let it run again")
     resume.add_argument("job", help="the job name, as the manifest names it")
@@ -101,6 +106,22 @@ def main(argv=None) -> int:
         # Parked jobs are a state to report, not an error to exit on: this is
         # the surface that says so, and a non-zero exit would make every caller
         # treat "something is parked" as "the runner is broken".
+        return 0
+
+    if ns.cmd == "gaps":
+        record = gaps_mod.read(state_root)
+        found = sorted(record["gaps"], key=lambda g: g.get("due_at") or 0, reverse=True)
+        through = record["checked_through"]
+        if ns.json:
+            print(json.dumps({"checked_through": through, "gaps": found}, indent=2))
+        elif through is None:
+            print("agentm-runner: no cycle has checked for missed runs yet.")
+        else:
+            when = datetime.fromtimestamp(through).strftime("%Y-%m-%d %H:%M")
+            print(f"agentm-runner: {len(found)} missed run(s) on record, checked through {when}.")
+            for g in found:
+                print(f"  {g['date']} {g['job']} ({g['why']})")
+        # A record to read, as `health` is: missed runs are not an error.
         return 0
 
     if ns.cmd == "resume":

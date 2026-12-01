@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The runner keeps what went missing (task 212).** Each cycle records the slots that closed since the last one with no run in them, in `missed-runs.json` beside the job markers, with the job, the date and why. It raises no alert. `python3 -m runner.cli gaps` lists them.
 - **Release binaries and Claude Code's memory tools (task 208).** `scripts/build-daemon-release.sh` cross-compiles `agentmd` and `agentmdream`, and publishing a release attaches them. `install.sh` registers the memory tools with Claude Code at user scope when the daemon answers, and touches neither host under `AGENTM_INSTALL_PREFIX`. The install pages are corrected to match.
 - **Two more hooks on Antigravity (task 208).** `vault-worktree-guard` and `verify-dispatch` run there. A failing `verify.sh` reaches the model on its next call, because `agy` takes no output from a `PostToolUse` hook.
 
