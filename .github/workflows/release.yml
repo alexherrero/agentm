@@ -1,0 +1,89 @@
+name: "[R] Release Candidate"
+
+# A candidate tag (vX.Y.Z-rc.N) builds the agentm package and the daemon for
+# every platform, and publishes them as a prerelease. The version inside the
+# files is the plain X.Y.Z: the candidate's number is only in its tag, so
+# promote.yml can release the same files. Nothing here builds for a release tag.
+#
+# A pull request runs the same build and publishes nothing; `ci-all` gates on it.
+on:
+  push:
+    tags: ['v*-rc.*']
+  pull_request: {}
+  workflow_dispatch: {}  # ci-all polls for it on a dispatch; it publishes nothing
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+
+      - name: Read the version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=0.0.1
+          if [[ "$EVENT" == "push" ]]; then
+            [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-rc\.[0-9]+$ ]] \
+              || { echo "$TAG is not vX.Y.Z-rc.N" >&2; exit 1; }
+            version="${BASH_REMATCH[1]}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the package and every daemon
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 scripts/build_release.py --version "$VERSION" --out "$RUNNER_TEMP/dist"
+          bash scripts/build-daemon-release.sh --version "$VERSION" --out "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          sha256sum -c SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 6
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          path: dist
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          gh release create "$TAG" --verify-tag --prerelease --title "$TAG" \
+            --notes "Release candidate. Promote it with the Promote Release workflow." dist/*

@@ -1,0 +1,36 @@
+name: "[R] Promote Release"
+
+# Puts a candidate's exact files on its release, whose tag and GitHub release
+# already exist. scripts/promote_release.py does the checking and refuses when
+# any file differs.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: "Candidate tag, vX.Y.Z-rc.N"
+        required: true
+      release:
+        description: "Release tag, vX.Y.Z"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: promote-${{ inputs.release }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: promote
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
+          RELEASE: ${{ inputs.release }}
+        run: python3 scripts/promote_release.py --candidate "$CANDIDATE" --release "$RELEASE"
