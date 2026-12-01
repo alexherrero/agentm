@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""build_claude_plugin.py — agentm's Claude Code surface as one plugin.
+
+Writes a directory marketplace named `agentm` holding one plugin, `agentm`:
+
+    <out>/.claude-plugin/marketplace.json
+    <out>/agentm/.claude-plugin/plugin.json
+    <out>/agentm/hooks/hooks.json        from each hook's settings fragment
+    <out>/agentm/hooks/<name>/, hooks/lib/
+    <out>/agentm/skills/<name>/SKILL.md
+    <out>/agentm/agents/*.md
+
+The release package carries it as `claude/`, and an installed machine adds
+`~/.local/share/agentm/current/claude` as the marketplace, so pointing `current`
+at another release moves hooks, skills and engine together.
+
+The plugin holds no engine code: its hooks and skills find the engine with
+hooks/lib/locate-agentm.sh. `<out>/agentm` has the layout of an install prefix
+(hooks/, skills/, agents/), which is what emit_agy_hooks.py reads to build the
+Antigravity plugin.
+
+Usage:
+    build_claude_plugin.py --version X --out DIR
+
+Exit: 0 written; 1 a source is unusable; 2 argument error. Stdlib only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+from typing import Optional
+
+REPO = Path(__file__).resolve().parent.parent
+NAME = "agentm"
+DESCRIPTION = ("agentm: memory recall and capture hooks, the memory, console and doctor skills, "
+               "and the adapt-evaluator agent.")
+OWNER = {"name": "alexherrero", "url": "https://github.com/alexherrero/agentm"}
+# Directories whose children are skills (a directory with a SKILL.md).
+SKILL_ROOTS = ("harness/skills", "adapters/claude-code/skills")
+
+
+class BuildError(Exception):
+    """A source the plugin is built from is missing or malformed."""
+
+
+def hook_dirs(repo: Path) -> list[Path]:
+    return sorted(p for p in (repo / "harness" / "hooks").iterdir() if p.is_dir() and p.name != "lib")
+
+
+def hooks_json(repo: Path) -> dict:
+    """Every settings fragment's entries, each event's in hook-name order, with
+    the command naming the script inside the plugin."""
+    events: dict[str, list] = {}
+    for d in hook_dirs(repo):
+        fragment = d / "settings-fragment-bash.json"
+        if not (d / f"{d.name}.sh").is_file() or not fragment.is_file():
+            raise BuildError(f"{d.name}: needs {d.name}.sh and settings-fragment-bash.json")
+        try:
+            entries = json.loads(fragment.read_text(encoding="utf-8"))["hooks"]
+        except (ValueError, KeyError) as e:
+            raise BuildError(f"{d.name}: settings-fragment-bash.json: {e!r}")
+        for event, groups in entries.items():
+            for group in groups:
+                hooks = [dict(h, command=f'bash "${{CLAUDE_PLUGIN_ROOT}}/hooks/{d.name}/{d.name}.sh"')
+                         for h in group["hooks"]]
+                events.setdefault(event, []).append(dict(group, hooks=hooks))
+    return {"hooks": events}
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def _copy_tree(repo: Path, src: Path, dest: Path, only: Optional[frozenset], skip: tuple = ()) -> None:
+    for p in sorted(src.rglob("*")):
+        rel = p.relative_to(src)
+        if not p.is_file() or p.name in (".DS_Store",) or p.suffix == ".pyc" or {*skip} & {*rel.parts}:
+            continue
+        if only is None or p.relative_to(repo).as_posix() in only:
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dest / rel)
+
+
+def build(repo: Path, out: Path, version: str, only: Optional[frozenset] = None) -> None:
+    """`only` names the repository files that may go in (a release's list);
+    without it, whatever is in the source directories does."""
+    plugin = out / NAME
+    if plugin.exists():
+        shutil.rmtree(plugin)
+    _write_json(out / ".claude-plugin" / "marketplace.json", {
+        "name": NAME, "owner": OWNER, "metadata": {"description": DESCRIPTION},
+        "plugins": [{"name": NAME, "source": f"./{NAME}", "description": DESCRIPTION, "version": version}],
+    })
+    _write_json(plugin / ".claude-plugin" / "plugin.json", {
+        "name": NAME, "version": version, "description": DESCRIPTION, "author": OWNER,
+    })
+    hooks = repo / "harness" / "hooks"
+    _copy_tree(repo, hooks, plugin / "hooks", only)
+    _write_json(plugin / "hooks" / "hooks.json", hooks_json(repo))
+    for root in SKILL_ROOTS:
+        for src in sorted((repo / root).iterdir()):
+            if (src / "SKILL.md").is_file():
+                _copy_tree(repo, src, plugin / "skills" / src.name, only, skip=("scripts",))
+    _copy_tree(repo, repo / "harness" / "agents", plugin / "agents", only)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--version", required=True)
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args(argv)
+    try:
+        build(REPO, Path(args.out), args.version)
+    except (BuildError, OSError) as e:
+        print(f"build_claude_plugin: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

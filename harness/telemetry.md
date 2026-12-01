@@ -29,15 +29,17 @@ Entry formats the telemetry script recognises:
 
 ## Invocation
 
+`$AGENTM` is the installed agentm tree (`~/.local/share/agentm/current`, or `AGENTM_HOME`).
+
 ```bash
 # Current project:
-.harness/scripts/telemetry.sh
+bash "$AGENTM/templates/scripts/telemetry.sh"
 
 # All default roots (~/Antigravity, ~/Claude, ~/Projects):
-.harness/scripts/telemetry.sh --all
+bash "$AGENTM/templates/scripts/telemetry.sh" --all
 
 # Specific roots:
-.harness/scripts/telemetry.sh ~/work ~/side-projects
+bash "$AGENTM/templates/scripts/telemetry.sh" ~/work ~/side-projects
 ```
 
 The script is pure bash — grep, awk, BSD/GNU date. No runtime deps beyond the standard toolchain.
