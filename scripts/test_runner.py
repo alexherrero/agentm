@@ -1204,15 +1204,15 @@ class StateRootTests(unittest.TestCase):
     def test_the_default_sits_beside_the_locks_under_the_cache_root(self):
         with TemporaryDirectory() as td:
             with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": td}):
-                self.assertEqual(state.default_state_root(), Path(td) / "agentm" / "runner")
-                self.assertEqual(state.default_state_root().parent,
+                self.assertEqual(state.legacy_state_root(), Path(td) / "agentm" / "runner")
+                self.assertEqual(state.legacy_state_root().parent,
                                  vault_lock._default_lock_root().parent,
                                  "the runner's root and the lock root read the variable differently")
 
     def test_with_no_variable_the_path_is_the_one_the_live_runner_writes(self):
         # Byte-identical to the root that was fixed at import.
         with TemporaryDirectory() as td:
-            without = {k: v for k, v in os.environ.items() if k != "XDG_CACHE_HOME"}
+            without = {k: v for k, v in os.environ.items() if k not in ("XDG_CACHE_HOME", "AGENTM_RUNNER_HOME")}
             with mock.patch.dict(os.environ, without, clear=True), \
                     mock.patch.object(Path, "home", return_value=Path(td)):
                 self.assertEqual(state.default_state_root(), Path(td) / ".cache" / "agentm" / "runner")
@@ -1221,12 +1221,20 @@ class StateRootTests(unittest.TestCase):
 
     def test_the_root_is_read_on_every_call(self):
         with TemporaryDirectory() as a, TemporaryDirectory() as b:
-            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": a}):
+            with mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": a}):
                 first = state.default_state_root()
-            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": b}):
+            with mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": b}):
                 second = state.default_state_root()
-        self.assertEqual(first, Path(a) / "agentm" / "runner")
-        self.assertEqual(second, Path(b) / "agentm" / "runner")
+            without = {k: v for k, v in os.environ.items() if k != "AGENTM_RUNNER_HOME"}
+            with mock.patch.object(Path, "home", return_value=Path(a)):
+                with mock.patch.dict(os.environ, {**without, "XDG_CACHE_HOME": a}, clear=True):
+                    third = state.default_state_root()
+                with mock.patch.dict(os.environ, {**without, "XDG_CACHE_HOME": b}, clear=True):
+                    fourth = state.default_state_root()
+        self.assertEqual(first, Path(a) / "state")
+        self.assertEqual(second, Path(b) / "state")
+        self.assertEqual(third, Path(a) / "agentm" / "runner")
+        self.assertEqual(fourth, Path(b) / "agentm" / "runner")
 
     def test_a_reader_makes_nothing(self):
         job = manifest.JobManifest(name="j", schedule="daily", lookback="6h", command="true",

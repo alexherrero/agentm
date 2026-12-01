@@ -4,12 +4,11 @@
 # Per agentm-runner.md's job-manifest contract — the as-built schema is
 # scripts/runner/manifest.py, which this file follows.
 #
-# .harness/jobs/ is gitignored (per-project runtime state, same as every
-# other .harness/* file — see .gitignore), so this templates/ copy is the
-# tracked, shipped source. Register it by copying to .harness/jobs/dream.yaml
-# in a repo that runs the agentm runner (scripts/agentm-runner.sh). A repo
-# that already has a live copy edits it in place rather than recopying this
-# one over it.
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying to
+# ~/.agentm/runner/jobs/dream.yaml on the machine that runs the agentm runner
+# (scripts/agentm-runner.sh). A repo that already has a live copy edits it in
+# place rather than recopying this one over it.
 #
 # What it runs (agentm-vault plan 04): the step of the night that reads,
 # reports and proposes, and changes no note. The filing contract, read first

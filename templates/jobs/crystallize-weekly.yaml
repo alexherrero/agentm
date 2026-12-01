@@ -16,10 +16,10 @@
 # only what clears that bar reaches a model. A run that finds nothing spends
 # nothing.
 #
-# .harness/jobs/ is gitignored (per-project runtime state, same as every other
-# .harness/* file), so this templates/ copy is the tracked, shipped source.
-# Register it by copying to .harness/jobs/crystallize-weekly.yaml in a repo that
-# runs the agentm runner (scripts/agentm-runner.sh).
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying to
+# ~/.agentm/runner/jobs/crystallize-weekly.yaml on the machine that runs the
+# agentm runner (scripts/agentm-runner.sh).
 #
 # **Turning it on is two edits, and they belong together**: `enabled: true`
 # here, and `daemon.crystallize_enabled true` in the kernel config
@@ -48,9 +48,9 @@ lookback: 8d
 # writes the trackers this phase reads. It runs *before* the corpus scorecard
 # (4) and the morning note (5), so a lesson written tonight is listed in
 # tonight's note rather than tomorrow's. Sharing a slot rather than renumbering
-# the three jobs below it: those manifests are live in .harness/jobs/ on this
-# machine, and a renumbering nobody applies there is a reordering that only
-# exists in the repo.
+# the three jobs below it: those manifests are live in ~/.agentm/runner/jobs/
+# on this machine, and a renumbering nobody applies there is a reordering that
+# only exists in the repo.
 window: "02:00-06:00"
 order: 3
 
@@ -88,7 +88,8 @@ command: $HOME/.local/bin/agentmd crystallize
 tier: T3
 
 # Declared so the runner knows this job spends: the fleet's daily dollar ceiling
-# (`.harness/budget.yaml`, $5 when unset) gates only jobs that declare a budget.
+# (`~/.agentm/runner/budget.yaml`, $5 when unset) gates only jobs that declare
+# a budget.
 #
 # The number is this phase's own line, and it is small next to the batch's two
 # million because the shapes are different: the batch judges every eligible card

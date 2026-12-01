@@ -4,11 +4,10 @@
 # itself is unchanged, this is only the missing scheduling surface).
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
-# .harness/jobs/ is gitignored (per-project runtime state, same as every
-# other .harness/* file — see .gitignore), so this templates/ copy is the
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
 # tracked, shipped source. Register it by copying to
-# .harness/jobs/n1-overnight.yaml in a repo that runs the agentm runner
-# (scripts/agentm-runner.sh).
+# ~/.agentm/runner/jobs/n1-overnight.yaml on the machine that runs the agentm
+# runner (scripts/agentm-runner.sh).
 #
 # Cadence: nightly, matching the "night-shift" framing this sequence was
 # designed under (PLAN-autonomy-control-plane task 6's own name for it).

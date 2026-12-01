@@ -145,11 +145,16 @@ DEFAULT_ROLLUP = Path.home() / ".cache" / "agentm" / "telemetry" / "rollup.db"
 
 
 def default_runner_state() -> Path:
-    """`~/.cache/agentm/runner`, honouring `XDG_CACHE_HOME`, read on every
-    call: the rule the runner's own `state.default_state_root` follows, kept
-    as a copy because the skill's scripts stand alone once installed. A test's
-    moved cache root moves the note's reading of the night with the runner's
-    markers; a machine with no such variable reads where it always has."""
+    """`$AGENTM_RUNNER_HOME/state`, else `~/.agentm/runner/state` on a machine
+    whose runner has moved there, else `~/.cache/agentm/runner`, honouring
+    `XDG_CACHE_HOME`. Read on every call: the rule the runner's own
+    `state.default_state_root` follows, kept as a copy because the skill's
+    scripts stand alone once installed. A test's moved roots move the note's
+    reading of the night with the runner's markers."""
+    env = os.environ.get("AGENTM_RUNNER_HOME")
+    home = Path(env).expanduser() if env else Path.home() / ".agentm" / "runner"
+    if env or ((home / "jobs").is_dir() and (home / "state").is_dir()):
+        return home / "state"
     xdg = os.environ.get("XDG_CACHE_HOME")
     base = Path(xdg) if xdg else Path.home() / ".cache"
     return base / "agentm" / "runner"

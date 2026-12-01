@@ -7,10 +7,10 @@
 # closest sibling it had: both autonomously fetch external content and
 # write to the vault, unattended).
 #
-# .harness/jobs/ is gitignored (per-project runtime state, same as every
-# other .harness/* file), so this templates/ copy is the tracked, shipped
-# source. Register it by copying to .harness/jobs/capture-ingest-sweep.yaml
-# in a repo that runs the agentm runner (scripts/agentm-runner.sh).
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying to
+# ~/.agentm/runner/jobs/capture-ingest-sweep.yaml on the machine that runs the
+# agentm runner (scripts/agentm-runner.sh).
 #
 # Six duties ride this one job (fetch+stage, clip-stage, promote, the
 # act step, idea-ledger fold, timestamp re-stamp) — see ingest_sweep.py's

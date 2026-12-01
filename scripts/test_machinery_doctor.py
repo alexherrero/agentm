@@ -211,6 +211,9 @@ class RunnerJobCheckTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self._tmp.name)
+        runner_home = mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": str(self.repo / ".harness")})
+        runner_home.start()
+        self.addCleanup(runner_home.stop)
         (self.repo / "templates" / "jobs").mkdir(parents=True)
 
     def tearDown(self):
@@ -361,6 +364,9 @@ class UnattendedMergeGateTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self._tmp.name)
+        runner_home = mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": str(self.repo / ".harness")})
+        runner_home.start()
+        self.addCleanup(runner_home.stop)
         self.settings = self.repo / "global-settings.json"
 
     def tearDown(self):
@@ -461,6 +467,9 @@ class JobConfigTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.repo = self.root / "repo"
+        runner_home = mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": str(self.repo / ".harness")})
+        runner_home.start()
+        self.addCleanup(runner_home.stop)
         self.prefix = self.root / "prefix"
         self.prefix.mkdir(parents=True)
 
@@ -875,6 +884,9 @@ class RunnerCycleRowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             (repo / "templates" / "jobs").mkdir(parents=True)
+            runner_home = mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": str(repo / ".harness")})
+            runner_home.start()
+            self.addCleanup(runner_home.stop)
             (repo / ".harness" / "jobs").mkdir(parents=True)
             good = "schedule: daily\nlookback: 6h\ncommand: true\ntier: T3\n"
             (repo / "templates" / "jobs" / "vault-lint.yaml").write_text(good, encoding="utf-8")

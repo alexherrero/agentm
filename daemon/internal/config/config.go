@@ -1002,14 +1002,29 @@ func DefaultBackupLog() string {
 	return filepath.Join(home, "Library", "Logs", "vault-backup.log")
 }
 
-// DefaultRunnerState is the runner's state directory, `~/.cache/agentm/runner`
-// honouring `XDG_CACHE_HOME`: the rule the runner's own
-// `state.default_state_root` follows.
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// DefaultRunnerState is the runner's state directory: `$AGENTM_RUNNER_HOME/state`,
+// else `~/.agentm/runner/state` on a machine whose runner has moved there (it
+// holds `jobs` and `state`), else `~/.cache/agentm/runner`, honouring
+// `XDG_CACHE_HOME`. The rule the runner's own `state.default_state_root` follows.
 func DefaultRunnerState() string {
+	if v := os.Getenv("AGENTM_RUNNER_HOME"); v != "" {
+		return filepath.Join(expandHome(v), "state")
+	}
+	home, err := os.UserHomeDir()
+	if err == nil {
+		moved := filepath.Join(home, ".agentm", "runner")
+		if isDir(filepath.Join(moved, "jobs")) && isDir(filepath.Join(moved, "state")) {
+			return filepath.Join(moved, "state")
+		}
+	}
 	if v := os.Getenv("XDG_CACHE_HOME"); v != "" {
 		return filepath.Join(v, "agentm", "runner")
 	}
-	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}

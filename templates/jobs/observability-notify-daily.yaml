@@ -3,8 +3,8 @@
 # delivery task 5).
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
-# .harness/jobs/ is gitignored; register by copying this template to
-# .harness/jobs/observability-notify-daily.yaml.
+# ~/.agentm/runner/jobs/ is per-machine data; register by copying this
+# template to ~/.agentm/runner/jobs/observability-notify-daily.yaml.
 #
 # The script itself is opt-in-gated (plugins.autonomy.notify_enabled — see
 # scripts/agentm_config.py --notify-enabled): a fresh install that copies

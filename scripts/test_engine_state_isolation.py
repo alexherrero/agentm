@@ -59,18 +59,18 @@ class TheContextManager(unittest.TestCase):
             self.assertEqual(root, Path(os.environ["AGENTM_DEVICE_LOCAL_ROOT"]) / "_meta")
             self.assertNotEqual(root, Path.home() / ".agentm" / "memory" / "_meta")
 
-    def test_it_moves_the_runner_state_root_with_the_cache_root(self):
+    def test_it_moves_the_runner_state_root(self):
         # The runner's per-job markers, watchdog records and last cycle's
-        # account sit under `~/.cache/agentm/runner`, which the live runner
-        # writes on every cycle. Until 2026-09-14 that root was fixed at import
+        # account sit in the runner home, which the live runner writes on
+        # every cycle. Until 2026-09-14 that root was fixed at import
         # and made by every reader. Through the resolver, so the runner cannot
         # drift back to a root this helper no longer moves.
         from runner import state as runner_state
 
         with esi.isolated_engine_state():
             root = runner_state.default_state_root()
-            self.assertEqual(root, Path(os.environ["XDG_CACHE_HOME"]) / "agentm" / "runner")
-            self.assertNotEqual(root, Path.home() / ".cache" / "agentm" / "runner")
+            self.assertEqual(root, Path(os.environ["AGENTM_RUNNER_HOME"]) / "state")
+            self.assertNotIn(Path.home() / ".agentm", root.parents)
             self.assertEqual(runner_state.cycle_summary_path(), root / "last-cycle.json")
             self.assertEqual(runner_state.read_marker("never-run"), {})
             self.assertFalse(root.exists(), "a read made the runner's state root")

@@ -3,8 +3,8 @@
 # wiki/reference/Retrieval-Eval-Contract.md).
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
-# .harness/jobs/ is gitignored; register by copying this template to
-# .harness/jobs/online-recall-nightly.yaml.
+# ~/.agentm/runner/jobs/ is per-machine data; register by copying this
+# template to ~/.agentm/runner/jobs/online-recall-nightly.yaml.
 #
 # WHAT IT DOES. Judges turns nobody has judged yet — "did the notes recall
 # injected actually contain what this request needed?" — and appends them to a

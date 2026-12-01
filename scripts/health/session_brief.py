@@ -127,8 +127,7 @@ def _runner_state():
 def default_runner_cycle_path() -> Path:
     """Where the runner leaves its last cycle's account, asked of the runner's
     own resolver so the brief reads what the runner wrote: under a moved
-    `XDG_CACHE_HOME` as on a live machine, where it is
-    `~/.cache/agentm/runner/last-cycle.json`. Until 2026-09-14 this named the
+    runner home as on a live machine. Until 2026-09-14 this named the
     home directory's path on its own, and a test's moved cache root left the
     brief reading the live file."""
     return _runner_state().cycle_summary_path()
@@ -169,7 +168,7 @@ def _refusal_clause(refused: list) -> str:
         return ""
     n = len(refused)
     return (f" · ⚠ runner refused {n} manifest{'s' if n != 1 else ''}: {_refusal_names(refused)}"
-            " (every other job still runs; see ~/.cache/agentm/runner/last-cycle.json)")
+            " (every other job still runs; see `agentm-runner.sh health`)")
 
 
 def parked_jobs(state_root: "Path | None" = None) -> list:

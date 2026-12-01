@@ -424,3 +424,32 @@ func TestTheContractSetsTheFadeListAndTheQuietProjectRule(t *testing.T) {
 		t.Errorf("the contract's list did not reach the ranker: %v", note.FadeAreas())
 	}
 }
+
+// The runner's state directory: the named home, the machine's own home once its
+// runner has moved there (task 209), else the cache root.
+func TestDefaultRunnerState(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AGENTM_RUNNER_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	want := func(p ...string) {
+		t.Helper()
+		if got := DefaultRunnerState(); got != filepath.Join(p...) {
+			t.Fatalf("DefaultRunnerState() = %q, want %q", got, filepath.Join(p...))
+		}
+	}
+	want(home, ".cache", "agentm", "runner")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "xdg"))
+	want(home, "xdg", "agentm", "runner")
+	if err := os.MkdirAll(filepath.Join(home, ".agentm", "runner", "jobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want(home, "xdg", "agentm", "runner") // a job copied by hand has moved nothing
+	if err := os.MkdirAll(filepath.Join(home, ".agentm", "runner", "state"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want(home, ".agentm", "runner", "state")
+	t.Setenv("AGENTM_RUNNER_HOME", filepath.Join(home, "named"))
+	want(home, "named", "state")
+}

@@ -877,18 +877,33 @@ class TheRunnerDirectoryIsTheRunnersOwn(unittest.TestCase):
     def test_with_the_cache_root_moved(self):
         from runner import state as runner_state
 
-        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": td}):
+        without = {k: v for k, v in os.environ.items() if k != "AGENTM_RUNNER_HOME"}
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.dict(os.environ, {**without, "XDG_CACHE_HOME": td}, clear=True), \
+                mock.patch.object(Path, "home", return_value=Path(td)):
             self.assertEqual(mn.default_runner_state(), Path(td) / "agentm" / "runner")
             self.assertEqual(mn.default_runner_state(), runner_state.default_state_root())
 
     def test_with_no_cache_root_set(self):
         from runner import state as runner_state
 
-        without = {k: v for k, v in os.environ.items() if k != "XDG_CACHE_HOME"}
+        without = {k: v for k, v in os.environ.items() if k not in ("XDG_CACHE_HOME", "AGENTM_RUNNER_HOME")}
         with tempfile.TemporaryDirectory() as td, \
                 mock.patch.dict(os.environ, without, clear=True), \
                 mock.patch.object(Path, "home", return_value=Path(td)):
             self.assertEqual(mn.default_runner_state(), Path(td) / ".cache" / "agentm" / "runner")
+            self.assertEqual(mn.default_runner_state(), runner_state.default_state_root())
+            # A machine that has moved reads the runner home (task 209).
+            for d in ("jobs", "state"):
+                (Path(td) / ".agentm" / "runner" / d).mkdir(parents=True)
+            self.assertEqual(mn.default_runner_state(), Path(td) / ".agentm" / "runner" / "state")
+            self.assertEqual(mn.default_runner_state(), runner_state.default_state_root())
+
+    def test_with_the_runner_home_named(self):
+        from runner import state as runner_state
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": td}):
+            self.assertEqual(mn.default_runner_state(), Path(td) / "state")
             self.assertEqual(mn.default_runner_state(), runner_state.default_state_root())
 
 

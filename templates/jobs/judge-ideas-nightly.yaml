@@ -10,9 +10,10 @@
 # a transcript. A remark whose card you removed is dropped without a call. A
 # verdict is kept against its remark, so a quiet night spends nothing.
 #
-# .harness/jobs/ is gitignored (per-project runtime state), so this templates/
-# copy is the tracked, shipped source. Register it by copying to
-# .harness/jobs/judge-ideas-nightly.yaml in a repo that runs the agentm runner.
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying to
+# ~/.agentm/runner/jobs/judge-ideas-nightly.yaml on the machine that runs the
+# agentm runner.
 #
 # **Writing is two edits, and they belong together**: `enabled: true` here, and
 # `daemon.idea_judge_enabled true` in the kernel config
