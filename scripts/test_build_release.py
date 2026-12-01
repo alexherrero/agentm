@@ -226,6 +226,8 @@ class TestNothingIsMissing(_Package):
             return "" if r.returncode == 0 else f"{n}: {r.stderr.strip().splitlines()[-1]}"
 
         files = [n for n in sorted(self.names) if n.endswith(".py") and not n.startswith("claude/")]
+        if os.name == "nt":  # the updater is for macOS and Linux, and locks with fcntl
+            files.remove("scripts/agentm_update.py")
         with ThreadPoolExecutor(max_workers=8) as pool:
             self.assertEqual([e for e in pool.map(load, files) if e], [])
 

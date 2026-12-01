@@ -29,7 +29,6 @@ import fnmatch
 import gzip
 import hashlib
 import io
-import os
 import re
 import subprocess
 import sys
@@ -102,17 +101,21 @@ def packaged(path: str) -> bool:
             and not any(fnmatch.fnmatchcase(path, p) for p in EXCLUDE))
 
 
-def release_files(repo: Path) -> list[str]:
-    """Every tracked path that goes in. A listed file that is not tracked is an error."""
-    tracked = _git(repo, "ls-files", "-z").split("\0")
-    out = sorted(p for p in tracked if p and packaged(p))
+def release_files(repo: Path) -> dict[str, bool]:
+    """Every tracked path that goes in, and whether git says it is executable. A
+    listed file that is not tracked is an error."""
+    out = {}
+    for line in _git(repo, "ls-files", "-s", "-z").split("\0"):
+        meta, _, path = line.partition("\t")
+        if path and packaged(path):
+            out[path] = meta.startswith("100755")
     for pattern in INCLUDE:
         if not any(fnmatch.fnmatchcase(p, pattern) for p in out):
             raise BuildError(f"nothing tracked matches {pattern}")
-    return out
+    return dict(sorted(out.items()))
 
 
-def _commit(repo: Path, files: list[str], allow_dirty: bool) -> str:
+def _commit(repo: Path, files: dict[str, bool], allow_dirty: bool) -> str:
     sha = _git(repo, "rev-parse", "HEAD").strip()
     # An untracked file would reach `claude/`, which is built from directories.
     status = _git(repo, "status", "--porcelain", "--untracked-files=all", "--no-renames").splitlines()
@@ -139,7 +142,7 @@ def contents(repo: Path, version: str, allow_dirty: bool = False) -> dict[str, t
         sys.path.remove(str(repo / "scripts"))
 
     files = release_files(repo)
-    out = {p: ((repo / p).read_bytes(), os.access(repo / p, os.X_OK)) for p in files}
+    out = {p: ((repo / p).read_bytes(), executable) for p, executable in files.items()}
     with tempfile.TemporaryDirectory(prefix="agentm-claude-") as tmp:
         build_claude_plugin.build(repo, Path(tmp), version, only=frozenset(files))
         for p in sorted(Path(tmp).rglob("*")):

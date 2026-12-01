@@ -25,6 +25,7 @@ sys.path.insert(0, str(_HERE))
 from runner import cli, cycle, home, manifest, state  # noqa: E402
 
 NOW = 1_800_000_000.0
+_POSIX = unittest.skipIf(os.name == "nt", "job commands are POSIX shell, and the move is agentm-runner.sh's")
 
 _JOBS = {
     "capture.yaml": "schedule: hourly\nlookback: 6h\ncommand: python3 ../harness/skills/memory/scripts/x.py\n"
@@ -108,6 +109,7 @@ class TestWhere(_Scratch):
             self.assertEqual(state.default_state_root(), self.root / "r" / "state")
 
 
+@_POSIX
 class TestRewrite(_Scratch):
     def test_engine_code_becomes_the_tree_the_runner_runs(self) -> None:
         for spelled in (str(self.clone), "~/Antigravity/agentm", "$HOME/Antigravity/agentm",
@@ -133,6 +135,7 @@ class TestRewrite(_Scratch):
 
 
 class TestMigrate(_Scratch):
+    @_POSIX
     def test_same_jobs_same_history_and_the_old_folder_untouched(self) -> None:
         self.seed()
         old = self.files(self.clone), self.files(self.old_state)
@@ -268,6 +271,7 @@ class TestCli(_Scratch):
             rc = cli.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
+    @_POSIX
     def test_migrate_reports_and_repeats(self) -> None:
         self.seed("~/Antigravity/agentm")
         rc, out, err = self.run_cli("migrate", "--from", str(self.clone))
