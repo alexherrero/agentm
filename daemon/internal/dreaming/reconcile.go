@@ -55,13 +55,71 @@ type ReconcileRow struct {
 // SidecarRekeyer is what Reconcile needs from the two sidecars: move one note's
 // record from one path to another, and say whether it moved anything.
 //
-// An interface rather than a direct call because the sidecars are written in
-// Python and read here; the Go side of the re-key lands with the daemon's own
-// clock writes in plan 12, and this seam is where it will attach. Until then the
-// pass reports the pairing it found and writes nothing, which is honest about
-// what it can do rather than silent about it.
+// An interface so the pairing can be read without a sidecar on disk. An applying
+// pass hands in `sidecarFiles`; a report pass hands in nil, pairs, and writes
+// nothing.
 type SidecarRekeyer interface {
 	Rekey(from, to string) (bool, error)
+}
+
+// sidecarFiles re-keys the sidecars on disk.
+//
+// The record has to leave the old path, whatever it finds at the new one. Until
+// 2026-12-01 every pass handed in nil, so the record stayed where it was and the
+// same note paired again the next night: one was reported as a move on 21 nights
+// running.
+type sidecarFiles struct {
+	// dirs holds the engine state directory and the memory root, in the order
+	// `KnownFingerprints` reads them.
+	dirs []string
+}
+
+// Rekey moves the record at `from` to `to` in each sidecar. It answers whether
+// the engine learned where the note is: a note recalled at its new path before
+// the night has a clock there already, so its old record is folded in and
+// dropped, and the move is no news.
+func (s sidecarFiles) Rekey(from, to string) (bool, error) {
+	learned := false
+	// The heat file first, so a failure there leaves the clock as it was and the
+	// next night pairs the note again.
+	for _, name := range SidecarFiles {
+		for _, dir := range s.dirs {
+			moved := false
+			_, found, err := editSidecar(filepath.Join(dir, name), func(entries map[string]any) int {
+				old, ok := entries[from]
+				if !ok {
+					return 0
+				}
+				delete(entries, from)
+				there, taken := entries[to]
+				if !taken {
+					entries[to] = old
+					moved = true
+					return 1
+				}
+				// The note's own record wins; it only gains what it lacks, so a
+				// clock the daemon wrote with a date alone gets its fingerprint.
+				if have, ok := there.(map[string]any); ok {
+					if rec, ok := old.(map[string]any); ok {
+						for k, v := range rec {
+							if _, has := have[k]; !has {
+								have[k] = v
+							}
+						}
+					}
+				}
+				return 1
+			})
+			if err != nil {
+				return false, err
+			}
+			if found {
+				learned = learned || (moved && name == lifecycleSidecar)
+				break
+			}
+		}
+	}
+	return learned, nil
 }
 
 // PlanReconcile pairs every record the engine holds for a path that is gone
@@ -133,9 +191,9 @@ func PlanReconcile(known map[string]string, fingerprints map[string]string,
 func KnownFingerprints(engineStateDir, root string) (map[string]string, error) {
 	out := map[string]string{}
 	scope := memoryScope(root)
-	blob, err := os.ReadFile(filepath.Join(engineStateDir, ".lifecycle.json"))
+	blob, err := os.ReadFile(filepath.Join(engineStateDir, lifecycleSidecar))
 	if err != nil {
-		blob, err = os.ReadFile(filepath.Join(root, ".lifecycle.json"))
+		blob, err = os.ReadFile(filepath.Join(root, lifecycleSidecar))
 		if err != nil {
 			return out, err
 		}
