@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/alexherrero/agentm/daemon/internal/config"
 )
 
 // Reconcile pairs the engine's record of where a note is against what is on
@@ -194,4 +196,155 @@ func keysOf(m map[string]string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// A move is reported on the night that finds it, and never again: following it
+// takes the record off the old path. One note was listed under "Followed a move
+// you made" on 21 nights to 2026-11-30, because the pass paired it and wrote
+// nothing, so the next night paired it again.
+func TestAFollowedMoveIsReportedOnce(t *testing.T) {
+	vault, root := nestedVault(t)
+	state := t.TempDir()
+	cfg := &config.Config{VaultPath: vault, MemoryRoot: "agent", EngineStateDir: state}
+
+	print := writeBaseNote(t, root, "memory/procedural/a.md", "a body")
+	const from, to = "agent/memory/semantic/a.md", "agent/memory/procedural/a.md"
+	writeSidecar(t, state, map[string]string{from: print})
+	heat := `{"version": 2, "entries": {"` + from + `": {"hits": 3}}, "total_sessions": 9}`
+	if err := os.WriteFile(filepath.Join(state, ".heat.json"), []byte(heat), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	night := func(day int) Report {
+		t.Helper()
+		rep, err := Run(cfg, Options{Apply: true, Force: true,
+			Now: time.Date(2026, 12, day, 10, 0, 0, 0, time.UTC)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+
+	first := night(1)
+	if len(first.Reconcile.Repaired) != 1 || first.Reconcile.Repaired[0] != (ReconcileRow{From: from, To: to}) {
+		t.Fatalf("the first night reported %+v, want the one move", first.Reconcile.Repaired)
+	}
+	if second := night(2); len(second.Reconcile.Repaired) != 0 {
+		t.Errorf("the second night reported it again: %+v", second.Reconcile.Repaired)
+	}
+
+	clock, hits := sidecarEntries(t, state, ".lifecycle.json"), sidecarEntries(t, state, ".heat.json")
+	if rec := clock[to]; rec["fingerprint"] != print || rec["last_access"] != "2026-09-01T00:00:00Z" {
+		t.Errorf("the clock did not follow the note: %v", clock)
+	}
+	if hits[to]["hits"] != 3.0 {
+		t.Errorf("the counters did not follow the note: %v", hits)
+	}
+	if clock[from] != nil || hits[from] != nil {
+		t.Errorf("a record is still at the old path: %v %v", clock[from], hits[from])
+	}
+}
+
+// The note the 21 nights were about had been recalled at its new path, so it
+// had a clock there with no fingerprint. The engine already knows where it is.
+func TestANoteRecalledAtItsNewPathIsNotAMoveToReport(t *testing.T) {
+	vault, root := nestedVault(t)
+	state := t.TempDir()
+	cfg := &config.Config{VaultPath: vault, MemoryRoot: "agent", EngineStateDir: state}
+
+	print := writeBaseNote(t, root, "memory/procedural/a.md", "a body")
+	const from, to = "agent/memory/semantic/a.md", "agent/memory/procedural/a.md"
+	blob := `{"version": 2, "entries": {
+		"` + from + `": {"last_access": "2026-11-09", "fingerprint": "` + print + `"},
+		"` + to + `": {"last_access": "2026-11-24"}}}`
+	if err := os.WriteFile(filepath.Join(state, ".lifecycle.json"), []byte(blob), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := Run(cfg, Options{Apply: true, Force: true,
+		Now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Reconcile.Repaired) != 0 {
+		t.Errorf("reported %+v; the engine already had the note at its new path", rep.Reconcile.Repaired)
+	}
+	clock := sidecarEntries(t, state, ".lifecycle.json")
+	if clock[from] != nil {
+		t.Errorf("the old record is still there: %v", clock[from])
+	}
+	if rec := clock[to]; rec["last_access"] != "2026-11-24" || rec["fingerprint"] != print {
+		t.Errorf("the note's clock is %v, want its own date and the fingerprint", rec)
+	}
+}
+
+// A note that comes back to where it once was has a stale record waiting there.
+// Folding keeps the later date and every hit, whichever record held them.
+func TestFoldingARecordKeepsTheLaterDateAndEveryHit(t *testing.T) {
+	vault, root := nestedVault(t)
+	state := t.TempDir()
+	cfg := &config.Config{VaultPath: vault, MemoryRoot: "agent", EngineStateDir: state}
+
+	print := writeBaseNote(t, root, "memory/procedural/a.md", "a body")
+	const from, to = "agent/memory/semantic/a.md", "agent/memory/procedural/a.md"
+	for name, blob := range map[string]string{
+		".lifecycle.json": `{"version": 2, "entries": {
+			"` + from + `": {"last_access": "2026-11-30", "fingerprint": "` + print + `"},
+			"` + to + `": {"last_access": "2026-07-01"}}}`,
+		".heat.json": `{"version": 2, "entries": {
+			"` + from + `": {"hits": 40, "hit_sessions": 8, "last_hit": "2026-11-30"},
+			"` + to + `": {"hits": 2, "hit_sessions": 1, "last_hit": "2026-07-01"}}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(state, name), []byte(blob), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := Run(cfg, Options{Apply: true, Force: true,
+		Now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := sidecarEntries(t, state, ".lifecycle.json")[to]; rec["last_access"] != "2026-11-30" {
+		t.Errorf("the clock went back to %v", rec["last_access"])
+	}
+	rec := sidecarEntries(t, state, ".heat.json")[to]
+	if rec["hits"] != 42.0 || rec["hit_sessions"] != 9.0 || rec["last_hit"] != "2026-11-30" {
+		t.Errorf("the counters folded to %v", rec)
+	}
+}
+
+// A report pass reads and writes nothing, so the sidecar is as it was.
+func TestAReportPassLeavesTheSidecarAlone(t *testing.T) {
+	vault, root := nestedVault(t)
+	state := t.TempDir()
+	cfg := &config.Config{VaultPath: vault, MemoryRoot: "agent", EngineStateDir: state}
+	print := writeBaseNote(t, root, "memory/procedural/a.md", "a body")
+	writeSidecar(t, state, map[string]string{"agent/memory/semantic/a.md": print})
+	before, _ := os.ReadFile(filepath.Join(state, ".lifecycle.json"))
+
+	rep, err := Run(cfg, Options{Force: true, Now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Reconcile.Repaired) != 1 {
+		t.Errorf("paired %+v, want the one move", rep.Reconcile.Repaired)
+	}
+	if after, _ := os.ReadFile(filepath.Join(state, ".lifecycle.json")); string(after) != string(before) {
+		t.Errorf("a report pass rewrote the sidecar:\n%s", after)
+	}
+}
+
+func sidecarEntries(t *testing.T, stateDir, name string) map[string]map[string]any {
+	t.Helper()
+	blob, err := os.ReadFile(filepath.Join(stateDir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		Entries map[string]map[string]any `json:"entries"`
+	}
+	if err := json.Unmarshal(blob, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec.Entries
 }

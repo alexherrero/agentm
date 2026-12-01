@@ -746,7 +746,9 @@ func pruneEmptied(dir string) bool {
 
 // SidecarFiles are the two engine sidecars keyed by a note's vault-relative
 // path: recall heat and the recall-access clock.
-var SidecarFiles = []string{".heat.json", ".lifecycle.json"}
+var SidecarFiles = []string{".heat.json", lifecycleSidecar}
+
+const lifecycleSidecar = ".lifecycle.json"
 
 // RekeySidecars moves each sidecar entry from a moved note's old path to its
 // new one, recomputing the body fingerprint where the entry carries one — the
@@ -759,66 +761,76 @@ func RekeySidecars(engineStateDir, vault string, moves []linkrewrite.Move) (map[
 	counts := map[string]int{}
 	var errs []error
 	for _, name := range SidecarFiles {
-		p := filepath.Join(engineStateDir, name)
-		raw, err := os.ReadFile(p)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		var data map[string]any
-		if err := json.Unmarshal(raw, &data); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", p, err))
-			continue
-		}
-		entries, _ := data["entries"].(map[string]any)
-		n := 0
-		for _, m := range moves {
-			e, ok := entries[m.From]
-			if !ok {
-				continue
-			}
-			if _, taken := entries[m.To]; taken {
-				continue
-			}
-			if rec, isMap := e.(map[string]any); isMap {
-				if _, has := rec["fingerprint"]; has {
-					if text, err := os.ReadFile(filepath.Join(vault, filepath.FromSlash(m.To))); err == nil {
-						if fp := BodyFingerprint(string(text)); fp != "" {
-							rec["fingerprint"] = fp
+		n, found, err := editSidecar(filepath.Join(engineStateDir, name), func(entries map[string]any) int {
+			n := 0
+			for _, m := range moves {
+				e, ok := entries[m.From]
+				if !ok {
+					continue
+				}
+				if _, taken := entries[m.To]; taken {
+					continue
+				}
+				if rec, isMap := e.(map[string]any); isMap {
+					if _, has := rec["fingerprint"]; has {
+						if text, err := os.ReadFile(filepath.Join(vault, filepath.FromSlash(m.To))); err == nil {
+							if fp := BodyFingerprint(string(text)); fp != "" {
+								rec["fingerprint"] = fp
+							}
 						}
 					}
 				}
+				delete(entries, m.From)
+				entries[m.To] = e
+				n++
 			}
-			delete(entries, m.From)
-			entries[m.To] = e
-			n++
+			return n
+		})
+		if found {
+			counts[name] = n
 		}
-		counts[name] = n
-		if n == 0 {
-			continue
-		}
-		blob, err := json.MarshalIndent(data, "", "  ")
 		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		// Its own temporary name: the daemon's recall clock writes
-		// `.lifecycle.json.tmp`, and two writers renaming one temporary file
-		// would put either's half in place.
-		tmp := fmt.Sprintf("%s.taskmover-%d.tmp", p, os.Getpid())
-		if err := os.WriteFile(tmp, append(blob, '\n'), 0o644); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if err := os.Rename(tmp, p); err != nil {
-			_ = os.Remove(tmp)
 			errs = append(errs, err)
 		}
 	}
 	return counts, errors.Join(errs...)
+}
+
+// editSidecar applies one edit to a sidecar's entries and writes the file back
+// whole when the edit changed any. It says how many entries changed, and
+// whether there was a readable sidecar to edit.
+func editSidecar(p string, edit func(entries map[string]any) int) (n int, found bool, err error) {
+	raw, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return 0, false, fmt.Errorf("%s: %w", p, err)
+	}
+	entries, _ := data["entries"].(map[string]any)
+	if n = edit(entries); n == 0 {
+		return 0, true, nil
+	}
+	blob, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return n, true, err
+	}
+	// Its own temporary name: the daemon's recall clock writes
+	// `.lifecycle.json.tmp`, and two writers renaming one temporary file
+	// would put either's half in place.
+	tmp := fmt.Sprintf("%s.taskmover-%d.tmp", p, os.Getpid())
+	if err := os.WriteFile(tmp, append(blob, '\n'), 0o644); err != nil {
+		return n, true, err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return n, true, err
+	}
+	return n, true, nil
 }
 
 // MoveTasksOptions bound one `agentmdream move-tasks` run.

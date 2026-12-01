@@ -466,7 +466,11 @@ func Run(cfg *config.Config, opt Options) (Report, error) {
 	// no note.
 	if known, err := KnownFingerprints(cfg.EngineStateDir, root); err == nil {
 		if onDisk, err := FingerprintsOnDisk(root); err == nil {
-			rep.Reconcile = PlanReconcile(known, onDisk, nil, now)
+			var rekey SidecarRekeyer
+			if opt.Apply {
+				rekey = sidecarFiles{dirs: []string{cfg.EngineStateDir, root}}
+			}
+			rep.Reconcile = PlanReconcile(known, onDisk, rekey, now)
 		}
 	}
 
