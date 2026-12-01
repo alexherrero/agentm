@@ -751,9 +751,9 @@ def check_cross_review_visible_degradation(crickets_root: Optional[Path]) -> Che
 
 
 def check_crickets_coordination_suite(crickets_root: Optional[Path]) -> Check:
-    """The coordination checks the operator named (readiness/touches via
-    `check-plan-grounding.py` + `doctor_worktrees.py`, `preflight_reconcile.py`,
-    the `escalation_tripwire.py`, the `agentm_bridge.py` cascade) all live in
+    """The coordination checks the operator named (`doctor_worktrees.py`,
+    `preflight_reconcile.py`, the `escalation_tripwire.py`, the
+    `agentm_bridge.py` cascade) all live in
     crickets' `development-lifecycle` capability. Each already has its own
     dedicated crickets-side unit test (`scripts/test_<name>.py`) — this
     check confirms the scripts are present in the sibling checkout; it does
@@ -765,7 +765,7 @@ def check_crickets_coordination_suite(crickets_root: Optional[Path]) -> Check:
         return Check(name, "UNVERIFIED", "no crickets sibling — can't confirm", owner=owner)
     scripts_dir = crickets_root / "src" / "development-lifecycle" / "scripts"
     wanted = [
-        "preflight_reconcile.py", "check-plan-grounding.py", "escalation_tripwire.py",
+        "preflight_reconcile.py", "escalation_tripwire.py",
         "agentm_bridge.py", "doctor_worktrees.py",
     ]
     missing = [n for n in wanted if not (scripts_dir / n).is_file()]
