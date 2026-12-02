@@ -230,6 +230,12 @@ def crickets_file(crickets_root: Optional[Path], plugin: str, rel: str) -> Optio
 
 
 # ── individual checks ────────────────────────────────────────────────────
+def is_installed_release(repo: Path) -> bool:
+    """A release unpacked by agentm-update: it carries VERSION, and no git
+    checkout does (task 209's package layout)."""
+    return (repo / "VERSION").is_file() and not (repo / ".git").exists()
+
+
 def check_stop_hook_wired(
     repo: Path, *, hook_filename: str = "session-cost-capture.sh",
     telemetry_root: Optional[Path] = None,
@@ -241,6 +247,9 @@ def check_stop_hook_wired(
     the script and its wiring are tracked, committed files in this repo —
     unlike the manually-installed git hooks below."""
     name = f"stop-hook:{hook_filename}"
+    if is_installed_release(repo):
+        # The hook and its wiring are the dev checkout's own files; a release ships neither.
+        return Check(name, "UNVERIFIED", f"{repo} is an installed release, not an agentm dev checkout")
     settings_path = repo / ".claude" / "settings.json"
     if not settings_path.is_file():
         return Check(name, "FAIL", f"{settings_path} not found — Stop hook can't be wired")

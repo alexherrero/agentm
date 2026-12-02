@@ -60,6 +60,21 @@ class StopHookWiredTests(unittest.TestCase):
         self.assertEqual(c.status, "FAIL")
         self.assertIn("not found", c.detail)
 
+    def test_unverified_in_an_installed_release(self):
+        # A release (VERSION, no .git) ships no repo-level settings: nothing to wire.
+        (self.repo / "VERSION").write_text("10.12.0\n", encoding="utf-8")
+        c = md.check_stop_hook_wired(self.repo)
+        self.assertEqual(c.status, "UNVERIFIED")
+        self.assertIn("installed release", c.detail)
+
+    def test_fail_in_a_checkout_that_carries_version(self):
+        # A checkout is never taken for a release, whatever files it holds.
+        (self.repo / "VERSION").write_text("10.12.0\n", encoding="utf-8")
+        (self.repo / ".git").mkdir()
+        c = md.check_stop_hook_wired(self.repo)
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("not found", c.detail)
+
     def test_fail_invalid_json(self):
         (self.repo / ".claude").mkdir(parents=True)
         (self.repo / ".claude" / "settings.json").write_text("{not json", encoding="utf-8")
