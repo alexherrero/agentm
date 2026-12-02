@@ -194,7 +194,7 @@ class SessionRoundTrip(_Home):
 
     def test_with_an_existing_settings_file(self) -> None:
         (self.folder / ".claude").mkdir()
-        original = b'{"permissions": {"allow": ["Bash(ls)"]},\n  "env": {"KEEP": "1"}}'  # no final newline
+        original = b'{"permissions": {"allow": ["Bash(ls)"]},\r\n  "env": {"KEEP": "1"}}'  # CRLF, no final newline
         (self.folder / ".claude" / "settings.local.json").write_bytes(original)
         self.on()
         s = self.settings()
@@ -452,6 +452,16 @@ class AntigravityInAScratchHome(_Session):
         mcp = json.loads((scratch / "mcp_config.json").read_text(encoding="utf-8"))
         self.assertEqual(mcp["mcpServers"]["agentmemory"]["serverUrl"], f"http://127.0.0.1:{self.state['port']}/mcp")
         self.assertFalse(got["signed_in"], "a fresh scratch HOME has no sign-in")
+
+    def test_a_cli_sign_in_counts_without_being_read(self) -> None:
+        home = self.root / "agy-home"
+        self.assertFalse(dev_session.agy_signed_in(home))
+        token = home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+        token.parent.mkdir(parents=True)
+        token.write_text("", encoding="utf-8")
+        token.chmod(0)  # unreadable: the check must not need to open it
+        self.addCleanup(token.chmod, 0o600)
+        self.assertTrue(dev_session.agy_signed_in(home))
 
     def test_refuses_the_real_home(self) -> None:
         os.environ["AGENTM_DEV_AGY"] = str(FAKE_AGY)

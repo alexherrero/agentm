@@ -18,6 +18,7 @@ Stdlib only; Python 3.8+.
 from __future__ import annotations
 
 import argparse
+import base64
 import fnmatch
 import json
 import os
@@ -373,7 +374,8 @@ def on(folder: Path, agentm: Optional[Path], crickets: Optional[Path], vault_kin
         state = {
             "folder": str(folder),
             "settings_existed": p.is_file(),
-            "settings_text": p.read_text(encoding="utf-8") if p.is_file() else None,
+            # Bytes, base64: a text round trip would translate newlines on Windows.
+            "settings_b64": base64.b64encode(p.read_bytes()).decode("ascii") if p.is_file() else None,
             "claude_dir_existed": (folder / ".claude").is_dir(),
             "exclude": None,
         }
@@ -493,7 +495,7 @@ def off(folder: Path, data: Optional[Path] = None) -> bool:
         claude(folder, "marketplace", "remove", name, "--json", check=False)
     p = folder / SETTINGS
     if state["settings_existed"]:
-        p.write_text(state["settings_text"], encoding="utf-8")
+        p.write_bytes(base64.b64decode(state["settings_b64"]))
     else:
         if p.exists():
             p.unlink()
@@ -768,8 +770,12 @@ def tree_digest(root: Path) -> dict:
 
 
 def agy_signed_in(home: Path) -> bool:
-    """Whether the scratch HOME has an Antigravity account on record. Only the
-    presence of an active account name is read, never a credential."""
+    """Whether the scratch HOME has an Antigravity sign-in on record. The CLI
+    keeps it in antigravity-cli/antigravity-oauth-token, whose existence is
+    all that is checked: the file is never opened. The IDE's account list is
+    read only for whether an account name is active."""
+    if (home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token").is_file():
+        return True
     p = home / ".gemini" / "google_accounts.json"
     try:
         return bool(json.loads(p.read_text(encoding="utf-8")).get("active"))
