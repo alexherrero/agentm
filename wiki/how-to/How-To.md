@@ -13,6 +13,7 @@ Task-focused recipes for learning how to use the AgentM harness. For field-level
 | [Configure a new project](Configure-A-New-Project) | First-session detect, propose, approve, then persist. |
 | [Re-detect a configured project](Re-Detect-A-Configured-Project) | Re-scan a configured repo and diff against the stored config. |
 | [Install, update and roll back a release](Install-Update-And-Roll-Back) | Run AgentM from a released package, with no clone. |
+| [Try a change before it is released](Develop-And-Release) | A dev session in one folder, then a release candidate, before the installed copy changes. |
 | [Update an installed harness](Update-Installed-Harness) | Pull a newer AgentM version onto your machine. |
 
 ## Configure your Vault

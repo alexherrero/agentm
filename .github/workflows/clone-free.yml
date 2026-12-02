@@ -79,3 +79,83 @@ jobs:
             echo "the test passed without scripts/project_brief.py" >&2
             exit 1
           fi
+
+  # The candidate test (task 210), on a candidate built here: every check
+  # passes, and a broken hook, job and rollback each fail their own line.
+  candidate:
+    name: candidate test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build a current release and a candidate
+        run: |
+          python3 -m pip install --quiet pyyaml
+          for v in 0.0.1 0.0.2; do
+            python3 scripts/build_release.py --version "$v" --out "$RUNNER_TEMP/dist-$v"
+            bash scripts/build-daemon-release.sh --version "$v" --out "$RUNNER_TEMP/dist-$v" \
+              --targets "$(go env GOOS)/$(go env GOARCH)"
+          done
+
+      - name: The candidate passes
+        run: |
+          python3 scripts/candidate_test.py v0.0.2-rc.1 --dist "$RUNNER_TEMP/dist-0.0.2" \
+            --current "$RUNNER_TEMP/dist-0.0.1"
+
+      - name: A broken hook, job and rollback each fail their own line
+        env:
+          AGENTM_CANDIDATE_TESTS: "1"
+        run: python3 scripts/test_candidate_test.py
+
+  # Each repo's change against the other's latest release (task 210): this
+  # change, with crickets' `stable` branch checked out beside it in the sibling
+  # layout, runs the suites that drive crickets' own code against agentm.
+  # crickets' CI runs the other direction, against agentm's latest release.
+  mixed-versions:
+    name: mixed versions (crickets stable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: agentm
+
+      - uses: actions/checkout@v4
+        with:
+          repository: alexherrero/crickets
+          ref: stable
+          path: crickets
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: The bridge suites, against crickets stable
+        run: |
+          python3 -m pip install --quiet pyyaml
+          git -C crickets log -1 --format='crickets stable: %H %s'
+          python3 agentm/scripts/run_bridge_suites.py
+
+      # A suite skips where it finds no crickets; here that must fail, or a
+      # broken checkout would pass having tested nothing.
+      - name: With no crickets beside it, the job fails
+        run: |
+          mv crickets crickets.away
+          if python3 agentm/scripts/run_bridge_suites.py; then
+            echo "the bridge suites passed with no crickets checkout" >&2
+            exit 1
+          fi
+          mv crickets.away crickets
