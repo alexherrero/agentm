@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -292,10 +293,58 @@ class RunnerJobCheckTests(unittest.TestCase):
 
 
 class CrossRepoChecksTests(unittest.TestCase):
+    def _no_crickets_installed(self):
+        """An empty HOME and no CLAUDE_CONFIG_DIR: no host has a crickets
+        plugin, and no checkout is named (crickets task 107)."""
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CRICKETS_SCRIPTS_DIR")}
+        for patcher in (mock.patch.dict(os.environ, env, clear=True),
+                        mock.patch.object(Path, "home", return_value=home)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return home
+
+    def _installed_folder_marketplace(self, home, files):
+        """A folder marketplace, the way this Mac runs crickets until 211."""
+        root = home / "crickets-live" / "dist" / "claude-code"
+        (root / ".claude-plugin").mkdir(parents=True)
+        names = sorted({f.split("/")[0] for f in files})
+        (root / ".claude-plugin" / "marketplace.json").write_text(json.dumps(
+            {"plugins": [{"name": n, "source": f"./plugins/{n}"} for n in names]}))
+        for f in files:
+            path = root / "plugins" / f
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('echo "CROSS-REVIEW-DEGRADED: x"\n', encoding="utf-8")
+        (home / ".claude" / "plugins").mkdir(parents=True)
+        (home / ".claude" / "plugins" / "known_marketplaces.json").write_text(json.dumps(
+            {"crickets": {"source": {"source": "directory", "path": str(root)}}}))
+
     def test_cross_review_unverified_when_no_sibling(self):
+        self._no_crickets_installed()
         c = md.check_cross_review_visible_degradation(None)
         self.assertEqual(c.status, "UNVERIFIED")
         self.assertEqual(c.owner, "crickets code-review plugin")
+        self.assertIn("code-review is not installed", c.detail)
+
+    def test_cross_review_ok_through_the_installed_plugin(self):
+        home = self._no_crickets_installed()
+        self._installed_folder_marketplace(home, ["code-review/scripts/cross-review.sh"])
+        self.assertEqual(md.check_cross_review_visible_degradation(None).status, "OK")
+
+    def test_coordination_suite_ok_through_the_installed_plugin(self):
+        home = self._no_crickets_installed()
+        self._installed_folder_marketplace(home, [
+            f"development-lifecycle/scripts/{n}" for n in
+            ("preflight_reconcile.py", "escalation_tripwire.py", "agentm_bridge.py", "doctor_worktrees.py")])
+        self.assertEqual(md.check_crickets_coordination_suite(None).status, "OK")
+        self.assertEqual(md.check_crickets_sibling().status, "OK")
+
+    def test_the_crickets_row_warns_and_names_the_missing_plugin(self):
+        self._no_crickets_installed()
+        c = md.check_crickets_sibling()
+        self.assertEqual(c.status, "WARN")
+        self.assertIn("development-lifecycle is not installed", c.detail)
 
     def test_cross_review_ok_when_marker_present(self):
         with tempfile.TemporaryDirectory() as td:
@@ -316,6 +365,7 @@ class CrossRepoChecksTests(unittest.TestCase):
             self.assertEqual(c.status, "FAIL")
 
     def test_coordination_suite_unverified_when_no_sibling(self):
+        self._no_crickets_installed()
         c = md.check_crickets_coordination_suite(None)
         self.assertEqual(c.status, "UNVERIFIED")
 

@@ -153,6 +153,20 @@ def _install_obsidian_vault_message() -> str:
     )
 
 
+def _crickets_plugins():
+    """agentm's scripts/crickets_plugins.py, the one lookup of an installed
+    crickets plugin (crickets task 107), loaded by path once."""
+    import importlib.util
+    module = sys.modules.get("agentm_crickets_plugins")
+    if module is None:
+        path = Path(__file__).resolve().parent / "crickets_plugins.py"
+        spec = importlib.util.spec_from_file_location("agentm_crickets_plugins", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules["agentm_crickets_plugins"] = module
+    return module
+
+
 def _vault_plugin_candidates(
     *, plugin_scripts: Optional[Path | str] = None
 ):
@@ -161,9 +175,10 @@ def _vault_plugin_candidates(
     The convention path (lean v1; V5-8 generalizes): an explicit injection or the
     `$OBSIDIAN_VAULT_SCRIPTS` override is **authoritative** (yields only itself, so
     tests and advanced operators get a deterministic single candidate); absent
-    both, the resolver probes the dogfood sibling checkout then the native Claude
-    Code plugin cache. Other host caches (Antigravity) are the env override's job
-    until V5-8 — the escape hatch covers any root this convention doesn't yet name.
+    both, the plugin is wherever a host installed it — the folder Claude Code
+    loads it from, then Antigravity's copy — through crickets_plugins.py (crickets
+    task 107). No plugin cache is listed, so a stale cached version is never
+    picked, and no crickets clone is looked in.
     """
     if plugin_scripts is not None:
         yield Path(plugin_scripts)
@@ -172,17 +187,8 @@ def _vault_plugin_candidates(
     if env:
         yield Path(env)
         return
-    # Dogfood sibling layout: <…>/agentm/scripts → <…>/crickets/src/obsidian-vault/scripts.
-    agentm_root = Path(__file__).resolve().parent.parent
-    yield agentm_root.parent / "crickets" / "src" / "obsidian-vault" / "scripts"
-    # Installed Claude Code plugin cache (newest version dir first; lexical is good
-    # enough for v1 — V5-8 owns real version ordering across hosts).
-    cache = (
-        Path.home() / ".claude" / "plugins" / "cache" / "crickets" / "obsidian-vault"
-    )
-    if cache.is_dir():
-        for version_dir in sorted(cache.iterdir(), reverse=True):
-            yield version_dir / "scripts"
+    for plugin_dir in _crickets_plugins().plugin_dirs("obsidian-vault"):
+        yield plugin_dir / "scripts"
 
 
 def _vault_plugin_scripts_dir(

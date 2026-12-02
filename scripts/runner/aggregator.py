@@ -13,11 +13,11 @@ the rollup rebuilds from the events and loses nothing").
 
 Window bucketing reuses crickets' `analyzer._compute_windows()` (the same
 five-hour billing-window logic the token-audit capability already has) via
-the same sibling-clone resolution convention crickets' own
-`session_cost_writer.py` uses for agentm's `save.py` -- resolved, never
-vendor-copied. Unlike that Stop-hook capture (which must never block a
-session close), this is a scheduled background job: an unresolvable
-crickets sibling is a loud, non-zero-exit failure, not a silent no-op --
+the installed tokens plugin, found where a host installed it
+(scripts/crickets_plugins.py, crickets task 107) -- resolved, never
+vendor-copied, and never from a crickets clone. Unlike the Stop-hook capture
+(which must never block a session close), this is a scheduled background job:
+a missing tokens plugin is a loud, non-zero-exit failure, not a silent no-op --
 the runner's own per-job outcome capture (`cycle._run_one`) already isolates
 one job's failure from the rest of the cycle.
 
@@ -40,12 +40,26 @@ _analyzer_module = None
 _analyzer_loaded = False
 
 
+def _crickets_plugins():
+    """agentm's scripts/crickets_plugins.py, the one lookup of an installed
+    crickets plugin (crickets task 107), loaded by path once."""
+    import importlib.util
+    module = sys.modules.get("agentm_crickets_plugins")
+    if module is None:
+        path = Path(__file__).resolve().parent.parent / "crickets_plugins.py"
+        spec = importlib.util.spec_from_file_location("agentm_crickets_plugins", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules["agentm_crickets_plugins"] = module
+    return module
+
+
 def _candidate_analyzer_dirs() -> list[Path]:
     candidates = []
     env_dir = os.environ.get("CRICKETS_SCRIPTS_DIR", "").strip()
     if env_dir:
         candidates.append(Path(os.path.expanduser(env_dir)))
-    candidates.append(Path.home() / "Antigravity" / "crickets" / _CRICKETS_ANALYZER_REL)
+    candidates += [d / "scripts" for d in _crickets_plugins().plugin_dirs("tokens")]
     return candidates
 
 
@@ -203,9 +217,9 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
     analyzer = analyzer if analyzer is not None else load_analyzer_module()
     if analyzer is None:
         raise RuntimeError(
-            "aggregator: crickets sibling checkout unresolvable -- cannot reuse "
-            "analyzer._compute_windows(). Set $CRICKETS_SCRIPTS_DIR or clone "
-            "crickets as a sibling of agentm (~/Antigravity/crickets)."
+            "aggregator: cannot reuse analyzer._compute_windows(): "
+            + _crickets_plugins().missing("tokens", "scripts/analyzer.py")
+            + " (or set $CRICKETS_SCRIPTS_DIR to a folder holding analyzer.py)"
         )
 
     session_cost = [e for e in events if e.get("event") == "session-cost"]

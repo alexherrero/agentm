@@ -37,12 +37,26 @@ _classify_module = None
 _classify_loaded = False
 
 
+def _crickets_plugins():
+    """agentm's scripts/crickets_plugins.py, the one lookup of an installed
+    crickets plugin (crickets task 107), loaded by path once."""
+    import importlib.util
+    module = sys.modules.get("agentm_crickets_plugins")
+    if module is None:
+        path = Path(__file__).resolve().parent.parent / "crickets_plugins.py"
+        spec = importlib.util.spec_from_file_location("agentm_crickets_plugins", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules["agentm_crickets_plugins"] = module
+    return module
+
+
 def _candidate_routing_dirs() -> list[Path]:
     candidates = []
     env_dir = os.environ.get("CRICKETS_SCRIPTS_DIR", "").strip()
     if env_dir:
         candidates.append(Path(os.path.expanduser(env_dir)))
-    candidates.append(Path.home() / "Antigravity" / "crickets" / _CRICKETS_ROUTING_REL)
+    candidates += [d / "scripts" for d in _crickets_plugins().plugin_dirs("tokens")]
     return candidates
 
 

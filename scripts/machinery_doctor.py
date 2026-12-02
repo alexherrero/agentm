@@ -193,17 +193,40 @@ def git_hooks_dir(repo: Path) -> Optional[Path]:
         return None
 
 
-# ── crickets sibling resolution (mirrors console.py's own convention) ────
+def _crickets_plugins():
+    """agentm's scripts/crickets_plugins.py, the one lookup of an installed
+    crickets plugin (crickets task 107), loaded by path once."""
+    import importlib.util
+    module = sys.modules.get("agentm_crickets_plugins")
+    if module is None:
+        path = Path(__file__).resolve().parent / "crickets_plugins.py"
+        spec = importlib.util.spec_from_file_location("agentm_crickets_plugins", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules["agentm_crickets_plugins"] = module
+    return module
+
+
+# ── crickets plugins (mirrors console.py's own convention) ───────────────
 def find_crickets_root() -> Optional[Path]:
+    """A crickets checkout named by $CRICKETS_SCRIPTS_DIR (a developer's
+    override), else None: the checks then read the installed plugins."""
     env = os.environ.get("CRICKETS_SCRIPTS_DIR", "").strip()
     if env:
         p = Path(env).expanduser()
         for candidate in (p, *p.parents):
             if (candidate / "src" / "github-projects").is_dir():
                 return candidate
-        return None
-    default = Path.home() / "Antigravity" / "crickets"
-    return default if default.is_dir() else None
+    return None
+
+
+def crickets_file(crickets_root: Optional[Path], plugin: str, rel: str) -> Optional[Path]:
+    """<rel> in crickets plugin <plugin>: from the checkout when one is named,
+    else from the installed plugin (crickets_plugins.py, crickets task 107)."""
+    if crickets_root is not None:
+        p = crickets_root / "src" / plugin / rel
+        return p if p.is_file() else None
+    return _crickets_plugins().find(plugin, rel)
 
 
 # ── individual checks ────────────────────────────────────────────────────
@@ -710,14 +733,19 @@ def check_payload_copies() -> list:
 
 
 def check_crickets_sibling() -> Check:
+    """Are the crickets plugins agentm runs installed? (The row keeps its old
+    name so a dashboard reading it keeps working.)"""
     root = find_crickets_root()
-    if root is None:
+    if root is not None:
+        return Check("crickets-sibling", "OK", f"checkout named by $CRICKETS_SCRIPTS_DIR: {root}")
+    found = _crickets_plugins().plugin_dirs("development-lifecycle")
+    if not found:
         return Check(
             "crickets-sibling", "WARN",
-            "no crickets sibling checkout found (~/Antigravity/crickets or $CRICKETS_SCRIPTS_DIR) "
-            "— cross-repo bridges (spend rollup, board drift, cross-review) degrade to n/a",
+            _crickets_plugins().missing("development-lifecycle", ".")
+            + " — cross-repo bridges (spend rollup, board drift, cross-review) degrade to n/a",
         )
-    return Check("crickets-sibling", "OK", f"resolved at {root}")
+    return Check("crickets-sibling", "OK", f"crickets plugins installed at {found[0].parent}")
 
 
 def check_cross_review_visible_degradation(crickets_root: Optional[Path]) -> Check:
@@ -732,11 +760,11 @@ def check_cross_review_visible_degradation(crickets_root: Optional[Path]) -> Che
     probe."""
     name = "cross-review-degradation-marker"
     owner = "crickets code-review plugin"
-    if crickets_root is None:
-        return Check(name, "UNVERIFIED", "no crickets sibling — can't confirm the marker is present", owner=owner)
-    script = crickets_root / "src" / "code-review" / "scripts" / "cross-review.sh"
-    if not script.is_file():
-        return Check(name, "UNVERIFIED", f"{script} not found in crickets checkout", owner=owner)
+    script = crickets_file(crickets_root, "code-review", "scripts/cross-review.sh")
+    if script is None:
+        where = (f"not found in the crickets checkout {crickets_root}" if crickets_root is not None
+                 else _crickets_plugins().missing("code-review", "scripts/cross-review.sh"))
+        return Check(name, "UNVERIFIED", f"cross-review.sh {where}", owner=owner)
     try:
         text = script.read_text(encoding="utf-8", errors="replace")
     except OSError as e:
@@ -762,16 +790,19 @@ def check_crickets_coordination_suite(crickets_root: Optional[Path]) -> Check:
     crickets CI, not compose over it)."""
     name = "crickets-coordination-suite"
     owner = "crickets development-lifecycle"
-    if crickets_root is None:
-        return Check(name, "UNVERIFIED", "no crickets sibling — can't confirm", owner=owner)
-    scripts_dir = crickets_root / "src" / "development-lifecycle" / "scripts"
+    if crickets_root is None and not _crickets_plugins().plugin_dirs("development-lifecycle"):
+        return Check(name, "UNVERIFIED",
+                     _crickets_plugins().missing("development-lifecycle", "scripts"), owner=owner)
     wanted = [
         "preflight_reconcile.py", "escalation_tripwire.py",
         "agentm_bridge.py", "doctor_worktrees.py",
     ]
-    missing = [n for n in wanted if not (scripts_dir / n).is_file()]
+    found = {n: crickets_file(crickets_root, "development-lifecycle", f"scripts/{n}") for n in wanted}
+    missing = [n for n, p in found.items() if p is None]
     if missing:
-        return Check(name, "FAIL", f"missing from crickets checkout: {', '.join(missing)}", owner=owner)
+        where = "crickets checkout" if crickets_root is not None else "installed development-lifecycle plugin"
+        return Check(name, "FAIL", f"missing from the {where}: {', '.join(missing)}", owner=owner)
+    scripts_dir = next(iter(found.values())).parent
     return Check(
         name, "OK",
         f"present in {scripts_dir} — each covered by its own crickets-side "

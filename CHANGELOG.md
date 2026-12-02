@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **agentm finds a crickets plugin where a host installed it (crickets task 107).** New `scripts/crickets_plugins.py` reads the `crickets` marketplace Claude Code has. For a folder source it uses the plugin folder inside it, which is what Claude Code loads, since that source's record in `installed_plugins.json` can be an old copy. For any other source it uses the `installPath` recorded there. Then it falls back to Antigravity's copy under `~/.gemini/config/plugins`. The obsidian-vault backend, the observability aggregator, the control plane (board sync, dispatch, grading, handoff), the console, the machinery doctor and the docs-drift job all go through it. None of them looks in a `~/Antigravity/crickets` clone or lists the plugin cache any more, so the stale obsidian-vault 0.3.4 cache copy is never picked. A missing plugin is named, together with the command that installs it.
 - **The night digests your own Antigravity conversations first (task 208).** Relayed slices, another agent's work, take what is left of the 30.
 - **Leaked tool-call markup is refused at every write door (task 208).** The daemon's capture, the capture script, the filing engine and the lesson compile refuse it and name the field, `instructions` included. One bad lesson is dropped and the rest of its project's still land.
 - **The light pass leaves `related` alone** ([#828](https://github.com/alexherrero/agentm/issues/828)), and four causes of needless enrichment refusals are fixed.
