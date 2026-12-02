@@ -19,7 +19,6 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-_CRICKETS_HANDOFF_REL = Path("src") / "tokens" / "scripts"
 
 _handoff_module = None
 _handoff_loaded = False

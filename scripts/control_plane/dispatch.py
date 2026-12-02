@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-_CRICKETS_ROUTING_REL = Path("src") / "tokens" / "scripts"
 
 _classify_module = None
 _classify_loaded = False

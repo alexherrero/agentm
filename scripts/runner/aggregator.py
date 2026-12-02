@@ -34,7 +34,6 @@ import sqlite3
 import sys
 from pathlib import Path
 
-_CRICKETS_ANALYZER_REL = Path("src") / "tokens" / "scripts"
 
 _analyzer_module = None
 _analyzer_loaded = False

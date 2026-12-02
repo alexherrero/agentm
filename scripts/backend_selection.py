@@ -31,9 +31,9 @@ self-register at import).
 
 **V5-3 — the kernel vault built-in was deleted; vault lives in the obsidian-vault plugin.**
 When the resolved protocol is `vault`, selection *discovers* the crickets
-`obsidian-vault` plugin (a convention path off the plugin-install root —
-`$OBSIDIAN_VAULT_SCRIPTS`, then the sibling checkout, then the native plugin
-cache; V5-8 generalizes this later) and loads its backend module. The plugin
+`obsidian-vault` plugin (`$OBSIDIAN_VAULT_SCRIPTS`, else wherever a host
+installed it, through crickets_plugins.py — crickets task 107) and loads its
+backend module. The plugin
 absent → the same **fail-loud** refusal (`StorageSelectionError`), never a silent
 demotion to device-local.
 

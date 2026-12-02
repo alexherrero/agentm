@@ -100,6 +100,29 @@ class TheRecordedPath(Hosts):
         self.assertEqual(cp.find("obsidian-vault", "scripts/storage_vault.py"),
                          live.resolve() / "scripts/storage_vault.py")
 
+    def test_a_folder_marketplace_entry_with_an_object_source_uses_the_record(self):
+        root = self.folder_marketplace()
+        (root / ".claude-plugin" / "marketplace.json").write_text(json.dumps({"plugins": [
+            {"name": "x", "source": {"source": "github", "repo": "o/r"}}]}))
+        rec = self.plugin(self.plugins / "cache" / "crickets" / "x" / "1.0.0")
+        self.installed(x=rec)
+        self.assertEqual(cp.claude_dir("x"), rec)
+
+    def test_a_folder_marketplace_honours_plugin_root(self):
+        root = self.folder_marketplace()
+        (root / ".claude-plugin" / "marketplace.json").write_text(json.dumps({
+            "metadata": {"pluginRoot": "./plugins"},
+            "plugins": [{"name": "wiki", "source": "wiki"}]}))
+        live = self.plugin(root / "plugins" / "wiki")
+        self.assertEqual(cp.claude_dir("wiki"), live.resolve())
+
+    def test_a_folder_marketplace_with_an_absolute_source(self):
+        elsewhere = self.plugin(self.home / "elsewhere" / "tokens")
+        root = self.folder_marketplace()
+        (root / ".claude-plugin" / "marketplace.json").write_text(json.dumps({
+            "plugins": [{"name": "tokens", "source": str(elsewhere)}]}))
+        self.assertEqual(cp.claude_dir("tokens"), elsewhere.resolve())
+
     def test_a_folder_marketplace_without_the_plugin_is_none_for_claude(self):
         self.folder_marketplace("tokens")
         self.assertIsNone(cp.claude_dir("wiki"))

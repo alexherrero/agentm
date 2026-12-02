@@ -39,7 +39,6 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-_CRICKETS_PROJECT_SYNC_REL = Path("src") / "github-projects" / "scripts"
 
 _project_model_module = None
 _project_model_loaded = False

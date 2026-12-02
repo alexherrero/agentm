@@ -90,8 +90,6 @@ def crickets_file(plugin: str, rel: str) -> "tuple[Path | None, str]":
     if root is not None:
         p = root / "src" / plugin / rel
         return (p, "") if p.is_file() else (None, f"{plugin} plugin not found in the crickets checkout")
-    if os.environ.get("CRICKETS_SCRIPTS_DIR", "").strip():
-        return None, "no crickets checkout at $CRICKETS_SCRIPTS_DIR"
     plugins = _crickets_plugins()
     if plugins is None:
         return None, "agentm's crickets_plugins.py not found"

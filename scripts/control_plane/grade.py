@@ -31,7 +31,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-_CRICKETS_EVENT_LOG_REL = Path("src") / "tokens" / "scripts"
 
 DEFAULT_GRADE = "G-ship"
 
