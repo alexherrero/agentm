@@ -904,6 +904,9 @@ func Load(opts Options) (*Config, error) {
 	if err := c.checkMemorySpaceIsReadable(); err != nil {
 		return nil, err
 	}
+	if err := RefuseLive(c); err != nil {
+		return nil, err
+	}
 
 	return c, nil
 }
@@ -1031,8 +1034,14 @@ func DefaultRunnerState() string {
 	return filepath.Join(home, ".cache", "agentm", "runner")
 }
 
-// DefaultConfigPath is the kernel config the installer writes.
+// DefaultConfigPath is the kernel config the installer writes, under
+// $AGENTM_INSTALL_PREFIX when that is set (the convention the Python side has
+// always read; a dev session points it at the session's own config), else
+// ~/.claude.
 func DefaultConfigPath() string {
+	if v := strings.TrimSpace(os.Getenv("AGENTM_INSTALL_PREFIX")); v != "" {
+		return filepath.Join(expandHome(v), ".agentm-config.json")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ".agentm-config.json"

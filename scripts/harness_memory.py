@@ -451,6 +451,161 @@ def engine_state_dir() -> Path:
     return Path.home() / ".local" / "state" / "agentm"
 
 
+# -----------------------------------------------------------------------------
+# The dev-session guard (task 210)
+# -----------------------------------------------------------------------------
+#
+# A dev session sets AGENTM_HOME to a working copy, so hooks, jobs and the daemon
+# run code that has not been released. That code must never resolve the live
+# install's data: its vault, the index the live daemon keeps, or the port the
+# live daemon listens on. The guard sits in the resolvers, so a script run by
+# hand in a dev shell is refused as well as one a hook runs. The Go twin is
+# daemon/internal/config/devguard.go; both read "live" the same way:
+#
+#   - live is the install whose kernel config sits at ~/.claude, never the
+#     AGENTM_INSTALL_PREFIX a dev session points at its own config;
+#   - with no live config there is no live install and nothing to protect;
+#   - with AGENTM_HOME unset, or naming an unpacked release (no .git), the
+#     guard is off and installed mode is untouched.
+
+DEFAULT_DAEMON_PORT = 7821
+
+
+class LiveDataRefusedError(RuntimeError):
+    """A dev session resolved the live install's vault, index or port."""
+
+
+def dev_home() -> Optional[Path]:
+    """The working copy AGENTM_HOME names, or None outside a dev session.
+
+    A working copy has a `.git` entry: a directory in a clone, a file in a
+    worktree. An unpacked release has neither."""
+    raw = os.environ.get("AGENTM_HOME", "").strip()
+    if not raw:
+        return None
+    home = Path(os.path.expanduser(raw))
+    return home if (home / ".git").exists() else None
+
+
+def _platform_index_default(home: Path) -> Path:
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "agentm" / "index.db"
+    return home / ".local" / "state" / "agentm" / "index.db"
+
+
+def _real(p: Path) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(str(p))))
+
+
+def live_install() -> Optional[dict]:
+    """The live install's vault, index and port, or None with no live config.
+
+    Only HOME is read: AGENTM_INSTALL_PREFIX, AGENTM_STATE_DIR and
+    XDG_STATE_HOME are how a dev session moves its own data, so they cannot
+    also say where the live data is."""
+    home = Path.home()
+    cfg = home / ".claude" / ".agentm-config.json"
+    if not cfg.is_file():
+        return None
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    vault = data.get(_PLUGIN_VAULT_PATH_KEY) or data.get("vault_path")
+    index = data.get("daemon.index_path")
+    port = data.get("daemon.port")
+    return {
+        "config": cfg,
+        "vault": _real(Path(vault.strip())) if isinstance(vault, str) and vault.strip() else None,
+        "index": _real(Path(index.strip())) if isinstance(index, str) and index.strip()
+        else _real(_platform_index_default(home)),
+        "port": port if isinstance(port, int) and not isinstance(port, bool) else DEFAULT_DAEMON_PORT,
+    }
+
+
+def _fold(p: Path) -> Path:
+    return Path(str(p).casefold()) if sys.platform in ("darwin", "win32") else p
+
+
+def _holds(outer: Path, inner: Path) -> bool:
+    """True when `inner` is `outer` or sits under it."""
+    try:
+        _fold(inner).relative_to(_fold(outer))
+        return True
+    except ValueError:
+        return False
+
+
+def _refuse(what: str, value: object, dev: Path) -> None:
+    raise LiveDataRefusedError(
+        f"agentm: refusing the live {what} ({value}) in a dev session: AGENTM_HOME "
+        f"is the working copy {dev}. Point the session at its own data "
+        "(scripts/dev_session.py on), or unset AGENTM_HOME")
+
+
+def refuse_live_vault(path: Optional[Path]) -> Optional[Path]:
+    """Return `path`, or raise when a dev session resolved the live vault, a
+    folder inside it, or a folder holding it."""
+    dev = dev_home()
+    if path is None or dev is None:
+        return path
+    live = live_install()
+    if not live or live["vault"] is None:
+        return path
+    real = _real(path)
+    if _holds(live["vault"], real) or _holds(real, live["vault"]):
+        _refuse("vault", path, dev)
+    return path
+
+
+def _install_config() -> dict:
+    cfg = _agentm_install_prefix() / ".agentm-config.json"
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def daemon_port() -> int:
+    """The port agentmd serves on: `daemon.port` in the install config, else
+    7821. Refused in a dev session when it is the live daemon's port."""
+    raw = _install_config().get("daemon.port")
+    port = raw if isinstance(raw, int) and not isinstance(raw, bool) else DEFAULT_DAEMON_PORT
+    dev = dev_home()
+    if dev is not None:
+        live = live_install()
+        if live and port == live["port"]:
+            _refuse("daemon port", port, dev)
+    return port
+
+
+def index_path() -> Path:
+    """The daemon's index file, resolved as agentmd resolves it:
+    `daemon.index_path`, else `$AGENTM_STATE_DIR/index.db`, else the per-user
+    default. Refused in a dev session when it is the live daemon's index."""
+    raw = _install_config().get("daemon.index_path")
+    state = os.environ.get("AGENTM_STATE_DIR", "").strip()
+    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
+    if isinstance(raw, str) and raw.strip():
+        p = Path(os.path.expanduser(raw.strip()))
+    elif state:
+        p = Path(os.path.expanduser(state)) / "index.db"
+    elif sys.platform != "darwin" and xdg:
+        p = Path(xdg) / "agentm" / "index.db"
+    else:
+        p = _platform_index_default(Path.home())
+    p = p.absolute()
+    dev = dev_home()
+    if dev is not None:
+        live = live_install()
+        if live and _fold(_real(p)) == _fold(live["index"]):
+            _refuse("index", p, dev)
+    return p
+
+
 def space(name: str) -> str:
     """Return the memory-root-relative path of a named space.
 
@@ -501,7 +656,7 @@ def memory_root() -> Optional[Path]:
         # branch: a set-but-wrong export is reported as "no vault", never
         # silently repaired into a different directory.
         p = Path(os.path.expanduser(raw))
-        return p if p.is_dir() else None
+        return refuse_live_vault(p) if p.is_dir() else None
     v = vault_path()
     if v is None:
         return None
@@ -615,8 +770,9 @@ def vault_path() -> Optional[Path]:
         p = Path(os.path.expanduser(raw))
         if not p.is_dir():
             return None
-        return _vault_root_from_memory_root(p)
-    result = _read_config_vault_path()
+        refuse_live_vault(p)
+        return refuse_live_vault(_vault_root_from_memory_root(p))
+    result = refuse_live_vault(_read_config_vault_path())
     if result is None and _read_config_storage_backend() == "vault":
         raise StorageBackendNotInstalledError(
             "storage.backend is set to 'vault' in the install config but no "
@@ -2283,6 +2439,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    # resolve (task 210): one resolver, printed; refused in a dev session when
+    # the value is the live install's.
+    p_resolve = sub.add_parser(
+        "resolve",
+        help="print the vault, memory root, daemon port or index this process resolves",
+    )
+    p_resolve.add_argument("what", choices=["vault", "memory-root", "port", "index"])
+
     # recall
     p_recall = sub.add_parser(
         "recall",
@@ -2504,7 +2668,27 @@ def _read_content_file(path: str) -> str:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    try:
+        return _main(argv)
+    except LiveDataRefusedError as exc:
+        print(exc, file=sys.stderr)
+        return 3
+
+
+def _main(argv: Optional[list[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
+
+    if args.cmd == "resolve":
+        value = {
+            "vault": vault_path,
+            "memory-root": memory_root,
+            "port": daemon_port,
+            "index": index_path,
+        }[args.what]()
+        if value is None:
+            return 1
+        print(value)
+        return 0
 
     if args.cmd == "available":
         return 0 if is_available() else 1
