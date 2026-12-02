@@ -67,8 +67,8 @@ def find_repo_root(start: "Path | None" = None) -> "Path | None":
 
 def find_crickets_root() -> "Path | None":
     """`$CRICKETS_SCRIPTS_DIR`'s repo root if set (mirrors
-    scripts/runner/aggregator.py's own override convention), else the
-    conventional sibling checkout `~/Antigravity/crickets`."""
+    scripts/runner/aggregator.py's own override convention), else None: the
+    sections then read the installed crickets plugins."""
     env = os.environ.get("CRICKETS_SCRIPTS_DIR", "").strip()
     if env:
         p = Path(env).expanduser()
@@ -79,8 +79,38 @@ def find_crickets_root() -> "Path | None":
             if (candidate / "src" / "github-projects").is_dir():
                 return candidate
         return None
-    default = Path.home() / "Antigravity" / "crickets"
-    return default if default.is_dir() else None
+    return None
+
+
+def crickets_file(plugin: str, rel: str) -> "tuple[Path | None, str]":
+    """(<rel> in crickets plugin <plugin>, why not). From the checkout
+    $CRICKETS_SCRIPTS_DIR names, else from the installed plugin through
+    agentm's scripts/crickets_plugins.py (crickets task 107)."""
+    root = find_crickets_root()
+    if root is not None:
+        p = root / "src" / plugin / rel
+        return (p, "") if p.is_file() else (None, f"{plugin} plugin not found in the crickets checkout")
+    plugins = _crickets_plugins()
+    if plugins is None:
+        return None, "agentm's crickets_plugins.py not found"
+    found = plugins.find(plugin, rel)
+    return (found, "") if found is not None else (None, plugins.missing(plugin, rel))
+
+
+def _crickets_plugins():
+    """agentm's scripts/crickets_plugins.py beside this skill, loaded once; None
+    when this copy of console.py is not inside an agentm tree."""
+    import importlib.util
+    module = sys.modules.get("agentm_crickets_plugins")
+    if module is None:
+        path = Path(__file__).resolve().parents[4] / "scripts" / "crickets_plugins.py"
+        if not path.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("agentm_crickets_plugins", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules["agentm_crickets_plugins"] = module
+    return module
 
 
 def _memory_scripts_dir() -> "Path | None":
@@ -267,12 +297,9 @@ def section_plans(repo_root: "Path | None", *, runner=subprocess.run) -> str:
 
 
 def section_board_drift(repo_root: "Path | None", *, runner=subprocess.run) -> str:
-    crickets_root = find_crickets_root()
-    if crickets_root is None:
-        return "Board drift: n/a (no crickets sibling checkout found)"
-    checker = crickets_root / "src" / "github-projects" / "scripts" / "check_project_sync.py"
-    if not checker.is_file():
-        return "Board drift: n/a (github-projects plugin not found in the crickets checkout)"
+    checker, why = crickets_file("github-projects", "scripts/check_project_sync.py")
+    if checker is None:
+        return f"Board drift: n/a ({why})"
     cwd = repo_root if repo_root is not None else Path.cwd()
     rc, out, err = _run([sys.executable, str(checker)], cwd=cwd, runner=runner)
     if rc is None:
@@ -559,12 +586,9 @@ def section_vault_doctor(vault: "Path | None", *, runner=subprocess.run, now: "f
     dated report below) -- `doctor_vault.py` has no persisted run history of
     its own, so "when it ran" is honestly "just now, by this console call,"
     not a stale cached timestamp."""
-    crickets_root = find_crickets_root()
-    if crickets_root is None:
-        return "Vault doctor: n/a (no crickets sibling checkout -- obsidian-vault plugin not reachable)"
-    script = crickets_root / "src" / "obsidian-vault" / "scripts" / "doctor_vault.py"
-    if not script.is_file():
-        return "Vault doctor: n/a (obsidian-vault plugin not found in the crickets checkout)"
+    script, why = crickets_file("obsidian-vault", "scripts/doctor_vault.py")
+    if script is None:
+        return f"Vault doctor: n/a ({why})"
     args = [sys.executable, str(script)]
     if vault is not None:
         args += ["--vault-path", str(vault)]

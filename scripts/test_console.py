@@ -249,7 +249,15 @@ class SectionDegradationTests(unittest.TestCase):
         old = os.environ.get("CRICKETS_SCRIPTS_DIR")
         os.environ["CRICKETS_SCRIPTS_DIR"] = "/definitely/not/a/real/path"
         try:
-            out = c.section_vault_doctor(None)
+            # No crickets installed either: an empty HOME, no CLAUDE_CONFIG_DIR
+            # (a named checkout that is missing falls through to the installed
+            # plugin since crickets task 107).
+            import tempfile
+            from unittest import mock
+            with tempfile.TemporaryDirectory() as empty, \
+                    mock.patch.object(Path, "home", return_value=Path(empty)), \
+                    mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}):
+                out = c.section_vault_doctor(None)
             self.assertIn("n/a", out)
         finally:
             if old is None:
@@ -535,7 +543,15 @@ class VaultDoctorSectionTests(unittest.TestCase):
         old = os.environ.get("CRICKETS_SCRIPTS_DIR")
         os.environ["CRICKETS_SCRIPTS_DIR"] = "/definitely/not/a/real/path"
         try:
-            out = c.section_vault_doctor(Path("/fake-vault"))
+            # No crickets installed either: an empty HOME, no CLAUDE_CONFIG_DIR
+            # (a named checkout that is missing falls through to the installed
+            # plugin since crickets task 107).
+            import tempfile
+            from unittest import mock
+            with tempfile.TemporaryDirectory() as empty, \
+                    mock.patch.object(Path, "home", return_value=Path(empty)), \
+                    mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}):
+                out = c.section_vault_doctor(Path("/fake-vault"))
             self.assertIn("n/a", out)
         finally:
             if old is None:

@@ -15,9 +15,9 @@ lookback: 24h
 # Runs from `scripts/` as cwd (agentm-runner.sh's invocation convention).
 # Reads crickets' telemetry event log (~/.agentm/telemetry/, or
 # $AGENTM_TELEMETRY_DIR) and rebuilds the SQLite rollup at
-# ~/.cache/agentm/telemetry/rollup.db (or --db-path). Requires a crickets
-# sibling checkout to reuse analyzer._compute_windows() — $CRICKETS_SCRIPTS_DIR
-# overrides the conventional ~/Antigravity/crickets/src/tokens/scripts/ path.
+# ~/.cache/agentm/telemetry/rollup.db (or --db-path). Reuses the installed
+# crickets tokens plugin's analyzer._compute_windows(), found where a host
+# installed it (scripts/crickets_plugins.py); $CRICKETS_SCRIPTS_DIR overrides.
 command: python3 -m runner.aggregator
 
 # The rollup is fully rebuilt from the event log on every run (delete +

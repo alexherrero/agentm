@@ -11,7 +11,7 @@ cron job cannot take). That split is exactly what makes it safe to run
 unattended from the agentm runner: this job only ever reports, it never
 authors.
 
-This file locates the crickets sibling checkout and delegates to its
+This file locates the installed crickets wiki plugin and delegates to its
 `wiki_watch_cycle.py` CLI, so agentm's own repo gets docs-drift detection
 without a second copy of the detection logic (mirrors the existing cross-repo
 sibling-path pattern in crickets' wiki_watch_config.find_agentm_script, run in
@@ -20,11 +20,11 @@ agentm reaching into crickets instead of crickets into agentm).
 
 Resolution order (first hit wins):
   1. $CRICKETS_REPO_ROOT/src/wiki/scripts/wiki_watch_cycle.py (explicit override)
-  2. <this-repo>/../crickets/src/wiki/scripts/wiki_watch_cycle.py (sibling
-     checkout, the documented `~/Antigravity/agentm` + `~/Antigravity/crickets`
-     layout)
+  2. the installed wiki plugin's scripts/wiki_watch_cycle.py, wherever a host
+     installed it (scripts/crickets_plugins.py, crickets task 107); never a
+     crickets clone
 
-Graceful-skip (exit 0) when the sibling isn't checked out, or when
+Graceful-skip (exit 0) when the wiki plugin isn't installed, or when
 wiki-watch itself isn't opted into for this repo (device toggle absent, or no
 `.harness/wiki-watch.json` marker) — `run_cycle` reports that skip itself; this
 delegator never treats "not opted in" as a failure.
@@ -43,8 +43,20 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 _AGENTM_ROOT = _HERE.parent
 
-sys.path.insert(0, str(_HERE))
-import sibling_repo_root  # noqa: E402
+
+
+def _crickets_plugins():
+    """agentm's scripts/crickets_plugins.py, the one lookup of an installed
+    crickets plugin (crickets task 107), loaded by path once."""
+    import importlib.util
+    module = sys.modules.get("agentm_crickets_plugins")
+    if module is None:
+        path = Path(__file__).resolve().parent / "crickets_plugins.py"
+        spec = importlib.util.spec_from_file_location("agentm_crickets_plugins", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules["agentm_crickets_plugins"] = module
+    return module
 
 
 def find_crickets_wiki_watch_cycle() -> Path | None:
@@ -54,9 +66,9 @@ def find_crickets_wiki_watch_cycle() -> Path | None:
         candidates.append(
             Path(os.path.expanduser(env_dir)) / "src" / "wiki" / "scripts" / "wiki_watch_cycle.py"
         )
-    root = sibling_repo_root.sibling_layout_root(_HERE)
-    if root is not None:
-        candidates.append(root / "crickets" / "src" / "wiki" / "scripts" / "wiki_watch_cycle.py")
+    installed = _crickets_plugins().find("wiki", "scripts/wiki_watch_cycle.py")
+    if installed is not None:
+        candidates.append(installed)
     for c in candidates:
         if c.is_file():
             return c
@@ -84,8 +96,8 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv if argv is not None else sys.argv[1:])
     crickets_script = find_crickets_wiki_watch_cycle()
     if crickets_script is None:
-        print("docs-drift: crickets sibling checkout not found "
-              "($CRICKETS_REPO_ROOT or ../crickets) — skipping (report-only, no block)")
+        print("docs-drift: " + _crickets_plugins().missing("wiki", "scripts/wiki_watch_cycle.py")
+              + " — skipping (report-only, no block)")
         return 0
     mod = _load_crickets_module(crickets_script)
     # Call run_cycle() directly rather than mod.main() -- crickets' own CLI
