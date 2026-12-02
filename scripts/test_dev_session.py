@@ -26,7 +26,7 @@ import harness_memory  # noqa: E402
 _GIT = shutil.which("git")
 _CLEARED = ("AGENTM_HOME", "AGENTM_INSTALL_PREFIX", "AGENTM_STATE_DIR", "XDG_STATE_HOME",
             "MEMORY_ROOT", "MEMORY_VAULT_PATH")
-CREDENTIAL = "ghp_DEVSESSIONCANARY0000000000"
+CREDENTIAL = "dev-session-canary-credential-0000"
 
 
 def tree_sums(root: Path) -> dict:

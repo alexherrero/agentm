@@ -92,7 +92,7 @@ type LiveDataError struct {
 func (e *LiveDataError) Error() string {
 	return fmt.Sprintf(
 		"agentm: refusing the live %s (%s) in a dev session: AGENTM_HOME is the working copy %s. "+
-			"Point the session at its own data (scripts/dev_session.py on), or unset AGENTM_HOME",
+			"Point the session at a vault, index and port of its own (a dev session does), or unset AGENTM_HOME",
 		e.What, e.Value, e.DevHome)
 }
 

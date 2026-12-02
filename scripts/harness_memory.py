@@ -541,8 +541,8 @@ def _holds(outer: Path, inner: Path) -> bool:
 def _refuse(what: str, value: object, dev: Path) -> None:
     raise LiveDataRefusedError(
         f"agentm: refusing the live {what} ({value}) in a dev session: AGENTM_HOME "
-        f"is the working copy {dev}. Point the session at its own data "
-        "(scripts/dev_session.py on), or unset AGENTM_HOME")
+        f"is the working copy {dev}. Point the session at a vault, index and "
+        "port of its own (a dev session does), or unset AGENTM_HOME")
 
 
 def refuse_live_vault(path: Optional[Path]) -> Optional[Path]:

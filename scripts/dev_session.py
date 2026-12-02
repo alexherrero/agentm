@@ -53,7 +53,7 @@ def _git(vault: Path, *args: str) -> subprocess.CompletedProcess:
     out: a scratch repository inherits a global core.hooksPath otherwise."""
     return subprocess.run(
         ["git", "-C", str(vault), "-c", "core.hooksPath=" + os.devnull,
-         "-c", "user.name=agentm dev", "-c", "user.email=dev@example.invalid",
+         "-c", "user.name=agentm dev", "-c", "user.email=t@example.com",
          "-c", "commit.gpgsign=false", *args],
         capture_output=True, text=True, check=False)
 
