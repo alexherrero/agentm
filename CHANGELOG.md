@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The doctor knows an installed release (task 211).** `/agentm:doctor` checks agentm's own agents, skills and hooks in the `agentm@agentm` plugin when that plugin is installed, and calls an agentm hook still in `~/.claude` a hook that runs twice. The machinery doctor answers UNVERIFIED, not FAIL, for the dev checkout's own Stop hook when it runs from a release, which ships no repo-level settings.
 - **A move is reported once (task 212).** The night paired a moved note with its record and never moved the record, so the same note was listed under "Followed a move you made" night after night, one of them 21 times. An applying pass now re-keys the recall clock and the counters to the note's new path.
 - **A failed judge call is not a verdict (task 212).** The recall judge keeps it apart, retries a recent one a few times, and stops the night after five failures in a row. The machinery doctor no longer wants a script crickets retired.
 - **A session measured again and found smaller no longer books negative spend.** crickets `tokens` 0.10.0 stopped counting each message twice, so every live session's total fell by about half at its next capture, and the rollup subtracted the fall from that window (-$2,098 on 2026-11-28). The session's earlier windows now scale to the corrected total.
