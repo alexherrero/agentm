@@ -50,6 +50,20 @@ gate_skip() {
   RESULTS+=("  SKIP  $1 — $2")
 }
 
+# gate_count "<name>" <command...>  — a report-only gate whose count belongs in
+# the table. It passes or fails like `gate`, and on a pass it shows the
+# command's last line beside the name, so today's number is read at a glance
+# instead of hiding in a log nobody opens.
+gate_count() {
+  local name="$1"; shift
+  printf '  … %s\n' "$name" >&2
+  if "$@" >"$LOG" 2>&1; then
+    RESULTS+=("  PASS  $name"$'\n'"          | $(tail -1 "$LOG")"); PASS=$((PASS+1))
+  else
+    RESULTS+=("  FAIL  $name"$'\n'"$(tail -8 "$LOG" | sed 's/^/          | /')"); FAIL=$((FAIL+1))
+  fi
+}
+
 # gate_tri "<name>" <command...>  — a gate that reports its own skip.
 #
 # Exit 0 passes, exit 2 is a skip (recorded, never counted as a failure), and
@@ -146,6 +160,10 @@ gate "check-crickets-plugin-refs (no dead crickets link / stale plugin qualifier
 gate "check-no-pii (--all)"                    bash scripts/check-no-pii.sh --all
 gate "check-wiki (--strict)"                   "$PY" scripts/check-wiki.py --strict
 gate "check-slop (--strict)"                    "$PY" scripts/check-slop.py --strict --wiki-root wiki wiki
+# Report-only until the user-facing pages are rewritten; then it runs with
+# --strict and blocks. It reads the README and every wiki page outside
+# designs/ and internals/.
+gate_count "check-insider-words (report-only: internal vocabulary on user-facing pages)" "$PY" scripts/check-insider-words.py --summary
 gate "verify-v4 (push-surface integration)"    bash scripts/verify-v4.sh
 gate "verify-orchestration-briefing (PM-half · briefing + nudge signals)" bash scripts/verify-orchestration-briefing.sh
 gate "verify-idle-chain (non-dry-run chain + post-release dispatch, real mutations)" bash scripts/verify-idle-chain.sh
