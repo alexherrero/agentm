@@ -9,5 +9,4 @@
 - [Host adapters](Host-Adapters)
 - [Orchestration & auto-detection](Orchestration-And-Auto-Detection)
 - [Phases](Phases)
-### 🧩 [Designs](Designs)
 ### 💡 [Explanation](Explanation)

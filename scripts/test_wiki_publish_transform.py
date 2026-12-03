@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import wiki_publish_transform as wpt
 from wiki_publish_transform import rewrite_asset_links
 
 
@@ -73,6 +74,70 @@ class RewriteAssetLinksTests(unittest.TestCase):
         text = "![x](../../../etc/passwd.png)"
         out = self._rewrite(text, "designs/agentm-hld.md")
         self.assertEqual(out, text)
+
+
+class UnpublishedFoldersTests(unittest.TestCase):
+    """designs/ and internals/ stay in the repo but never reach the
+    published wiki; a published link into them points at the repo source."""
+
+    BLOB = "https://github.com/alexherrero/agentm/blob/main/wiki/"
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        files = {
+            "Home.md": "# Home\n\nSee [the personas design](agentm-personas#roster).\n",
+            "_Sidebar.md": "[Home](Home)\n",
+            "reference/Known-Issues.md": (
+                "# Known issues\n\n[runner](../designs/agentm-runner) and "
+                "[CI gates](CI-Gates.md) and [Install](Install)\n\n"
+                "![flow](../designs/diagrams/flow.svg)\n\n"
+                "```\n[fenced](agentm-runner)\n```\n"),
+            "reference/Install.md": "# Install\n",
+            "designs/agentm-personas.md": "---\ntitle: x\n---\n# Personas\n",
+            "designs/agentm-runner.md": "# Runner\n",
+            "designs/_Sidebar.md": "[Runner](agentm-runner)\n",
+            "designs/diagrams/flow.svg": "<svg/>",
+            "internals/Internals.md": "# Internals\n",
+            "internals/CI-Gates.md": "# CI gates\n",
+        }
+        for rel, body in files.items():
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text(body, encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _run(self):
+        rc = wpt.main([str(self.root), "--repo", "alexherrero/agentm"])
+        self.assertEqual(rc, 0)
+
+    def test_no_design_or_internals_page_is_published(self):
+        self._run()
+        self.assertFalse((self.root / "designs").exists())
+        self.assertFalse((self.root / "internals").exists())
+        published = sorted(p.relative_to(self.root).as_posix()
+                           for p in self.root.rglob("*") if p.is_file())
+        self.assertEqual(published, ["Home.md", "_Sidebar.md",
+                                     "reference/Install.md", "reference/Known-Issues.md"])
+
+    def test_links_into_unpublished_pages_point_at_the_source(self):
+        self._run()
+        home = (self.root / "Home.md").read_text()
+        self.assertIn(f"]({self.BLOB}designs/agentm-personas.md#roster)", home)
+        issues = (self.root / "reference/Known-Issues.md").read_text()
+        self.assertIn(f"[runner]({self.BLOB}designs/agentm-runner.md)", issues)
+        self.assertIn(f"[CI gates]({self.BLOB}internals/CI-Gates.md)", issues)
+        self.assertIn("![flow](https://raw.githubusercontent.com/alexherrero/agentm/main/"
+                      "wiki/designs/diagrams/flow.svg)", issues)
+        self.assertIn("[Install](Install)", issues)          # published page: untouched
+        self.assertIn("[fenced](agentm-runner)", issues)     # fenced: untouched
+
+    def test_running_twice_changes_nothing_more(self):
+        self._run()
+        before = {p: p.read_text() for p in self.root.rglob("*.md")}
+        self._run()
+        self.assertEqual({p: p.read_text() for p in self.root.rglob("*.md")}, before)
 
 
 if __name__ == "__main__":

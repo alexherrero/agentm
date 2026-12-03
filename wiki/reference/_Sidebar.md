@@ -32,5 +32,4 @@
 - [Kind-taxonomy registry](Kind-Taxonomy-Registry)
 - [MOC generator](MOC-Generator)
 ### 🏛️ [Architecture](Architecture)
-### 🧩 [Designs](Designs)
 ### 💡 [Explanation](Explanation)
