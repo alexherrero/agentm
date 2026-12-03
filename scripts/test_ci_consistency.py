@@ -105,6 +105,9 @@ UNIT_WRAPPED = {
     "check-crickets-plugin-refs.py": "test_check_crickets_plugin_refs.py",
     "check-storage-seam-no-path-leak.py": "test_storage_seam.py",
     "check-worktree-slug.sh": "test_worktree_slug_probe.py",
+    # Report-only for now: it reads the repo's own wiki, so its findings are
+    # the same everywhere, and the wrapper covers what it finds and skips.
+    "check-insider-words.py": "test_check_insider_words.py",
 }
 # Note: check-vendored-parity.sh (CONS-1 merge of check-lib-parity.sh,
 # check-vault-lock-parity.sh, check-storage-seam-vendor-parity.sh,
@@ -113,11 +116,15 @@ UNIT_WRAPPED = {
 
 
 def battery_gate_lines():
-    """The `gate "<name>" <command...>` lines from check-all.sh."""
+    """The `gate "<name>" <command...>` lines from check-all.sh.
+
+    A `gate_count` line is a gate that also shows its count in the table, so
+    it is held to the same rule.
+    """
     lines = []
     for line in CHECK_ALL.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
-        if stripped.startswith('gate "'):
+        if stripped.startswith(('gate "', 'gate_count "')):
             lines.append(stripped)
     return lines
 

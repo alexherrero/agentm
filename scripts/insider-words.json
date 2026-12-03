@@ -1,0 +1,26 @@
+{
+  "_comment": "Insider words check-insider-words.py looks for on user-facing wiki pages and the README. Each entry is a Python regular expression, matched case-sensitively as a whole word unless it carries its own (?i). Task numbers, plan numbers and amendment logs are built into the script; this file holds what is particular to this repo. The list and its reasons are recorded in task 213's decisions.md (call 8).",
+  "arcs": [
+    "V\\d+(?:-\\d+)*",
+    "AG(?:-\\d+)?",
+    "Loose Ends",
+    "Consolidation arc",
+    "Autonomy arc",
+    "P\\d+ arc",
+    "Wave [A-Z]"
+  ],
+  "work_item_ids": [
+    "(?:LC|DC|CONS|BY)-\\d+",
+    "R\\d+\\.\\d+",
+    "R\\d+ rules?(?: \\d+)?",
+    "agentm[A-Z]\\w*#\\d+",
+    "(?i:roadmap item) #?\\d+",
+    "AA\\d+"
+  ],
+  "internal_names": [
+    "ROADMAP(?:-[A-Z]+)*\\.md",
+    "(?i:vault-perfection)",
+    "Phase R",
+    "FRIDAY ladder"
+  ]
+}
