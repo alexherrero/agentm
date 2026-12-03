@@ -21,21 +21,37 @@ Fixes two confirmed GitHub Wiki rendering gaps (dispatch findings F10/F11):
         (format confirmed live with curl against both agentm's and
         crickets' published wikis before this script was wired into CI).
 
-Both transforms are idempotent — safe to run more than once on the same
-tree (already-stripped frontmatter and already-absolute URLs are left
-alone). Wiki-internal page links ([text](Other-Page.md)) and
-[[wikilink]]-style references are never touched — those resolve fine via
-GitHub's own page-name routing.
+  Internals — the maintainer area stays in the repo but is not published.
+        Every folder in UNPUBLISHED_DIRS (`designs/`, `internals/`) is
+        removed from the publish tree, and a published page's link to one
+        of their pages (or assets) is rewritten to the file's source on
+        GitHub (github.com/<owner>/<repo>/blob/<branch>/wiki/<path>), so
+        it keeps working instead of turning into a dead wiki link. The
+        removal happens here rather than as an rsync --exclude: rsync's
+        --delete leaves excluded paths alone on the receiving side, so an
+        exclude would strand every page already published there.
+
+All transforms are idempotent — safe to run more than once on the same
+tree (already-stripped frontmatter, already-absolute URLs and already-
+removed folders are left alone). Wiki-internal links between published
+pages ([text](Other-Page.md)) and [[wikilink]]-style references are never
+touched — those resolve fine via GitHub's own page-name routing.
 
 Usage:
-  python3 wiki_publish_transform.py <wiki-repo-dir> --repo <owner>/<repo>
+  python3 wiki_publish_transform.py <wiki-repo-dir> --repo <owner>/<repo> [--branch main]
 """
 from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import sys
 from pathlib import Path
+
+# Top-level wiki folders kept in the repo but never published: design
+# records (tools read them at wiki/designs/, so they stay put) and the
+# Internals home for maintainer pages. check-wiki.py carries the same list.
+UNPUBLISHED_DIRS = ("designs", "internals")
 
 # Non-greedy, first-occurrence-only leading frontmatter block.
 FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
@@ -91,12 +107,11 @@ def _raw_asset_url(owner: str, repo: str, page_path: Path, href: str,
     return f"https://raw.githubusercontent.com/wiki/{owner}/{repo}/{rel.as_posix()}"
 
 
-def rewrite_asset_links(text: str, owner: str, repo: str, page_path: Path,
-                         wiki_root: Path) -> str:
-    """Rewrite relative non-.md asset references to absolute raw-asset
-    URLs, skipping fenced code blocks (mirrors check-wiki.py's own
+def _rewrite_links(text: str, new_href_for) -> str:
+    """Apply `new_href_for(is_image, href) -> str | None` to every markdown
+    link outside fenced code blocks (mirrors check-wiki.py's own
     fence-awareness — illustrative markup inside a fence is not a
-    navigable reference)."""
+    navigable reference). None leaves the link as it is."""
     out_lines: list[str] = []
     in_fence = False
     for line in text.splitlines(keepends=True):
@@ -110,7 +125,7 @@ def rewrite_asset_links(text: str, owner: str, repo: str, page_path: Path,
 
         def repl(m: "re.Match[str]") -> str:
             bang, alt, href, title = m.group(1), m.group(2), m.group(3), m.group(4)
-            new_href = _raw_asset_url(owner, repo, page_path, href, wiki_root)
+            new_href = new_href_for(bool(bang), href)
             if new_href is None:
                 return m.group(0)
             return f"{bang}[{alt}]({new_href}{title})"
@@ -119,10 +134,97 @@ def rewrite_asset_links(text: str, owner: str, repo: str, page_path: Path,
     return "".join(out_lines)
 
 
-def transform_file(path: Path, owner: str, repo: str, wiki_root: Path) -> bool:
+def rewrite_asset_links(text: str, owner: str, repo: str, page_path: Path,
+                         wiki_root: Path) -> str:
+    """Rewrite relative non-.md asset references to absolute raw-asset
+    URLs, skipping fenced code blocks."""
+    return _rewrite_links(
+        text, lambda _img, href: _raw_asset_url(owner, repo, page_path, href, wiki_root))
+
+
+def collect_unpublished(wiki_root: Path) -> dict[str, str]:
+    """Map each page stem under an unpublished folder to its wiki-relative
+    path (`designs/agentm-hld.md`). GitHub Wiki routes page links by stem,
+    and check-wiki keeps stems unique, so the stem is the link's key."""
+    pages: dict[str, str] = {}
+    for top in UNPUBLISHED_DIRS:
+        folder = wiki_root / top
+        if not folder.is_dir():
+            continue
+        for md in sorted(folder.rglob("*.md")):
+            pages[md.stem] = md.relative_to(wiki_root).as_posix()
+    return pages
+
+
+def _unpublished_target(page_path: Path, href: str, wiki_root: Path,
+                        unpublished: dict[str, str]) -> tuple[str, str] | None:
+    """If `href` points at an unpublished page or asset, return
+    (wiki-relative path, fragment); otherwise None."""
+    if _is_external(href):
+        return None
+    path_part, _, frag = href.partition("#")
+    if not path_part:
+        return None
+    if "/" not in path_part:
+        stem = path_part[:-3] if path_part.endswith(".md") else path_part
+        if stem in unpublished:
+            return unpublished[stem], frag
+        if Path(path_part).suffix.lower() not in ASSET_EXTENSIONS:
+            return None
+    base = wiki_root if path_part.startswith("/") else page_path.parent
+    target = (base / path_part.lstrip("/")).resolve()
+    try:
+        rel = target.relative_to(wiki_root.resolve())
+    except ValueError:
+        return None
+    if not rel.parts or rel.parts[0] not in UNPUBLISHED_DIRS:
+        return None
+    if rel.suffix.lower() not in ASSET_EXTENSIONS and rel.suffix != ".md":
+        rel = rel.with_name(rel.name + ".md")  # bare relative page link
+    return rel.as_posix(), frag
+
+
+def rewrite_unpublished_links(text: str, owner: str, repo: str, branch: str,
+                              page_path: Path, wiki_root: Path,
+                              unpublished: dict[str, str]) -> str:
+    """Point links at unpublished pages to their source on GitHub, and
+    images from unpublished folders to their raw file in the repo."""
+    def new_href(is_image: bool, href: str) -> str | None:
+        hit = _unpublished_target(page_path, href, wiki_root, unpublished)
+        if hit is None:
+            return None
+        rel, frag = hit
+        if is_image or Path(rel).suffix.lower() in ASSET_EXTENSIONS:
+            return f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/wiki/{rel}"
+        url = f"https://github.com/{owner}/{repo}/blob/{branch}/wiki/{rel}"
+        return f"{url}#{frag}" if frag else url
+
+    return _rewrite_links(text, new_href)
+
+
+def drop_unpublished(wiki_root: Path) -> list[str]:
+    """Remove every unpublished top-level folder from the publish tree.
+    Returns the folders removed."""
+    removed = []
+    for top in UNPUBLISHED_DIRS:
+        folder = wiki_root / top
+        if folder.is_dir():
+            shutil.rmtree(folder)
+            removed.append(top)
+    return removed
+
+
+def transform_file(path: Path, owner: str, repo: str, wiki_root: Path,
+                   unpublished: dict[str, str] | None = None,
+                   branch: str = "main") -> bool:
     """Transform one .md file in place. Returns True if it changed."""
     original = path.read_text(encoding="utf-8")
     text = strip_frontmatter(original)
+    if unpublished is not None:
+        # Before the asset pass: an image from an unpublished folder must
+        # point at the repo, not at a wiki file this run deletes.
+        text = rewrite_unpublished_links(text, owner, repo, branch, path,
+                                         wiki_root, unpublished)
     text = rewrite_asset_links(text, owner, repo, path, wiki_root)
     if text != original:
         path.write_text(text, encoding="utf-8")
@@ -135,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("wiki_dir", type=Path, help="the freshly-rsynced wiki-repo checkout")
     ap.add_argument("--repo", required=True, help="owner/repo, e.g. alexherrero/agentm")
+    ap.add_argument("--branch", default="main",
+                    help="branch the source links point at (default: main)")
     args = ap.parse_args(argv)
 
     if "/" not in args.repo:
@@ -148,15 +252,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wiki_publish_transform: not a directory: {wiki_root}", file=sys.stderr)
         return 2
 
+    unpublished = collect_unpublished(wiki_root)
+    removed = drop_unpublished(wiki_root)
+
     changed = 0
     total = 0
     for md in sorted(wiki_root.rglob("*.md")):
         if ".git" in md.parts:
             continue
         total += 1
-        if transform_file(md, owner, repo, wiki_root):
+        if transform_file(md, owner, repo, wiki_root, unpublished, args.branch):
             changed += 1
 
+    if removed:
+        print(f"wiki_publish_transform: left unpublished: {', '.join(removed)} "
+              f"({len(unpublished)} page(s))")
     print(f"wiki_publish_transform: {changed}/{total} file(s) transformed under {wiki_root}")
     return 0
 

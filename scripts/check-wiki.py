@@ -9,7 +9,8 @@ Rules (hard = blocking under --strict; soft = always warn-only):
 
   (a) Every content .md lives under one of the taxonomy folders
       (how-to/, reference/, architecture/, designs/, explanation/,
-      operational/). Structural pages (Home.md,
+      operational/) or the unpublished internals/ home for maintainer
+      pages. Structural pages (Home.md,
       _Sidebar.md, _Footer.md, README.md) are exempt.         [hard]
   (b) Tutorials and how-tos have a `> [!NOTE]` mode-declaration block
       in the first 25 lines with the required fields:
@@ -32,7 +33,9 @@ Rules (hard = blocking under --strict; soft = always warn-only):
   (j) _Sidebar.md references every non-structural content page — it is the
       complete sitemap (and, being present on every wiki page, the orphan
       guarantee). Home.md is CURATED: it is NOT required to list every page;
-      completeness lives in the sidebar.                      [hard]
+      completeness lives in the sidebar. A user-facing sidebar (any
+      _Sidebar.md outside designs/ and internals/) links no page under
+      those unpublished folders; their own sidebars list them.  [hard]
   (l) The repo-root README.md, governed as a wiki-adjacent page when
       include_readme is on (the default): every relative-path markdown
       link resolves to an existing file under the repo root. Opt out
@@ -74,8 +77,17 @@ _FOLDER_MODE = {
     "designs": "explanation",
     "explanation": "explanation",
     "operational": "how-to",
+    # The Internals home for maintainer pages. Its pages are mixed (a gate
+    # list, a migration runbook, governance prose), so the folder default is
+    # the least prescriptive mode and a page states its own with a
+    # `<!-- mode: X -->` hint.
+    "internals": "explanation",
 }
 MODE_DIRS = tuple(_FOLDER_MODE)
+# Folders kept in the repo but never published (wiki_publish_transform.py
+# carries the same list and drops them). A user-facing sidebar must not
+# link into them; their own sidebars may.
+UNPUBLISHED_DIRS = ("designs", "internals")
 STRUCTURAL_BASENAMES = {"Home", "_Sidebar", "_Footer", "README"}
 # Page-length ceilings were removed 2026-08-18 on the operator's ruling: they
 # fired on every substantial design in the corpus and never once identified a
@@ -122,6 +134,14 @@ def emit(issues: list[Issue], path: Path, line: int, rule: str, msg: str,
 
 def is_structural(path: Path) -> bool:
     return path.stem in STRUCTURAL_BASENAMES
+
+
+def _is_unpublished(path: Path, wiki_root: Path) -> bool:
+    try:
+        rel = path.relative_to(wiki_root)
+    except ValueError:
+        return False
+    return len(rel.parts) > 1 and rel.parts[0] in UNPUBLISHED_DIRS
 
 
 def mode_for(path: Path, wiki_root: Path) -> str | None:
@@ -440,10 +460,20 @@ def rule_j_home_sidebar(wiki_root: Path, modes: dict[Path, str | None],
     if not sidebar.is_file():
         return
 
+    unpublished_stems = {p.stem for p in modes
+                         if _is_unpublished(p, wiki_root) and not is_structural(p)}
     all_refs: set[str] = set()
-    for sb in wiki_root.rglob("_Sidebar.md"):
-        all_refs |= {page for _, _, page in
-                     extract_wiki_links(sb.read_text(encoding="utf-8", errors="replace"))}
+    for sb in sorted(wiki_root.rglob("_Sidebar.md")):
+        links = extract_wiki_links(sb.read_text(encoding="utf-8", errors="replace"))
+        all_refs |= {page for _, _, page in links}
+        if _is_unpublished(sb, wiki_root):
+            continue
+        for line_no, _label, page in links:
+            if page in unpublished_stems:
+                emit(issues, sb, line_no, "j",
+                     f"user-facing sidebar links `{page}`, which sits in an unpublished "
+                     f"folder ({'/'.join(UNPUBLISHED_DIRS)}); list it in that folder's "
+                     f"own _Sidebar.md instead")
     for p, mode in modes.items():
         if mode is None:
             continue

@@ -113,5 +113,54 @@ class TestRuleRImagesResolve(unittest.TestCase):
         self.assertEqual(self._issues("explanation/Page.md", text), [])
 
 
+class TestInternalsArea(unittest.TestCase):
+    """The Internals home is a known folder (rule a), and a user-facing
+    sidebar may not link into the unpublished folders (rule j). The design
+    and Internals sidebars list their own pages."""
+
+    def _wiki(self, tmp: str, root_sidebar: str) -> Path:
+        root = Path(tmp) / "wiki"
+        (root / "designs").mkdir(parents=True)
+        (root / "internals").mkdir()
+        (root / "explanation").mkdir()
+        (root / "Home.md").write_text("# Home\n")
+        (root / "_Sidebar.md").write_text(root_sidebar)
+        (root / "explanation" / "Why.md").write_text("# Why\n\nProse.\n")
+        (root / "designs" / "a-design.md").write_text("# A design\n\nProse.\n")
+        (root / "designs" / "_Sidebar.md").write_text("[A design](a-design)\n")
+        (root / "internals" / "Internals.md").write_text(
+            "<!-- mode: index -->\n# Internals\n\n[A design](a-design)\n")
+        (root / "internals" / "_Sidebar.md").write_text("[Internals](Internals)\n")
+        return root
+
+    def _hard(self, root: Path) -> list:
+        return [i for i in cw.collect_issues(root) if i.severity == "hard"]
+
+    def test_internals_folder_and_hidden_sidebars_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._wiki(tmp, "[Home](Home)\n[Why](Why)\n")
+            self.assertEqual(self._hard(root), [])
+
+    def test_root_sidebar_linking_a_design_fires_rule_j(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._wiki(tmp, "[Why](Why)\n[A design](a-design)\n")
+            hard = self._hard(root)
+            self.assertEqual([i.rule for i in hard], ["j"])
+            self.assertIn("a-design", hard[0].message)
+
+    def test_section_sidebar_linking_internals_fires_rule_j(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._wiki(tmp, "[Why](Why)\n")
+            (root / "explanation" / "_Sidebar.md").write_text("[Internals](Internals)\n")
+            self.assertEqual([i.rule for i in self._hard(root)], ["j"])
+
+    def test_a_folder_outside_the_list_still_fails_rule_a(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._wiki(tmp, "[Why](Why)\n[Stray](Stray)\n")
+            (root / "misc").mkdir()
+            (root / "misc" / "Stray.md").write_text("# Stray\n")
+            self.assertIn("a", [i.rule for i in self._hard(root)])
+
+
 if __name__ == "__main__":
     unittest.main()

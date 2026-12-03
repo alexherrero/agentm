@@ -19,12 +19,15 @@ name: "[W] Update Wiki"
 #                 to fix two GitHub-Wiki-only rendering gaps that don't
 #                 show up in a git checkout: raw YAML frontmatter displaying
 #                 above the H1, and tree-relative asset links (images, PDFs)
-#                 404ing once pages are served at flat wiki URLs. Then
-#                 smoke-checks the just-published Home page and one
-#                 rewritten asset URL before declaring success.
+#                 404ing once pages are served at flat wiki URLs. The same
+#                 transform drops the unpublished maintainer folders
+#                 (wiki/designs/ and wiki/internals/) and points published
+#                 links into them at the repo source. Then smoke-checks
+#                 the just-published Home page and one rewritten asset URL
+#                 before declaring success.
 #
-# Harness-authored; refreshed on install.sh --update. The full
-# convention spec lives at:
+# agentm's own workflow (no longer copied into installed projects). The
+# full convention spec lives at:
 # https://github.com/alexherrero/agentm/blob/main/harness/documentation.md
 
 on:
@@ -114,7 +117,9 @@ jobs:
           # Mirror: add / edit / rename / delete. Preserve subdirs.
           rsync -a --delete --exclude='.git' wiki/ wiki-repo/
 
-          # Publish-time transform (F10/F11): strip YAML frontmatter (GitHub
+          # Publish-time transform (F10/F11 + Internals): drop the
+          # unpublished designs/ and internals/ folders, point published
+          # links into them at the repo source, strip YAML frontmatter (GitHub
           # Wiki doesn't render it — it's load-bearing in-repo, so it can
           # only be removed here, not at source) and rewrite relative,
           # non-.md asset links (images, PDFs) to raw-asset URLs (GitHub

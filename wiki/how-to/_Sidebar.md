@@ -39,5 +39,4 @@
 - [Use the daily calendar](Use-The-Daily-Calendar)
 ### 📖 [Reference](Reference)
 ### 🏛️ [Architecture](Architecture)
-### 🧩 [Designs](Designs)
 ### 💡 [Explanation](Explanation)

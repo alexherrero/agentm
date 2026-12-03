@@ -3,6 +3,7 @@
 ### 🔧 [How-to](How-To)
 ### 📖 [Reference](Reference)
 ### 🏛️ [Architecture](Architecture)
+### 🔒 [Internals](Internals)
 ### 🧩 [Designs](Designs)
 - [MemoryVault](memoryvault)
   - [write-primitives](write-primitives)
