@@ -36,7 +36,7 @@ import json
 import re
 import sys
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 _HERE = Path(__file__).resolve().parent
 
@@ -84,7 +84,8 @@ def user_facing_pages(repo_root: Path) -> list[Path]:
     wiki = repo_root / "wiki"
     if wiki.is_dir():
         for path in sorted(wiki.rglob("*.md")):
-            rel = path.relative_to(wiki)
+            # Compare POSIX parts so the skip reads the same on every OS.
+            rel = PurePosixPath(path.relative_to(wiki).as_posix())
             if len(rel.parts) > 1 and rel.parts[0] in UNPUBLISHED_DIRS:
                 continue
             pages.append(path)
@@ -173,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         for number, kind, word in hits:
             by_kind[kind] += 1
             if not args.summary:
-                print(f"{page.relative_to(repo_root)}:{number}: [{kind}] {word}")
+                print(f"{page.relative_to(repo_root).as_posix()}:{number}: [{kind}] {word}")
 
     total = sum(by_kind.values())
     breakdown = ", ".join(f"{kind} {by_kind[kind]}" for kind in KINDS)

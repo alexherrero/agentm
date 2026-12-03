@@ -116,8 +116,10 @@ class TestSkipsUnpublishedPages(unittest.TestCase):
             repo.page("wiki/how-to/Clean.md", CLEAN)
             rc, out = repo.run("--strict")
             self.assertEqual(rc, 0, out)
-            self.assertNotIn("designs/", out)
-            self.assertNotIn("internals/", out)
+            # Paths print in POSIX form on every OS, so these cannot pass on
+            # Windows just because it would have printed backslashes.
+            self.assertNotIn("designs", out)
+            self.assertNotIn("internals", out)
             self.assertIn("0 insider words on 0 of 1 user-facing pages", out)
 
     def test_a_section_page_named_like_a_hidden_folder_is_still_read(self):
@@ -126,7 +128,25 @@ class TestSkipsUnpublishedPages(unittest.TestCase):
             repo = _Repo(tmp)
             repo.page("wiki/reference/designs/Odd.md", "# Odd\n\nShipped in V7.\n")
             _, out = repo.run()
-            self.assertIn("reference/designs/Odd.md:3: [arc] V7", out)
+            self.assertIn("wiki/reference/designs/Odd.md:3: [arc] V7", out)
+
+
+class TestPrintsPosixPaths(unittest.TestCase):
+    def test_paths_are_repo_relative_with_forward_slashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _Repo(tmp)
+            repo.page("wiki/how-to/Deep.md", "# Deep\n\nShipped in V6.\n")
+            _, out = repo.run()
+            self.assertIn("wiki/how-to/Deep.md:3: [arc] V6", out.splitlines()[0])
+            self.assertNotIn("\\", out)
+
+    def test_hidden_folders_are_skipped_by_their_posix_parts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _Repo(tmp)
+            repo.page("wiki/designs/sub/Deep.md", "# D\n\nV5.\n")
+            repo.page("wiki/how-to/Ok.md", "# Ok\n\nFine.\n")
+            pages = [p.relative_to(repo.root).as_posix() for p in iw.user_facing_pages(repo.root)]
+            self.assertEqual(pages, ["wiki/how-to/Ok.md"])
 
 
 class TestPassesACleanPage(unittest.TestCase):
