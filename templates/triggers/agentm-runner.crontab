@@ -1,0 +1,6 @@
+# agentm-runner.crontab: the cron alternative to the systemd timer (Linux).
+# Add the line below with `crontab -e`. It runs the same entry the macOS
+# launchd job runs, every 30 minutes, the interval the runner's health check
+# expects. From a clone, put the clone's path in place of
+# $HOME/.local/share/agentm/current.
+*/30 * * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin /bin/bash $HOME/.local/share/agentm/current/scripts/agentm-runner.sh run >> $HOME/.agentm/runner/telemetry/runner-launchd.log 2>&1

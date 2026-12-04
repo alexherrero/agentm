@@ -48,6 +48,7 @@ Task-focused recipes for learning how to use the AgentM harness. For field-level
 | [Read the weekly field brief](Read-The-Weekly-Field-Brief) | Read the week's note on what is new in agent harnesses, memory, automation and skills, steer what it looks for, ask it a question, and keep the items worth keeping (pending). |
 | [Capture from your phone](Capture-From-Your-Phone) | Forward a link or a thought from the Claude app on your phone; it becomes a processed, recallable memory within about two sweep cycles. |
 | [Ingest an article](Ingest-An-Article) | Turn a web page or a local file into a searchable memory — one intact full-document note plus reading-order-linked chunks. |
+| [Run the background jobs](Run-The-Background-Jobs) | Have macOS (launchd) or Linux (systemd or cron) run AgentM's scheduled jobs every 30 minutes. |
 | [Enable the daily email](Enable-Email-Digest-Delivery) | Opt in to a daily email carrying the morning note, whose headline the SessionStart brief shows. |
 | [Enable the on-device notification](Enable-On-Device-Notifications) | Opt in to a once-daily native notification with the brief's headline, for days you never open a session. |
 | [Persist a morning report to disk](Persist-A-Morning-Report) | Write an overnight run's morning report to a file, so it survives the terminal that produced it. |

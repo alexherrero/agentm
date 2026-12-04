@@ -264,6 +264,51 @@ jobs:
         # embed(stub)→save→recall→reflect→lint on a fixture vault.
         run: bash scripts/verify-memory-roundtrip.sh
 
+  runner-trigger:
+    # The Linux way to run the background jobs (templates/triggers/): the
+    # systemd user units, installed as the how-to says, started by a real
+    # user manager, run the runner entry once with one job. The unit suite
+    # (test_runner_triggers.py) already runs the service's and the cron
+    # line's commands in an empty home; this is systemd itself reading them.
+    name: runner-trigger
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || inputs.full_battery
+    steps:
+      - uses: actions/checkout@v4
+      - name: The runner entry, once, in an empty HOME
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-yaml
+          empty="$(mktemp -d)"
+          env -i HOME="$empty" PATH=/usr/bin:/bin bash scripts/agentm-runner.sh run
+      - name: Install the units as the how-to does (a stand-in release at current)
+        run: |
+          mkdir -p ~/.local/share/agentm ~/.agentm/runner/jobs ~/.agentm/runner/state \
+            ~/.agentm/runner/telemetry ~/.config/systemd/user
+          ln -sfn "$GITHUB_WORKSPACE" ~/.local/share/agentm/current
+          cp templates/triggers/agentm-runner.service templates/triggers/agentm-runner.timer ~/.config/systemd/user/
+          printf 'schedule: daily\nlookback: 1d\ndry_run: false\ncommand: touch "$HOME/ran"\n' \
+            > ~/.agentm/runner/jobs/hello.yaml
+      - name: Start a user manager (lingering, as the how-to says for a server)
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 30); do [ -S "/run/user/$(id -u)/bus" ] && exit 0; sleep 1; done
+          echo "no user manager bus"; exit 1
+      - name: systemd checks the units and runs the service once
+        run: |
+          systemd-analyze --user verify ~/.config/systemd/user/agentm-runner.service ~/.config/systemd/user/agentm-runner.timer
+          systemctl --user daemon-reload
+          systemctl --user enable --now agentm-runner.timer
+          systemctl --user start agentm-runner.service
+          systemctl --user show agentm-runner.service -p Result -p ExecMainStatus
+          test "$(systemctl --user show agentm-runner.service -p Result --value)" = success
+          test -f ~/ran
+          grep '"loaded": 1' ~/.agentm/runner/state/last-cycle.json
+          systemctl --user list-timers agentm-runner.timer --no-pager
+      - name: The runner log
+        if: always()
+        run: cat ~/.agentm/runner/telemetry/runner-launchd.log || true
+
   syntax:
     name: syntax
     runs-on: ubuntu-latest

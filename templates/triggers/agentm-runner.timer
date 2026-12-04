@@ -1,0 +1,12 @@
+# agentm-runner.timer: starts agentm-runner.service a minute after the timer
+# starts (at login, or at boot with lingering on), then 30 minutes after each
+# cycle ends. 30 minutes is the interval the runner's health check expects.
+[Unit]
+Description=AgentM runner, every 30 minutes
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.agentm.runner.plist: one cycle of AgentM's background jobs every 30
+  minutes, as a launchd agent (macOS). Replace __HOME__ with your home folder
+  and copy it to ~/Library/LaunchAgents/; wiki/how-to/Run-The-Background-Jobs.md
+  has the command. The paths assume the release install; from a clone, put
+  the clone's path in ProgramArguments instead.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.agentm.runner</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__HOME__/.local/share/agentm/current/scripts/agentm-runner.sh</string>
+    <string>run</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>1800</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/.agentm/runner/telemetry/runner-launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/.agentm/runner/telemetry/runner-launchd.log</string>
+</dict>
+</plist>
