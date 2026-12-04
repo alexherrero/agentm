@@ -70,13 +70,7 @@ class AgyRun(Run):
         super().__init__(dist, install_sh, root)
         (root / "tools" / "agy").symlink_to(agy)
         self.env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1"
-        # launchd does not follow HOME: on a Mac that runs agentm, the real
-        # launchctl would restart the machine's own memory daemon. A stand-in
-        # that knows no job keeps the install away from it.
-        stub = root / "tools" / "launchctl-none"
-        stub.write_text("#!/bin/sh\nexit 113\n")
-        stub.chmod(0o755)
-        self.env["AGENTM_LAUNCHCTL"] = str(stub)
+        # Run already hands the installers a stand-in launchctl (see clone_free_test).
         self.gemini = self.home / ".gemini"
         self.plugin = self.gemini / "config" / "plugins" / "agentm"
         self.gemini.mkdir()

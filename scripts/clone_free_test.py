@@ -67,6 +67,14 @@ class Run:
                     "PYTHONPATH": str(root / "lib"), "PYTHONNOUSERSITE": "1",
                     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         (root / "tmp").mkdir()
+        # launchd does not follow HOME: on a Mac that already runs agentm, the
+        # installers' real `launchctl kickstart` would restart the machine's own
+        # memory daemon. A stand-in that knows no job, and notes each call in
+        # launchctl.log, keeps every scratch install away from it.
+        stub = tools / "launchctl-none"
+        stub.write_text(f'#!/bin/sh\necho "$*" >> "{root / "launchctl.log"}"\nexit 113\n')
+        stub.chmod(0o755)
+        self.env["AGENTM_LAUNCHCTL"] = str(stub)
 
     def sh(self, argv: list, stdin: str = "", timeout: float = 180, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(a) for a in argv], input=stdin, capture_output=True, text=True, cwd=self.project,
