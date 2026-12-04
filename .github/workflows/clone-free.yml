@@ -80,6 +80,61 @@ jobs:
             exit 1
           fi
 
+  # The release on Antigravity (task 213): install it into a fresh HOME that has
+  # ~/.gemini, and ask a real `agy` whether it loads the plugin the installer
+  # gave it. `agy plugin list` and `agy plugin validate --strict` need no sign-in
+  # and no model call; agy is the latest from Google's own installer, so a new
+  # agy that stops loading the plugin turns this red. A plugin broken on purpose
+  # must fail, twice: once where agy notices, once where only this test does.
+  antigravity:
+    name: antigravity install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the package and this platform's daemon
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/build_release.py --version 0.0.1 --out "$RUNNER_TEMP/dist"
+          bash scripts/build-daemon-release.sh --version 0.0.1 --out "$RUNNER_TEMP/dist" \
+            --targets "$(go env GOOS)/$(go env GOARCH)"
+
+      - name: Install agy
+        run: |
+          for try in 1 2 3; do
+            curl -fsSL --retry 3 https://antigravity.google/cli/install.sh -o "$RUNNER_TEMP/agy-install.sh" \
+              && bash "$RUNNER_TEMP/agy-install.sh" --dir "$RUNNER_TEMP/agy-bin" \
+              && "$RUNNER_TEMP/agy-bin/agy" --version && exit 0
+            rm -rf "$RUNNER_TEMP/agy-bin"; sleep 10
+          done
+          exit 1
+
+      - name: Install and ask agy
+        run: python3 scripts/agy_install_test.py --dist "$RUNNER_TEMP/dist" --install-sh install.sh --agy "$RUNNER_TEMP/agy-bin/agy"
+
+      - name: A broken plugin fails
+        run: |
+          for kind in hooks-json hook-script; do
+            if python3 scripts/agy_install_test.py --dist "$RUNNER_TEMP/dist" --install-sh install.sh \
+                --agy "$RUNNER_TEMP/agy-bin/agy" --break "$kind"; then
+              echo "the test passed with the plugin broken ($kind)" >&2
+              exit 1
+            fi
+          done
+
   # The candidate test (task 210), on a candidate built here: every check
   # passes, and a broken hook, job and rollback each fail their own line.
   candidate:
