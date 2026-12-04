@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/alexherrero/agentm/main/assets/agent-m/banner-1600.png" alt="AgentM — the memory your coding agent wished it had">
 </p>
 
-<p align="center"><em>The memory that follows your coding agent — so you get the assistant you actually wanted.</em></p>
+<p align="center"><em>The memory that follows your coding agent from one session to the next.</em></p>
 
 <p align="center">
   <a href="https://github.com/alexherrero/agentm/actions/workflows/ci-all.yml"><img src="https://img.shields.io/github/actions/workflow/status/alexherrero/agentm/ci-all.yml?branch=main&style=for-the-badge&label=CI&labelColor=0a0a0a&logo=github&logoColor=f4efe6" alt="CI"></a>
@@ -11,64 +11,47 @@
   <a href="https://github.com/alexherrero/agentm/blob/main/LICENSE-CONTENT"><img src="https://img.shields.io/badge/DOCS-CC--BY--4.0-f4efe6?labelColor=0a0a0a&style=for-the-badge" alt="Docs license: CC-BY-4.0"></a>
 </p>
 
-<p align="center"><sub>Works with Claude Code + Antigravity — <a href="https://github.com/alexherrero/agentm/wiki/Compatibility">see compatibility</a></sub></p>
+**AgentM gives a coding agent a memory that lasts between sessions.** When the agent learns something worth keeping, such as how a project is built or how its owner likes to work, AgentM saves it as a short note. When a new session starts, and again before each message, AgentM finds the notes that matter and hands them to the agent, so it picks up where the last session left off.
 
-**AgentM** gives your coding agent a permanent memory. It writes what it learns — about you, and about each project — as plain Markdown notes in a folder you own: no hidden database, nothing you can't read or edit yourself. Memory splits into two tenants — personal notes on how you like to work, and a per-project record of decisions and open threads — so a fresh session can pick up exactly where the last one left off. It brings the right notes back at the right moment, and looks after the collection over time so it gets better instead of messier.
+The notes are plain Markdown files in a folder on your machine. They can be read, edited or deleted by hand, and they never leave the machine unless that folder is synced somewhere. AgentM works with Claude Code and Antigravity, on macOS and Linux. Windows support is experimental; [Compatibility](Compatibility) has the details.
 
-Said differently, AgentM is the memory and self-improvement layer — it dreams and learns between sessions. A phase-gated development workflow (setup · plan · work · review · release · bugfix) can run on top of it, provided by a companion toolkit rather than by AgentM itself. Its customization system extends AgentM's own abilities through plugins that enable long-running, nuanced development workflows, automated project management, and more. Its opinion system layers in personas focused on a specific kind of work — activation shipped, so you can invoke one explicitly or let a workflow step select it.
+## What changes
 
-AgentM works best paired with [`crickets`](https://github.com/alexherrero/crickets) — the toolkit of plugins (capabilities, skills, hooks, and sub-agents) that make it even more useful.
+**Without AgentM**, every session starts blank. On Monday a developer explains that the staging database is called `heron-7` and that migrations never run on a Friday. On Tuesday a new session has forgotten both, and it plans a migration for Friday afternoon.
 
-## 🚀 Get started
+**With AgentM**, Monday's explanation is saved as a note. On Tuesday, before the agent reads the first message, AgentM finds that note and passes it along, so the agent already knows the database's name and the Friday rule.
 
-AgentM installs alongside your coding agent — Claude Code or Antigravity — so you can be up and running in a few minutes. [See requirements](Compatibility).
+## Install
 
-Install AgentM and crickets with the recommended configuration and a Google Drive vault:
+One command installs the latest release. It needs `bash`, `curl`, and `python3` with PyYAML, and either Claude Code or Antigravity already installed:
 
 ```bash
-# Clone AgentM locally
-git clone https://github.com/alexherrero/agentm.git ~/agentm
-
-# Point MEMORY_ROOT at the agent/ memory root inside your Google Drive vault
-export MEMORY_ROOT="<your-google-drive>/Vault/agent"
-
-# Install AgentM for every project on this machine (add --daemon on macOS for search + dreaming)
-bash ~/agentm/install.sh --daemon
-
-# Add the crickets plugins (Claude Code + Antigravity)
-curl -fsSL https://raw.githubusercontent.com/alexherrero/crickets/main/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/alexherrero/agentm/main/install.sh | bash -s -- --release
 ```
 
-Step-by-step, with the vault explained: [Install AgentM](Install-Machine-Wide). More on the available configurations [here](Supported-Configurations).
+The installer downloads the release, checks it against its published checksum, and adds AgentM to Claude Code, and to Antigravity when it finds it. Nothing is written into your projects. The [Quickstart](Quickstart) takes it from there: it sets up a memory folder, starts the memory service, and ends with a second session that remembers what the first one was told.
 
-## 📖 Learn more
+## How it works
 
-The [wiki](https://github.com/alexherrero/agentm/wiki) covers everything there is to know about AgentM. A few links to get you started.
+```mermaid
+flowchart LR
+    agent["Coding agent<br/>(Claude Code or Antigravity)"]
+    hooks["AgentM hooks<br/>(at session start and before each message)"]
+    service["Memory service<br/>(agentmd)"]
+    folder[("Memory folder<br/>(plain Markdown notes)")]
+    agent -- "saves a note" --> service
+    hooks -- "asks for matching notes" --> service
+    service -- "reads and writes" --> folder
+    hooks -- "adds them to the message" --> agent
+```
 
-- [Why we built it](Explanation) — the problem, the solution and the reason.
-- [Architecture](Architecture) — how it's made.
-- [Reference](Reference) — fields, flags, schemas and more.
-- [What we built, when](Completed-Features) — the combined build timeline for AgentM and crickets, plus the roadmap-era-to-release-tag decoder.
+A small memory service runs on your machine and keeps a search index of the memory folder. The agent saves notes through it, and AgentM's hooks ask it for the notes that match what is happening in the session. Optional background jobs can tidy the notes overnight, and the folder can be backed by Google Drive or opened in Obsidian; neither is needed to start.
 
-## 🗂️ Browse by type
+AgentM works on its own. The companion [crickets](https://github.com/alexherrero/crickets) toolkit adds plugins on top of it, such as a plan-then-build workflow for larger changes.
 
-The memory vault itself is browsable by type. Every memory appears on a generated map beside the others of its type (`preference`, `convention`, `fix`, and the three more the filing contract registers), so you can scan a type without a search, and `moc-root.md` is the map to start from. See [Memory daemon reference](Memory-Daemon#the-dreaming-binary-agentmdream) for how the maps are generated.
+## Learn more
 
-## 🤖 Sub-agents
-
-A sub-agent is a helper your coding agent hands a narrow job to. It gathers what you asked for and reports back without touching your code.
-
-AgentM ships one sub-agent, serving the memory engine:
-
-| Sub-agent | What it does |
-|---|---|
-| `adapt-evaluator` | Judges a candidate skill against the adapt-don't-import rule and writes the watchlist entry you review. |
-
-It installs into your agent's `.claude/agents/` folder — or `.agents/skills/` on Antigravity. Alongside them, AgentM installs its [personas](agentm-personas), compiling named stances like the engineer or the reviewer into that same directory.
-
-Any other sub-agent you see named — such as `explorer`, `adversarial-reviewer`, or `documenter` — comes from [`crickets`](https://github.com/alexherrero/crickets), not AgentM. Standalone AgentM includes only the memory sub-agent and the personas. The review, phase-loop, and wiki agents arrive with crickets plugins. See [Toolkit interface](Toolkit-Interface) for where the line sits.
-
----
-
-> [!NOTE]
-> **Latest release: [v10.13.1](https://github.com/alexherrero/agentm/releases/tag/v10.13.1).** `agentm-update` run right after a release now installs that release. [v10.13.0](https://github.com/alexherrero/agentm/releases/tag/v10.13.0) added a one-command uninstall, a prerequisite check before install, and a record of which conversation each lesson came from; [v10.12.0](https://github.com/alexherrero/agentm/releases/tag/v10.12.0) made AgentM install from a release, with no clone.
+- [Quickstart](Quickstart): from nothing to a memory that works across two sessions.
+- [How-to guides](How-To): updating, running the background jobs, syncing the folder with Google Drive, and more.
+- [Compatibility](Compatibility): what each operating system and each agent gets.
+- [Reference](Reference): commands, settings and file formats.
