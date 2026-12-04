@@ -309,6 +309,52 @@ jobs:
         if: always()
         run: cat ~/.agentm/runner/telemetry/runner-launchd.log || true
 
+  daemon-service:
+    # The Linux unit for the memory daemon (templates/services/agentmd.service),
+    # installed as the how-to says and run by a real systemd user manager: it
+    # answers /health, comes back after `systemctl --user restart` (what
+    # agentm-update tells a Linux user to run), and comes back on its own after
+    # it is killed.
+    name: daemon-service
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || inputs.full_battery
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+      - name: Put agentmd where the release install does, and name a vault
+        run: |
+          mkdir -p ~/.local/bin ~/agentm-vault ~/.config/systemd/user
+          CGO_ENABLED=0 go -C daemon build -o ~/.local/bin/agentmd ./cmd/agentmd
+          python3 scripts/agentm_config.py --vault-path ~/agentm-vault
+          cp templates/services/agentmd.service ~/.config/systemd/user/
+      - name: Start a user manager (lingering, as the how-to says for a server)
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 30); do [ -S "/run/user/$(id -u)/bus" ] && exit 0; sleep 1; done
+          echo "no user manager bus"; exit 1
+      - name: systemd checks the unit, starts it, restarts it, and brings it back after a kill
+        run: |
+          healthy() { for _ in $(seq 60); do curl -fsS -m 2 http://127.0.0.1:7821/health && return 0; sleep 1; done; return 1; }
+          systemd-analyze --user verify ~/.config/systemd/user/agentmd.service
+          systemctl --user daemon-reload
+          systemctl --user enable --now agentmd
+          healthy
+          systemctl --user restart agentmd
+          healthy
+          before="$(systemctl --user show agentmd -p MainPID --value)"
+          kill -9 "$before"
+          sleep 12
+          healthy
+          after="$(systemctl --user show agentmd -p MainPID --value)"
+          echo "MainPID $before -> $after"
+          test "$after" != "$before" && test "$after" != 0
+      - name: The daemon's journal
+        if: always()
+        run: journalctl --user -u agentmd --no-pager | tail -40 || true
+
   syntax:
     name: syntax
     runs-on: ubuntu-latest

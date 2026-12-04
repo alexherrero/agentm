@@ -47,7 +47,7 @@ INCLUDE = (
     "opinions/*",
     "templates/agentmemory-context.md", "templates/inbox-card-prompt.md", "templates/jobs/*",
     "templates/scripts/telemetry.sh", "templates/standards/*",
-    "templates/triggers/*", "templates/vault-verify.*", "templates/verify.*",
+    "templates/services/*", "templates/triggers/*", "templates/vault-verify.*", "templates/verify.*",
     # ── engine ──
     "scripts/agentm-runner.sh", "scripts/agentm_config.py", "scripts/agentm_update.py",
     "scripts/backend_selection.py", "scripts/capability_resolver.py", "scripts/capability_version_match.py",

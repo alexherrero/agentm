@@ -19,13 +19,13 @@ macOS and Linux are fully supported. Windows is **experimental**: the installer 
 |---|---|---|---|
 | Install | Release package, one command | Release package, one command | `install.ps1` from a clone; no release package |
 | Claude Code and Antigravity hooks | ✅ | ✅ | ✅ (PowerShell) |
-| Memory daemon (search and capture tools) | ✅ set up as a launchd agent | The binaries are installed; you start `agentmd serve` under your own service manager | ❌ |
+| Memory daemon (search and capture tools) | ✅ set up for you as a launchd agent | ✅ a systemd user service you turn on, tested in CI | ❌ |
 | Background jobs | ✅ launchd agent | ✅ systemd user timer or a cron line, tested in CI | ❌ no scheduler set-up |
 | Finding a Google Drive vault for you | ✅ | ❌ set the path with `agentm_config.py --vault-path` | ❌ set the path by hand |
 | Daily on-device notification | ✅ | ❌ | ❌ |
-| Tests on every pull request | Full suite ([`tests-mac.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-mac.yml)) | Full suite, plus a real systemd run of the jobs ([`tests-linux.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-linux.yml)) | A narrower suite ([`tests-windows.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-windows.yml), PowerShell 7+) |
+| Tests on every pull request | Full suite ([`tests-mac.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-mac.yml)) | Full suite, plus real systemd runs of the jobs and the daemon ([`tests-linux.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-linux.yml)) | A narrower suite ([`tests-windows.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-windows.yml), PowerShell 7+) |
 
-[Run the background jobs](Run-The-Background-Jobs) has the scheduler set-up for macOS and Linux.
+[Run the background jobs](Run-The-Background-Jobs) has the scheduler set-up for macOS and Linux, and [Run the memory daemon on Linux](Run-The-Memory-Daemon-On-Linux) has the daemon's.
 
 The single aggregate `CI` badge in the README and wiki Home rolls up all three OS workflows into one status. To drill into a failure, you click the badge. You open the Actions tab. You pick the failing OS.
 
