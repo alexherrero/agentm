@@ -23,13 +23,17 @@ The notes are plain Markdown files in a folder on your machine. They can be read
 
 ## Install
 
-One command installs the latest release. It needs `bash`, `curl`, and `python3` with PyYAML, and either Claude Code or Antigravity already installed:
+One command installs the latest release. It needs `bash`, `curl` and `python3`, and either Claude Code or Antigravity already installed:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/alexherrero/agentm/main/install.sh | bash -s -- --release
 ```
 
-The installer downloads the release, checks it against its published checksum, and adds AgentM to Claude Code, and to Antigravity when it finds it. Nothing is written into your projects. The [Quickstart](Quickstart) takes it from there: it sets up a memory folder, starts the memory service, and ends with a second session that remembers what the first one was told.
+The installer downloads the release, checks it against its published checksum, and adds AgentM to Claude Code, and to Antigravity when it finds it. It also makes a folder for the memories, `~/agentm-memory`, starts the memory service, and connects it to your agent. Nothing is written into your projects.
+
+To check it worked, start a session in any project and ask the agent to remember something it couldn't guess, such as the name of your staging database. Then start a new session and ask about it: the new session already knows.
+
+To keep the memories somewhere else, sync them with Google Drive, or run the optional background jobs, see the [setup guide](Install-Update-And-Roll-Back).
 
 ## How it works
 
@@ -51,7 +55,7 @@ AgentM works on its own. The companion [crickets](https://github.com/alexherrero
 
 ## Learn more
 
-- [Quickstart](Quickstart): from nothing to a memory that works across two sessions.
+- [Setup guide](Install-Update-And-Roll-Back): choosing the memory folder, syncing it, updating, and removing AgentM.
 - [How-to guides](How-To): updating, running the background jobs, syncing the folder with Google Drive, and more.
 - [Compatibility](Compatibility): what each operating system and each agent gets.
 - [Reference](Reference): commands, settings and file formats.

@@ -1,7 +1,6 @@
 **[Home](Home)**
 
 ### 🔧 [How-to](How-To)
-- [Quickstart](Quickstart)
 - [Install machine-wide (recommended)](Install-Machine-Wide)
 - [Your first install](01-First-Install)
 - [Your first Agent View dispatch](02-First-Agent-View-Dispatch)
