@@ -12,6 +12,11 @@ AgentM is a public repo. You must keep personal information out of it. This incl
 | API keys / tokens — `sk-…`, `gho_…`, `ghp_…`, `glpat-…`, `AKIA…` | `<API_KEY>` |
 | Phone numbers | `555-0100`–`555-0199` (reserved for fiction) |
 | Private project names, internal hostnames, IP addresses | anything already public |
+| Your own home setup — storage boxes, servers and network gear at home, a self-hosted git server, a VPN mesh, your dotfiles repo | a general description: "a backup server", "a machine you control" |
+
+## Home-infrastructure names
+
+The scan has a second half. In files the project ships (the release package, the README, the CHANGELOG, the wiki and the daemon's source), it also looks for names of home infrastructure, whole words only. The names are in `scripts/home-infra-terms.json`, which also says what counts as shipped and which data files may keep a match, each with its reason. Tests and other files that never ship are not read.
 
 ## The layers
 
@@ -37,7 +42,8 @@ gitleaks detect --source . --config .gitleaks.toml    # the secret scan
 The scanner may flag a false positive. This happens when a doc example *looks* like PII but is not.
 
 1. **Rephrase to dodge the match.** Use `alice@example.com`, `555-0100`, or `<API_KEY>`. This is the right fix.
-2. **Allowlist** the value if it must look real. You might need this when you test the scanner itself. Add the value to `ALLOWLIST_PATTERNS=` in `scripts/check-no-pii.sh`. You can also add it to `[allowlist].regexes` or `.paths` in `.gitleaks.toml`. Add a comment explaining your reason. Note the reason in your commit message. The scanner has no silent suppression.
+2. **Skip a home-infrastructure match** by adding the file to `skip` in `scripts/home-infra-terms.json` with its reason, only when the file is data you cannot rephrase.
+3. **Allowlist** the value if it must look real. You might need this when you test the scanner itself. Add the value to `ALLOWLIST_PATTERNS=` in `scripts/check-no-pii.sh`. You can also add it to `[allowlist].regexes` or `.paths` in `.gitleaks.toml`. Add a comment explaining your reason. Note the reason in your commit message. The scanner has no silent suppression.
 
 ## See also
 

@@ -15,7 +15,7 @@ import (
 // The vault backup's standing, read from what the push leaves behind (#818).
 //
 // The backup is a job outside the daemon: `vault-backup-push`, run every four
-// hours by launchd, fast-forwards the backup remote (Gitea on the NAS) to the
+// hours by launchd, fast-forwards the backup remote (`daemon.backup_remote`) to the
 // vault's `main`. The daemon commits continuously and never pushes, so nothing
 // here knew whether the push still happened. With one live backup leg a dead
 // push is zero redundancy, and a stale remote looks just like a current one.

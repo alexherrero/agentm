@@ -289,9 +289,9 @@ type Config struct {
 	RerankerURL string
 
 	// BackupRemote is the vault repository's backup remote, the one the
-	// four-hourly `vault-backup-push` job pushes to (`daemon.backup_remote`,
-	// default `gitea`, the job's own default). Status reads its last push and
-	// what it lacks; a vault with no such remote reports no backup.
+	// backup job pushes to (`daemon.backup_remote`, default `origin`). Status
+	// reads its last push and what it lacks; a vault with no such remote
+	// reports no backup.
 	BackupRemote string
 
 	// BackupLog is the push job's own log (`daemon.backup_log`, default
@@ -538,7 +538,7 @@ func defaultEmbedScope(memoryRoot string) []string {
 	// The two shared spaces the operator added on 2026-09-24 (agentm-vault §
 	// The layout). `resources/` receives the reference cards from
 	// `projects/agentm/research/<topic>/reference/`, in scope under `projects`
-	// today; `systems/` receives the homelab notes from
+	// today; `systems/` receives the notes about a system from
 	// `memory/semantic/`, in scope under `memory`. Leaving either space out
 	// would drop the moved notes' vectors on the night they move — the
 	// absent-vector failure again. `resources/` is dampened by the contract, not
@@ -992,8 +992,9 @@ func (c *Config) IsPhonePath(rel string) bool {
 	return false
 }
 
-// DefaultBackupRemote is the backup push job's own default remote.
-const DefaultBackupRemote = "gitea"
+// DefaultBackupRemote is git's own default remote name; an installation whose
+// backup remote is named otherwise sets `daemon.backup_remote`.
+const DefaultBackupRemote = "origin"
 
 // DefaultBackupLog is where the backup push job logs on macOS, where it runs
 // as a launchd agent. Elsewhere there is no default.

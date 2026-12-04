@@ -92,7 +92,7 @@ func (x *Index) NoteRows(ctx context.Context) ([]NoteRow, error) {
 //
 // Never the file's modification day (task 182 step 6). A move, a rename or a
 // machine rewrite sets that, so a page dated by it showed the task-177 move of
-// 2026-09-28 as dev-setup work that day, and the repo page read as a work log
+// 2026-09-28 as that project's work that day, and the repo page read as a work log
 // for days nobody worked. That includes `captured` when the index took it from
 // the file (`captured_src` "mtime"), which is how a note with no date of its own
 // is stored, and an `updated` that falls on the day enrichment last rewrote the

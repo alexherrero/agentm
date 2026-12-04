@@ -18,8 +18,10 @@ internals.
 Everything personal is configuration, under `plugins.autonomy.weekly` in
 `.agentm-config.json`: the link base (a web view of the vault, since mail
 clients strip `obsidian://` links), the GitHub owner, which projects get a card
-of their own, and an optional homelab report to quote in one line. Absent the
-key, the email still builds, with the agent's own cards and no links.
+of their own, and an optional outside report to quote in one line (`report`:
+any Markdown status page another system writes, fetched over HTTPS). Absent
+the key, the email still builds, with the agent's own cards, no links and no
+outside report.
 
 The same run writes the full report to `diagnostics/weekly/<date>.md` under the
 memory root (the chips link to its sections), pushes the vault so those links
@@ -795,13 +797,18 @@ def merged_prs(src: Sources, week: Week) -> dict:
     return out
 
 
-def homelab(src: Sources, week: Week, *, fetch: Callable) -> Optional[Card]:
-    spec = src.config.get("homelab")
+def outside_report(src: Sources, week: Week, *, fetch: Callable) -> Optional[Card]:
+    """One line quoting a status report another system publishes, opt-in
+    under `report`. The report is Markdown: a `**All good.**`, `**Needs a
+    look.**` or `**Needs action.**` line gives the verdict, and table rows
+    `| ACT | [area] |` / `| LOOK | [area] |` name what needs attention."""
+    spec = src.config.get("report")
     if not isinstance(spec, dict):
         return None
-    card = Card("homelab", spec.get("title", "Homelab"), spec.get("icon", "🖥"), line=True)
+    card = Card("report", spec.get("title", "Outside report"), spec.get("icon", "📄"), line=True)
     fill = {"date": f"{week.end:%Y-%m-%d}", "year": f"{week.end:%Y}"}
     link = (spec.get("link") or "").format(**fill) or None
+    name = spec.get("name", "Report")
     text = None
     try:
         text = fetch((spec.get("report_url") or "").format(**fill), spec.get("token_command"))
@@ -810,36 +817,36 @@ def homelab(src: Sources, week: Week, *, fetch: Callable) -> Optional[Card]:
     card.footer = (None, link)
     if not text:
         card.status, card.chip = LOOK, "no report"
-        card.items = [Item(spec.get("name", "Report") + " · not in yet", link)]
+        card.items = [Item(name + " · not in yet", link)]
         return card
     m = re.search(r"^\*\*(All good|Needs a look|Needs action)\.\*\*", text, re.MULTILINE)
     verdict = m.group(1) if m else "No verdict"
     card.status = {"All good": OK, "Needs a look": LOOK, "Needs action": ACT}.get(verdict, LOOK)
-    # The areas that need action first: the report's table keeps its own order,
-    # and on 2026-11-22 that named "disks, parity" for a NAS whose red rows were
-    # cooling and the backup.
+    # The areas that need action first: the report's table keeps its own
+    # order, which need not put the red rows on top.
     rows = re.findall(r"^\|\s*(LOOK|ACT)\s*\|\s*\[([^\]]+)\]", text, re.MULTILINE)
     areas = [a for s, a in rows if s == "ACT"] + [a for s, a in rows if s == "LOOK"]
     words = verdict + (" · " + ", ".join(a.lower() for a in areas[:2]) if areas else "")
-    card.items = [Item(f"{spec.get('name', 'NAS')} · {words}", link)]
+    card.items = [Item(f"{name} · {words}", link)]
     card.chip = "all good" if card.status == OK else verdict.lower()
-    card.detail = [f"- {spec.get('name', 'NAS')}: {words}"]
+    card.detail = [f"- {name}: {words}"]
     return card
 
 
-def homelab_pending(src: Sources, week: Week, now: float) -> bool:
-    """Whether to hold the email for the homelab report. The NAS sends its own
-    at 07:00, or as late as noon when its backup box has not reported. So while
-    the report is missing, on the week's own Sunday, before
-    `homelab.wait_until` (default 12:30), the email waits. A report still
-    missing then, or a catch-up run on a later day, goes out with the card
-    saying "not in yet"."""
-    spec = src.config.get("homelab")
-    card = next((c for c in week.cards if c.slug == "homelab"), None)
+def report_pending(src: Sources, week: Week, now: float) -> bool:
+    """Whether to hold the email for an outside report that lands late. Only
+    when `report.wait_until` ("HH:MM") is set: while the report is missing,
+    on the week's own Sunday, before that time, the email waits. A report
+    still missing then, or a catch-up run on a later day, goes out with the
+    line saying "not in yet". Without `wait_until` the email never waits."""
+    spec = src.config.get("report")
+    card = next((c for c in week.cards if c.slug == "report"), None)
     if not isinstance(spec, dict) or card is None or card.chip != "no report":
         return False
+    if not spec.get("wait_until"):
+        return False
     try:
-        hour, minute = (int(x) for x in str(spec.get("wait_until", "12:30")).split(":"))
+        hour, minute = (int(x) for x in str(spec["wait_until"]).split(":"))
     except ValueError:
         return False
     local = datetime.fromtimestamp(now).astimezone()
@@ -922,7 +929,7 @@ def collect(src: Sources, *, now: Optional[float] = None, fetch: Callable = _fet
     for spec in src.config.get("project_cards") or []:
         if isinstance(spec, dict) and spec.get("project"):
             cards.append(_guard(spec.get("title", spec["project"]), project_card, src, week, spec))
-    cards.append(_guard("Homelab", homelab, src, week, fetch=fetch))
+    cards.append(_guard("Outside report", outside_report, src, week, fetch=fetch))
     cards.append(_guard("Ideas", ideas, src, week))
     week.cards = [c for c in cards if c is not None]
     week.headline = headline(week)
@@ -1016,8 +1023,8 @@ def run_weekly(vault: Path, *, mail: bool = True, push: bool = True, now: Option
     src = build_sources(vault, config)
     now = now if now is not None else time.time()
     week = collect(src, now=now)
-    if mail and wait and homelab_pending(src, week, now):
-        print("weekly-email: the homelab report is not in yet; the runner asks again next cycle")
+    if mail and wait and report_pending(src, week, now):
+        print("weekly-email: the outside report is not in yet; the runner asks again next cycle")
         return NOT_READY
     out = src.vault / WEEKLY_DIR / f"{week.end:%Y-%m-%d}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1089,7 +1096,7 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--vault-path", default=None, help="the memory root (overrides MEMORY_ROOT)")
     ap.add_argument("--no-mail", action="store_true", help="write the report, send nothing")
     ap.add_argument("--no-push", action="store_true", help="do not push the vault before sending")
-    ap.add_argument("--no-wait", action="store_true", help="send now, even if the homelab report is not in")
+    ap.add_argument("--no-wait", action="store_true", help="send now, even if the outside report is not in")
     ap.add_argument("--urgent", action="store_true", help="run the urgent lane's daily check instead")
     args = ap.parse_args(sys.argv[1:] if argv is None else argv)
     vault = args.vault_path or os.environ.get("MEMORY_ROOT") or corpus_scorecard.memory_root_from_daemon()

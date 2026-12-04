@@ -512,8 +512,8 @@ def global_claude_settings_path() -> Path:
     permission gate lives. Deliberately distinct from the repo-scope
     `<repo>/.claude/settings.json` the Stop-hook check reads: this gate is a
     property of the machine's global permission floor, not this project. Only
-    read here, never written — provisioning it is the operator's dev-setup
-    dotfiles' job (which owns the global `permissions` block); agentm detects."""
+    read here, never written — provisioning it is the job of whatever manages
+    the user's global settings (it owns the `permissions` block); agentm detects."""
     return Path.home() / ".claude" / "settings.json"
 
 
@@ -547,7 +547,7 @@ def check_unattended_merge_gate(
     in its `ask` list, and Claude Code resolves permissions `deny > ask > allow`
     — so an `ask` entry beats any `allow` at any scope. The fix is a *move*
     (ask → allow) in the global file, which only the global-config owner (the
-    operator's dev-setup dotfiles) provisions; agentm's role is to make the gap
+    user, or the dotfiles that manage that file) provisions; agentm's role is to make the gap
     *visible* here, never to write the global file. See
     wiki/designs/agentm-autonomy.md's amendment log (2026-07-15) for the full
     ruling and the why-not-agentm-owns-it reasoning.
@@ -572,7 +572,7 @@ def check_unattended_merge_gate(
     path = settings_path if settings_path is not None else global_claude_settings_path()
     remedy = (
         f"run `bash {repo}/scripts/enable-unattended-merge.sh` to move it to `allow` "
-        "(the operator's dev-setup link-configs.sh provisions this automatically on their machines)"
+        "(or make the same change in whatever manages your global settings)"
     )
     if not path.is_file():
         return Check(
@@ -1567,7 +1567,7 @@ def check_backup_push(*, binary: "Path | None" = None, status: "dict | None" = N
 
     The backup is `vault-backup-push`, run every four hours by the
     `com.agentm.vault-backup` launchd job, fast-forwarding the vault's git
-    remote on the NAS. With one live backup leg a dead push is zero redundancy,
+    backup remote. With one live backup leg a dead push is zero redundancy,
     and a stale remote looks just like a current one (#818). The daemon reads
     the push from the vault repository itself, the remote-tracking ref the
     push moves and that ref's reflog, and reports it as `health.backup`. This

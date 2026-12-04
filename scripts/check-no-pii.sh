@@ -15,6 +15,8 @@
 # Patterns caught: emails, personal paths (mac/linux/windows), API key shapes
 # (OpenAI, GitHub, GitLab, AWS), US phone numbers. See ALLOWLIST_PATTERNS below
 # for known-safe substrings (the public handle, RFC 2606 reserved domains, etc.).
+# Then, in shipped files only, home-infrastructure names (check_home_infra.py,
+# with its names in home-infra-terms.json).
 #
 # See CONTRIBUTING.md § PII guardrails for the full pattern list and override
 # protocol.
@@ -37,7 +39,8 @@ Exit:
   1  findings (file:line:kind:match printed to stderr)
   2  argument error
 
-Patterns caught: emails, personal paths, API key shapes, US phone numbers.
+Patterns caught: emails, personal paths, API key shapes, US phone numbers;
+in shipped files, home-infrastructure names (scripts/home-infra-terms.json).
 See CONTRIBUTING.md § PII guardrails for the override protocol.
 EOF
 }
@@ -221,6 +224,35 @@ while IFS= read -r file; do
         findings=$((findings + 1))
     done < <(grep -nEoI "$COMBINED_REGEX" "$file" 2>/dev/null || true)
 done < <(get_files)
+
+# ── home-infrastructure names in shipped files ────────────────────────────
+# Names of home infrastructure (a NAS, a homelab, a self-hosted git server, a
+# VPN mesh, a private dotfiles repo) describe one person's house, not the
+# product. check_home_infra.py checks only what the repo ships, with the names
+# and the meaning of "shipped" in home-infra-terms.json beside it. It is a
+# separate script, not more PATTERNS entries, because those apply to every
+# tracked file and crickets' parity check compares PATTERNS kinds between the
+# two repos. No helper beside this script: nothing to check.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$SCRIPT_DIR/check_home_infra.py" ]]; then
+    PY="$(command -v python3 || command -v python || true)"
+    if [[ -z "$PY" ]]; then
+        echo "check-no-pii: no python; home-infrastructure check skipped" >&2
+    else
+        case "$MODE" in
+            all) HI_ARGS=(--all) ;;
+            staged) HI_ARGS=(--staged) ;;
+            diff) HI_ARGS=(--diff "$DIFF_RANGE") ;;
+        esac
+        "$PY" "$SCRIPT_DIR/check_home_infra.py" --repo "$PWD" "${HI_ARGS[@]}" >/dev/null
+        hi_rc=$?
+        if [[ $hi_rc -eq 2 ]]; then
+            exit 2
+        elif [[ $hi_rc -ne 0 ]]; then
+            findings=$((findings + 1))
+        fi
+    fi
+fi
 
 if [[ $findings -gt 0 ]]; then
     echo "" >&2
