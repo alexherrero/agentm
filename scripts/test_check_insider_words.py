@@ -183,6 +183,16 @@ class TestPassesACleanPage(unittest.TestCase):
             rules = iw.load_rules(_SCRIPTS / "insider-words.json")
             self.assertEqual(iw.scan_page(page, rules), [])
 
+    def test_a_license_name_is_not_a_work_item(self):
+        # CC-BY-4.0 is the docs license, named on the README and Home; a
+        # BY-N work item on its own is still counted.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _Repo(tmp)
+            page = repo.page("wiki/how-to/License.md",
+                             "# L\n\nDocs are under CC-BY-4.0. BY-4 is still open.\n")
+            rules = iw.load_rules(_SCRIPTS / "insider-words.json")
+            self.assertEqual([w for _, _, w in iw.scan_page(page, rules)], ["BY-4"])
+
 
 class TestTermFile(unittest.TestCase):
     def test_a_bad_pattern_exits_two(self):

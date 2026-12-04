@@ -7,6 +7,7 @@ Task-focused recipes for learning how to use the AgentM harness. For field-level
 
 | How-to | What it does |
 |---|---|
+| [Quickstart](Quickstart) | Install, give AgentM a memory folder, and watch a second session remember the first. |
 | [Install machine-wide (recommended)](Install-Machine-Wide) | The recommended setup — user scope, hooks, Drive vault. |
 | [Your first install](01-First-Install) | Fresh clone to a working scratch project. |
 | [Your first Agent View dispatch](02-First-Agent-View-Dispatch) | The one-time auth setup a new machine needs before background dispatch works. |

@@ -10,7 +10,7 @@
     "Wave [A-Z]"
   ],
   "work_item_ids": [
-    "(?:LC|DC|CONS|BY)-\\d+",
+    "(?:LC|DC|CONS|(?<!CC-)BY)-\\d+",
     "R\\d+\\.\\d+",
     "R\\d+ rules?(?: \\d+)?",
     "agentm[A-Z]\\w*#\\d+",
