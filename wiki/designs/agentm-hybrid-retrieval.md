@@ -65,7 +65,7 @@ process group, so when launchd ends a job it ends the job's children too.
 
 In-process inference was considered and declined. Every credible engine is
 cgo, and `CGO_ENABLED=0` is what makes the static binary, the toolchain-free
-CI build, and the NAS cross-compile work. It would also reopen a settled
+CI build, and the cross-compile to small ARM servers work. It would also reopen a settled
 decision: Go beat Rust for this daemon *conditional on* the daemon not running
 models in-process. An external model server the machine might already run
 (Ollama-style) was also declined — that is a second independently-managed

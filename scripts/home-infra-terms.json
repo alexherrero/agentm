@@ -1,0 +1,26 @@
+{
+  "_comment": "Read by scripts/check_home_infra.py, which check-no-pii.sh runs. Names of home infrastructure that must not appear in what this repo ships: generic product and category names only. Never add a real hostname, address or domain here; this file is public too.",
+  "terms": [
+    {"name": "NAS", "pattern": "\\bNAS(es)?\\b"},
+    {"name": "homelab", "pattern": "\\b[Hh]ome ?[Ll]abs?\\b"},
+    {"name": "home server", "pattern": "\\b[Hh]ome[- ][Ss]ervers?\\b"},
+    {"name": "Gitea", "pattern": "\\b[Gg]itea\\b"},
+    {"name": "Tailscale", "pattern": "\\b[Tt]ailscale\\b|\\.ts\\.net\\b"},
+    {"name": "Unraid", "pattern": "\\b[Uu]n[Rr]aid\\b"},
+    {"name": "Synology", "pattern": "\\b[Ss]ynology\\b"},
+    {"name": "TrueNAS", "pattern": "\\bTrueNAS\\b"},
+    {"name": "house tunnel", "pattern": "\\b[Hh]ouse tunnel\\b"},
+    {"name": "dev-setup", "pattern": "\\bdev-setup\\b"}
+  ],
+  "shipped": ["README.md", "CHANGELOG.md", "wiki/*", "daemon/*.go"],
+  "not_shipped": ["*_test.go"],
+  "release_package": "scripts/build_release.py",
+  "skip": [
+    {"path": "scripts/health/eval_retrieval_shipped.py",
+     "why": "Maps the retrieval gold set's pinned note paths to where those notes live now. The paths are labels from the maintainer's own vault; renaming them breaks the retrieval gate."},
+    {"path": "scripts/health/fixtures/week1-gold/*",
+     "why": "The retrieval gold set and its scored baseline: questions, note paths and grading notes labelled against the maintainer's own vault."},
+    {"path": "scripts/health/fixtures/slop-sample-*/sample.json",
+     "why": "A frozen sample of note paths from the maintainer's own vault, graded once."}
+  ]
+}

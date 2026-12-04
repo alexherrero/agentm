@@ -322,7 +322,7 @@ def _next_opening(window: tuple[int, int], at: float) -> float:
 _RETRY_AFTER_SECONDS = 86400
 
 # A job that exits with this code (sysexits' EX_TEMPFAIL) is saying its input
-# is not ready yet: the weekly email waiting for the NAS's report. The runner
+# is not ready yet: the weekly email waiting for an outside report. The runner
 # keeps it due, so it runs again on every cycle inside its window until it
 # exits anything else. The job owns the limit on its own waiting.
 NOT_READY_EXIT = 75

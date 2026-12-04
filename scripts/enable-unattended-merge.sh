@@ -17,9 +17,8 @@
 #   `allow` at any scope. Adding an allow while the rule stays in `ask` does
 #   nothing — the ask entry has to go.
 #
-# The operator's dev-setup dotfiles (link-configs.sh) provision this
-# automatically on their own machines; this script is the same change for
-# anyone who clones agentm without dev-setup. See wiki/designs/agentm-autonomy.md
+# If your own dotfiles manage ~/.claude/settings.json, make this change there
+# instead; this script is the same change for anyone whose don't. See wiki/designs/agentm-autonomy.md
 # (amendment log, 2026-07-15) for the full where-to-provision ruling.
 #
 # Idempotent: re-running when already allow-not-ask/deny is a no-op.

@@ -1,7 +1,7 @@
 """Tests for the weekly summary email (agentm task 200).
 
 Everything runs against a scratch vault and a scratch engine dir. The daemon,
-`gh`, the homelab fetch and the relay are stubs: nothing here sends mail or
+`gh`, the outside report's fetch and the relay are stubs: nothing here sends mail or
 touches the network.
 """
 from __future__ import annotations
@@ -30,14 +30,14 @@ import weekly_render as r  # noqa: E402
 NOW = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc).timestamp()
 BASE = "https://git.example/vault/src/branch/main/"
 
-NAS_REPORT = """# NAS weekly report · week ending Sun 8 Nov 2026
+STATUS_REPORT = """# Server weekly report · week ending Sun 8 Nov 2026
 
 **Needs a look.** Backup finished overnight.
 
 | Status | Area | Box | Reading |
 |---|---|---|---|
-| LOOK | [Cooling](#cooling) | Main NAS | CPU at 84°C |
-| OK | [Disks](#disks) | Main NAS | all OK |
+| LOOK | [Cooling](#cooling) | Main box | CPU at 84°C |
+| OK | [Disks](#disks) | Main box | all OK |
 """
 
 
@@ -97,8 +97,8 @@ class WeeklyFixture(unittest.TestCase):
         self.config = {
             "link_base": BASE, "github_owner": "someone",
             "project_cards": [{"project": "home", "title": "House move", "icon": "🏠", "private": True}],
-            "homelab": {"title": "Homelab", "name": "NAS", "report_url": "https://nas.example/{year}/{date}.md",
-                        "link": "https://nas.example/view/{date}"},
+            "report": {"title": "Servers", "name": "Server", "report_url": "https://status.example/{year}/{date}.md",
+                       "link": "https://status.example/view/{date}", "wait_until": "12:30"},
         }
         self.gh_calls = []
         patches = [
@@ -142,7 +142,7 @@ class WeeklyFixture(unittest.TestCase):
                          ask=ask or (lambda a: {"health": {"level": "ok", "alerts": []}}), gh=self.gh)
 
     def week(self, **kw) -> w.Week:
-        return w.collect(self.sources(**kw), now=NOW, fetch=lambda url, tok: NAS_REPORT)
+        return w.collect(self.sources(**kw), now=NOW, fetch=lambda url, tok: STATUS_REPORT)
 
     def card(self, week: w.Week, slug: str) -> w.Card:
         return next(c for c in week.cards if c.slug == slug)
@@ -248,11 +248,24 @@ class TheWeek(WeeklyFixture):
         self.assertEqual(card.chip, "2 stories")
         self.assertEqual(card.status, w.OK)
 
-    def test_the_homelab_line_quotes_the_nas_verdict(self):
-        card = self.card(self.week(), "homelab")
+    def test_the_outside_report_line_quotes_the_reports_verdict(self):
+        card = self.card(self.week(), "report")
         self.assertTrue(card.line)
-        self.assertEqual(card.items[0].text, "NAS · Needs a look · cooling")
-        self.assertEqual(card.items[0].link, "https://nas.example/view/2026-11-08")
+        self.assertEqual(card.title, "Servers")
+        self.assertEqual(card.items[0].text, "Server · Needs a look · cooling")
+        self.assertEqual(card.items[0].link, "https://status.example/view/2026-11-08")
+
+    def test_an_empty_config_builds_with_no_outside_report(self):
+        fetched = []
+        week = w.collect(self.sources(config={}), now=NOW, fetch=lambda url, tok: fetched.append(url))
+        self.assertEqual(fetched, [])
+        self.assertNotIn("report", [c.slug for c in week.cards])
+        self.assertNotIn("house-move", [c.slug for c in week.cards])
+
+    def test_a_bare_report_spec_names_nothing_of_anyones_setup(self):
+        card = self.card(w.collect(self.sources(config={"report": {"report_url": "https://status.example/r.md"}}),
+                                   now=NOW, fetch=lambda url, tok: STATUS_REPORT), "report")
+        self.assertEqual((card.title, card.items[0].text), ("Outside report", "Report · Needs a look · cooling"))
 
     def test_ideas_show_new_ideas_and_one_worth_a_look(self):
         card = self.card(self.week(), "ideas")
@@ -454,13 +467,13 @@ class TheTruth(WeeklyFixture):
         number = next(n for n in self.card(self.week(), "github").numbers if n.label == "red on main")
         self.assertEqual(number.link, url)
 
-    def test_the_homelab_line_names_the_areas_that_need_action_first(self):
-        report = NAS_REPORT.replace("**Needs a look.**", "**Needs action.**").replace(
+    def test_the_outside_report_line_names_the_areas_that_need_action_first(self):
+        report = STATUS_REPORT.replace("**Needs a look.**", "**Needs action.**").replace(
             "| OK | [Disks](#disks)", "| ACT | [Last backup](#last-backup)").replace(
-            "| LOOK | [Cooling](#cooling) | Main NAS | CPU at 84°C |\n",
-            "| LOOK | [Disks](#disks) | Main NAS | 50°C |\n| LOOK | [Cooling](#cooling) | Main NAS | CPU at 84°C |\n")
+            "| LOOK | [Cooling](#cooling) | Main box | CPU at 84°C |\n",
+            "| LOOK | [Disks](#disks) | Main box | 50°C |\n| LOOK | [Cooling](#cooling) | Main box | CPU at 84°C |\n")
         week = w.collect(self.sources(), now=NOW, fetch=lambda url, tok: report)
-        self.assertEqual(self.card(week, "homelab").items[0].text, "NAS · Needs action · last backup, disks")
+        self.assertEqual(self.card(week, "report").items[0].text, "Server · Needs action · last backup, disks")
 
     def test_an_alert_on_a_tile_that_is_green_again_says_so(self):
         backup = next(t for t in self.card(self.week(), "agent-health").tiles if t.name == "Backup")
@@ -522,15 +535,15 @@ def _sunday_local(hour: int, minute: int = 0, day: int = 8) -> float:
     return datetime(2026, 11, day, hour, minute).astimezone().timestamp()
 
 
-class TheHomelabWait(WeeklyFixture):
-    """The NAS sends its report at 07:00, or up to noon when its backup box is
-    late; on 2026-11-22 it landed at 12:00 and the 07:07 email said "not in
-    yet". The email now waits for it until `homelab.wait_until`."""
+class TheReportWait(WeeklyFixture):
+    """An outside report can land hours after the email's window opens; on
+    2026-11-22 one landed at 12:00 and the 07:07 email said "not in yet". With
+    `report.wait_until` set, the email waits for it until then."""
 
     def at(self, now: float, report=None, config=None) -> bool:
         src = self.sources(config=config)
         week = w.collect(src, now=now, fetch=lambda url, tok: report)
-        return w.homelab_pending(src, week, now)
+        return w.report_pending(src, week, now)
 
     def test_a_missing_report_holds_the_email_on_sunday_morning(self):
         self.assertTrue(self.at(_sunday_local(7, 7)))
@@ -543,13 +556,18 @@ class TheHomelabWait(WeeklyFixture):
         self.assertFalse(self.at(_sunday_local(8, 0, day=9)))
 
     def test_a_report_that_is_in_does_not_wait(self):
-        self.assertFalse(self.at(_sunday_local(7, 7), report=NAS_REPORT))
+        self.assertFalse(self.at(_sunday_local(7, 7), report=STATUS_REPORT))
 
-    def test_the_wait_is_configurable_and_off_without_a_homelab(self):
-        cfg = dict(self.config, homelab=dict(self.config["homelab"], wait_until="09:00"))
+    def test_the_wait_is_configurable_and_off_without_a_report(self):
+        cfg = dict(self.config, report=dict(self.config["report"], wait_until="09:00"))
         self.assertFalse(self.at(_sunday_local(9, 0), config=cfg))
         self.assertTrue(self.at(_sunday_local(8, 59), config=cfg))
-        self.assertFalse(self.at(_sunday_local(7, 7), config={k: v for k, v in self.config.items() if k != "homelab"}))
+        self.assertFalse(self.at(_sunday_local(7, 7), config={k: v for k, v in self.config.items() if k != "report"}))
+        self.assertFalse(self.at(_sunday_local(7, 7), config={}))
+
+    def test_a_report_without_wait_until_never_holds_the_email(self):
+        spec = {k: v for k, v in self.config["report"].items() if k != "wait_until"}
+        self.assertFalse(self.at(_sunday_local(7, 7), config=dict(self.config, report=spec)))
 
     def test_a_held_run_writes_nothing_and_sends_nothing(self):
         real = w.collect

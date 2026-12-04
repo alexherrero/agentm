@@ -5,7 +5,7 @@ The HTML is the approved design ("Quiet Triage", agentm task 200): table
 layout and inline styles for Gmail, a `<style>` block only for dark mode and
 small screens, no images and no remote resources. A card whose pill is not
 green is drawn in full; a green card is a chip in the "All good" block; a
-single-line card (the homelab line) is a capsule. Every status carries a shape
+single-line card (the outside report's line) is a capsule. Every status carries a shape
 as well as a color: ● OK, ▲ Look, ■ Act.
 
 Phone first, and without the `<style>` block: Gmail's apps drop it for some

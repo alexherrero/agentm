@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Nothing in what ships describes the maintainer's home setup (task 213).** The weekly email's one-line card for an outside status page is now generic and opt-in: its config key is now `report`, its defaults name nothing, and it waits for a late report only when `report.wait_until` is set. If you set this card up, rename its key in `plugins.autonomy.weekly` to `report` to keep the line, and add `"wait_until": "12:30"` to keep the old wait. The daemon's default backup remote is now `origin`; set `daemon.backup_remote` if yours is named otherwise. The designs, the wiki, this changelog and the code comments no longer describe one person's backup hardware or network.
+- **The PII check also looks for home-infrastructure names in shipped files (task 213).** `check-no-pii.sh` runs `scripts/check_home_infra.py`, which reads the release package, the README, this changelog, the wiki and the daemon's source for the names in `scripts/home-infra-terms.json` (home storage and servers, a self-hosted git server, a VPN mesh, a dotfiles repo). Tests and data that never ship are not read.
 - **agentm finds a crickets plugin where a host installed it (crickets task 107).** New `scripts/crickets_plugins.py` reads the `crickets` marketplace Claude Code has. For a folder source it uses the plugin folder inside it, which is what Claude Code loads, since that source's record in `installed_plugins.json` can be an old copy. For any other source it uses the `installPath` recorded there. Then it falls back to Antigravity's copy under `~/.gemini/config/plugins`. The obsidian-vault backend, the observability aggregator, the control plane (board sync, dispatch, grading, handoff), the console, the machinery doctor and the docs-drift job all go through it. None of them looks in a `~/Antigravity/crickets` clone or lists the plugin cache any more, so the stale obsidian-vault 0.3.4 cache copy is never picked. A missing plugin is named, together with the command that installs it.
 - **The night digests your own Antigravity conversations first (task 208).** Relayed slices, another agent's work, take what is left of the 30.
 - **Leaked tool-call markup is refused at every write door (task 208).** The daemon's capture, the capture script, the filing engine and the lesson compile refuse it and name the field, `instructions` included. One bad lesson is dropped and the rest of its project's still land.
@@ -41,7 +43,7 @@ Paired with [crickets v8.2.0](https://github.com/alexherrero/crickets/releases/t
 
 ### Added
 
-- **The weekly email waits for a late NAS report (task 200 follow-up).** On 2026-11-22 it went out at 07:07, and the NAS report landed at noon, so the homelab line said "not in yet". The NAS waits until noon for its backup box. Now the email holds while the report is missing, on the week's Sunday, until `homelab.wait_until` (12:30 by default), and then sends with whatever is in. The runner learns a "not ready" exit for this: a job that exits 75 keeps its marker as it was, stays due for the next cycle, and is neither a success nor a failure to the watchdog. The weekly job's window runs to 13:00, and `--no-wait` sends at once. `scripts/test_runner.py` and `scripts/test_weekly_email.py` cover both halves.
+- **The weekly email waits for a late outside report (task 200 follow-up).** On 2026-11-22 it went out at 07:07, and the outside report it quotes landed at noon, so its line said "not in yet". Now the email holds while the report is missing, on the week's Sunday, until the configured wait time, and then sends with whatever is in. The runner learns a "not ready" exit for this: a job that exits 75 keeps its marker as it was, stays due for the next cycle, and is neither a success nor a failure to the watchdog. The weekly job's window runs to 13:00, and `--no-wait` sends at once. `scripts/test_runner.py` and `scripts/test_weekly_email.py` cover both halves.
 - **`check-agent-tools`: every sub-agent states its tools.** Claude Code gives an agent with no `tools:` line every tool, so a read-only contract written only in prose is not enforced. The new gate checks every agent agentm ships (`harness/agents/`, `adapters/*/agents/`): it carries `tools:` unless its description says "Full tool access", and one that says it is read-only grants none of Edit, Write, NotebookEdit, MultiEdit or `*`. A writer that calls one of its tools read-only is not flagged. The rule is crickets' `lint_agent_tools` ([crickets #285](https://github.com/alexherrero/crickets/pull/285)). It runs in `check-all.sh` and on the Linux, macOS and Windows CI runners; `scripts/test_check_agent_tools.py` covers it.
 - **A project can keep its own notes to its own folders.** `project.yaml` takes `recall_cwd_match:`, a list of folder fragments, and the project's notes are served only to a session whose working folder contains one. `recall_excludes` keeps other projects out of one project's sessions; this is the other direction, for confidential work that no other session may be handed. Before this, a project could only ask every other project to exclude it, and a session outside every project still saw its notes.
   - **When a session matches.** Its folder contains a fragment, ignoring case and with a `/` on the end, as the session names it, as it resolves, or as the main checkout of the linked worktree it is in. The project's own vault folder doesn't count unless a fragment matches it.
@@ -78,7 +80,7 @@ Paired with [crickets v8.2.0](https://github.com/alexherrero/crickets/releases/t
   - The history row is written beside the page and outside the journal, which would otherwise keep two whole copies of a growing file every night.
   - `report_history.py backfill` also copies the old calendar notes into the night log's history. The notes themselves stay until the clear-out, and `dreaming` stays in the contract's `facets` so the reviews keep listing them until then.
 
-- **One weekly email replaces the stream of status emails (task 200).** `weekly_email.py` sends one HTML email on Sunday morning: a stack of cards (needs you, agent health, GitHub, what the agent learned, research, projects in motion, configured project cards, a homelab line, ideas), each with a green, yellow or red pill and at most three items. A green card shrinks to a chip that links to its section of the full report, which is written to `diagnostics/weekly/<date>.md` under the memory root. It reads records, never mail, and a project can add its own card through `projects/<p>/weekly-feed.json`. Personal settings live under `plugins.autonomy.weekly`; a `private` project card shows only steps and dates. New jobs: `templates/jobs/weekly-email.yaml` and `templates/jobs/urgent-lane.yaml`. See [Enable the weekly email](https://github.com/alexherrero/agentm/wiki/Enable-The-Weekly-Email).
+- **One weekly email replaces the stream of status emails (task 200).** `weekly_email.py` sends one HTML email on Sunday morning: a stack of cards (needs you, agent health, GitHub, what the agent learned, research, projects in motion, configured project cards, an outside report's line, ideas), each with a green, yellow or red pill and at most three items. A green card shrinks to a chip that links to its section of the full report, which is written to `diagnostics/weekly/<date>.md` under the memory root. It reads records, never mail, and a project can add its own card through `projects/<p>/weekly-feed.json`. Personal settings live under `plugins.autonomy.weekly`; a `private` project card shows only steps and dates. New jobs: `templates/jobs/weekly-email.yaml` and `templates/jobs/urgent-lane.yaml`. See [Enable the weekly email](https://github.com/alexherrero/agentm/wiki/Enable-The-Weekly-Email).
   - **The urgent lane.** The daemon's alert email now goes out only for `runner-stale`, `backup-stale`, `index-stale`, `probe-failed` and `commit-stalled`; other red conditions wait for the weekly email. Each send is logged to `urgent-log.jsonl` in the engine state dir. A daily check (`weekly_email.py --urgent`) emails once for a lapsed `claude` login or a daemon that does not answer. The weekly email shows each urgent send as "Emailed you …".
   - **HTML mail.** `session_email.send` takes an optional `html` alternative and a sender display name.
   - **The push waits for the report to be committed.** The first live run pushed the vault six seconds before the daemon committed the report, so the email's report link returned a 404 until the next push. The job now waits, up to five minutes, until the vault's own committer has committed the report.
@@ -171,15 +173,15 @@ Paired with [crickets v8.2.0](https://github.com/alexherrero/crickets/releases/t
   - **Gone.** `harness/skills/memory/scripts/ideas_incubator.py`, its tests, and the `memory-idea-researcher` sub-agent. The install and integrity checks no longer expect the agent, and `/doctor` requires `adapt-evaluator` alone.
   - **No more incubator count.** The session-start briefing and the `/console` memory section stopped counting `_idea-incubator/<slug>/` folders. The `incubator_pending_threshold` setting is ignored; a config file that still has it reads as before.
   - **Guard.** `scripts/test_idea_incubator_retired.py` fails if a live file names the script or the agent again.
-  - **The four `idea-incubator` note kinds leave the contract.** `idea-incubator`, `-summary`, `-research` and `-runbook` are gone from `record_kinds`. The nine vault notes that still carried them, all in `projects/home-tech-next/research/`, were migrated by hand: the research and summary notes to `analysis`, the runbook to `how-to`, each dropping its `incubator:` field and keeping a link to `home-server-cluster-summary`. No note holds the old values, so they are dropped outright instead of being added to `deprecations`.
+  - **The four `idea-incubator` note kinds leave the contract.** `idea-incubator`, `-summary`, `-research` and `-runbook` are gone from `record_kinds`. The nine vault notes that still carried them, all in `projects/home-tech-next/research/`, were migrated by hand: the research and summary notes to `analysis`, the runbook to `how-to`, each dropping its `incubator:` field and keeping a link to its summary note. No note holds the old values, so they are dropped outright instead of being added to `deprecations`.
   - **An installed copy.** A source-mode install reaps the dangling `~/.claude/agents/memory-idea-researcher.md` link on its next run. A release-mode install copies files and deletes none, so there the old copy has to be removed by hand.
 
 ### Fixed
 
 - **The weekly email stops crying wolf about the `claude` login, and reads properly on a phone.** On 2026-11-22 the urgent lane sent "[agentm] urgent: claude-login" and the weekly email went red, though that night's enrichment made 90 model calls. Its one error was a grounding rejection that named `coauthor-guard.sh`, and "c**oauth**or" held the bare "oauth" the check looked for. A note named `google-oauth-sign-in…` did the same on 11-16. The check now matches the CLI's own phrases ("Failed to authenticate", "OAuth session … expired", "Not logged in", "Invalid API key", "Please run /login"). It skips any error a gate raised over a reply, since the model answered. Replayed over every enrichment run on record, it flags the three real lapses (09-14, 10-03, 11-01) and nothing else. The alert now gives its evidence: which run, and how many calls were refused. The rest of the audit's findings:
-  - **Truth.** The headline says "needs action" for one card. "1 note fails the vault checks" opens that note, not the review list, which never named it. The spend counts the lesson compile's `spent`, which made last week $143, not $133. The writes meter says it is one night. The homelab line names the NAS's red areas first: it read "disks, parity" for a NAS whose red rows were cooling and the backup.
+  - **Truth.** The headline says "needs action" for one card. "1 note fails the vault checks" opens that note, not the review list, which never named it. The spend counts the lesson compile's `spent`, which made last week $143, not $133. The writes meter says it is one night. The outside report's line names its red areas first: it read "disks, parity" for a report whose red rows were cooling and the backup.
   - **Links.** The login items open the morning note, not its folder. "Red on main" opens the failing run.
-  - **Phone layout.** More than three tiles or numbers go two to a row. The "Emailed you" badge and the homelab line are rounded boxes, not pills that turn into lozenges when they wrap. Each night in the strip has its day's letter. The glance row names the cards that are not green and counts the rest, and has no `#anchor` links, which Gmail does not follow. Text cells break long tokens, and the header gives the title its own row. All of it is inline, so it holds when a Gmail app drops the `<style>` block. Checked at 320 and 375px, light and dark.
+  - **Phone layout.** More than three tiles or numbers go two to a row. The "Emailed you" badge and the outside report's line are rounded boxes, not pills that turn into lozenges when they wrap. Each night in the strip has its day's letter. The glance row names the cards that are not green and counts the rest, and has no `#anchor` links, which Gmail does not follow. Text cells break long tokens, and the header gives the title its own row. All of it is inline, so it holds when a Gmail app drops the `<style>` block. Checked at 320 and 375px, light and dark.
 
   `scripts/test_weekly_email.py` covers each fix, and every new test fails on the old code.
 - **An Agent health tile that is green again says so beside its alert.** A tile's "Emailed you Sun 22 Nov, 06:07" now reads "… · OK now" when the tile is green at send time, so an alert from earlier in the week no longer reads as a live problem next to a green dot. A project card's bottom link says "Open the project", not "Project".
@@ -190,7 +192,7 @@ Paired with [crickets v8.2.0](https://github.com/alexherrero/crickets/releases/t
   - **The schedule keeps its days.** A retry that succeeds records the slot it served as `due_from`, and the next regular run counts from there, so a Saturday job retried on Sunday is next due on Saturday. When the retries run out, the schedule also counts from the missed slot.
   - **Unchanged.** Daily and hourly jobs: their next regular run is already the retry. The spend gates still read `last_run`, the time of the attempt, so a paid retry cannot land inside the 20-hour window of the run it repeats. Each failed retry still counts toward the watchdog's stop rung.
 - **A stale backup's alert says why, and pages only on two missed runs (task 198).** Four `backup-stale` alerts between 2026-10-24 and 11-01 each said only "its log says why".
-  - **What they were.** One was two runs refused by Gitea's SSH port, a real failure. One was a single run that could not reach the NAS, followed by a successful one. Two were a Mac asleep while launchd held the job back, with nothing failed.
+  - **What they were.** One was two runs the backup server refused, a real failure. One was a single run that could not reach it, followed by a successful one. Two were a Mac asleep while launchd held the job back, with nothing failed.
   - **The reason in the alert.** The daemon now reads the push job's own log (`daemon.backup_log`, default `~/Library/Logs/vault-backup.log` on macOS). The alert quotes the failed run's error, or says that no run has failed and the job simply has not run yet. Two failed runs in a row page at once.
   - **The threshold.** The age rule went from two runs to three (8 hours to 12). A commit made just after a push waits one full run on a healthy job, so two runs' wait was one miss, not the two the alert claimed.
   - **On the status surfaces.** The status shows the job's last run under `backup`, and the doctor's `backup-push` row repeats the reason.
@@ -211,7 +213,7 @@ Task 193: the vault's graph reads true. The report of 2026-10-22 counted 1,271 n
 
 - **The orphan census, `scripts/vault_orphan_census.py` (task 193 step 1).** It counts the vault's links the way Obsidian's graph does and reports which notes have none in or out, grouped by space, folder, kind and the writer that made them. A quoted wikilink in frontmatter is a link and an unquoted one isn't, code spans hide links, a link to a missing note still draws an edge, and the ignore filters in `.obsidian/app.json` drop their notes. It prints its tables, or writes `census.jsonl` and a summary to an `--out` folder outside the vault, and it never writes the vault. It is a report, not a gate: your own notes are orphans by choice. Task 193 measures its writer fixes with it, before and after. Ported from the census behind the 2026-10-22 unlinked-cards report, with the same counting rules.
 - **`agentmd status` names the commit the running daemon was built from (task 194 step 1, #819).** It printed `0.1.0-dev` whatever was built, so a daemon behind main looked current. `scripts/deploy-daemon.sh` and `install.sh` now stamp the checkout's commit, whether `daemon/` had uncommitted changes, and `git describe --tags` as the version, through `scripts/daemon-ldflags.sh`. `/status` carries a `build` object, and the status text prints the running daemon's commit beside the binary's and the primary clone's HEAD (`source_clones.agentm`). It warns on a rebuild without a restart, on `daemon/` commits in the clone that the daemon lacks, and on a daemon built ahead of the clone. A clone ahead only on commits that don't touch `daemon/` is noted, not warned about. Go's own `vcs.revision` is the fallback for a plain `go build`; from a git worktree it names the enclosing clone's HEAD, and the line says so. `agentmd version` and `agentmdream version` print the commit too.
-- **The vault backup's last push age, in `agentmd status` and the doctor (task 194 step 2, #818).** The four-hourly `vault-backup-push` job had no surface that went red when it stopped. The daemon now reads the backup from the vault repository itself, with no record of its own: the newest `update by push` in the remote-tracking ref's reflog, and the commits on `main` the remote lacks. A new `backup` line in status gives the remote, the last push's age and what is waiting. The `backup-stale` alert fires once a commit has waited past 8 hours, two of the job's runs; a vault with nothing new to push is current however old its last push. The remote is `daemon.backup_remote` (default `gitea`, the job's own default), and a vault with no such remote reports no backup and raises nothing. The doctor's new `backup-push` row repeats the daemon's reading. The job itself stays where it already lives, in dev-setup's `configs/vault-backup/` (operator, 2026-10-23).
+- **The vault backup's last push age, in `agentmd status` and the doctor (task 194 step 2, #818).** The four-hourly `vault-backup-push` job had no surface that went red when it stopped. The daemon now reads the backup from the vault repository itself, with no record of its own: the newest `update by push` in the remote-tracking ref's reflog, and the commits on `main` the remote lacks. A new `backup` line in status gives the remote, the last push's age and what is waiting. The `backup-stale` alert fires once a commit has waited past 8 hours, two of the job's runs; a vault with nothing new to push is current however old its last push. The remote is `daemon.backup_remote`, and a vault with no such remote reports no backup and raises nothing. The doctor's new `backup-push` row repeats the daemon's reading. The push job itself is not part of AgentM (operator, 2026-10-23).
 - **The diagnostics folder's map is generated nightly (task 193 step 2).** `agent/diagnostics/moc-diagnostics.md` was a stub the 2a migration seeded in September, and nothing kept it, so 98 of the folder's notes were linked from nowhere. The nightly maps job now writes it in place: the dated reports first, then a section for each family (digests, morning notes, health, lint, dreaming, migrations), every note newest first and linked by its path. A note is dated by its `created`, else by the date in its name or folder, and a line names its date when the title doesn't, because forty-nine scorecards share one title. Unlike the shared spaces' maps, it lists every note rather than counting large folders. Diagnostics rank low in recall, and retention bounds the families. A night with nothing new writes nothing, and the page keeps its slug and its September `created`. The root map now also finds a diagnostics map planned the same night, as it already did for projects and the shared spaces.
 - **Captures the volume cap refused are shown (task 194 step 5, #813).** `Capturer.RefusedByVolume` counted them and nothing read it, so a capture the daily write cap dropped left no trace. `health.contract.refused_by_volume` now carries the count beside `refused_captures`, `agentmd status` prints both on a `captures` line (zeros included), and the morning note names them under "what needs you" when any were turned away.
 - **A generated link names a shared file name by its path (task 193 step 3).** Obsidian resolves a bare `[[name]]` across the whole vault and picks one note when several share the name, so the maps' links could land on the wrong note. One resolver per language now answers whether a name is the vault's only one: `stem_links.py` for `needs-review.md`, and `StemIndex` in the dreaming binary for the type maps and `moc-memory.md`. A unique name keeps its bare link. A shared one gets the note's vault-relative path with the name as its label. On the live vault that is 8 of the 546 memory notes, including the six class `_index.md` pages and `needs-review.md`. `moc-memory.md` now has a Classes section that links each class's `_index.md` by path. Three of them (procedural, entities, crystallized) were linked from nowhere.
@@ -841,7 +843,7 @@ Plan B of the AgentKV layout convergence: the lifecycle half of the operator's 2
 
 ## [10.1.0] - 2026-09-26
 
-Plan A of the AgentKV layout convergence: the home vault takes the layout half of the operator's 2026-09-24 rulings on the work vault's layout spec. Two shared spaces join the vault. `resources/` is the reference library: agentm's 233 reference cards, the forward-learning watchlist and a university shelf, with only the watchlist dampened in recall. `systems/` describes the systems the operator runs: the homelab in full, and a one-page front door each for agentm and crickets. Every project opens on the same five root files, `project.yaml`, `charter.md`, `blueprint.md`, `tracker.md` and `moc-<slug>.md`, and the door answers any other new root file with a question. A new gate holds every `project.yaml` to one schema. The night now writes each project's tracker from its task trackers, and a one-time tidy cleared the finished movie cleanup batches and the board ledger's old backups. Every move ran readers first, under quiesce, with its links rewritten; a vault-wide link audit reads no new broken link. Paired with crickets [v5.0.1](https://github.com/alexherrero/crickets/releases/tag/v5.0.1), whose research and wiki plugins follow the watchlist to its new home.
+Plan A of the AgentKV layout convergence: the home vault takes the layout half of the operator's 2026-09-24 rulings on the work vault's layout spec. Two shared spaces join the vault. `resources/` is the reference library: agentm's 233 reference cards, the forward-learning watchlist and a university shelf, with only the watchlist dampened in recall. `systems/` describes the systems the operator runs: one system in full, and a one-page front door each for agentm and crickets. Every project opens on the same five root files, `project.yaml`, `charter.md`, `blueprint.md`, `tracker.md` and `moc-<slug>.md`, and the door answers any other new root file with a question. A new gate holds every `project.yaml` to one schema. The night now writes each project's tracker from its task trackers, and a one-time tidy cleared the finished movie cleanup batches and the board ledger's old backups. Every move ran readers first, under quiesce, with its links rewritten; a vault-wide link audit reads no new broken link. Paired with crickets [v5.0.1](https://github.com/alexherrero/crickets/releases/tag/v5.0.1), whose research and wiki plugins follow the watchlist to its new home.
 
 ### Added
 
@@ -858,10 +860,10 @@ Plan A of the AgentKV layout convergence: the home vault takes the layout half o
   batch does this, reading the journals from `--journals`.
 
 - **`systems/` describes the systems the operator runs.** On 2026-09-25 the
-  six homelab notes left `agent/memory/semantic/` for
-  `systems/homelab/components/`, kept their names and became `kind:
-  component` records, so no link needed a rewrite; `systems/homelab/system.md`
-  is a new overview drawn from `homelab-domain` and `home-server`, and
+  six notes about one system left `agent/memory/semantic/` for that
+  system's `components/`, kept their names and became `kind: component`
+  records, so no link needed a rewrite; its `system.md` is a new overview
+  drawn from two of them, and
   `systems/agentm/system.md` and `systems/crickets/system.md` are one-page
   front doors to each repo's wiki Home and designs index. The move tool
   follows a renamed note's basename links when a move renames one, and it now
@@ -923,8 +925,8 @@ Plan A of the AgentKV layout convergence: the home vault takes the layout half o
 
 - **`scripts/migrate/agentkv_layout.py` makes the AgentKV layout moves.** One
   tool for the three batches — project-root files to `docs/` and `desk/`,
-  agentm's reference cards and watchlist to `resources/`, and the homelab
-  notes to `systems/homelab/`. A dry run records the plan; `--apply` refuses
+  agentm's reference cards and watchlist to `resources/`, and one system's
+  notes to `systems/`. A dry run records the plan; `--apply` refuses
   a changed listing, a wrong count, a dirty vault or a live writer, then
   moves each file by `git mv`, points every path link at the new path with
   its words kept, re-keys the heat and lifecycle sidecars, and lands the batch
@@ -991,7 +993,7 @@ Plan A of the AgentKV layout convergence: the home vault takes the layout half o
 - **The agentm-vault design takes the operator's AgentKV layout rulings of
   2026-09-24.** Two shared root spaces join the layout: `resources/`, the
   reference library (topics, the watchlist and a university shelf, dampened in
-  recall), and `systems/`, the systems the operator runs (homelab in full, and
+  recall), and `systems/`, the systems the operator runs (one system in full, and
   a one-page front door each for agentm and crickets). Every project opens on
   the same five root files, `project.yaml`, `charter.md`, `blueprint.md`,
   `tracker.md` and `moc-<slug>.md`, and any other new root file will ask; the
@@ -5360,7 +5362,7 @@ This mapping reflects the roadmap-era reconciliation completed during this same 
 - [agentm v4.5.0](https://github.com/alexherrero/agentm/releases/tag/v4.5.0) — V4 #30 plan 3 close-out; this patch closes the trio's promised-but-not-shipped first-run vault detection
 - [agentm v4.3.0](https://github.com/alexherrero/agentm/releases/tag/v4.3.0) — V4 #30 plan 1 introduced the install-state file this patch renames + extends
 - ADR 0001 (stdlib-only Python preserved)
-- ADR 0012 § 6 (dev-setup invisibility policy preserved)
+- ADR 0012 § 6 (the dotfiles repo's invisibility policy preserved)
 
 ### Deferred (out of scope for this patch)
 
@@ -5423,7 +5425,7 @@ This mapping reflects the roadmap-era reconciliation completed during this same 
 - [agentm v4.4.0](https://github.com/alexherrero/agentm/releases/tag/v4.4.0) — V4 #30 plan 2 of 3 (wiki I/O foundation; supports the new how-to + reference docs)
 - [agentm v4.3.0](https://github.com/alexherrero/agentm/releases/tag/v4.3.0) + [crickets v2.1.0](https://github.com/alexherrero/crickets/releases/tag/v2.1.0) — V4 #30 plan 1 of 3 (foundation primitives reused via DC-7: `install_state` + `install_symlinks` + `install_copy` + `repo_registry`)
 - ADR 0001 (stdlib-only Python preserved)
-- ADR 0012 § 6 (dev-setup invisibility policy preserved)
+- ADR 0012 § 6 (the dotfiles repo's invisibility policy preserved)
 
 ### Deferred (out of scope for this plan)
 
@@ -5524,7 +5526,7 @@ This mapping reflects the roadmap-era reconciliation completed during this same 
 
 - **`scripts/check-no-pii.sh`** SELF_SKIP_PATHS includes `lib/install/.checksums.txt` (generated SHA256 file; hex substrings false-positive on phone-us regex).
 
-- **Wiki sweep — dev-setup mentions** — agentm/README.md "Latest" callout + Status paragraph rephrased from "operator's three target repos (agentm + sherwood + dev-setup)" → "operator's target repos". ADR 0006 + Completed-Features.md historical entries preserved per FOLLOWUPS exemption.
+- **Wiki sweep — dotfiles-repo mentions** — agentm/README.md "Latest" callout + Status paragraph rephrased to "operator's target repos". ADR 0006 + Completed-Features.md historical entries preserved per FOLLOWUPS exemption.
 
 ### Internal
 
@@ -5554,7 +5556,7 @@ This mapping reflects the roadmap-era reconciliation completed during this same 
 - [HLD V4.4 subsection](https://github.com/alexherrero/crickets/blob/main/wiki/explanation/designs/agent-memory-evolution.md#v4-release-milestones) covers the architectural arc.
 - [device-wide-architecture v0.4](https://github.com/alexherrero/crickets/blob/main/wiki/explanation/designs/device-wide-architecture.md#lifecycle) updates the device-wide HLD.
 - ADR 0001 (stdlib-only Python — preserved; no third-party deps).
-- ADR 0012 § 6 (dev-setup invisibility — preserved; the policy ADR + historical entries are exempt from the sweep).
+- ADR 0012 § 6 (the dotfiles repo's invisibility — preserved; the policy ADR + historical entries are exempt from the sweep).
 - FOLLOWUPS 2026-05-27 — auto-stay-in-sync default-on (no `--dev` flag); background primitives reserved but unused this plan.
 
 ### Deferred
@@ -5595,7 +5597,7 @@ This mapping reflects the roadmap-era reconciliation completed during this same 
 
 - **`memory-reflect-idle` transparency line** gains drift-count surfacing. When the idle-pass sees drifted-or-not-indexed entries, an additional stderr line surfaces the count + the `--rebuild` recipe. Pre-#37 idle passes were silent on drift; post-#37 they have visibility.
 
-- **Cleanup of legacy `<repo>/.harness/<file>` paths** on operator's three target repos (agentm + sherwood + dev-setup). After byte-identical-or-sync confirmation against vault canonical, the legacy state files were removed; legacy `.harness/` directories retain only operator-preserved files (`designs/`, `hooks/`, `scripts/`, pre-V4 archives) + `.evidence-reads` per DC-1. Workflow-uses-vault verified operational end-to-end via `vault-state-path PLAN.md` from each repo. Belt-and-braces snapshot `~/Antigravity/agentm/.harness.pre-v4-26-20260527/` preserved as rollback option.
+- **Cleanup of legacy `<repo>/.harness/<file>` paths** on operator's three target repos. After byte-identical-or-sync confirmation against vault canonical, the legacy state files were removed; legacy `.harness/` directories retain only operator-preserved files (`designs/`, `hooks/`, `scripts/`, pre-V4 archives) + `.evidence-reads` per DC-1. Workflow-uses-vault verified operational end-to-end via `vault-state-path PLAN.md` from each repo. Belt-and-braces snapshot `~/Antigravity/agentm/.harness.pre-v4-26-20260527/` preserved as rollback option.
 
 ### Internal
 
@@ -5837,8 +5839,8 @@ GitHub installs HTTP redirects from the old URLs to the new ones automatically �
 - Mass sed sweep `s/agentic-harness/agentm/g` + `s/agent-toolkit/crickets/g` across all text files in both repos (extensions + extensionless).
 - Local sibling-clone dir renamed from ~/Antigravity/agentic-harness/ → ~/Antigravity/agentm/; git remote updated.
 - Vault dirs renamed: personal-projects/agentic-harness/ → agentm/ and personal-projects/agent-toolkit/ → crickets/. All vault entries swept (~43 files, 157 occurrences).
-- Operator-local ~/.claude/CLAUDE.md (symlinked from dev-setup/configs/claude/CLAUDE.md) imports updated to @~/Antigravity/agentm/AGENTS.md + @~/Antigravity/crickets/AGENTS.md.
-- Sibling `dev-setup` repo also swept (~45 files).
+- Operator-local ~/.claude/CLAUDE.md imports updated to @~/Antigravity/agentm/AGENTS.md + @~/Antigravity/crickets/AGENTS.md.
+- The operator's dotfiles repo also swept (~45 files).
 - `alexherrero/alexherrero` profile README updated to point at new repo URLs.
 
 ### Cross-references

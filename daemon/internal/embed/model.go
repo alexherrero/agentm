@@ -3,7 +3,7 @@
 //
 // The daemon never links an inference engine. Every credible one is cgo, and
 // `CGO_ENABLED=0` is what makes the static binary, the toolchain-free CI build,
-// and the NAS cross-compile work — so the model runs as a `llama-server` child
+// and the cross-compile to small ARM servers work — so the model runs as a `llama-server` child
 // on loopback, health-checked and restarted by this package, and a crash degrades
 // retrieval visibly instead of taking the committer, the watcher, or the gate
 // down with it.
