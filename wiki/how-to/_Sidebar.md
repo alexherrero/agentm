@@ -26,6 +26,7 @@
 - [Run the card backfill](Run-The-Card-Backfill)
 - [Run the maps and root notes migration](Run-The-Maps-And-Root-Notes-Migration)
 - [Run the background jobs](Run-The-Background-Jobs)
+- [Run the memory daemon on Linux](Run-The-Memory-Daemon-On-Linux)
 - [Persist a morning report](Persist-A-Morning-Report)
 - [Enable on-device notifications](Enable-On-Device-Notifications)
 - [Enable the daily email](Enable-Email-Digest-Delivery)
