@@ -107,7 +107,10 @@ class TheCheck(Repo):
         self.assertEqual(hi.main(["--repo", str(self.repo), "--terms", str(self.repo / "absent.json"), "--all"]), 0)
 
 
-@unittest.skipUnless(shutil.which("bash"), "needs bash")
+# Windows CI's `bash` is the WSL launcher with no distribution behind it, so the
+# gate itself runs on POSIX only, like the other bash-driving suites here. The
+# helper's own cases above still run on Windows.
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "bash gate — POSIX only")
 class TheGate(Repo):
     def test_check_no_pii_fails_on_a_planted_name_and_names_it(self):
         self.write("wiki/how-to/Backup.md", "Reach the NAS over the house tunnel.\n")
