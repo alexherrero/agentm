@@ -25,6 +25,7 @@
 - [Run the projects migration](Run-The-Projects-Migration)
 - [Run the card backfill](Run-The-Card-Backfill)
 - [Run the maps and root notes migration](Run-The-Maps-And-Root-Notes-Migration)
+- [Run the background jobs](Run-The-Background-Jobs)
 - [Persist a morning report](Persist-A-Morning-Report)
 - [Enable on-device notifications](Enable-On-Device-Notifications)
 - [Enable the daily email](Enable-Email-Digest-Delivery)

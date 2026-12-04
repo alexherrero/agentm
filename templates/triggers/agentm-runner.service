@@ -1,0 +1,19 @@
+# agentm-runner.service: one cycle of AgentM's background jobs, as a systemd
+# user unit (Linux). agentm-runner.timer starts it every 30 minutes. It runs
+# the same entry the macOS launchd job runs: scripts/agentm-runner.sh run.
+#
+# Install: wiki/how-to/Run-The-Background-Jobs.md. %h is your home folder.
+# The paths assume the release install (~/.local/share/agentm/current); from a
+# clone, put the clone's path in ExecStart instead.
+[Unit]
+Description=AgentM runner: one cycle of the background jobs
+
+[Service]
+Type=oneshot
+# A user unit gets almost no PATH. python3 (with PyYAML), git and the agentmd
+# binaries in ~/.local/bin must be found here.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/.local/share/agentm/current/scripts/agentm-runner.sh run
+# The runner's health check reads the end of this log for a startup error.
+StandardOutput=append:%h/.agentm/runner/telemetry/runner-launchd.log
+StandardError=append:%h/.agentm/runner/telemetry/runner-launchd.log
