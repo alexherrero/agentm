@@ -30,7 +30,7 @@ The notes are plain Markdown files in a folder on your machine. They can be read
 
 ## Install
 
-One command installs the latest release. It needs `bash`, `curl` and `python3`, and either Claude Code or Antigravity already installed:
+One command installs the latest release. It needs macOS or Linux, Python 3, and either Claude Code or Antigravity:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/alexherrero/agentm/main/install.sh | bash -s -- --release
