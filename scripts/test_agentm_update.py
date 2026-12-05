@@ -1045,8 +1045,33 @@ class TestMemoryFolder(_Case):
         folder = self.home / "agentm-memory"
         self.assertTrue(folder.is_dir())
         self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], str(folder))
-        self.assertEqual(self.config()["storage.backend"], "vault")
+        # The backend stays unchosen: `vault` needs crickets' obsidian-vault
+        # plugin, and without it every plan lookup refuses to run.
+        self.assertNotIn("storage.backend", self.config())
         self.assertIn(f"memory folder: {folder}", out)
+
+    def test_a_chosen_vault_backend_is_kept(self) -> None:
+        cfg = self.home / ".claude" / ".agentm-config.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"schema_version": 2, "storage.backend": "vault"}))
+        self.ok()
+        self.assertEqual(self.config()["storage.backend"], "vault")
+        self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], str(self.home / "agentm-memory"))
+
+    def test_plans_still_resolve_without_the_vault_plugin(self) -> None:
+        """The clone-free failure: an explicit vault backend with no plugin refuses."""
+        self.ok()
+        project = self.root / "project"
+        (project / ".harness").mkdir(parents=True)
+        (project / ".harness" / "PLAN.md").write_text("# Plan: x\n")
+        # A project that names its vault project resolves the storage backend.
+        (project / ".harness" / "project.json").write_text(json.dumps({"vault_project": "x"}))
+        (project / ".harness" / ".project-mode").write_text("local\n")
+        env = {**os.environ, "OBSIDIAN_VAULT_SCRIPTS": str(self.root / "no-plugin")}
+        r = subprocess.run([sys.executable, str(_REPO / "scripts" / "harness_memory.py"), "list-plans",
+                            "--project-root", str(project)], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
 
     def test_the_flag_names_another(self) -> None:
         self.ok("--memory-folder", str(self.root / "notes" / "mine"))

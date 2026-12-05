@@ -734,9 +734,17 @@ def memory_folder(chosen: Optional[Path]) -> None:
         return
     folder = chosen or Path.home() / MEMORY_FOLDER
     folder.mkdir(parents=True, exist_ok=True)
-    r = run([sys.executable, current() / "scripts" / "agentm_config.py", "--vault-path", folder])
+    config = [sys.executable, current() / "scripts" / "agentm_config.py"]
+    r = run([*config, "--vault-path", folder])
     if r.returncode != 0:
         raise UpdateError(f"{folder} was not set: {last_line(r)}")
+    # --vault-path also makes the storage backend `vault`, which needs crickets'
+    # obsidian-vault plugin: without it every plan lookup refuses to run. The
+    # daemon needs only the folder, so a backend nobody chose stays unchosen.
+    if not backend:
+        r = run([*config, "--unset", "storage.backend"])
+        if r.returncode != 0:
+            raise UpdateError(f"storage.backend was not cleared: {last_line(r)}")
     say(f"memory folder: {folder}")
 
 
