@@ -117,49 +117,26 @@ if (-not $pythonCmd) {
 }
 
 $installStatePy = Join-Path $HarnessRoot 'lib/install/python/install_state.py'
-$installSymlinksPy = Join-Path $HarnessRoot 'lib/install/python/install_symlinks.py'
 $installCopyPy = Join-Path $HarnessRoot 'lib/install/python/install_copy.py'
 
-# Detect install mode
-$detectJson = & $pythonCmd.Source $installStatePy 'detect' 2>$null
-$mode = 'release'
-try {
-    $detect = $detectJson | ConvertFrom-Json
-    if ($detect.mode) { $mode = $detect.mode }
-} catch { }
-Write-Host "    install mode: $mode"
-
-if ($mode -eq 'source') {
-    $args = @($UserInstallPrefix)
-    $agentmClone = Join-Path $HOME 'Antigravity/agentm'
-    if (Test-Path $agentmClone) { $args += '--agentm'; $args += $agentmClone }
-    & $pythonCmd.Source $installSymlinksPy @args | Out-Null
-    Write-Host '    symlinks: created'
-} else {
-    # Release-mode copy from this harness's source tree.
-    # harness/{agents,skills,hooks} each need their own name as the
-    # destination's top-level dir (install_copy.py relativizes against
-    # source_dir, so copying straight into $UserInstallPrefix drops that
-    # segment entirely — mirrors install_symlinks.py's explicit
-    # "agents/{name}" / "skills/{name}" / "hooks/{name}" destination
-    # mapping, the source-mode reference this release-mode path must
-    # match).
-    foreach ($srcSubdir in @('harness/agents', 'harness/skills', 'harness/hooks')) {
-        $srcPath = Join-Path $HarnessRoot $srcSubdir
-        if (Test-Path $srcPath) {
-            $destPath = Join-Path $UserInstallPrefix (Split-Path -Leaf $srcSubdir)
-            & $pythonCmd.Source $installCopyPy $srcPath $destPath *>$null
-        }
+# Copy customizations from this tree into the prefix. There is no source mode
+# any more (task 211): an install never links a clone.
+# harness/{agents,skills,hooks} each need their own name as the destination's
+# top-level dir (install_copy.py relativizes against source_dir).
+foreach ($srcSubdir in @('harness/agents', 'harness/skills', 'harness/hooks')) {
+    $srcPath = Join-Path $HarnessRoot $srcSubdir
+    if (Test-Path $srcPath) {
+        $destPath = Join-Path $UserInstallPrefix (Split-Path -Leaf $srcSubdir)
+        & $pythonCmd.Source $installCopyPy $srcPath $destPath *>$null
     }
-    # adapters/claude-code already nests commands/, skills/, agents/ as
-    # its own immediate children — copying it straight into the prefix
-    # is correct as-is, unlike the harness/* trio above.
-    $adaptersPath = Join-Path $HarnessRoot 'adapters/claude-code'
-    if (Test-Path $adaptersPath) {
-        & $pythonCmd.Source $installCopyPy $adaptersPath $UserInstallPrefix *>$null
-    }
-    Write-Host '    customizations: copied'
 }
+# adapters/claude-code already nests commands/, skills/, agents/ as its own
+# immediate children, so it copies straight into the prefix.
+$adaptersPath = Join-Path $HarnessRoot 'adapters/claude-code'
+if (Test-Path $adaptersPath) {
+    & $pythonCmd.Source $installCopyPy $adaptersPath $UserInstallPrefix *>$null
+}
+Write-Host '    customizations: copied'
 
 # GH #72: merge installed hooks' settings fragments into settings.json —
 # the missing pwsh half of the V4 #39 fix (bash side: install.sh's
@@ -171,19 +148,9 @@ Merge-AgentmUserHookFragments -Prefix $UserInstallPrefix -RecordsOutFile $fragRe
 & $pythonCmd.Source $installStatePy 'persist' `
     $UserInstallPrefix `
     '--harness-version' $HarnessVersion `
-    '--installer-source' (Join-Path $HarnessRoot 'install.ps1') `
     '--fragments-file' $fragRecordsFile `
     @PersistStateModeArgs | Out-Null
 Remove-Item -LiteralPath $fragRecordsFile -Force -ErrorAction SilentlyContinue
-
-# Install agentm-update launcher
-$userBin = Join-Path $HOME '.local/bin'
-New-Item -ItemType Directory -Path $userBin -Force | Out-Null
-$launcherSrc = Join-Path $HarnessRoot 'templates/bin/agentm-update.ps1'
-if (Test-Path $launcherSrc) {
-    Copy-Item -LiteralPath $launcherSrc -Destination (Join-Path $userBin 'agentm-update.ps1') -Force
-    Write-Host "    launcher: $userBin\agentm-update.ps1 (add ~/.local/bin to PATH if not already)"
-}
 
 # ── v4.5.1 task 4: first-run vault detection ─────────────────────────────
 # CI runners + non-Darwin hosts auto-skip (Windows operators currently use

@@ -1,11 +1,12 @@
 """Local, non-synced runner state: per-job start/done markers.
 
-Lives in the runner home, `~/.agentm/runner/state/` (runner/home.py), or, on a
-machine that has not moved yet, `~/.cache/agentm/runner/` — never inside the
-synced vault (mirrors `vault_lock.py`'s lockdir rule: the runner's own
-bookkeeping is not vault content). Both defaults are read on every call, so the
-battery's per-test roots (`AGENTM_RUNNER_HOME`, `XDG_CACHE_HOME`) move these
-markers; `state_root` is injectable so a test can name a directory of its own. Until 2026-09-14 the
+Lives in the runner home, `~/.agentm/runner/state/` (runner/home.py), and
+nowhere else since task 211; `~/.cache/agentm/runner/`, where it lived before
+task 209, is read only by `migrate`. Never inside the synced vault (mirrors
+`vault_lock.py`'s lockdir rule: the runner's own bookkeeping is not vault
+content). The default is read on every call, so the battery's per-test root
+(`AGENTM_RUNNER_HOME`) moves these markers; `state_root` is injectable so a
+test can name a directory of its own. Until 2026-09-14 the
 default was fixed at import from the home directory alone and every reader
 made the directory, so a suite that asked after a marker left
 `~/.cache/agentm/runner` under whatever home it ran in — the directory the
@@ -31,28 +32,19 @@ def runner_home() -> Path:
     return Path(env).expanduser() if env else Path.home() / ".agentm" / "runner"
 
 
-def home_in_use() -> bool:
-    """Whether this machine's runner lives in the runner home: the variable
-    names one, or the move out of the clone has finished (`state/`, then `jobs/`
-    as its last act). Both are asked for, so a job copied by hand into a
-    `jobs/` of its own does not switch a machine that has not moved and leave
-    its other jobs behind. Until task 211 such a machine keeps the old places."""
-    home = runner_home()
-    return bool(os.environ.get("AGENTM_RUNNER_HOME")) or ((home / "jobs").is_dir() and (home / "state").is_dir())
-
-
 def default_state_root() -> Path:
-    """The runner home's `state`, or the old place on a machine not moved yet.
+    """The runner home's `state`. There is no other place (task 211): a machine
+    whose state is still in `legacy_state_root()` moves it with `migrate`.
 
     Resolved on every call, never cached at import: the battery moves the
     governed variables before each test, and a root fixed when the module
     loaded would sit under the real home for the whole run."""
-    return runner_home() / "state" if home_in_use() else legacy_state_root()
+    return runner_home() / "state"
 
 
 def legacy_state_root() -> Path:
     """Where state lived before task 209: `~/.cache/agentm/runner`, honouring
-    `XDG_CACHE_HOME`."""
+    `XDG_CACHE_HOME`. Only `migrate` reads it now."""
     xdg = os.environ.get("XDG_CACHE_HOME")
     base = Path(xdg) if xdg else Path.home() / ".cache"
     return base / "agentm" / "runner"

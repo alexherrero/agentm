@@ -987,7 +987,7 @@ class TheDoctorsRowCountFell(unittest.TestCase):
         # with it would look identical in a summary line.
         rows = {c.name for c in md.run_inventory(md.repo_root())}
         self.assertNotIn("claude-desktop-entry", rows)
-        for still_there in ("install-head", "install-binary", "storage-rules",
+        for still_there in ("install-release", "install-binary", "storage-rules",
                             "memory-hook-interpreter", "runner-cycle",
                             "crickets-sibling", "unattended-merge-gate"):
             self.assertIn(still_there, rows, f"{still_there} went with the desktop row")

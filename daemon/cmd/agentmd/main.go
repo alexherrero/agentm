@@ -902,15 +902,9 @@ func cmdStatus(args []string) error {
 		return fmt.Errorf("the daemon's status was not readable: %w", err)
 	}
 	fmt.Printf("agentmd %s · up %s\n", payload.Version, payload.Uptime)
-	var clone *buildinfo.Clone
-	if cfg.SourceClone != "" {
-		c := buildinfo.CompareClone(cfg.SourceClone, payload.Build.Commit)
-		clone = &c
-	}
-	fmt.Print(renderBuild(describeBuild(payload.Build, buildinfo.Read(), clone)))
-	if cfg.SourceClone != "" {
-		fmt.Print(describeMain(buildinfo.CompareMain(cfg.SourceClone)))
-	}
+	fmt.Print(renderBuild(describeBuild(payload.Build, buildinfo.Read())))
+	userHome, _ := os.UserHomeDir()
+	fmt.Print(describeRelease(os.Getenv("AGENTM_HOME"), userHome))
 	fmt.Print(renderReport(payload.Health, cfg))
 	if payload.Health.Red() {
 		// Non-zero, so a shell script can ask "is it fine" without parsing the

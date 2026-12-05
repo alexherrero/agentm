@@ -301,7 +301,7 @@ def check_runner_job(repo: Path, job_name: str, *, state_root: Optional[Path] = 
     template_path = repo / "templates" / "jobs" / f"{job_name}.yaml"
     if not template_path.is_file():
         return Check(job_name, "UNVERIFIED", f"no shipped template at {template_path}")
-    registered_path = home_mod.jobs_dir(repo) / f"{job_name}.yaml"
+    registered_path = home_mod.jobs_dir() / f"{job_name}.yaml"
     marker = state_mod.read_marker(job_name, state_root=state_root)
     last_run = state_mod.last_run_epoch(marker)
     if not registered_path.is_file():
@@ -475,7 +475,7 @@ def check_job_config(
 ) -> Check:
     """Registration says the job runs; this says it can do something when it does."""
     name = f"{job_name}:config"
-    registered_path = home_mod.jobs_dir(repo) / f"{job_name}.yaml"
+    registered_path = home_mod.jobs_dir() / f"{job_name}.yaml"
     if not registered_path.is_file():
         return Check(
             name, "UNVERIFIED",
@@ -562,7 +562,7 @@ def check_unattended_merge_gate(
     `ask`, the remedy (and the whole where-to-provision ruling) should be
     re-audited — see the design's re-audit trigger."""
     name = "unattended-merge-gate"
-    registered = home_mod.jobs_dir(repo) / f"{_UNATTENDED_DISPATCH_JOB}.yaml"
+    registered = home_mod.jobs_dir() / f"{_UNATTENDED_DISPATCH_JOB}.yaml"
     if not registered.is_file():
         return Check(
             name, "OK",
@@ -1240,7 +1240,7 @@ def check_vault_worktrees(*, vault: Optional[Path] = None) -> Check:
                              "`extensions.` key")
 
 
-# ── the clone that IS the installation (2026-09-06 stale-main regression) ───
+# ── the release every hook, skill and job runs (task 211) ───
 def _git_out(repo: Path, *args: str) -> "tuple[int, str]":
     try:
         r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
@@ -1250,117 +1250,35 @@ def _git_out(repo: Path, *args: str) -> "tuple[int, str]":
     return r.returncode, r.stdout.strip()
 
 
-def check_install_head(repo: Optional[Path] = None) -> Check:
-    """Whether the live configuration is the code that has actually shipped.
+def check_install_release(env: "Optional[dict]" = None, home: Optional[Path] = None) -> Check:
+    """Which agentm every hook, skill and scheduled job runs, and its version.
 
-    This clone is the installation: hooks, skills and every scheduled job's
-    command resolve through it, so whatever commit it has checked out is the
-    machine-wide live configuration. That makes an ordinary git state into a
-    deployment state, and nothing said so.
-
-    Three ways it goes wrong, each seen:
-
-      * **HEAD behind the newest tag.** On 2026-09-06 a session's first minute
-        ran `git checkout main` here, landing 38 commits back; the live config
-        regressed two days and a survey published a false finding from a stale
-        design.
-      * **A stale local `main`.** The branch is deliberately never held here, so
-        it drifts unseen until something checks it out — and then the first
-        failure happens again.
-      * **HEAD missing merged work.** On 2026-09-08 the clone sat on a feature
-        branch cut before a fix merged. For twenty-three hours every scheduled
-        job ran that older tree, and the nightly retrieval-gate job re-created a
-        directory the plan that fixed it had verified gone hours earlier. The
-        first two checks were both quiet: the branch was *ahead* of the last
-        tag, which is ordinary between releases, and local `main` was level.
-
-    The third is the general case and the other two are its symptoms, so it is
-    asked directly: is `origin/main` an ancestor of HEAD? Detached at
-    `origin/main` it is (a commit is its own ancestor); mid-release, with HEAD
-    ahead, it still is; on a branch cut from current `main` it still is. It
-    stops being one exactly when the working tree lacks commits that have
-    landed — which is the condition under which running this code is wrong.
-
-    Reported, never repaired. A doctor row says what is true; moving somebody's
-    HEAD out from under them is not a diagnosis.
+    Task 211 replaced `install-head`, which asked whether the primary clone had
+    the code that shipped: the clone was the installation then. Nothing runs
+    from a clone now. The tree is `AGENTM_HOME` when set, else the installed
+    release at `~/.local/share/agentm/current` — the lookup the hooks use
+    (`harness/hooks/lib/locate_agentm.py`) — and its VERSION file names the
+    release and the commit it was built from. Reported, never repaired.
     """
-    repo = repo if repo is not None else repo_root()
-
-    rc, head = _git_out(repo, "rev-parse", "HEAD")
-    if rc != 0:
-        return Check("install-head", "UNVERIFIED", f"not a git clone at {repo}")
-
-    rc, tag = _git_out(repo, "describe", "--tags", "--abbrev=0")
-    if rc != 0:
-        return Check("install-head", "UNVERIFIED",
-                     "no tag reachable from HEAD; nothing to compare against")
-
-    rc, tag_sha = _git_out(repo, "rev-list", "-n", "1", tag)
-    notes = []
-
-    # Local `main` versus the remote. The branch is deliberately not checked
-    # out here, so it is invisible until something checks it out — which is
-    # exactly the failure.
-    rc_r, remote_main = _git_out(repo, "rev-parse", "--verify", "refs/remotes/origin/main")
-
-    # The live tree versus what has merged. This is the check the other two
-    # were standing in for: a working tree missing commits that are on
-    # origin/main is running code that has been superseded, whatever its
-    # relationship to the last tag. `--is-ancestor` is the right question and
-    # is safe here — it asks reachability between two refs that share a
-    # history, not whether a squashed branch has landed.
-    if rc_r == 0:
-        rc_a, _ = _git_out(repo, "merge-base", "--is-ancestor", remote_main, "HEAD")
-        if rc_a != 0:
-            rc_c, missing = _git_out(repo, "rev-list", "--count", f"HEAD..origin/main")
-            n = missing if rc_c == 0 else "?"
-            rc_b, branch = _git_out(repo, "rev-parse", "--abbrev-ref", "HEAD")
-            where = (f"`{branch}`" if rc_b == 0 and branch not in ("HEAD", "")
-                     else "this checkout")
-            # The newest merged commit it lacks, named the way the runner's
-            # cycle record, `agentmd status` and the morning note name it (#815).
-            rc_m, newest = _git_out(repo, "log", "-1", "--format=%h %s", "HEAD..origin/main")
-            lacks = f"; the newest it lacks is {newest}" if rc_m == 0 and newest else ""
-            notes.append(
-                f"the primary clone is {n} commit(s) behind main: {where} is missing {n} "
-                f"commit(s) that are on origin/main{lacks} — every hook, skill and "
-                "scheduled job is running that older code")
-
-    rc_l, local_main = _git_out(repo, "rev-parse", "--verify", "refs/heads/main")
-    if rc_l == 0 and rc_r == 0 and local_main != remote_main:
-        rc_a, _ = _git_out(repo, "merge-base", "--is-ancestor", local_main, remote_main)
-        rc_c, behind = _git_out(repo, "rev-list", "--count", f"{local_main}..{remote_main}")
-        n = behind if rc_c == 0 else "?"
-        if rc_a == 0:
-            notes.append(f"local `main` is {n} commit(s) behind origin/main — a "
-                         "checkout of it would roll the live config back")
-        else:
-            notes.append("local `main` has diverged from origin/main")
-
-    if rc == 0 and head != tag_sha:
-        rc_c, ahead = _git_out(repo, "rev-list", "--count", f"{tag}..HEAD")
-        rc_b, behind = _git_out(repo, "rev-list", "--count", f"HEAD..{tag}")
-        where = []
-        if rc_c == 0 and ahead != "0":
-            where.append(f"{ahead} ahead")
-        if rc_b == 0 and behind != "0":
-            where.append(f"{behind} behind")
-        detail = (f"HEAD is not the newest tag {tag}"
-                  + (f" ({', '.join(where)})" if where else ""))
-        if notes:
-            detail += " · " + " · ".join(notes)
-        # Ahead of the tag is ordinary between releases. Behind it is the
-        # regression — and so is a stale local `main`, which is the ref that
-        # actually got checked out. Either earns the WARN; grading on the tag
-        # alone would print the stale-branch sentence under an OK.
-        behind_tag = rc_b == 0 and behind != "0"
-        status = "WARN" if (behind_tag or notes) else "OK"
-        return Check("install-head", status, detail)
-
-    detail = f"HEAD is the newest tag ({tag})"
-    if notes:
-        return Check("install-head", "WARN", detail + " · " + " · ".join(notes))
-    return Check("install-head", "OK", detail)
+    env = os.environ if env is None else env
+    named = env.get("AGENTM_HOME") or ""
+    tree = (Path(named).expanduser() if named
+            else (home if home is not None else Path.home()) / ".local" / "share" / "agentm" / "current")
+    try:
+        fields = (tree / "VERSION").read_text(encoding="utf-8").split()
+    except OSError:
+        fields = []
+    if fields:
+        built = f", built from {fields[1][:8]}" if len(fields) > 1 else ""
+        return Check("install-release", "OK", f"{fields[0]}{built} — {tree}")
+    if named:
+        if (tree / "scripts" / "harness_memory.py").is_file():
+            return Check("install-release", "OK",
+                         f"a working copy named by AGENTM_HOME ({tree}); it has no VERSION")
+        return Check("install-release", "FAIL",
+                     f"AGENTM_HOME names {tree}, which is not an agentm tree — the hooks run nothing")
+    return Check("install-release", "FAIL",
+                 f"no release installed at {tree} — the hooks run nothing; run agentm-update")
 
 
 def _daemon_binary(explicit: "Path | None" = None) -> "Path | None":
@@ -1410,7 +1328,7 @@ def check_install_binary(
 ) -> Check:
     """Whether the daemon the machine is running is the daemon that shipped.
 
-    `check_install_head` above asks whether this clone has the code. That is
+    Until task 211 `install-head` asked whether this clone had the code. That was
     the whole answer for the Python half, because `~/.claude/hooks` and
     `~/.claude/skills` are symlinks into this clone: a fast-forward makes them
     live with no build step. The Go half does not work that way. The binary at
@@ -1632,7 +1550,7 @@ def run_inventory(
             note="see crickets src/developer-safety/hooks/coauthor-guard/hook.md",
         ),
     ]
-    checks.append(check_install_head(repo))
+    checks.append(check_install_release())
     checks.append(check_install_binary(repo))
     checks.append(check_daemon_commits())
     checks.append(check_backup_push())

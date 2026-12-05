@@ -114,24 +114,25 @@ class TestLookup(_Scratch):
         self.config({"source_clones": {"agentm": str(_tree(self.home / "clone"))}})
         self.check(0, link)
 
-    def test_dangling_current_falls_to_the_recorded_clone(self) -> None:
+    # Task 211: a clone the old installer recorded is never used.
+    def test_dangling_current_does_not_fall_to_a_recorded_clone(self) -> None:
         link = self.current()
         shutil.rmtree(self.share / "releases")
         self.assertFalse(link.exists())
         clone = _tree(self.home / "clone")
         self.config({"source_clones": {"agentm": str(clone)}})
-        self.check(0, clone)
+        self.check(1)
 
-    def test_recorded_clone_under_an_overridden_prefix(self) -> None:
+    def test_a_recorded_clone_is_not_used_under_any_prefix(self) -> None:
         clone = _tree(self.home / "clone")
         prefix = self.home / "prefix"
         self.config({"source_clones": {"agentm": str(clone)}}, prefix)
-        self.check(0, clone, AGENTM_INSTALL_PREFIX=str(prefix))
+        self.check(1, AGENTM_INSTALL_PREFIX=str(prefix))
 
-    def test_a_copy_install_records_only_its_installer(self) -> None:
+    def test_a_recorded_installer_source_is_not_used(self) -> None:
         src = _tree(self.home / "src")
         self.config({"source_clones": {}, "installer_source": str(src / "install.sh")})
-        self.check(0, src)
+        self.check(1)
 
     def test_recorded_clone_that_is_gone_is_not_found(self) -> None:
         self.config({"source_clones": {"agentm": str(self.home / "gone")}})
@@ -205,7 +206,7 @@ def _payload(event: str, cwd: Path) -> str:
 
 @unittest.skipIf(_BASH is None or os.name == "nt", "bash hooks")
 class TestHooksRun(_Scratch):
-    """Each hook, run from a source-mode install in a scratch HOME."""
+    """Each hook, run against this working copy (named in AGENTM_HOME) in a scratch HOME."""
 
     # compaction-marker splits its event's cwd at a space.
     PREFIX = "agentm-locate-"
@@ -223,11 +224,10 @@ class TestHooksRun(_Scratch):
                                            XDG_CACHE_HOME=str(self.home / "cache"), **env),
                               capture_output=True, text=True, timeout=120)
 
-    def test_source_mode_install_runs_every_hook(self) -> None:
-        self.config({"source_clones": {"agentm": str(_REPO)}})
+    def test_a_working_copy_named_in_agentm_home_runs_every_hook(self) -> None:
         for d in self.hooks():
             with self.subTest(hook=d.name):
-                r = self.run_hook(d)
+                r = self.run_hook(d, AGENTM_HOME=str(_REPO))
                 self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_no_agentm_is_a_quiet_skip(self) -> None:
@@ -237,7 +237,7 @@ class TestHooksRun(_Scratch):
                 self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_bad_agentm_home_is_shown_and_never_blocks(self) -> None:
-        self.config({"source_clones": {"agentm": str(_REPO)}})
+        self.current()
         for d in self.hooks():
             if d.name in _NO_LOOKUP:
                 continue
@@ -257,13 +257,12 @@ class TestHooksRun(_Scratch):
         self.assertEqual((r.returncode, r.stderr), (0, ""))
 
     def test_a_workspace_copy_of_the_engine_is_never_run(self) -> None:
-        self.config({"source_clones": {"agentm": str(_REPO)}})
         bait = self.home / "work" / ".claude" / "skills" / "memory" / "scripts"
         bait.mkdir(parents=True)
         for name in ("recall.py", "episodic_trace.py", "orchestration_idle.py", "lesson_compile.py"):
             (bait / name).write_text("import pathlib; pathlib.Path('ran').write_text('x')\n", encoding="utf-8")
         for d in self.hooks():
-            self.run_hook(d)
+            self.run_hook(d, AGENTM_HOME=str(_REPO))
         self.assertFalse((self.home / "work" / "ran").exists())
 
 
@@ -282,13 +281,13 @@ class TestVaultVerify(_Scratch):
         (root / "scripts" / "vault_note_check.py").write_text(f"print({marker!r})\n", encoding="utf-8")
         return root
 
-    def test_runs_the_release_the_home_and_the_recorded_clone(self) -> None:
+    def test_runs_the_release_and_the_home_never_a_recorded_clone(self) -> None:
         self.assertEqual((self.run_it().returncode, self.run_it().stdout), (0, ""))
         clone = self.fake(self.home / "clone", "clone")
         self.config({"source_clones": {"agentm": str(clone)}})
         (self.home / ".claude" / "hooks").mkdir()
         (self.home / ".claude" / "hooks" / "lib").symlink_to(_LIB, target_is_directory=True)
-        self.assertEqual(self.run_it().stdout.strip(), "clone")
+        self.assertEqual((self.run_it().returncode, self.run_it().stdout), (0, ""))
         self.fake(self.share / "releases" / "1", "release")
         (self.share / "current").symlink_to(self.share / "releases" / "1", target_is_directory=True)
         self.assertEqual(self.run_it().stdout.strip(), "release")

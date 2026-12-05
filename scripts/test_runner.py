@@ -627,10 +627,11 @@ class RunnerEntrypointTests(unittest.TestCase):
             "sys.exit(0 if ok else 1)\n",
             encoding="utf-8",
         )
-        self.jobs_dir = self.repo_root / ".harness" / "jobs"
-        self.jobs_dir.mkdir(parents=True)
         self.fake_home = Path(self.tmp.name) / "home"
         self.fake_home.mkdir()
+        # The runner home under the faked HOME: jobs are read nowhere else (task 211).
+        self.jobs_dir = self.fake_home / ".agentm" / "runner" / "jobs"
+        self.jobs_dir.mkdir(parents=True)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -641,7 +642,7 @@ class RunnerEntrypointTests(unittest.TestCase):
         # running this test suite -- the ambient shell's own PATH may
         # resolve `python3` to a different interpreter (e.g. the macOS
         # system stub). HOME is faked so the subprocess's runner state
-        # writes (~/.cache/agentm/runner/*) never touch the real machine's
+        # writes (~/.agentm/runner/state/*) never touch the real machine's
         # state -- but PyYAML here is resolved via *user* site-packages
         # (rooted at the real $HOME), so faking HOME would otherwise also
         # hide it; PYTHONPATH pointed straight at yaml's own actual
@@ -662,11 +663,12 @@ class RunnerEntrypointTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
 
-    def test_discovers_jobs_at_the_real_repo_root_not_scripts_dot_harness(self) -> None:
+    def test_discovers_jobs_in_the_runner_home_whatever_the_cwd(self) -> None:
         # Pre-fix: --jobs-dir defaulted to ".harness/jobs", resolved against
         # cwd=scripts/ (the cd agentm-runner.sh does for its own sibling
         # import) -- a directory that never exists, so load_manifests()
-        # silently returned [] every single cycle.
+        # silently returned [] every single cycle. Since task 211 the jobs
+        # live only in the runner home.
         _write_job(self.jobs_dir, "probe", schedule="daily", lookback="6h",
                    command="true", tier="T3", dry_run=False)
         summary = self._run()
@@ -1215,9 +1217,10 @@ class StateRootTests(unittest.TestCase):
             without = {k: v for k, v in os.environ.items() if k not in ("XDG_CACHE_HOME", "AGENTM_RUNNER_HOME")}
             with mock.patch.dict(os.environ, without, clear=True), \
                     mock.patch.object(Path, "home", return_value=Path(td)):
-                self.assertEqual(state.default_state_root(), Path(td) / ".cache" / "agentm" / "runner")
+                # The runner home, never the old cache root (task 211).
+                self.assertEqual(state.default_state_root(), Path(td) / ".agentm" / "runner" / "state")
                 self.assertEqual(state.cycle_summary_path(),
-                                 Path(td) / ".cache" / "agentm" / "runner" / "last-cycle.json")
+                                 Path(td) / ".agentm" / "runner" / "state" / "last-cycle.json")
 
     def test_the_root_is_read_on_every_call(self):
         with TemporaryDirectory() as a, TemporaryDirectory() as b:
@@ -1233,8 +1236,9 @@ class StateRootTests(unittest.TestCase):
                     fourth = state.default_state_root()
         self.assertEqual(first, Path(a) / "state")
         self.assertEqual(second, Path(b) / "state")
-        self.assertEqual(third, Path(a) / "agentm" / "runner")
-        self.assertEqual(fourth, Path(b) / "agentm" / "runner")
+        # With no variable the home follows HOME, and the cache root moves nothing (task 211).
+        self.assertEqual(third, Path(a) / ".agentm" / "runner" / "state")
+        self.assertEqual(fourth, Path(a) / ".agentm" / "runner" / "state")
 
     def test_a_reader_makes_nothing(self):
         job = manifest.JobManifest(name="j", schedule="daily", lookback="6h", command="true",

@@ -261,8 +261,10 @@ class _AgyFixture(unittest.TestCase):
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
         (self.fake_home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"schema_version": 2, "source_clones": {"agentm": str(_REPO)}}),
-            encoding="utf-8")
+            json.dumps({"schema_version": 2}), encoding="utf-8")
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
         self.tmpdir = self.root / "tmp"
         self.tmpdir.mkdir()
         prefix = self.root / "prefix"

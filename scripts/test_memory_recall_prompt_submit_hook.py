@@ -30,7 +30,7 @@ against the measured wall clock — so it holds whether or not a given machine
 actually overruns.
 
 Hermetic: a fake `HOME` whose `.claude/.agentm-config.json` resolves the memory
-scripts to THIS repo via `source_clones.agentm` (the same config bridge the
+scripts to THIS repo via a `current` link in the scratch HOME (the same config bridge the
 sibling uses, and the reason CI — which has neither `~/.claude` nor a
 `~/Antigravity/agentm` clone — can exercise the fires-case at all). The fixture
 vault is selected via MEMORY_VAULT_PATH (env wins in the resolver), and
@@ -148,9 +148,10 @@ class TestMemoryRecallPromptSubmitHook(unittest.TestCase):
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
         (self.fake_home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"schema_version": 2, "source_clones": {"agentm": str(_REPO)}}),
-            encoding="utf-8",
-        )
+            json.dumps({"schema_version": 2}), encoding="utf-8")
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()

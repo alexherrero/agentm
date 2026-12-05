@@ -43,8 +43,8 @@ announcing an expectation the installer no longer meets, and a silent no-op
 would let that ride until something downstream broke.
 
 - `--scope` — there is one install scope.
-- `--update` — re-running the installer *is* the refresh. Source-mode installs
-  are symlinks that never go stale; release-mode installs re-copy every run.
+- `--update` — re-running the installer *is* the refresh: it re-copies every
+  run.
 - `--hooks` — the harness hooks install automatically, this one included. The
   per-project verification hook it used to wire up is now the machine-wide
   `verify-dispatch` hook: registered once, it resolves the *edited file's* own
@@ -55,7 +55,7 @@ would let that ride until something downstream broke.
 
 You use `scripts/agentm_config.py` to read and set fields on the on-host `.agentm-config.json`. This is your single config file. The vault holds data. The config lives only on the host. You do not need to re-run the installer. The script resolves the install prefix from `AGENTM_INSTALL_PREFIX`. If that is unset, it defaults to `~/.claude/`.
 
-**Re-running the installer keeps what you set here.** Both programs write this file: the installer owns `schema_version`, `mode`, `source_clones`, `installed_at`, `harness_version`, `vault_path`, `state_mode`, `installer_source`, `installed_shas` and `fragments`, and it overwrites only those. Everything else — every key in the table below, and anything a later plugin adds — is carried forward untouched on each re-persist. That was not always true: until the fix recorded in the [CHANGELOG](https://github.com/alexherrero/agentm/blob/main/CHANGELOG.md), the installer rebuilt the file from its own key list, so every `plugins.*` and `storage.*` key was deleted on each `install.sh` run. If you ran an installer from before that fix, `agentm_config.py --list` shows what survived; re-set anything missing.
+**Re-running the installer keeps what you set here.** Both programs write this file: the installer owns `schema_version`, `mode`, `installed_at`, `harness_version`, `vault_path`, `state_mode`, `installed_shas` and `fragments`, and it overwrites only those. It also deletes `source_clones` and `installer_source`, the clone records it kept before task 211. Everything else — every key in the table below, and anything a later plugin adds — is carried forward untouched on each re-persist. That was not always true: until the fix recorded in the [CHANGELOG](https://github.com/alexherrero/agentm/blob/main/CHANGELOG.md), the installer rebuilt the file from its own key list, so every `plugins.*` and `storage.*` key was deleted on each `install.sh` run. If you ran an installer from before that fix, `agentm_config.py --list` shows what survived; re-set anything missing.
 
 | Operation | Effect |
 |---|---|
@@ -86,7 +86,7 @@ All four keys are now live. `--notify-enabled`: [`scripts/health/session_notify.
 ## Installed tree
 
 Everything lands under the install prefix (`$AGENTM_INSTALL_PREFIX`, default
-`~/.claude/`), except the update launcher, which needs to be on your `PATH`.
+`~/.claude/`).
 
 | Path | Contents |
 |---|---|
@@ -96,12 +96,11 @@ Everything lands under the install prefix (`$AGENTM_INSTALL_PREFIX`, default
 | `<prefix>/scripts/` | Helper scripts that root across projects (e.g. `telemetry.sh`) |
 | `<prefix>/settings.json` | Hook registrations, merged idempotently — your own entries are preserved |
 | `<prefix>/.agentm-config.json` | Install state and on-host config |
-| `~/.local/bin/agentm-update` | Launcher that re-runs the recorded installer |
 | `~/.gemini/GEMINI.md` | The AgentMemory payload, merged as a managed section when `~/.gemini/` exists |
 
-Re-running is idempotent, and it is how you refresh: in source mode the
-customizations are symlinks into your clone, and in release mode they are
-re-copied each run.
+Re-running is idempotent, and it is how you refresh: the customizations are
+re-copied each run. The installer no longer links them into a clone or leaves a
+launcher that re-runs a recorded installer (task 211).
 
 ## The released package
 

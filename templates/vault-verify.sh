@@ -25,12 +25,9 @@ file="${1:-}"
 [[ "$file" == *.md && -f "$file" ]] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
-# The agentm tree, found by its own lookup: AGENTM_HOME's when that is set, the
-# installed release's, else (until task 211) the one the source install linked.
+# The agentm tree, found by its own lookup: AGENTM_HOME's when that is set,
+# else the installed release's.
 lib="${AGENTM_HOME:-$HOME/.local/share/agentm/current}/harness/hooks/lib"
-if [[ -z "${AGENTM_HOME:-}" && ! -f "$lib/locate-agentm.sh" ]]; then
-    lib="${AGENTM_INSTALL_PREFIX:-$HOME/.claude}/hooks/lib"
-fi
 if [[ ! -f "$lib/locate-agentm.sh" ]]; then
     [[ -z "${AGENTM_HOME:-}" ]] && exit 0
     echo "agentm: AGENTM_HOME is set to $AGENTM_HOME, which is not an agentm tree" >&2

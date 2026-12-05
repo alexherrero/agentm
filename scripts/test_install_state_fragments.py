@@ -6,9 +6,7 @@ The function `persist_install_state()` already accepted a `fragments` param;
 v4.6.1 exposes it via the CLI so install.sh can record the {path, sha256} of
 each merged settings fragment (install-time metadata).
 
-Driven as a subprocess to exercise the real CLI. `--agentm-path` is pointed
-at an empty temp dir to force deterministic release-mode detection
-(independent of the test host's real clone).
+Driven as a subprocess to exercise the real CLI.
 
 Run: python3 scripts/test_install_state_fragments.py
 """
@@ -43,7 +41,6 @@ class TestPersistFragments(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(_INSTALL_STATE), "persist", str(self.prefix),
              "--harness-version", "v4.6.1",
-             "--agentm-path", str(self.fake_agentm),
              *extra],
             capture_output=True, text=True,
         )
@@ -121,7 +118,6 @@ class TestPersistStateMode(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(_INSTALL_STATE), "persist", str(self.prefix),
              "--harness-version", "v4.15.0",
-             "--agentm-path", str(self.fake_agentm),
              *extra],
             capture_output=True, text=True,
         )

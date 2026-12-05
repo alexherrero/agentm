@@ -15,26 +15,22 @@ import (
 //
 // `agentmd status` used to print `0.1.0-dev` whatever was built, so a daemon
 // behind main looked current. This builds the real binary with the flags
-// scripts/daemon-ldflags.sh prints, against a scratch clone one daemon/ commit
-// ahead of the stamped commit, and reads the stamp back from /status's JSON and
-// the comparison from the status text.
+// scripts/daemon-ldflags.sh prints, reads the stamp back from /status's JSON,
+// and reads the release the hooks run from the status text (task 211: it
+// replaced a comparison with a primary clone, which nothing runs any more).
 func TestStatusNamesTheStampedBuildCommit(t *testing.T) {
-	clone := t.TempDir()
-	scratchGit(t, clone, "init", "-q")
-	writeFile(t, filepath.Join(clone, "daemon", "a.go"), "package a\n")
-	scratchGit(t, clone, "add", "-A")
-	scratchGit(t, clone, "commit", "-q", "-m", "first")
-	built := strings.TrimSpace(scratchGit(t, clone, "rev-parse", "HEAD"))
-	writeFile(t, filepath.Join(clone, "daemon", "b.go"), "package a\n")
-	scratchGit(t, clone, "add", "-A")
-	scratchGit(t, clone, "commit", "-q", "-m", "second, touching daemon/")
-	head := strings.TrimSpace(scratchGit(t, clone, "rev-parse", "HEAD"))
-
+	built := "aaaaaaaabcdefabcdefabcdefabcdefabcdefabc"
 	pkg := "github.com/alexherrero/agentm/daemon/internal/buildinfo"
 	bin := buildStamped(t, "-X "+pkg+".commit="+built+" -X "+pkg+".modified=false -X main.version=v0.0.0-e2e")
 
+	release := t.TempDir()
+	writeFile(t, filepath.Join(release, "VERSION"), "10.12.0\n"+built+"\n")
+	t.Setenv("AGENTM_HOME", release)
+
 	env := newVault(t)
-	env.setConfigKey(t, "source_clones", map[string]any{"agentm": clone})
+	// A config written before task 211 still carries the installer's clone
+	// record; it is ignored.
+	env.setConfigKey(t, "source_clones", map[string]any{"agentm": t.TempDir()})
 	d := start(t, bin, env)
 	defer d.kill(t)
 
@@ -61,12 +57,14 @@ func TestStatusNamesTheStampedBuildCommit(t *testing.T) {
 	for _, want := range []string{
 		"agentmd v0.0.0-e2e",
 		"running " + built[:8],
-		"primary clone " + head[:8],
-		"the primary clone has 1 commit(s) touching daemon/ that the running daemon lacks",
+		"release  10.12.0 (" + release + ")",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("`agentmd status` is missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "clone") && !strings.Contains(out, "enclosing clone") {
+		t.Errorf("`agentmd status` still reports a clone:\n%s", out)
 	}
 }
 
@@ -96,22 +94,6 @@ func statusText(t *testing.T, bin string, env *vaultEnv, d *proc) string {
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		t.Fatalf("agentmd status: %v\n%s", err, out)
-	}
-	return string(out)
-}
-
-// scratchGit runs git in a scratch repository, isolated from the machine's
-// global config: scratch repos otherwise inherit its hooksPath.
-func scratchGit(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 	return string(out)
 }

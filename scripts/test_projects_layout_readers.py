@@ -476,8 +476,10 @@ class _HookStub(unittest.TestCase):
         self.proj.mkdir()
         self.home = self.root / "home"
         self.clone = self.root / "clone"
-        _write(self.home / ".claude" / ".agentm-config.json",
-               json.dumps({"schema_version": 2, "source_clones": {"agentm": str(self.clone)}}))
+        _write(self.home / ".claude" / ".agentm-config.json", json.dumps({"schema_version": 2}))
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.home / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.home / ".local" / "share" / "agentm" / "current").symlink_to(self.clone, target_is_directory=True)
 
     def _listing(self, *lines: str) -> None:
         body = "".join(f"print({line!r})\n" for line in lines)

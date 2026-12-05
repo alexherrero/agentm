@@ -1,32 +1,16 @@
 #!/usr/bin/env python3
-"""install_state — probe + persist install mode (source vs release).
+"""install_state — persist the install config.
 
-Used by `install.sh` + `install.ps1` to detect whether the operator has a
-source-clone canonical path for agentm. The decision drives the install
-dispatch (V4 #30 plan #22 tasks 4-5):
-
-  - Source mode  → symlink the customizations subset from the agentm source
-                   clone into the install prefix (skill dirs, agent .md,
-                   command .md, hook scripts, hook .py helpers — per DC-7).
-  - Release mode → copy customizations from the release tree into the
-                   install prefix.
-
-Canonical clone path checked:
-
-  ~/Antigravity/agentm/    + has .git/  + has harness/  → agentm source present
-
-The probe is **silent** — emits nothing to stdout except the JSON persist
-target. Operator sees no prompt; the install dispatches based on the
-detected mode without ceremony (per FOLLOWUPS locked semantics 2026-05-27).
+Used by `install.sh` + `install.ps1`. An install copies agentm's
+customizations into the install prefix; nothing is linked to a clone, and no
+clone is recorded (task 211: the installer's source mode, which symlinked a
+detected clone, is gone).
 
 Schema (v2; v4.5.1+) — written to `<install-prefix>/.agentm-config.json`:
 
     {
       "schema_version": 2,
-      "mode": "source" | "release",
-      "source_clones": {
-        "agentm":  "/srv/projects/agentm"  // present iff detected
-      },
+      "mode": "release",                             // the one mode left
       "installed_at": "2026-05-27T18:00:00Z",
       "harness_version": "v4.5.1",                   // semver string
       "vault_path": "/path/to/Obsidian/MyVault",     // null when unset; the
@@ -83,10 +67,6 @@ _SCHEMA_VERSION = 2
 _STATE_FILENAME = ".agentm-config.json"
 _LEGACY_FILENAME = ".agentm-install-state.json"
 
-# Default canonical clone path — operator's documented dev-setup convention.
-# Overridable via CLI flag for tests + non-default setups.
-_DEFAULT_AGENTM_CLONE = "~/Antigravity/agentm"
-
 # Keys a persist actively DELETES from the pre-existing config.
 #
 # Because persist merges rather than rebuilds, dropping a write site no longer
@@ -96,52 +76,9 @@ _DEFAULT_AGENTM_CLONE = "~/Antigravity/agentm"
 #
 # `version` is schema v1's field, which `schema_version` replaced in v4.5.1.
 # Without this, migrating a legacy `.agentm-install-state.json` would carry
-# `"version": 1` forward into the v2 config forever.
-_RETIRED_KEYS = frozenset({"version"})
-
-
-# -----------------------------------------------------------------------------
-# Probe primitives
-# -----------------------------------------------------------------------------
-
-def _is_agentm_source_clone(path: Path) -> bool:
-    """Heuristic: path is an agentm source clone if it has .git/ + harness/."""
-    return path.is_dir() and (path / ".git").exists() and (path / "harness").is_dir()
-
-
-def detect_source_clones(
-    agentm_path: Path | str | None = None,
-) -> dict[str, str]:
-    """Probe the canonical path; return `{agentm?}` of the detected clone.
-
-    Returns a dict containing the `agentm` key iff the path was verified as
-    an agentm source clone. Missing key means "not detected".
-
-    The arg defaults to the operator-canonical path (`~/Antigravity/agentm`);
-    pass an explicit path for tests or non-default setups.
-
-    Pure read; no writes. Cross-platform via pathlib.
-    """
-    if agentm_path is None:
-        agentm_path = _DEFAULT_AGENTM_CLONE
-    out: dict[str, str] = {}
-    agentm = Path(os.path.expanduser(str(agentm_path)))
-    if _is_agentm_source_clone(agentm):
-        out["agentm"] = str(agentm)
-    return out
-
-
-def detect_install_mode(
-    agentm_path: Path | str | None = None,
-) -> tuple[str, dict[str, str]]:
-    """Return `(mode, source_clones)` based on the detected agentm clone.
-
-    - agentm clone detected → mode='source' (symlink customizations from it)
-    - not detected          → mode='release' (copy customizations from tarball)
-    """
-    clones = detect_source_clones(agentm_path)
-    mode = "source" if clones else "release"
-    return mode, clones
+# `"version": 1` forward into the v2 config forever. The other two recorded
+# the clone a source-mode install linked, retired with that mode in task 211.
+_RETIRED_KEYS = frozenset({"version", "source_clones", "installer_source"})  # clone-path-ok: deletes the retired records
 
 
 # -----------------------------------------------------------------------------
@@ -155,12 +92,9 @@ def state_path(install_prefix: Path | str) -> Path:
 
 def persist_install_state(
     install_prefix: Path | str,
-    mode: str,
-    source_clones: dict[str, str],
     harness_version: str,
     *,
     installed_at: Optional[str] = None,
-    installer_source: Optional[str] = None,
     installed_shas: Optional[dict[str, str]] = None,
     fragments: Optional[list[dict]] = None,
     state_mode: Optional[str] = None,
@@ -172,12 +106,8 @@ def persist_install_state(
     Returns the written path.
 
     Fields:
-      - `mode` must be 'source' or 'release'.
+      - `mode` is always 'release': an install copies, it never links a clone.
       - `installed_at` defaults to current UTC ISO8601 timestamp.
-      - `installer_source` (optional): absolute path to the install.sh that
-        bootstrapped this install. Used by `agentm-update` launcher to
-        invoke `--update` against the correct installer. If unset, the
-        launcher surfaces an actionable error.
       - `installed_shas` (optional): {rel_path: sha256, ...} map of
         customizations as last installed. Used by `install_copy.py` for
         divergence detection on subsequent updates.
@@ -190,7 +120,7 @@ def persist_install_state(
         single device-level source of truth for vault-vs-local mode (a repo-local
         `.harness/.project-mode` marker can still override per-repo). Preserved
         across re-persist like `vault_path`; omitted when unset (absent ⇒ vault
-        default). NOT the same axis as `mode` (install: source vs release).
+        default). NOT the same axis as `mode`.
 
     Merge contract: the pre-existing config (new filename, else legacy) is the
     base. Only the fields documented above are overwritten; every other key —
@@ -199,8 +129,6 @@ def persist_install_state(
     keys in `_RETIRED_KEYS` are deleted, and a `state_mode` whose prior value
     is outside the `local|vault` domain is dropped rather than propagated.
     """
-    if mode not in ("source", "release"):
-        raise ValueError(f"mode must be 'source' or 'release', got: {mode!r}")
     if state_mode is not None and state_mode not in ("local", "vault"):
         raise ValueError(f"state_mode must be 'local' or 'vault', got: {state_mode!r}")
     prefix = Path(install_prefix)
@@ -250,8 +178,7 @@ def persist_install_state(
     # statement — there is no allowlist of keys to preserve, because anything
     # not assigned here is already in `data` and stays there.
     data["schema_version"] = _SCHEMA_VERSION
-    data["mode"] = mode
-    data["source_clones"] = source_clones
+    data["mode"] = "release"
     data["installed_at"] = installed_at
     data["harness_version"] = harness_version
     # Field is always present in schema v2; null when unset. A prior value
@@ -262,8 +189,6 @@ def persist_install_state(
     # until the operator opts in).
     if state_mode is not None:
         data["state_mode"] = state_mode
-    if installer_source is not None:
-        data["installer_source"] = installer_source
     if installed_shas is not None:
         data["installed_shas"] = installed_shas
     if fragments is not None:
@@ -309,23 +234,16 @@ def read_install_state(install_prefix: Path | str) -> Optional[dict]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Probe + persist install mode (source vs release).",
+        description="Persist the install config.",
     )
     sub = parser.add_subparsers(dest="cmd")
 
-    p_detect = sub.add_parser(
-        "detect", help="emit detected install mode + source clones as JSON",
-    )
-    p_detect.add_argument("--agentm-path", default=None, help="override canonical agentm clone path")
-
     p_persist = sub.add_parser(
         "persist",
-        help="probe + persist install state to <install-prefix>/.agentm-install-state.json",
+        help="persist install state to <install-prefix>/.agentm-config.json",
     )
     p_persist.add_argument("install_prefix", help="install destination (e.g. ~/.claude or <target>/.claude)")
     p_persist.add_argument("--harness-version", required=True, help="harness version string (e.g. v4.3.0)")
-    p_persist.add_argument("--agentm-path", default=None, help="override canonical agentm clone path")
-    p_persist.add_argument("--installer-source", default=None, help="absolute path to install.sh used to bootstrap (recorded for agentm-update launcher)")
     p_persist.add_argument("--fragments-file", default=None, help="path to a JSON file containing a list of {path, sha256} records for settings.json fragments merged at install time (written to the .fragments install-time metadata field)")
     p_persist.add_argument("--state-mode", default=None, choices=("local", "vault"), help="how the harness runs: where project state lives (local = <repo>/.harness/, vault = MemoryVault). Written to .agentm-config.json state_mode; preserved across re-persist. Omitted when unset (absent ⇒ vault default).")
 
@@ -345,17 +263,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         parser.print_help()
         return 2
 
-    if args.cmd == "detect":
-        mode, clones = detect_install_mode(args.agentm_path)
-        sys.stdout.write(json.dumps({
-            "mode": mode,
-            "source_clones": clones,
-        }, indent=2) + "\n")
-        return 0
-
     if args.cmd == "persist":
         try:
-            mode, clones = detect_install_mode(args.agentm_path)
             prefix = Path(os.path.expanduser(args.install_prefix))
             fragments = None
             if args.fragments_file is not None:
@@ -365,8 +274,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                     raise ValueError("--fragments-file must contain a JSON list")
                 fragments = loaded
             path = persist_install_state(
-                prefix, mode, clones, args.harness_version,
-                installer_source=args.installer_source,
+                prefix, args.harness_version,
                 fragments=fragments,
                 state_mode=args.state_mode,
             )

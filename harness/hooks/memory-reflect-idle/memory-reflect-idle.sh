@@ -13,7 +13,7 @@
 set -uo pipefail  # NOTE: no -e — graceful-skip pattern; hook must never block session start.
 
 # Find agentm the one way every hook does (../lib/locate-agentm.sh): AGENTM_HOME,
-# the installed release, then, until task 211, the recorded clone. Not found
+# then the installed release, and nothing else. Not found
 # leaves the marker cleanup below to run alone; an AGENTM_HOME that names no
 # agentm tree is an error the host shows without blocking.
 _lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib"

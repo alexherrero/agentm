@@ -56,7 +56,6 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import claude_login  # noqa: E402  (same skill dir)
-import clone_drift  # noqa: E402  (same skill dir)
 import corpus_scorecard  # noqa: E402
 import engine_state  # noqa: E402
 import lesson_compile  # noqa: E402
@@ -145,19 +144,14 @@ DEFAULT_ROLLUP = Path.home() / ".cache" / "agentm" / "telemetry" / "rollup.db"
 
 
 def default_runner_state() -> Path:
-    """`$AGENTM_RUNNER_HOME/state`, else `~/.agentm/runner/state` on a machine
-    whose runner has moved there, else `~/.cache/agentm/runner`, honouring
-    `XDG_CACHE_HOME`. Read on every call: the rule the runner's own
+    """`$AGENTM_RUNNER_HOME/state`, else `~/.agentm/runner/state`, and nothing
+    else (task 211). Read on every call: the rule the runner's own
     `state.default_state_root` follows, kept as a copy because the skill's
     scripts stand alone once installed. A test's moved roots move the note's
     reading of the night with the runner's markers."""
     env = os.environ.get("AGENTM_RUNNER_HOME")
     home = Path(env).expanduser() if env else Path.home() / ".agentm" / "runner"
-    if env or ((home / "jobs").is_dir() and (home / "state").is_dir()):
-        return home / "state"
-    xdg = os.environ.get("XDG_CACHE_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".cache"
-    return base / "agentm" / "runner"
+    return home / "state"
 
 
 # ── the clock ────────────────────────────────────────────────────────────────
@@ -356,7 +350,6 @@ class Night:
     scorecard: str = ""
     sessions: Optional[tuple] = None
     worktrees: list = field(default_factory=list)  # signs of a git worktree in the vault
-    clone: Optional[dict] = None    # the primary clone against origin/main (#815)
     writes: Optional[dict] = None   # the write meter over the last 24 hours
     offenders: list = field(default_factory=list)  # notes the vault gates fail (task 195)
     writes_missing: str = ""
@@ -424,8 +417,7 @@ def _coverage(ask: Ask, populations: Optional[dict], pause: float) -> tuple:
 
 
 def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
-           rollup: Path, out_dir: Path, ask: Ask, pause: float = COVERAGE_REREAD_PAUSE,
-           clone_repo: Optional[Path] = None) -> Night:
+           rollup: Path, out_dir: Path, ask: Ask, pause: float = COVERAGE_REREAD_PAUSE) -> Night:
     start = night_start(now)
     night = Night(now=now, start=start)
 
@@ -509,15 +501,6 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
         night.pulse = runner_pulse.grade(runner_dir, now=now, read_wake=abs(now - time.time()) < 300)
     except Exception:  # a check that will not run costs the note one line
         night.pulse = None
-
-    # The clone every scheduled job ran from, against the origin/main its last
-    # fetch left (#815). The jobs ran anyway, by the operator's ruling; this
-    # is where the morning hears they ran old code.
-    if clone_repo is not None:
-        try:
-            night.clone = clone_drift.read(Path(clone_repo)).as_dict()
-        except Exception:  # a check that will not run costs the note one line
-            night.clone = None
 
     # A note the vault gates fail. A Claude Code session hears it the moment
     # it saves; a script, the daemon or another host's session doesn't, so
@@ -802,10 +785,6 @@ def needs_you(night: Night) -> list:
     if night.pulse is not None and night.pulse.level in ("WARN", "FAIL"):
         lines.append(f"- **The runner {'has stopped' if night.pulse.level == 'FAIL' else 'is late'}:** "
                      f"{night.pulse.detail}. The doctor's `runner-cycle` row has the detail.")
-    behind = clone_drift.sentence(clone_drift.Drift(**night.clone)) if night.clone else None
-    if behind:
-        lines.append(f"- **{behind[0].upper() + behind[1:]}.** Every scheduled job ran that "
-                     "older code; the doctor's `install-head` row has the detail.")
     if night.offenders:
         lines.append(f"- **Notes the vault gates fail** ({len(night.offenders)}), written where "
                      "no save-time check saw them: "
@@ -1197,7 +1176,7 @@ def render(night: Night, *, vault: Path) -> tuple:
 
 def build(vault: Path, *, now: Optional[float] = None, rel: Path = None,
           engine_dir: Path = None, runner_dir: Path = None, rollup: Path = None,
-          ask: Ask = None, clone_repo: Optional[Path] = None) -> tuple:
+          ask: Ask = None) -> tuple:
     """Gather, render and write the note's one page and the morning's row in
     the history. Returns (page, history, headline)."""
     vault = Path(vault)
@@ -1209,7 +1188,7 @@ def build(vault: Path, *, now: Optional[float] = None, rel: Path = None,
         engine_dir=Path(engine_dir) if engine_dir is not None else engine_state.engine_state_dir(),
         runner_dir=Path(runner_dir) if runner_dir is not None else default_runner_state(),
         rollup=Path(rollup) if rollup is not None else DEFAULT_ROLLUP,
-        out_dir=out_dir, ask=ask or corpus_scorecard._agentmd, clone_repo=clone_repo)
+        out_dir=out_dir, ask=ask or corpus_scorecard._agentmd)
     text, head = render(night, vault=vault)
     stable = out_dir / STABLE_NAME
     stable.write_text(text, encoding="utf-8")
@@ -1268,9 +1247,7 @@ def main(argv: list = None) -> int:
     # Always the memory root's diagnostics/morning: the session brief and the
     # email read that path without asking the daemon, so the note is written
     # where they look rather than wherever a configured space would put it.
-    # harness/skills/memory/scripts/ -> the clone this note, and every job the
-    # runner starts, runs from. resolve() follows the installed skill's symlink.
-    stable, history, head = build(Path(vault), clone_repo=Path(__file__).resolve().parents[4])
+    stable, history, head = build(Path(vault))
     print(f"morning-note: wrote {stable} and its row in {history.name} — {head}")
     return 0
 

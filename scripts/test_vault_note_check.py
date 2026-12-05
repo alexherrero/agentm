@@ -297,8 +297,8 @@ class InstallVerify(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "the bash twin needs bash")
 class VerifyScriptEndToEnd(unittest.TestCase):
-    """The installed `verify.sh`, run the way verify-dispatch runs it: the clone
-    and the vault both come from the install config, nothing from the caller."""
+    """The installed `verify.sh`, run the way verify-dispatch runs it: agentm from
+    the installed release, the vault from the install config, nothing from the caller."""
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="agentm-note-e2e-"))
@@ -309,9 +309,11 @@ class VerifyScriptEndToEnd(unittest.TestCase):
         (self.prefix / "hooks").mkdir()
         (self.prefix / "hooks" / "lib").symlink_to(_HERE.parent / "harness" / "hooks" / "lib")
         (self.prefix / ".agentm-config.json").write_text(json.dumps({
-            "source_clones": {"agentm": str(_HERE.parent)},
             "plugins.obsidian-vault.vault_path": str(self.vault),
         }), encoding="utf-8")
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.root / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.root / ".local" / "share" / "agentm" / "current").symlink_to(_HERE.parent, target_is_directory=True)
         vnc.install_verify(self.vault, _HERE.parent / "templates")
 
     def tearDown(self) -> None:

@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > **Goal:** Pull a newer AgentM version onto a machine that already has one installed, without losing anything you configured.
-> **Prereqs:** AgentM installed (see [Install AgentM](Install-Machine-Wide)), and — for source installs — the agentm repo cloned on your machine.
+> **Prereqs:** AgentM installed (see [Install AgentM](Install-Machine-Wide)), and the agentm repo or an unpacked tree on your machine.
 
 This page is for a machine installed from a clone or an unpacked tree. A machine that runs a released package is refreshed by [agentm-update](Install-Update-And-Roll-Back), and the installer refuses to run there.
 
@@ -28,14 +28,6 @@ Re-running the installer **is** the refresh. There is no separate update flag: `
    pwsh -NoProfile -File C:\path\to\agentm\install.ps1
    ```
 
-   If you'd rather not remember where your clone is, the installer records that at install time and leaves you a launcher:
-
-   ```bash
-   agentm-update
-   ```
-
-   It reads `installer_source` from `<prefix>/.agentm-config.json` and re-runs it, passing through any flags you give it.
-
 3. Confirm the recorded version:
 
    ```bash
@@ -44,22 +36,16 @@ Re-running the installer **is** the refresh. There is no separate update flag: `
 
 ## Why there is no update flag
 
-How a refresh reaches you depends on which install mode you're in, and neither mode needs a flag:
-
-- **Source mode** — you have a clone at `~/Antigravity/agentm`, and the customizations in your prefix are *symlinks into it*. `git pull` alone updates most of them; you re-run the installer to pick up newly added skills, agents or hooks, which need new symlinks.
-- **Release mode** — no clone, so the customizations were copied. Re-running re-copies them.
-
-Either way the answer is the same command, which is why the flag went.
+The installer copies everything it installs, every run, so re-running it is already a refresh. There used to be a source mode that symlinked the customizations into a clone, and a launcher that re-ran the installer it recorded; both went in task 211, and a re-run deletes the records they kept (`source_clones`, `installer_source`).
 
 ## What a refresh touches
 
 | Path | Behavior on re-run |
 |---|---|
-| `<prefix>/agents/`, `skills/`, `hooks/` | Refreshed from source (re-symlinked or re-copied) |
+| `<prefix>/agents/`, `skills/`, `hooks/` | Re-copied |
 | `<prefix>/scripts/` | Refreshed |
 | `<prefix>/settings.json` | **Merged, not overwritten.** Hook registrations are deduped by command, so a refresh adds nothing twice — and entries you wrote yourself are preserved |
-| `<prefix>/.agentm-config.json` | The installer updates only the keys it owns (`harness_version`, `mode`, `installed_at`, `installer_source`, `installed_shas`, `fragments`, `vault_path`, `state_mode`) and carries everything else forward — including every `plugins.*` key set via `agentm_config.py` |
-| `~/.local/bin/agentm-update` | Refreshed |
+| `<prefix>/.agentm-config.json` | The installer updates only the keys it owns (`harness_version`, `mode`, `installed_at`, `installed_shas`, `fragments`, `vault_path`, `state_mode`), deletes the retired `source_clones` and `installer_source`, and carries everything else forward — including every `plugins.*` key set via `agentm_config.py` |
 | `~/.gemini/GEMINI.md` | Its managed AgentMemory section is refreshed; the rest of your file is untouched |
 | The memory daemon | Rebuilt and reloaded if already installed, so a harness refresh is also a daemon refresh. Skip it for one run with `--no-daemon` |
 

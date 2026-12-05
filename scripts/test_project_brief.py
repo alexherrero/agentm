@@ -295,7 +295,10 @@ class _Hooks(unittest.TestCase):
         self.home = self.root / "home"
         (self.home / ".claude").mkdir(parents=True)
         (self.home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"schema_version": 2, "source_clones": {"agentm": str(_REPO)}}), encoding="utf-8")
+            json.dumps({"schema_version": 2}), encoding="utf-8")
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.home / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
 
     def _env(self, **over) -> dict:
         env = {**os.environ, "HOME": str(self.home)}

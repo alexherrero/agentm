@@ -79,33 +79,23 @@ class _Scratch(unittest.TestCase):
 
 
 class TestWhere(_Scratch):
-    def test_before_the_move_everything_is_where_it_was(self) -> None:
-        self.assertEqual(home.jobs_dir(self.clone), self.clone / ".harness" / "jobs")
-        self.assertEqual(home.budget_dir(self.clone), self.clone / ".harness")
-        self.assertEqual(state.default_state_root(), self.old_state)
-
-    def test_half_a_runner_home_is_not_in_use(self) -> None:
-        (self.new / "state").mkdir(parents=True)
-        self.assertEqual(state.default_state_root(), self.old_state)
-        (self.new / "state").rmdir()
-        (self.new / "jobs").mkdir()  # a job copied in by hand, before the move
-        self.assertEqual(state.default_state_root(), self.old_state)
-        self.assertEqual(home.jobs_dir(self.clone), self.clone / ".harness" / "jobs")
-        with self.assertRaisesRegex(home.MigrationError, "nothing has moved here"):
-            home.migrate(self.clone)
-
-    def test_after_the_move_everything_is_in_the_runner_home(self) -> None:
-        self.moved()
-        self.assertEqual(home.jobs_dir(self.clone), self.new / "jobs")
-        self.assertEqual(home.budget_dir(self.clone), self.new)
+    def test_the_runner_home_is_the_only_place_even_before_the_move(self) -> None:
+        """Task 211: a clone's .harness/ and the old cache root are never read."""
+        self.seed()
+        self.assertEqual(home.jobs_dir(), self.new / "jobs")
+        self.assertEqual(home.budget_dir(), self.new)
         self.assertEqual(state.default_state_root(), self.new / "state")
-        # The cache root no longer decides once the machine has moved.
         with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "xdg")}):
             self.assertEqual(state.default_state_root(), self.new / "state")
 
+    def test_a_jobs_folder_made_by_hand_stops_the_move(self) -> None:
+        (self.new / "jobs").mkdir(parents=True)  # a job copied in by hand, before the move
+        with self.assertRaisesRegex(home.MigrationError, "nothing has moved here"):
+            home.migrate(self.clone)
+
     def test_the_variable_names_the_home(self) -> None:
         with mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": str(self.root / "r")}):
-            self.assertEqual(home.jobs_dir(self.clone), self.root / "r" / "jobs")
+            self.assertEqual(home.jobs_dir(), self.root / "r" / "jobs")
             self.assertEqual(state.default_state_root(), self.root / "r" / "state")
 
 
@@ -139,16 +129,17 @@ class TestMigrate(_Scratch):
     def test_same_jobs_same_history_and_the_old_folder_untouched(self) -> None:
         self.seed()
         old = self.files(self.clone), self.files(self.old_state)
-        before, refused = manifest.load_manifests_lenient(home.jobs_dir(self.clone))
-        due = {j.name: cycle.is_due(j, now=NOW, state_root=None) for j in before}
-        marks = {j.name: state.read_marker(j.name) for j in before}
-        ceiling = cycle._read_daily_ceiling(home.budget_dir(self.clone))
+        # What the clone's runner saw before the move (task 209's layout).
+        before, refused = manifest.load_manifests_lenient(self.clone / ".harness" / "jobs")
+        due = {j.name: cycle.is_due(j, now=NOW, state_root=self.old_state) for j in before}
+        marks = {j.name: state.read_marker(j.name, state_root=self.old_state) for j in before}
+        ceiling = cycle._read_daily_ceiling(self.clone / ".harness")
 
         r = home.migrate(self.clone)
 
         self.assertEqual((self.files(self.clone), self.files(self.old_state)), old)
-        after, refused_after = manifest.load_manifests_lenient(home.jobs_dir(self.clone))
-        self.assertEqual(home.jobs_dir(self.clone), self.new / "jobs")
+        after, refused_after = manifest.load_manifests_lenient(home.jobs_dir())
+        self.assertEqual(home.jobs_dir(), self.new / "jobs")
         self.assertEqual([j.name for j in after], [j.name for j in before])
         self.assertEqual([x.path.name for x in refused_after], [x.path.name for x in refused])
         for a, b in zip(after, before):
@@ -157,7 +148,7 @@ class TestMigrate(_Scratch):
         self.assertEqual({j.name: state.read_marker(j.name) for j in after}, marks)
         self.assertEqual({j.name: cycle.is_due(j, now=NOW, state_root=None) for j in after}, due)
         self.assertFalse(due["capture"][0], "a job that ran ten minutes ago is not due again")
-        self.assertEqual(cycle._read_daily_ceiling(home.budget_dir(self.clone)), ceiling)
+        self.assertEqual(cycle._read_daily_ceiling(home.budget_dir()), ceiling)
         self.assertTrue((self.new / "state" / "capture.watchdog.json").is_file())
         self.assertTrue((self.new / "state" / "digest.jsonl").is_file())
 
@@ -184,9 +175,10 @@ class TestMigrate(_Scratch):
             (self.clone / ".harness" / "jobs" / f"{n}.yaml").write_text(
                 f"schedule: daily\nlookback: 3d\ncommand: echo {n} >> {ran.as_posix()}\ndry_run: false\n",
                 encoding="utf-8")
-        cycle.run_cycle(home.jobs_dir(self.clone), now=NOW)
+        # The clone's runner, before the move, kept its state in the old place.
+        cycle.run_cycle(self.clone / ".harness" / "jobs", now=NOW, state_root=self.old_state)
         home.migrate(self.clone)
-        cycle.run_cycle(home.jobs_dir(self.clone), now=NOW + 60)
+        cycle.run_cycle(home.jobs_dir(), now=NOW + 60)
         self.assertEqual(sorted(ran.read_text().split()), ["a", "b"])
 
     def test_refuses_while_a_cycle_is_running(self) -> None:
@@ -205,7 +197,7 @@ class TestMigrate(_Scratch):
         with mock.patch.object(home.os, "rename", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 home.migrate(self.clone)
-        self.assertEqual(home.jobs_dir(self.clone), self.clone / ".harness" / "jobs")
+        self.assertFalse((self.new / "jobs").exists())
         self.assertEqual([p.name for p in self.new.iterdir() if p.name.startswith(".jobs")], [])
         home.migrate(self.clone)
         self.assertEqual(len(list((self.new / "jobs").iterdir())), len(_JOBS))
@@ -283,22 +275,23 @@ class TestCli(_Scratch):
         self.assertEqual(rc, 0)
         self.assertIn("already in", out)
 
-    def test_migrate_finds_the_recorded_clone(self) -> None:
+    def test_migrate_does_not_look_up_a_recorded_clone(self) -> None:
+        """Task 211: the clone is named with --from; a record of it is not read."""
         self.seed()
         (self.home / ".claude").mkdir()
-        (self.home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"source_clones": {"agentm": str(self.clone)}}), encoding="utf-8")
-        with mock.patch.object(cli, "_REPO_ROOT", self.root / "release"):
-            rc, out, err = self.run_cli("migrate")
-        self.assertEqual(rc, 0, err)
-        self.assertIn("5 job(s)", out)
+        for cfg in ({"source_clones": {"agentm": str(self.clone)}},
+                    {"source_clones": {}, "installer_source": str(self.clone / "install.sh")}):
+            with self.subTest(cfg=cfg):
+                (self.home / ".claude" / ".agentm-config.json").write_text(json.dumps(cfg), encoding="utf-8")
+                with mock.patch.object(cli, "_REPO_ROOT", self.root / "release"):
+                    rc, out, err = self.run_cli("migrate")
+                self.assertEqual((rc, out), (1, ""))
+                self.assertIn("--from", err)
+                self.assertFalse((self.new / "jobs").exists())
 
-    def test_migrate_finds_the_installers_folder(self) -> None:
+    def test_migrate_defaults_to_this_tree_when_it_holds_jobs(self) -> None:
         self.seed()
-        (self.home / ".claude").mkdir()
-        (self.home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"source_clones": {}, "installer_source": str(self.clone / "install.sh")}), encoding="utf-8")
-        with mock.patch.object(cli, "_REPO_ROOT", self.root / "release"):
+        with mock.patch.object(cli, "_REPO_ROOT", self.clone):
             self.assertEqual(self.run_cli("migrate", "--check"), (0, "", ""))
             self.assertIn("5 job(s)", self.run_cli("migrate")[1])
 

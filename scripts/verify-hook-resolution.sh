@@ -13,8 +13,8 @@
 # Builds a scratch HOME (`$HOME` — the hooks resolve config/scripts off
 # `$HOME/.claude` and compute the transcript path off raw `$HOME`, not
 # `AGENTM_INSTALL_PREFIX`) with a `.agentm-config.json` carrying ONLY the
-# plugin-namespaced key (+ `source_clones.agentm` so the hooks find the
-# scripts without a real skill install) and a scratch vault seeded with an
+# plugin-namespaced key (the hooks find this tree's scripts through
+# `AGENTM_HOME`, without a real install) and a scratch vault seeded with an
 # always-load entry + a memory/reference entry. Runs all four hook scripts
 # against it (env -u MEMORY_ROOT -u MEMORY_ROOT — the config-read path must be what
 # resolves the vault, not a leaked env var) and asserts each one actually used
@@ -112,20 +112,19 @@ mkdir -p "$SCRATCH_HOME/.claude"
 FAULT="${VERIFY_HOOK_RESOLUTION_FAULT:-}"
 
 # Baseline config carries ONLY the plugin-namespaced key (the real shape
-# agentm_config.py --vault-path writes) + source_clones.agentm (so the hooks
-# find the memory scripts without a real skill install — keeps a fault-mode
-# failure attributable to vault resolution, not to the script being missing).
-# FAULT=1 strips the vault key entirely, leaving source_clones.agentm alone.
+# agentm_config.py --vault-path writes). The hooks find the memory scripts
+# through AGENTM_HOME=$REPO, set where each hook runs, so a fault-mode failure
+# stays attributable to vault resolution, not to the scripts being missing.
+# FAULT=1 strips the vault key entirely.
 if [ "$FAULT" = "1" ]; then
   "$PY" -c "
 import json
-json.dump({'source_clones': {'agentm': '$REPO'}},
-          open('$SCRATCH_HOME/.claude/.agentm-config.json', 'w'))
+json.dump({}, open('$SCRATCH_HOME/.claude/.agentm-config.json', 'w'))
 "
 else
   "$PY" -c "
 import json
-json.dump({'plugins.obsidian-vault.vault_path': '$SV', 'source_clones': {'agentm': '$REPO'}},
+json.dump({'plugins.obsidian-vault.vault_path': '$SV'},
           open('$SCRATCH_HOME/.claude/.agentm-config.json', 'w'))
 "
 fi
@@ -167,12 +166,12 @@ mkdir -p "$PROJ/elsewhere"
 cp "$TRANSCRIPT" "$PAYLOAD_TRANSCRIPT"
 
 run_hook() {  # run_hook <hook-script-relpath> [stdin] — stdout only
-  ( cd "$PROJ" && HOME="$SCRATCH_HOME" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
+  ( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
       bash "$HOOKS/$1" <<<"${2:-}" 2>/dev/null )
 }
 
 run_hook_stderr() {  # run_hook_stderr <hook-script-relpath> [stdin] — stderr only
-  ( cd "$PROJ" && HOME="$SCRATCH_HOME" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
+  ( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
       bash "$HOOKS/$1" <<<"${2:-}" 2>&1 >/dev/null )
 }
 
@@ -207,7 +206,7 @@ DEAD_GONE="$PROJ/.harness/session-id-dead-transcript.start"
 printf 'session_id: dead-transcript\ntranscript: %s/definitely-not-here.jsonl\n' "$PROJ" > "$DEAD_GONE"
 OLD_REFLECTED="$PROJ/.harness/session-id-old.reflected"
 printf 'session_id: old\n' > "$OLD_REFLECTED"
-( cd "$PROJ" && HOME="$SCRATCH_HOME" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
+( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
     bash "$HOOKS/memory-reflect-idle/memory-reflect-idle.sh" >/dev/null 2>&1 )
 assert_absent "reflect-idle: a resolvable retired marker is cleared, not mined" "$MARKER"
 assert_absent "reflect-idle: a dead retired marker is cleared" "$DEAD_GONE"

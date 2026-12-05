@@ -40,7 +40,7 @@ fi
 [[ -d "$EVENT_CWD" ]] || exit 0
 
 # Find agentm the one way every hook does (../lib/locate-agentm.sh): AGENTM_HOME,
-# the installed release, then, until task 211, the recorded clone. Not found is
+# then the installed release, and nothing else. Not found is
 # a quiet skip; an AGENTM_HOME that names no agentm tree is an error the host
 # shows without blocking.
 _lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib"

@@ -16,11 +16,10 @@ Default is deliberately cheap so `/doctor` can be the reflex "did my install lan
 
 ## Where agentm is
 
-Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, else, on a machine still installed from a clone, that clone. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
 
 ```bash
 AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
-[ -n "${AGENTM_HOME:-}" ] || [ -d "$AGENTM" ] || AGENTM="$(bash ~/.claude/hooks/lib/locate-agentm.sh)"
 ```
 
 ## Adapter detection
@@ -75,7 +74,7 @@ Then:
    - An empty listing reads `[OK] no open plan`: a project whose tasks are all done is healthy. FAIL only when `list-plans` itself exits non-zero. A repo-local `.harness/` empty of plan files beside a healthy vault resolution is the expected shape.
    - `telemetry.sh` (pre-v4.6.2 also checked here) moved to user scope in v4.6.2 — see "Helper scripts" below. Per-project vault copies of `scripts/telemetry.sh` are no longer expected.
 
-4b. **Helper scripts.** Check `$AGENTM/templates/scripts/telemetry.sh` exists. PASS if present, WARN if absent. It is part of the agentm tree and runs from there (`bash "$AGENTM/templates/scripts/telemetry.sh" --all`); a source install also links it at `<prefix>/scripts/telemetry.sh` until task 211.
+4b. **Helper scripts.** Check `$AGENTM/templates/scripts/telemetry.sh` exists. PASS if present, WARN if absent. It is part of the agentm tree and runs from there (`bash "$AGENTM/templates/scripts/telemetry.sh" --all`).
 4c. **Worktree slug-safety (V5-10).** Run `python3 $AGENTM/scripts/vault_project.py check-worktree-slug <project>` — the same shared resolver the `check-worktree-slug` gate calls, so the probe and the gate can't drift. It compares the full-chain vault slug against the Tier-3 origin basename — the slug a fresh `git worktree` resolves to, since a worktree shares the parent's remotes but not the gitignored `.harness/` where a Tier-1/2 override would live. Map the exit code:
    - `0` → `[OK] worktree slug-safe — slug '<slug>' == origin basename`.
    - `1` → `[WARN] slug '<resolved>' != origin basename '<origin>' — a worker in a git worktree would resolve to '<origin>' and write under the wrong projects/<slug>/. Align the slug with the origin basename, or adopt the crickets worktree-spawn fallback that reproduces a divergent vault_project into the worktree.` **Never FAIL here:** exactly like the dangling active-plan marker above, `doctor` is the reporter and the `check-worktree-slug` gate (in `scripts/check-all.sh` / CI) is the loud, build-blocking enforcer.
@@ -115,7 +114,7 @@ Then:
    - `[FAIL]` → report as-is. This is the row shape that would have caught both confirmed incidents: the Stop-hook wiring check FAILs if `.claude/settings.json`'s `Stop` block doesn't reference `session-cost-capture.sh`, or if it does but the script file is missing on disk — the exact "merged but never installed"/"installed then silently broken" shapes.
    - `[UNVERIFIED]` (with an `owner:`) → report as-is; never silently drop the row. Surfaces the cross-repo pieces (the crickets coordination-check suite, the cross-review degradation marker) this repo alone can't independently confirm when no crickets sibling checkout is reachable.
 
-   One row reads the runner's own last cycle rather than a manifest: **`runner-cycle`** (`~/.cache/agentm/runner/last-cycle.json`, left by every `agentm-runner run`). `[OK]` names how many manifests loaded and ran; `[FAIL]` names the manifests the cycle refused — a half-quoted command, a `tier: T1` — which since filing-v2 remainders task 1 stop nothing else (the other jobs ran; the session brief carries the same line); `[UNVERIFIED]` means no cycle has run on this machine yet. A job whose *own* manifest was refused also FAILs on its own row with the reason.
+   One row reads the runner's own last cycle rather than a manifest: **`runner-cycle`** (`~/.agentm/runner/state/last-cycle.json`, left by every `agentm-runner run`). `[OK]` names how many manifests loaded and ran; `[FAIL]` names the manifests the cycle refused — a half-quoted command, a `tier: T1` — which since filing-v2 remainders task 1 stop nothing else (the other jobs ran; the session brief carries the same line); `[UNVERIFIED]` means no cycle has run on this machine yet. A job whose *own* manifest was refused also FAILs on its own row with the reason.
 
    One row reads the **user-scope** config rather than this repo's: **`unattended-merge-gate`** (V8-proving item 19). When the `n1-overnight` unattended-dispatch job is registered in `.harness/jobs/`, it reads `~/.claude/settings.json` and checks that `Bash(gh pr merge:*)` resolves to `allow` — not `ask`/`deny` — so an unattended merge-on-green run doesn't stall at the final `gh pr merge`. `[OK]` when allowed (or when no such job is registered — the CI case, since `.harness/` is gitignored, so this never flags there); `[WARN]` with a copy-pasteable remedy (`scripts/enable-unattended-merge.sh`) when the gate would block. It is **report-only** — doctor never writes the global file (agentm's install.sh doesn't touch the global permission surface at all; provisioning belongs to whatever manages the user's global settings, which owns that `permissions` block). The `deny > ask > allow` precedence it assumes is the design's own re-audit trigger — see `wiki/designs/agentm-autonomy.md` (amendment log, 2026-07-15).
 

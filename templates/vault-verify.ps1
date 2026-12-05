@@ -15,10 +15,6 @@ if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { exit 0 }
 $homeDir = if ($env:HOME) { $env:HOME } else { $HOME }
 $base = if ($env:AGENTM_HOME) { $env:AGENTM_HOME } else { Join-Path $homeDir '.local/share/agentm/current' }
 $lib = Join-Path $base 'harness/hooks/lib'
-if (-not $env:AGENTM_HOME -and -not (Test-Path -LiteralPath (Join-Path $lib 'locate-agentm.ps1'))) {
-    $prefix = if ($env:AGENTM_INSTALL_PREFIX) { $env:AGENTM_INSTALL_PREFIX } else { Join-Path $homeDir '.claude' }
-    $lib = Join-Path $prefix 'hooks/lib'
-}
 $locate = Join-Path $lib 'locate-agentm.ps1'
 if (-not (Test-Path -LiteralPath $locate)) {
     if (-not $env:AGENTM_HOME) { exit 0 }

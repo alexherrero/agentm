@@ -8,11 +8,11 @@ a ref 38 commits behind; the live config regressed two days, and a survey read
 a stale design and published a false finding from it.
 
 Three parts, all tested here. `refresh_local_main` levels the branch after
-every release so a stray checkout is harmless; `check_install_head` says when
-the clone's HEAD is not the newest tag or its `main` has fallen behind; and
-`check_install_binary` says when the Go half has not followed the Python half,
-because the symlinked hooks go live on a fast-forward while the binary only
-moves when somebody rebuilds it.
+every release so a stray checkout is harmless; `check_install_release` names
+the release the hooks run (task 211: it replaced `check_install_head`, which
+asked how the clone's HEAD stood, from when the clone was the installation);
+and `check_install_binary` says when the Go half has not followed the Python
+half.
 
 Every fixture is a real git repository. The behaviour under test is entirely
 about what git reports, and a mocked git would only prove the mock agrees with
@@ -161,185 +161,44 @@ class TheFastForward(unittest.TestCase):
                              "no-remote-branch")
 
 
-class TheDoctorsInstallRow(unittest.TestCase):
-    def test_head_on_the_newest_tag_is_ok(self):
+class TheDoctorsReleaseRow(unittest.TestCase):
+    """Task 211: the row names the release the hooks run, read from its VERSION
+    file the way the hooks find it — AGENTM_HOME, else the installed release."""
+
+    def test_the_installed_release_is_named_with_its_commit(self):
         with tempfile.TemporaryDirectory() as td:
-            _, work = clone_pair(Path(td))
-            git(work, "tag", "v1.0.0")
-            check = doctor_mod.check_install_head(work)
+            current = Path(td) / ".local" / "share" / "agentm" / "current"
+            current.mkdir(parents=True)
+            (current / "VERSION").write_text("10.12.0\nee163c77aaaabbbbccccddddeeeeffff00001111\n")
+            check = doctor_mod.check_install_release(env={}, home=Path(td))
         self.assertEqual(check.status, "OK")
-        self.assertIn("v1.0.0", check.detail)
+        self.assertEqual(check.detail, f"10.12.0, built from ee163c77 — {current}")
 
-    def test_a_stale_local_main_warns_and_says_what_it_would_cost(self):
+    def test_no_release_installed_fails(self):
         with tempfile.TemporaryDirectory() as td:
-            origin, work = clone_pair(Path(td))
-            git(work, "tag", "v1.0.0")
-            commit(origin, "two")
-            git(origin, "tag", "v1.1.0")
-            git(work, "fetch", "-q", "--tags", "origin")
-            git(work, "checkout", "-q", "--detach", "origin/main")
+            check = doctor_mod.check_install_release(env={}, home=Path(td))
+        self.assertEqual(check.status, "FAIL")
+        self.assertIn("no release installed", check.detail)
 
-            check = doctor_mod.check_install_head(work)
-
-        self.assertEqual(check.status, "WARN")
-        self.assertIn("behind origin/main", check.detail)
-        self.assertIn("roll the live config back", check.detail)
-
-    def test_being_ahead_of_the_tag_alone_is_not_a_warning(self):
-        # Ordinary between releases. A row that cried wolf every day would be
-        # read the same way the watchdog's JSON file was: not at all.
+    def test_agentm_home_wins_and_a_working_copy_is_named_as_one(self):
         with tempfile.TemporaryDirectory() as td:
-            origin, work = clone_pair(Path(td))
-            git(origin, "tag", "v1.0.0")          # the release
-            commit(origin, "two")                 # merged since
-            git(work, "fetch", "-q", "--tags", "origin")
-            git(work, "merge", "-q", "--ff-only", "origin/main")
-
-            check = doctor_mod.check_install_head(work)
-
+            check = doctor_mod.check_install_release(env={"AGENTM_HOME": str(_REPO)}, home=Path(td))
         self.assertEqual(check.status, "OK")
-        self.assertIn("ahead", check.detail)
+        self.assertIn("working copy named by AGENTM_HOME", check.detail)
 
-    def test_no_tag_is_unverified_not_a_failure(self):
+    def test_agentm_home_naming_no_tree_fails(self):
         with tempfile.TemporaryDirectory() as td:
-            _, work = clone_pair(Path(td))
-            check = doctor_mod.check_install_head(work)
-        self.assertEqual(check.status, "UNVERIFIED")
+            check = doctor_mod.check_install_release(env={"AGENTM_HOME": td}, home=Path(td))
+        self.assertEqual(check.status, "FAIL")
+        self.assertIn("not an agentm tree", check.detail)
 
-    def test_a_non_repository_is_unverified(self):
-        with tempfile.TemporaryDirectory() as td:
-            check = doctor_mod.check_install_head(Path(td))
-        self.assertEqual(check.status, "UNVERIFIED")
+    def test_a_clone_is_never_asked(self):
+        self.assertFalse(hasattr(doctor_mod, "check_install_head"))
 
     def test_the_row_is_in_the_inventory(self):
         names = [c.name for c in doctor_mod.run_inventory(_REPO)]
-        self.assertIn("install-head", names)
-
-
-class TheLiveTreeVersusWhatHasMerged(unittest.TestCase):
-    """The case the other two checks were standing in for, and could not see.
-
-    On 2026-09-08 the primary clone sat on a feature branch cut before a fix
-    merged. For twenty-three hours every scheduled job ran that older tree, and
-    the nightly retrieval-gate job re-created a directory the plan that fixed it
-    had verified gone hours earlier. The row said OK throughout: the branch was
-    *ahead* of the last tag, which is ordinary between releases, and local
-    `main` was level with the remote.
-    """
-
-    def test_a_branch_cut_before_a_merge_warns_and_counts_what_is_missing(self):
-        # The reproduction, in miniature.
-        with tempfile.TemporaryDirectory() as td:
-            origin, work = clone_pair(Path(td))
-            git(work, "tag", "v1.0.0")
-            git(work, "checkout", "-q", "-b", "feature")
-            commit(work, "my own work")          # ahead of the tag
-            commit(origin, "somebody else's fix")  # merges to main meanwhile
-            commit(origin, "and another")
-            git(work, "fetch", "-q", "origin")
-
-            check = doctor_mod.check_install_head(work)
-
-        self.assertEqual(check.status, "WARN", check.detail)
-        self.assertIn("missing 2 commit(s)", check.detail)
-        self.assertIn("feature", check.detail)
-        self.assertIn("scheduled job", check.detail)
-
-    def test_the_tag_comparison_cannot_see_this_and_the_main_one_misnames_it(self):
-        """Why the new comparison was needed, stated exactly.
-
-        The tag check is blind here: the branch is *ahead* of the newest tag,
-        which is the ordinary state between releases. The local-`main` check
-        does fire once the fix merges — but it reports a branch nobody has
-        checked out, while the tree actually executing every hook and scheduled
-        job goes unmentioned. Right signal, wrong ref, and the operator reads
-        "a branch I never use is stale" rather than "you are running old code".
-        """
-        with tempfile.TemporaryDirectory() as td:
-            origin, work = clone_pair(Path(td))
-            git(work, "tag", "v1.0.0")
-            git(work, "checkout", "-q", "-b", "feature")
-            commit(work, "my own work")
-            commit(origin, "somebody else's fix")
-            git(work, "fetch", "-q", "origin")
-
-            # Blind: HEAD is ahead of the newest tag, never behind it.
-            self.assertEqual(git(work, "rev-list", "--count", "HEAD..v1.0.0"), "0")
-
-            check = doctor_mod.check_install_head(work)
-
-        # The old note is there, and it names `main` — a ref that is not
-        # checked out and is not what the jobs are running.
-        self.assertIn("local `main`", check.detail)
-        # The new one names the branch that is.
-        self.assertIn("feature", check.detail)
-        self.assertIn("older code", check.detail)
-
-    def test_detached_at_origin_main_is_quiet(self):
-        # The normal state of the primary clone. A commit is its own ancestor.
-        with tempfile.TemporaryDirectory() as td:
-            origin, work = clone_pair(Path(td))
-            git(work, "tag", "v1.0.0")
-            commit(origin, "two")
-            git(work, "fetch", "-q", "origin")
-            git(work, "checkout", "-q", "--detach", "origin/main")
-
-            check = doctor_mod.check_install_head(work)
-
-        self.assertNotIn("missing", check.detail)
-
-    def test_being_ahead_of_origin_main_is_quiet(self):
-        # Mid-release: the commit is made detached here and pushed after.
-        with tempfile.TemporaryDirectory() as td:
-            _, work = clone_pair(Path(td))
-            git(work, "tag", "v1.0.0")
-            git(work, "checkout", "-q", "--detach", "origin/main")
-            commit(work, "the release commit, not yet pushed")
-
-            check = doctor_mod.check_install_head(work)
-
-        self.assertNotIn("missing", check.detail)
-        self.assertEqual(check.status, "OK", check.detail)
-
-    def test_a_branch_cut_from_current_main_is_quiet(self):
-        # Ordinary feature work on an up-to-date tree is not a finding.
-        with tempfile.TemporaryDirectory() as td:
-            _, work = clone_pair(Path(td))
-            git(work, "tag", "v1.0.0")
-            git(work, "checkout", "-q", "-b", "feature")
-            commit(work, "my own work")
-
-            check = doctor_mod.check_install_head(work)
-
-        self.assertNotIn("missing", check.detail)
-
-    def test_a_detached_head_that_is_stale_says_this_checkout(self):
-        # No branch name to print, and "HEAD" would be a useless one.
-        with tempfile.TemporaryDirectory() as td:
-            origin, work = clone_pair(Path(td))
-            git(work, "tag", "v1.0.0")
-            stale = git(work, "rev-parse", "HEAD")
-            commit(origin, "two")
-            git(work, "fetch", "-q", "origin")
-            git(work, "checkout", "-q", "--detach", stale)
-
-            check = doctor_mod.check_install_head(work)
-
-        self.assertEqual(check.status, "WARN", check.detail)
-        self.assertIn("this checkout", check.detail)
-        self.assertNotIn("`HEAD`", check.detail)
-
-    def test_no_remote_main_is_not_a_crash(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = Path(td) / "solo"
-            repo.mkdir()
-            git(repo, "init", "-q", "-b", "main")
-            commit(repo, "one")
-            git(repo, "tag", "v1.0.0")
-
-            check = doctor_mod.check_install_head(repo)
-
-        self.assertNotIn("missing", check.detail)
+        self.assertIn("install-release", names)
+        self.assertNotIn("install-head", names)
 
 
 class TheGoDurationParser(unittest.TestCase):

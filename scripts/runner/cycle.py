@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -60,9 +59,9 @@ class CycleReport:
     # every job that did load still ran (filing-v2 remainders task 1).
     refused: list = field(default_factory=list)
     loaded: int = 0
-    # How the primary clone stood against the local origin/main when the cycle
-    # started (`clone_drift.Drift.as_dict()`), or None when no clone was named.
-    clone: Optional[dict] = None
+    # The agentm tree the cycle's jobs run from and the release its VERSION
+    # file names (`read_release`), or None when no tree was named.
+    release: Optional[dict] = None
     # The slots found to have gone by with no run since the last cycle
     # (`gaps.check`), or the error that stopped the check.
     missed: list = field(default_factory=list)
@@ -86,8 +85,8 @@ def report_summary(report: "CycleReport", *, now: Optional[float] = None) -> dic
             for o in report.outcomes
         ],
     }
-    if report.clone is not None:
-        out["clone"] = report.clone
+    if report.release is not None:
+        out["release"] = report.release
     if report.missed:
         out["missed"] = list(report.missed)
     if report.missed_error:
@@ -95,27 +94,27 @@ def report_summary(report: "CycleReport", *, now: Optional[float] = None) -> dic
     return out
 
 
-def read_clone(repo: Optional[Path]) -> Optional[dict]:
-    """How the clone at `repo` stands against its local origin/main (#815), or
-    None when no clone is named.
+def read_release(tree: Optional[Path]) -> Optional[dict]:
+    """The agentm tree the jobs run from and the release its VERSION file names
+    (`{"tree", "version", "commit"}`), or None when no tree is named.
 
-    The operator's ruling of 2026-10-23: a cycle that starts from a clone
-    behind main runs its jobs anyway and says so, in this record, the job
-    records, `agentmd status`, the doctor and the morning note. Local only:
-    the last fetch's origin/main, never a fetch, so a session working
-    mid-branch is never blocked or moved. A reading that fails is recorded as
-    an error and blocks nothing either.
+    Task 211 replaced the reading of a primary clone against its origin/main
+    (#815): jobs run from an installed release now, and what is worth recording
+    is which one. A tree with no VERSION is a working copy, recorded with a
+    `version` of None; a reading blocks nothing either way.
     """
-    if repo is None:
+    if tree is None:
         return None
-    skill = Path(__file__).resolve().parents[2] / "harness" / "skills" / "memory" / "scripts"
-    if str(skill) not in sys.path:
-        sys.path.insert(0, str(skill))
+    out: dict = {"tree": str(tree), "version": None}
     try:
-        import clone_drift  # noqa: PLC0415  (the memory skill's module)
-        return clone_drift.read(Path(repo)).as_dict()
-    except Exception as exc:  # a reading must never stop the cycle
-        return {"error": f"could not read the clone: {exc}"}
+        fields = (Path(tree) / "VERSION").read_text(encoding="utf-8").split()
+    except OSError:
+        fields = []
+    if fields:
+        out["version"] = fields[0]
+    if len(fields) > 1:
+        out["commit"] = fields[1]
+    return out
 
 
 def _write_cycle_summary(state_root: Optional[Path], report: "CycleReport", now: float) -> None:
@@ -442,7 +441,7 @@ def _parse_reported_cost(stdout: str) -> float:
 
 def _emit_report(report_path: Optional[Path], job: manifest_mod.JobManifest,
                   outcome: JobOutcome, *, rendered_command: Optional[str] = None,
-                  clone_behind: Optional[int] = None) -> None:
+                  release: Optional[str] = None) -> None:
     """Append one JSONL line — the digest (reporting capability) is a
     forward reference, not built yet; this is the interim report surface a
     future digest can consume wholesale rather than re-deriving."""
@@ -459,9 +458,9 @@ def _emit_report(report_path: Optional[Path], job: manifest_mod.JobManifest,
         "rendered_command": rendered_command,
         "ts": time.time(),
     }
-    if clone_behind is not None:
-        # The job ran from a clone missing this many merged commits (#815).
-        record["clone_behind"] = clone_behind
+    if release is not None:
+        # The release the job ran from (task 211).
+        record["release"] = release
     line = json.dumps(record) + "\n"
     report_path = Path(report_path)
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -502,7 +501,7 @@ def _child_env() -> dict:
 
 
 def _run_one(job: manifest_mod.JobManifest, *, now: float, state_root: Optional[Path],
-             report_path: Optional[Path], clone_behind: Optional[int] = None) -> JobOutcome:
+             report_path: Optional[Path], release: Optional[str] = None) -> JobOutcome:
     if job.tier not in manifest_mod.VALID_TIERS:  # structurally unreachable post-load-validation
         raise manifest_mod.ManifestError(f"{job.name}: tier {job.tier!r} is not job-writable")
 
@@ -512,7 +511,7 @@ def _run_one(job: manifest_mod.JobManifest, *, now: float, state_root: Optional[
         # in the manifest.
         outcome = JobOutcome(name=job.name, ran=False, dry_run=True)
         _emit_report(report_path, job, outcome, rendered_command=job.command,
-                     clone_behind=clone_behind)
+                     release=release)
         return outcome
 
     prior = state_mod.read_marker(job.name, state_root=state_root)
@@ -535,7 +534,7 @@ def _run_one(job: manifest_mod.JobManifest, *, now: float, state_root: Optional[
         # neither a success nor a failure, so the watchdog is not told.
         state_mod.restore_marker(job.name, prior, state_root=state_root)
         outcome = JobOutcome(name=job.name, ran=True, exit_code=exit_code, cost_usd=cost, deferred=True)
-        _emit_report(report_path, job, outcome, clone_behind=clone_behind)
+        _emit_report(report_path, job, outcome, release=release)
         return outcome
     # A failure records the slot it was serving, so a job that runs less
     # often than daily retries it; a retry that succeeds keeps the job's
@@ -545,7 +544,7 @@ def _run_one(job: manifest_mod.JobManifest, *, now: float, state_root: Optional[
                         due_from=slot if retrying and exit_code == 0 else None)
     watchdog_mod.record_outcome(job.name, succeeded=(exit_code == 0), now=now, state_root=state_root)
     outcome = JobOutcome(name=job.name, ran=True, exit_code=exit_code, cost_usd=cost)
-    _emit_report(report_path, job, outcome, clone_behind=clone_behind)
+    _emit_report(report_path, job, outcome, release=release)
     return outcome
 
 
@@ -557,19 +556,19 @@ def run_cycle(
     report_path: Optional[Path] = None,
     harness_dir: Optional[Path] = None,
     strict: bool = False,
-    clone_repo: Optional[Path] = None,
+    tree: Optional[Path] = None,
 ) -> CycleReport:
     """One idempotent cycle: read manifests, run what's due, advance state,
     return a report. A single job's failure never aborts the cycle — its
     exit code is captured in its own outcome, not propagated. Neither does a
     manifest the loader refuses: it lands on the report's `refused` list and
     the jobs that loaded still run (`strict=True` restores the old all-or-
-    nothing load, raising on the first bad file). `clone_repo` names the clone
-    the jobs run from; its standing against origin/main is read once, here at
-    the start, and recorded without holding any job back (#815)."""
+    nothing load, raising on the first bad file). `tree` names the agentm tree
+    the jobs run from; the release its VERSION names is read once, here at the
+    start, and recorded with the cycle and each job (task 211)."""
     now = now if now is not None else time.time()
-    clone = read_clone(clone_repo)
-    behind = clone.get("behind") if clone else None
+    release = read_release(tree)
+    version = release.get("version") if release else None
     if strict:
         jobs = manifest_mod.load_manifests(jobs_dir)
         refused: list = []
@@ -580,7 +579,7 @@ def run_cycle(
     ceiling = _read_daily_ceiling(harness_dir)
     spend = _spend_so_far(state_root, now)
 
-    report = CycleReport(refused=refused, loaded=len(jobs), clone=clone)
+    report = CycleReport(refused=refused, loaded=len(jobs), release=release)
     # Before anything runs: a job that runs below rewrites the marker its
     # missed slot is read from, and `is_due` re-anchors one beyond its lookback.
     try:
@@ -634,7 +633,7 @@ def run_cycle(
                 report.outcomes.append(JobOutcome(name=job.name, ran=False, skipped_reason="budget-repeat"))
                 continue
         outcome = _run_one(job, now=now, state_root=state_root, report_path=report_path,
-                           clone_behind=behind)
+                           release=version)
         spend += outcome.cost_usd
         report.outcomes.append(outcome)
     _write_cycle_summary(state_root, report, now)
