@@ -73,7 +73,7 @@ The [wiki](https://github.com/alexherrero/agentm/wiki) covers everything there i
 - [Reference](https://github.com/alexherrero/agentm/wiki/Reference) — fields, flags, schemas and more.
 
 > [!NOTE]
-> **Latest release: [v10.11.0](https://github.com/alexherrero/agentm/releases/tag/v10.11.0).** Nightly lesson compilation replaces per-stop mining, one weekly email with an urgent lane replaces the status stream, machine reports move to one page plus history, vault notes are checked on save, projects can isolate recall to their own folders, and Antigravity gains memory tools, automatic recall, and aligned workflow docs (paired with [crickets v8.2.0](https://github.com/alexherrero/crickets/releases/tag/v8.2.0)).
+> **Latest release: [v10.12.0](https://github.com/alexherrero/agentm/releases/tag/v10.12.0).** AgentM installs from a release, with no clone. One command installs the latest release package, the memory daemon as a login service on macOS and Linux, a memory folder and the memory tools for Claude Code and Antigravity; `agentm-update` updates it and rolls it back. Nothing installed looks for a clone any more, a change can be tried in a dev session and as a candidate before it is released, and the background jobs and the memory daemon run on Linux.
 
 ---
 
