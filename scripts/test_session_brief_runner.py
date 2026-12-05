@@ -96,7 +96,7 @@ class TheBriefReadsTheCycleWhereTheRunnerWritesIt(unittest.TestCase):
                 mock.patch.dict(os.environ, without, clear=True), \
                 mock.patch.object(Path, "home", return_value=Path(td)):
             self.assertEqual(session_brief.default_runner_cycle_path(),
-                             Path(td) / ".cache" / "agentm" / "runner" / "last-cycle.json")
+                             Path(td) / ".agentm" / "runner" / "state" / "last-cycle.json")
 
     def test_a_refusal_the_runner_left_reaches_the_brief_by_default(self):
         with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": td}):

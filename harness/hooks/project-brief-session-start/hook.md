@@ -37,12 +37,7 @@ Plan: <vault>/projects/agentm/tasks/build-the-brief/plan.md
 
 ## Install
 
-The install's hook list merges this directory's settings fragment like every other hook's. On a source-mode install, register it by hand once the clone carries it:
-
-```bash
-ln -s ~/Antigravity/agentm/harness/hooks/project-brief-session-start ~/.claude/hooks/project-brief-session-start
-python3 ~/Antigravity/agentm/scripts/merge-settings-fragment.py ~/.claude/settings.json ~/Antigravity/agentm/harness/hooks/project-brief-session-start/settings-fragment-bash.json --command "bash $HOME/.claude/hooks/project-brief-session-start/project-brief-session-start.sh"
-```
+The install's hook list merges this directory's settings fragment like every other hook's. On an installed release the `agentm` plugin registers it; nothing is registered by hand.
 
 ## Antigravity equivalent
 

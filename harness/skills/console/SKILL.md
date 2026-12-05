@@ -14,11 +14,10 @@ version: 0.1.0
 
 ## Where agentm is
 
-Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, else, on a machine still installed from a clone, that clone. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
 
 ```bash
 AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
-[ -n "${AGENTM_HOME:-}" ] || [ -d "$AGENTM" ] || AGENTM="$(bash ~/.claude/hooks/lib/locate-agentm.sh)"
 ```
 
 ## Modes

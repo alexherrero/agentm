@@ -45,13 +45,14 @@ class TestHarnessContextHook(unittest.TestCase):
             json.dumps({"vault_project": "myfixtureproj"}), encoding="utf-8",
         )
         # Fake HOME so the hook resolves harness_memory.py from THIS repo
-        # (config.source_clones.agentm = repo root) regardless of machine layout.
+        # (a `current` link in the scratch HOME) regardless of machine layout.
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
         (self.fake_home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"schema_version": 2, "source_clones": {"agentm": str(_REPO)}}),
-            encoding="utf-8",
-        )
+            json.dumps({"schema_version": 2}), encoding="utf-8")
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()

@@ -306,11 +306,6 @@ type Config struct {
 	// DefaultRunnerState). Health grades how long ago the last cycle began.
 	RunnerState string
 
-	// SourceClone is the agentm clone the install runs from
-	// (`source_clones.agentm`), empty for a release install. `agentmd status`
-	// compares the running daemon's build commit with its HEAD.
-	SourceClone string
-
 	// ConfigPath is the file the above was read from, for reporting.
 	ConfigPath string
 }
@@ -893,13 +888,6 @@ func Load(opts Options) (*Config, error) {
 		c.RunnerState = expandHome(v)
 	}
 
-	// A nested object, unlike the dotted keys above: the installer writes it.
-	if clones, ok := raw["source_clones"].(map[string]any); ok {
-		if v, ok := clones["agentm"].(string); ok && strings.TrimSpace(v) != "" {
-			c.SourceClone = expandHome(strings.TrimSpace(v))
-		}
-	}
-
 	c.loadRules(time.Now())
 	if err := c.checkMemorySpaceIsReadable(); err != nil {
 		return nil, err
@@ -1006,33 +994,19 @@ func DefaultBackupLog() string {
 	return filepath.Join(home, "Library", "Logs", "vault-backup.log")
 }
 
-func isDir(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.IsDir()
-}
-
 // DefaultRunnerState is the runner's state directory: `$AGENTM_RUNNER_HOME/state`,
-// else `~/.agentm/runner/state` on a machine whose runner has moved there (it
-// holds `jobs` and `state`), else `~/.cache/agentm/runner`, honouring
-// `XDG_CACHE_HOME`. The rule the runner's own `state.default_state_root` follows.
+// else `~/.agentm/runner/state`, and nothing else (task 211). The rule the
+// runner's own `state.default_state_root` follows; the old cache root is read
+// only by `agentm-runner migrate`.
 func DefaultRunnerState() string {
 	if v := os.Getenv("AGENTM_RUNNER_HOME"); v != "" {
 		return filepath.Join(expandHome(v), "state")
 	}
 	home, err := os.UserHomeDir()
-	if err == nil {
-		moved := filepath.Join(home, ".agentm", "runner")
-		if isDir(filepath.Join(moved, "jobs")) && isDir(filepath.Join(moved, "state")) {
-			return filepath.Join(moved, "state")
-		}
-	}
-	if v := os.Getenv("XDG_CACHE_HOME"); v != "" {
-		return filepath.Join(v, "agentm", "runner")
-	}
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".cache", "agentm", "runner")
+	return filepath.Join(home, ".agentm", "runner", "state")
 }
 
 // DefaultConfigPath is the kernel config the installer writes, under

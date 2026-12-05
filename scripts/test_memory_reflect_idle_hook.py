@@ -10,7 +10,7 @@ marker names. It touches nothing else in `.harness/` and NEVER blocks session
 start.
 
 Hermetic: a fake `HOME` whose `.claude/.agentm-config.json` resolves the memory
-scripts to THIS repo via `source_clones.agentm`.
+scripts to THIS repo via a `current` link in the scratch HOME.
 
 Run: python3 scripts/test_memory_reflect_idle_hook.py
 Skipped on non-POSIX (bash hook).
@@ -64,9 +64,10 @@ class TestMemoryReflectIdleHook(unittest.TestCase):
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
         (self.fake_home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"schema_version": 2, "source_clones": {"agentm": str(_REPO)}}),
-            encoding="utf-8",
-        )
+            json.dumps({"schema_version": 2}), encoding="utf-8")
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)

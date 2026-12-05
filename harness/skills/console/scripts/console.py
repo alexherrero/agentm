@@ -372,7 +372,7 @@ def section_runner_jobs(repo_root: "Path | None", *, state_root: "Path | None" =
     except ImportError as e:
         return f"Runner jobs: n/a ({e})"
     try:
-        jobs = rmanifest.load_manifests(rhome.jobs_dir(repo_root))
+        jobs = rmanifest.load_manifests(rhome.jobs_dir())
     except (rmanifest.ManifestError, OSError) as e:
         # OSError (e.g. a directory matching *.yaml/*.yml under .harness/jobs/,
         # which load_manifests() doesn't itself guard against) alongside the
@@ -381,7 +381,7 @@ def section_runner_jobs(repo_root: "Path | None", *, state_root: "Path | None" =
         return f"Runner jobs: n/a ({e})"
     real_jobs = [j for j in jobs if not j.dry_run]
     if not real_jobs:
-        return f"Runner jobs: none registered (or all still dry-run) under {rhome.jobs_dir(repo_root)}"
+        return f"Runner jobs: none registered (or all still dry-run) under {rhome.jobs_dir()}"
     now = now if now is not None else time.time()
     lines = []
     for job in sorted(real_jobs, key=lambda j: j.name):

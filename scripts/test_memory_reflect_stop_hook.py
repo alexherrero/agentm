@@ -10,7 +10,7 @@ every absent-input path (no stdin / no session_id / transcript missing / no
 resolver / no vault); and it NEVER blocks session end.
 
 Hermetic: a fake `HOME` whose `.claude/.agentm-config.json` resolves the memory
-scripts to THIS repo via `source_clones.agentm`, and which doubles as the
+scripts to THIS repo via a `current` link in the scratch HOME, and which doubles as the
 `~/.claude/projects/<cwd-slug>/<sid>.jsonl` transcript root the hook computes.
 
 Run: python3 scripts/test_memory_reflect_stop_hook.py
@@ -50,9 +50,10 @@ class TestMemoryReflectStopHook(unittest.TestCase):
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
         (self.fake_home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"schema_version": 2, "source_clones": {"agentm": str(_REPO)}}),
-            encoding="utf-8",
-        )
+            json.dumps({"schema_version": 2}), encoding="utf-8")
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()

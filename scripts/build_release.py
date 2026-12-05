@@ -59,7 +59,7 @@ INCLUDE = (
     "scripts/payload_render.py",
     "scripts/process_seam.py", "scripts/project_brief.py", "scripts/project_config.py",
     "scripts/queue_status_lite.py", "scripts/repo_registry.py", "scripts/runner/*.py",
-    "scripts/sibling_repo_root.py", "scripts/status.py", "scripts/storage_device_local.py",
+    "scripts/status.py", "scripts/storage_device_local.py",
     "scripts/storage_seam.py", "scripts/tracker.py", "scripts/vault_backend_stub.py",
     "scripts/vault_lock.py",
     "scripts/vault_note_check.py", "scripts/vault_project.py",

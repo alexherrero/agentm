@@ -169,7 +169,10 @@ if (-not (Test-Path -LiteralPath $configPath)) {
 } else {
     $config = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
     if (-not $config.harness_version) { Write-Host 'FAIL: harness_version missing'; $fail = $true }
-    if (-not $config.installer_source) { Write-Host 'FAIL: installer_source missing'; $fail = $true }
+    # Task 211: an install records no clone.
+    foreach ($k in @('source_clones', 'installer_source')) {
+        if ($config.PSObject.Properties.Name -contains $k) { Write-Host "FAIL: $k is a retired clone record"; $fail = $true }
+    }
 }
 
 if ($fail) {

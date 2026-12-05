@@ -194,8 +194,9 @@ class TestInstall(_Case):
         cfg.chmod(0o600)
         self.ok()
         data = json.loads(cfg.read_text())
-        self.assertEqual((data["source_clones"], data["plugins.x"], data["harness_version"]),
-                         ({"agentm": "/x"}, 1, f"v{_V4}"))
+        # Task 211: the retired clone record goes; everything else stays.
+        self.assertNotIn("source_clones", data)
+        self.assertEqual((data["plugins.x"], data["harness_version"]), (1, f"v{_V4}"))
         self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
 
     def test_from_a_file(self) -> None:

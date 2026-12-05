@@ -8,8 +8,8 @@
 # $AGENTM_INSTALL_PREFIX (default ~/.claude/) and are shared by every project
 # on the host. The per-project install (`--scope project`) that copied a
 # `.claude/` tree into each target repo is retired; so is `--update`, because
-# re-running this installer IS the refresh — source-mode installs are symlinks
-# that never go stale, and release-mode installs re-copy every run.
+# re-running this installer IS the refresh: it re-copies every run. A machine
+# that runs a released package is refreshed by agentm-update instead.
 #
 # Options:
 #   --local-state  Opt this machine into repo-local (vault-less) harness state:
@@ -187,8 +187,8 @@ fi
 # agentm's installer no longer auto-clones + invokes crickets's install.sh —
 # crickets dropped its bespoke per-host installer in favor of NATIVE plugins
 # (Claude Code / Antigravity marketplaces). Operators install crickets via its
-# one-line bootstrap (`bash ~/Antigravity/crickets/bootstrap.sh`) or the host's
-# native `plugin install`. The two repos are now decoupled at install time.
+# one-line bootstrap (crickets' `bootstrap.sh`, fetched from GitHub) or the
+# host's native `plugin install`. The two repos are now decoupled at install time.
 
 # ── first-run vault detection (v4.5.1 task 4) ───────────────────────────────
 # Probe likely Obsidian-vault locations under Google Drive, present numbered
@@ -411,8 +411,7 @@ with open(sys.argv[2], 'w', encoding='utf-8') as fh:
 
 # ── install dispatch ────────────────────────────────────────────────────────
 # Install customizations into $AGENTM_INSTALL_PREFIX (default ~/.claude/) via
-# the symlink (source mode) or copy (release mode) primitive. Nothing
-# per-project is created: state lives in the vault (V4 #26), and the
+# the copy primitive. Nothing per-project is created: state lives in the vault (V4 #26), and the
 # per-project install flow is retired.
 
 _CUSTOM_INSTALL_PREFIX=0
@@ -426,61 +425,31 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-# Detect install mode (source vs release)
-DETECT_JSON="$(python3 "$HARNESS_ROOT/lib/install/python/install_state.py" detect 2>/dev/null || echo '{"mode":"release","source_clones":{}}')"
-MODE="$(echo "$DETECT_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin).get('mode', 'release'))")"
-echo "    install mode: $MODE"
-
-if [[ "$MODE" == "source" ]]; then
-  # Source-mode: symlink customizations subset from source clones
-  SOURCE_FLAGS=()
-  [[ -d "$HOME/Antigravity/agentm" ]] && SOURCE_FLAGS+=(--agentm "$HOME/Antigravity/agentm")
-  if [[ ${#SOURCE_FLAGS[@]} -gt 0 ]]; then
-    _SYM_OUT="$(python3 "$HARNESS_ROOT/lib/install/python/install_symlinks.py" \
-      "$USER_INSTALL_PREFIX" "${SOURCE_FLAGS[@]}" 2>/dev/null || echo '{}')"
-    _SYM_REAPED="$(printf '%s' "$_SYM_OUT" | python3 -c "import json,sys; d=json.load(sys.stdin); v=d.get('reaped') or []; print('\n'.join(v))" 2>/dev/null || true)"
-    if [[ -n "$_SYM_REAPED" ]]; then
-      _SYM_REAP_COUNT="$(printf '%s\n' "$_SYM_REAPED" | wc -l | tr -d ' ')"
-      echo "    symlinks: created (reaped $_SYM_REAP_COUNT orphan(s):"
-      printf '%s\n' "$_SYM_REAPED" | sed 's/^/      - /'
-      echo "    )"
-    else
-      echo "    symlinks: created"
-    fi
-  fi
-else
-  # Release-mode: copy customizations from this harness's source tree
-  # (the operator who ran install.sh has the source available right here).
-  # Walk relevant dirs.
-  # harness/{agents,skills,hooks} each need their own name as the
-  # destination's top-level dir (install_copy.py relativizes against
-  # source_dir, so copying straight into $USER_INSTALL_PREFIX drops that
-  # segment entirely — mirrors install_symlinks.py's explicit
-  # "agents/{name}" / "skills/{name}" / "hooks/{name}" destination
-  # mapping, the source-mode reference this release-mode path must match).
-  for src_subdir in harness/agents harness/skills harness/hooks; do
-    if [[ -d "$HARNESS_ROOT/$src_subdir" ]]; then
-      python3 "$HARNESS_ROOT/lib/install/python/install_copy.py" \
-        "$HARNESS_ROOT/$src_subdir" "$USER_INSTALL_PREFIX/$(basename "$src_subdir")" >/dev/null 2>&1 || true
-    fi
-  done
-  # adapters/claude-code already nests commands/, skills/, agents/ as its
-  # own immediate children — copying it straight into the prefix is correct
-  # as-is, unlike the harness/* trio above.
-  if [[ -d "$HARNESS_ROOT/adapters/claude-code" ]]; then
+# Copy customizations from this tree into the prefix. There is no source mode
+# any more (task 211): an install never links a clone.
+# harness/{agents,skills,hooks} each need their own name as the destination's
+# top-level dir (install_copy.py relativizes against source_dir, so copying
+# straight into $USER_INSTALL_PREFIX would drop that segment).
+for src_subdir in harness/agents harness/skills harness/hooks; do
+  if [[ -d "$HARNESS_ROOT/$src_subdir" ]]; then
     python3 "$HARNESS_ROOT/lib/install/python/install_copy.py" \
-      "$HARNESS_ROOT/adapters/claude-code" "$USER_INSTALL_PREFIX" >/dev/null 2>&1 || true
+      "$HARNESS_ROOT/$src_subdir" "$USER_INSTALL_PREFIX/$(basename "$src_subdir")" >/dev/null 2>&1 || true
   fi
-  # User-scope helper scripts. telemetry.sh roots across multiple projects
-  # (`--all` scans ~/Antigravity etc.) so it belongs at <prefix>/scripts/,
-  # not per-project. Mirrors install_symlinks.py source-mode behavior.
-  if [[ -f "$HARNESS_ROOT/templates/scripts/telemetry.sh" ]]; then
-    mkdir -p "$USER_INSTALL_PREFIX/scripts"
-    cp "$HARNESS_ROOT/templates/scripts/telemetry.sh" "$USER_INSTALL_PREFIX/scripts/telemetry.sh"
-    chmod +x "$USER_INSTALL_PREFIX/scripts/telemetry.sh"
-  fi
-  echo "    customizations: copied"
+done
+# adapters/claude-code already nests commands/, skills/, agents/ as its own
+# immediate children, so it copies straight into the prefix.
+if [[ -d "$HARNESS_ROOT/adapters/claude-code" ]]; then
+  python3 "$HARNESS_ROOT/lib/install/python/install_copy.py" \
+    "$HARNESS_ROOT/adapters/claude-code" "$USER_INSTALL_PREFIX" >/dev/null 2>&1 || true
 fi
+# User-scope helper scripts. telemetry.sh roots across multiple projects, so
+# it belongs at <prefix>/scripts/, not per-project.
+if [[ -f "$HARNESS_ROOT/templates/scripts/telemetry.sh" ]]; then
+  mkdir -p "$USER_INSTALL_PREFIX/scripts"
+  cp "$HARNESS_ROOT/templates/scripts/telemetry.sh" "$USER_INSTALL_PREFIX/scripts/telemetry.sh"
+  chmod +x "$USER_INSTALL_PREFIX/scripts/telemetry.sh"
+fi
+echo "    customizations: copied"
 
 # V4 #39: merge installed hooks' settings fragments into <prefix>/settings.json
 # (the pre-v4.6.1 gap — hook dirs landed but nothing fired). Produces a
@@ -492,19 +461,9 @@ _agentm_merge_user_hook_fragments "$USER_INSTALL_PREFIX" "$_AGENTM_FRAG_RECORDS"
 python3 "$HARNESS_ROOT/lib/install/python/install_state.py" persist \
   "$USER_INSTALL_PREFIX" \
   --harness-version "$HARNESS_VERSION" \
-  --installer-source "$HARNESS_ROOT/install.sh" \
   --fragments-file "$_AGENTM_FRAG_RECORDS" \
   "${PERSIST_STATE_MODE_ARGS[@]+"${PERSIST_STATE_MODE_ARGS[@]}"}" > /dev/null
 rm -f "$_AGENTM_FRAG_RECORDS"
-
-# Install agentm-update launcher to ~/.local/bin (if writable)
-USER_BIN="${HOME}/.local/bin"
-mkdir -p "$USER_BIN"
-if [[ -f "$HARNESS_ROOT/templates/bin/agentm-update" ]]; then
-  cp "$HARNESS_ROOT/templates/bin/agentm-update" "$USER_BIN/agentm-update"
-  chmod +x "$USER_BIN/agentm-update"
-  echo "    launcher: $USER_BIN/agentm-update (add ~/.local/bin to PATH if not already)"
-fi
 
 # v4.5.1 task 4 — first-run vault detection (idempotent; --force-vault-prompt
 # re-fires when set; CI + non-Darwin auto-skip with one-line notice).

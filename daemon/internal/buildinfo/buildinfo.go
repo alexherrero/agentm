@@ -1,5 +1,4 @@
-// Package buildinfo says which source a daemon binary was built from, and how
-// that source stands against a clone on this machine.
+// Package buildinfo says which source a daemon binary was built from.
 //
 // `agentmd status` printed `0.1.0-dev` whatever was built, so a daemon behind
 // `main` read exactly like a current one (#819). A stale daemon is a daemon
@@ -16,11 +15,7 @@
 package buildinfo
 
 import (
-	"fmt"
-	"os/exec"
 	"runtime/debug"
-	"strconv"
-	"strings"
 )
 
 // Set with -X by scripts/daemon-ldflags.sh. Empty in any other build.
@@ -97,68 +92,4 @@ func short(sha string) string {
 		return sha[:8]
 	}
 	return sha
-}
-
-// Clone is how a clone's HEAD stands against a build's commit.
-type Clone struct {
-	Dir  string
-	Head string
-	// Ahead counts commits HEAD has that the build lacks; Behind the reverse.
-	Ahead, Behind int
-	// DaemonAhead counts the Ahead commits that touch daemon/: the ones a
-	// rebuild would compile in. The rest change nothing in the binary.
-	DaemonAhead int
-	// Err says why the comparison could not be made. The other fields are then
-	// whatever was read before it failed.
-	Err string
-}
-
-// CompareClone reads dir's HEAD and counts the commits between it and commit.
-// Local only: it reads what the clone already has and never fetches.
-func CompareClone(dir, commit string) Clone {
-	out := Clone{Dir: dir}
-	head, err := git(dir, "rev-parse", "HEAD")
-	if err != nil {
-		out.Err = "not a readable git clone"
-		return out
-	}
-	out.Head = head
-	if commit == "" {
-		out.Err = "the build recorded no commit"
-		return out
-	}
-	if _, err := git(dir, "cat-file", "-e", commit+"^{commit}"); err != nil {
-		out.Err = "the build's commit " + short(commit) + " is not in this clone"
-		return out
-	}
-	counts, err := git(dir, "rev-list", "--left-right", "--count", commit+"...HEAD")
-	if err != nil {
-		out.Err = "git could not count the commits between them"
-		return out
-	}
-	fields := strings.Fields(counts)
-	if len(fields) != 2 {
-		out.Err = "git could not count the commits between them"
-		return out
-	}
-	out.Behind, _ = strconv.Atoi(fields[0])
-	out.Ahead, _ = strconv.Atoi(fields[1])
-	if out.Ahead > 0 {
-		n, err := git(dir, "rev-list", "--count", commit+"..HEAD", "--", "daemon")
-		if err != nil {
-			out.Err = "git could not count the daemon/ commits"
-			return out
-		}
-		out.DaemonAhead, _ = strconv.Atoi(n)
-	}
-	return out
-}
-
-func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
-	}
-	return strings.TrimSpace(string(out)), nil
 }

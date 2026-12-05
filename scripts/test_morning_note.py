@@ -881,7 +881,8 @@ class TheRunnerDirectoryIsTheRunnersOwn(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
                 mock.patch.dict(os.environ, {**without, "XDG_CACHE_HOME": td}, clear=True), \
                 mock.patch.object(Path, "home", return_value=Path(td)):
-            self.assertEqual(mn.default_runner_state(), Path(td) / "agentm" / "runner")
+            # The cache root moves nothing (task 211).
+            self.assertEqual(mn.default_runner_state(), Path(td) / ".agentm" / "runner" / "state")
             self.assertEqual(mn.default_runner_state(), runner_state.default_state_root())
 
     def test_with_no_cache_root_set(self):
@@ -891,11 +892,7 @@ class TheRunnerDirectoryIsTheRunnersOwn(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
                 mock.patch.dict(os.environ, without, clear=True), \
                 mock.patch.object(Path, "home", return_value=Path(td)):
-            self.assertEqual(mn.default_runner_state(), Path(td) / ".cache" / "agentm" / "runner")
-            self.assertEqual(mn.default_runner_state(), runner_state.default_state_root())
-            # A machine that has moved reads the runner home (task 209).
-            for d in ("jobs", "state"):
-                (Path(td) / ".agentm" / "runner" / d).mkdir(parents=True)
+            # The runner home, moved to or not (task 211).
             self.assertEqual(mn.default_runner_state(), Path(td) / ".agentm" / "runner" / "state")
             self.assertEqual(mn.default_runner_state(), runner_state.default_state_root())
 
@@ -918,36 +915,17 @@ from engine_state_isolation import isolate_module  # noqa: E402
 isolate_module(globals())
 
 
-class TheCloneLine(_Night):
-    """The clone every scheduled job ran from, behind origin/main (#815). The
-    jobs ran anyway, by the operator's ruling; the morning is where it is heard."""
+class NoCloneLine(_Night):
+    """Task 211: jobs run from an installed release, so the note no longer
+    reports how a primary clone stood against main."""
 
-    def _note(self, clone_repo):
+    def test_the_note_names_no_clone(self):
         dated, _, _ = mn.build(self.vault, now=NOW, engine_dir=self.engine,
-                               runner_dir=self.runner, rollup=self.rollup, ask=_ask_fine,
-                               clone_repo=clone_repo)
-        return dated.read_text(encoding="utf-8")
-
-    def test_behind_by_two_is_named_under_what_needs_you(self):
-        from test_clone_drift import clone_pair, commit, git
-        work, other = clone_pair(self.root)
-        commit(other, "b.md")
-        commit(other, "the fix.md")
-        git(other, "push", "-q", "origin", "main")
-        git(work, "fetch", "-q", "origin")
-        text = self._note(work)
-        self.assertIn("**The primary clone is 2 commits behind main; the newest it lacks is ", text)
-        self.assertIn('"the fix.md"', text)
-        needs = text.split("## What needs you", 1)[1]
-        self.assertIn("primary clone is 2 commits behind", needs)
-
-    def test_level_says_nothing(self):
-        from test_clone_drift import clone_pair
-        work, _ = clone_pair(self.root)
-        self.assertNotIn("primary clone", self._note(work))
-
-    def test_no_clone_named_says_nothing(self):
-        self.assertNotIn("primary clone", self._note(None))
+                               runner_dir=self.runner, rollup=self.rollup, ask=_ask_fine)
+        text = dated.read_text(encoding="utf-8")
+        self.assertNotIn("primary clone", text)
+        self.assertNotIn("older code", text)
+        self.assertFalse(hasattr(mn, "clone_drift"))
 
 
 class TheRunnerPulse(_Night):

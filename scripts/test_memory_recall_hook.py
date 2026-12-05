@@ -12,7 +12,7 @@ Both state modes are covered via the vault axis: vault-present (recall emits) vs
 no-vault / repo-local (recall silent, exit 0).
 
 Hermetic: a fake `HOME` whose `.claude/.agentm-config.json` resolves the memory
-scripts to THIS repo via `source_clones.agentm` (CI has no `~/.claude` nor a
+scripts to THIS repo via a `current` link in the scratch HOME (CI has no `~/.claude` nor a
 `~/Antigravity/agentm` clone, so without this the hook would correctly skip and
 the fires-case couldn't be exercised). The fixture vault is selected via
 MEMORY_VAULT_PATH (env wins in the resolver).
@@ -51,9 +51,10 @@ class TestMemoryRecallSessionStartHook(unittest.TestCase):
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
         (self.fake_home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"schema_version": 2, "source_clones": {"agentm": str(_REPO)}}),
-            encoding="utf-8",
-        )
+            json.dumps({"schema_version": 2}), encoding="utf-8")
+        # An installed release, reached through `current` (task 211: no clone record).
+        (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
+        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()

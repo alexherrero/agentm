@@ -157,7 +157,9 @@ python3 -c "
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d.get('harness_version'), 'harness_version missing'
-assert d.get('installer_source'), 'installer_source missing'
+# Task 211: an install records no clone.
+for k in ('source_clones', 'installer_source'):
+    assert k not in d, k + ' is a retired clone record'
 " "$PREFIX/.agentm-config.json" \
   || { echo "FAIL: $PREFIX/.agentm-config.json invalid or incomplete" >&2; fail=1; }
 

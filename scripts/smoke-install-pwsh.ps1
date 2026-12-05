@@ -13,11 +13,9 @@
 # and ~/.gemini/GEMINI.md) off $HOME. Without the fake HOME this suite would
 # rewrite the developer's real launcher.
 #
-# The fake HOME also FORCES RELEASE MODE (no ~/Antigravity/agentm clone at it),
-# which is load-bearing: a developer running this locally on a machine with a
-# real clone would otherwise silently exercise source mode and mask a
-# release-mode-only regression — the bug class that once landed
-# harness/{agents,skills,hooks} flat under the prefix instead of nested.
+# An install always copies (task 211 retired the source mode that symlinked a
+# detected clone), so the copy path this suite checks is the only one. It once
+# landed harness/{agents,skills,hooks} flat under the prefix instead of nested.
 
 $ErrorActionPreference = 'Stop'
 $HarnessRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -47,7 +45,7 @@ try {
 
     $fail = $false
 
-    # ── release mode really was forced (keeps the rest of the run honest) ───
+    # ── the install copied, and recorded no clone (task 211) ───
     $configPath = Join-Path $prefix '.agentm-config.json'
     if (-not (Test-Path -LiteralPath $configPath)) {
         Write-Host 'FAIL: install did not write .agentm-config.json'
@@ -55,8 +53,11 @@ try {
     } else {
         $config = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
         if ($config.mode -ne 'release') {
-            Write-Host "FAIL: .agentm-config.json mode is not 'release' despite the empty fake HOME: $($config.mode)"
+            Write-Host "FAIL: .agentm-config.json mode is not 'release': $($config.mode)"
             $fail = $true
+        }
+        foreach ($k in @('source_clones', 'installer_source')) {
+            if ($config.PSObject.Properties.Name -contains $k) { Write-Host "FAIL: .agentm-config.json records a clone ($k)"; $fail = $true }
         }
     }
 

@@ -8,9 +8,11 @@ The runner home is `$AGENTM_RUNNER_HOME`, else `~/.agentm/runner`:
 
 It is per-machine data that outlives any release, so it is not in the release.
 
-Until task 211 a machine that has not migrated keeps what it has: jobs and the
-budget in `<tree>/.harness/`, state in `~/.cache/agentm/runner`. `migrate` makes
-`jobs/` last, so an interrupted move leaves the machine on the old setup.
+There is no other place (task 211). A machine that still keeps its jobs and
+budget in a clone's `.harness/` and its state in `~/.cache/agentm/runner` moves
+them once with `agentm-runner migrate --from <clone>`, whose input is that
+clone; until it does, the runner finds no jobs. `migrate` makes `jobs/` last, so
+an interrupted move can be run again.
 """
 from __future__ import annotations
 
@@ -36,13 +38,13 @@ class MigrationError(RuntimeError):
     """The move was refused or could not be finished; nothing was switched."""
 
 
-def jobs_dir(tree: Path) -> Path:
-    return state_mod.runner_home() / "jobs" if state_mod.home_in_use() else Path(tree) / ".harness" / "jobs"
+def jobs_dir() -> Path:
+    return state_mod.runner_home() / "jobs"
 
 
-def budget_dir(tree: Path) -> Path:
+def budget_dir() -> Path:
     """The directory that holds `budget.yaml`."""
-    return state_mod.runner_home() if state_mod.home_in_use() else Path(tree) / ".harness"
+    return state_mod.runner_home()
 
 
 # ── the move ─────────────────────────────────────────────────────────────────

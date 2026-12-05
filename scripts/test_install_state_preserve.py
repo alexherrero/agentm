@@ -19,8 +19,6 @@ about `data["plugins"]` would not work.
 
 Both surfaces are exercised: the Python API directly, and the `persist`
 subcommand as a subprocess (the path `install.sh` actually takes).
-`--agentm-path` points at an empty temp dir to force deterministic
-release-mode detection, independent of the test host's real clone.
 
 Run: python3 scripts/test_install_state_preserve.py
 """
@@ -81,8 +79,7 @@ class _PrefixCase(unittest.TestCase):
 
     def _persist(self, **kwargs):
         return install_state.persist_install_state(
-            self.prefix, kwargs.pop("mode", "release"), kwargs.pop("source_clones", {}),
-            kwargs.pop("harness_version", "v9.6.0"), **kwargs,
+            self.prefix, kwargs.pop("harness_version", "v9.6.0"), **kwargs,
         )
 
 
@@ -96,7 +93,7 @@ class PluginNamespacedKeysSurviveTests(_PrefixCase):
             "vault_path": None, "installer_source": "/old/install.sh",
             **_LIVE_KEYS,
         })
-        self._persist(harness_version="v9.6.0", installer_source="/new/install.sh")
+        self._persist(harness_version="v9.6.0")
         cfg = self._config()
         for key, value in _LIVE_KEYS.items():
             with self.subTest(key=key):
@@ -113,17 +110,11 @@ class PluginNamespacedKeysSurviveTests(_PrefixCase):
             "installer_source": "/old/install.sh",
             **_LIVE_KEYS,
         })
-        self._persist(
-            mode="source", source_clones={"agentm": "/srv/agentm"},
-            harness_version="v9.6.0", installed_at="2026-08-02T12:00:00Z",
-            installer_source="/new/install.sh",
-        )
+        self._persist(harness_version="v9.6.0", installed_at="2026-08-02T12:00:00Z")
         cfg = self._config()
-        self.assertEqual(cfg["mode"], "source")
-        self.assertEqual(cfg["source_clones"], {"agentm": "/srv/agentm"})
+        self.assertEqual(cfg["mode"], "release")
         self.assertEqual(cfg["harness_version"], "v9.6.0")
         self.assertEqual(cfg["installed_at"], "2026-08-02T12:00:00Z")
-        self.assertEqual(cfg["installer_source"], "/new/install.sh")
         self.assertEqual(cfg["schema_version"], 2)
         # ...and the unmanaged keys came through the same write untouched.
         self.assertEqual(cfg["plugins.autonomy.email_to"], _LIVE_KEYS["plugins.autonomy.email_to"])
@@ -177,7 +168,9 @@ class RetiredKeyTests(_PrefixCase):
     Under the old rebuild, a key vanished the moment its write site went away.
     Under the merge it would live forever, so retiring one takes an entry in
     `_RETIRED_KEYS`. `version` — schema v1's field, replaced by
-    `schema_version` in v4.5.1 — is the shipped case.
+    `schema_version` in v4.5.1 — is the first case; `source_clones` and
+    `installer_source`, the clone records retired with source mode in task 211,
+    are the others.
     """
 
     def test_legacy_version_key_is_dropped_on_migration(self) -> None:
@@ -197,7 +190,17 @@ class RetiredKeyTests(_PrefixCase):
 
     def test_retired_set_is_the_only_deletion_mechanism(self) -> None:
         """Guard the contract itself: nothing gets retired by accident."""
-        self.assertEqual(install_state._RETIRED_KEYS, frozenset({"version"}))
+        self.assertEqual(install_state._RETIRED_KEYS,
+                         frozenset({"version", "source_clones", "installer_source"}))
+
+    def test_the_clone_records_are_dropped(self) -> None:
+        self._write_config({"schema_version": 2, "mode": "source", "source_clones": {"agentm": "/x"},
+                            "installer_source": "/x/install.sh", "storage.backend": "vault"})
+        self._persist()
+        cfg = self._config()
+        self.assertNotIn("source_clones", cfg)
+        self.assertNotIn("installer_source", cfg)
+        self.assertEqual((cfg["mode"], cfg["storage.backend"]), ("release", "vault"))
 
 
 class ScrubbedKeyTests(_PrefixCase):
@@ -233,12 +236,10 @@ class OptionalManagedFieldTests(_PrefixCase):
     """Omitting an optional managed field means "not managing it this run",
     not "assert it is absent" — so a prior value stands."""
 
-    def test_fragments_and_installer_source_carry_forward_when_omitted(self) -> None:
-        self._persist(installer_source="/srv/install.sh",
-                      fragments=[{"path": "p", "sha256": "s"}])
-        self._persist()  # the agentm-update path: neither flag supplied
+    def test_fragments_carry_forward_when_omitted(self) -> None:
+        self._persist(fragments=[{"path": "p", "sha256": "s"}])
+        self._persist()  # no flag supplied
         cfg = self._config()
-        self.assertEqual(cfg["installer_source"], "/srv/install.sh")
         self.assertEqual(cfg["fragments"], [{"path": "p", "sha256": "s"}])
 
     def test_explicitly_supplied_fragments_replace_the_prior(self) -> None:
@@ -280,7 +281,6 @@ class CliPreservationTests(_PrefixCase):
         return subprocess.run(
             [sys.executable, str(_INSTALL_STATE), "persist", str(self.prefix),
              "--harness-version", "v9.6.0",
-             "--agentm-path", str(self.fake_agentm),
              *extra],
             capture_output=True, text=True,
         )
@@ -293,7 +293,7 @@ class CliPreservationTests(_PrefixCase):
         })
         frags = self.root / "frags.json"
         frags.write_text(json.dumps([{"path": "p", "sha256": "s"}]), encoding="utf-8")
-        r = self._run("--installer-source", "/srv/install.sh", "--fragments-file", str(frags))
+        r = self._run("--fragments-file", str(frags))
         self.assertEqual(r.returncode, 0, r.stderr)
         cfg = self._config()
         self.assertEqual({k: cfg.get(k) for k in _LIVE_KEYS}, _LIVE_KEYS)

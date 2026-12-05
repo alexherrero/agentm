@@ -15,12 +15,10 @@
 # rewrite the developer's real launcher and rebuild their running daemon — which
 # is exactly what happened while this suite was being rewritten.
 #
-# The fake HOME also FORCES RELEASE MODE (no ~/Antigravity/agentm clone at it),
-# which is load-bearing rather than incidental: a developer running this locally
-# on a machine with a real clone would otherwise silently exercise source mode
-# and mask a release-mode-only regression — the exact bug class that once landed
-# harness/{agents,skills,hooks} flat under the prefix instead of nested,
-# invisible until CI hit the release path with no clone to fall back on.
+# An install always copies (task 211 retired the source mode that symlinked a
+# detected clone), so the copy path this test checks is the only path there is.
+# It once landed harness/{agents,skills,hooks} flat under the prefix instead of
+# nested, invisible until CI hit it with no clone to fall back on.
 
 set -euo pipefail
 
@@ -42,10 +40,13 @@ run_install > "$SCRATCH/install.log"
 
 fail=0
 
-# ── release mode really was forced (keeps the rest of the run honest) ───────
+# ── the install copied, and recorded no clone (task 211) ───────────────────
 if ! grep -q '"mode": "release"' "$PREFIX/.agentm-config.json"; then
-  echo "FAIL: .agentm-config.json mode is not 'release' despite the empty fake HOME —" >&2
-  echo "      the trick that keeps this test exercising the release path didn't work" >&2
+  echo "FAIL: .agentm-config.json mode is not 'release'" >&2
+  fail=1
+fi
+if grep -qE '"(source_clones|installer_source)"' "$PREFIX/.agentm-config.json"; then
+  echo "FAIL: .agentm-config.json records a clone (source_clones or installer_source)" >&2
   fail=1
 fi
 
@@ -77,9 +78,10 @@ for p in "${expected[@]}"; do
   fi
 done
 
-# The PATH launcher lands under $HOME, not the prefix.
-if [[ ! -x "$FAKE_HOME/.local/bin/agentm-update" ]]; then
-  echo "MISSING: \$HOME/.local/bin/agentm-update (the update launcher)" >&2
+# agentm-update is the released package's; an install from a working copy
+# writes no launcher that would re-run it (task 211).
+if [[ -e "$FAKE_HOME/.local/bin/agentm-update" ]]; then
+  echo "FAIL: \$HOME/.local/bin/agentm-update was written by an install from a working copy" >&2
   fail=1
 fi
 

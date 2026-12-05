@@ -2160,7 +2160,7 @@ class TestRepoRegistryCLI(unittest.TestCase):
 
 
 # -----------------------------------------------------------------------------
-# V4 #30 plan #22 task 3 — install_state probe + persist
+# V4 #30 plan #22 task 3 — install_state persist (the clone probe is gone, task 211)
 # -----------------------------------------------------------------------------
 
 _INSTALL_STATE_PATH = _HERE.parent / "lib" / "install" / "python" / "install_state.py"
@@ -2171,63 +2171,6 @@ sys.modules["install_state"] = install_state
 _spec_is.loader.exec_module(install_state)
 
 
-def _fake_agentm_clone(root: Path) -> Path:
-    """Build a fixture directory shaped like an agentm source clone."""
-    p = root / "agentm"
-    p.mkdir(parents=True)
-    (p / ".git").mkdir()
-    (p / "harness").mkdir()
-    return p
-
-
-class TestDetectSourceClones(unittest.TestCase):
-    """V4 #30 task 3: detect_source_clones probe (agentm-only since the crickets decouple)."""
-
-    def test_neither_clone_present(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            clones = install_state.detect_source_clones(agentm_path=base / "agentm")
-            self.assertEqual(clones, {})
-
-    def test_agentm_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            agentm = _fake_agentm_clone(base)
-            clones = install_state.detect_source_clones(agentm_path=agentm)
-            self.assertEqual(list(clones.keys()), ["agentm"])
-            self.assertEqual(clones["agentm"], str(agentm))
-
-    def test_clone_without_required_subdirs_not_detected(self) -> None:
-        """Dir with .git but missing harness/ is NOT an agentm clone."""
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            fake = base / "agentm"
-            fake.mkdir()
-            (fake / ".git").mkdir()
-            # Missing harness/ — should not be detected
-            clones = install_state.detect_source_clones(agentm_path=fake)
-            self.assertEqual(clones, {})
-
-
-class TestDetectInstallMode(unittest.TestCase):
-    """V4 #30 task 3: install-mode decision (source vs release)."""
-
-    def test_neither_clone_yields_release_mode(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            mode, clones = install_state.detect_install_mode(agentm_path=base / "agentm")
-            self.assertEqual(mode, "release")
-            self.assertEqual(clones, {})
-
-    def test_agentm_clone_yields_source_mode(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            _fake_agentm_clone(base)
-            mode, clones = install_state.detect_install_mode(agentm_path=base / "agentm")
-            self.assertEqual(mode, "source")
-            self.assertEqual(list(clones.keys()), ["agentm"])
-
-
 class TestPersistInstallState(unittest.TestCase):
     """V4 #30 task 3: persist + read primitives."""
 
@@ -2235,7 +2178,7 @@ class TestPersistInstallState(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "prefix"
             path = install_state.persist_install_state(
-                prefix, "release", {}, "v4.3.0",
+                prefix, "v4.3.0",
                 installed_at="2026-05-27T18:00:00Z",
             )
             self.assertTrue(path.exists())
@@ -2243,7 +2186,8 @@ class TestPersistInstallState(unittest.TestCase):
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(data["schema_version"], 2)
             self.assertEqual(data["mode"], "release")
-            self.assertEqual(data["source_clones"], {})
+            self.assertNotIn("source_clones", data)
+            self.assertNotIn("installer_source", data)
             self.assertEqual(data["installed_at"], "2026-05-27T18:00:00Z")
             self.assertEqual(data["harness_version"], "v4.3.0")
             # v4.5.1 schema v2 always has vault_path field present (null when unset).
@@ -2255,14 +2199,22 @@ class TestPersistInstallState(unittest.TestCase):
     def test_persist_creates_missing_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             deep_prefix = Path(tmp) / "a" / "b" / "c"
-            install_state.persist_install_state(deep_prefix, "source", {"agentm": "/x"}, "v4.3.0")
+            install_state.persist_install_state(deep_prefix, "v4.3.0")
             self.assertTrue(deep_prefix.is_dir())
 
-    def test_persist_rejects_invalid_mode(self) -> None:
+    def test_persist_drops_the_retired_clone_records(self) -> None:
+        """Task 211: a config a source-mode install wrote loses its clone records."""
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp)
-            with self.assertRaises(ValueError):
-                install_state.persist_install_state(prefix, "invalid-mode", {}, "v4.3.0")
+            install_state.state_path(prefix).write_text(json.dumps({
+                "schema_version": 2, "mode": "source", "source_clones": {"agentm": "/x"},
+                "installer_source": "/x/install.sh", "plugins.x": 1}), encoding="utf-8")
+            install_state.persist_install_state(prefix, "v4.3.0")
+            data = install_state.read_install_state(prefix)
+            self.assertEqual(data["mode"], "release")
+            self.assertNotIn("source_clones", data)
+            self.assertNotIn("installer_source", data)
+            self.assertEqual(data["plugins.x"], 1)
 
     def test_read_returns_none_when_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2277,36 +2229,11 @@ class TestPersistInstallState(unittest.TestCase):
     def test_persist_then_read_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "p"
-            install_state.persist_install_state(
-                prefix, "source", {"agentm": "/x"}, "v4.3.0",
-            )
+            install_state.persist_install_state(prefix, "v4.3.0")
             data = install_state.read_install_state(prefix)
             self.assertIsNotNone(data)
-            self.assertEqual(data["mode"], "source")
-            self.assertEqual(data["source_clones"], {"agentm": "/x"})
-
-    def test_re_probe_flips_mode_when_clone_appears(self) -> None:
-        """Smoke: install in release mode, then clone appears, re-probe flips to source."""
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            prefix = base / "prefix"
-
-            # First run: no clones → release mode
-            mode1, clones1 = install_state.detect_install_mode(agentm_path=base / "agentm")
-            install_state.persist_install_state(prefix, mode1, clones1, "v4.3.0")
-            d1 = install_state.read_install_state(prefix)
-            self.assertEqual(d1["mode"], "release")
-
-            # Clone appears
-            _fake_agentm_clone(base)
-
-            # Re-probe + persist → source mode
-            mode2, clones2 = install_state.detect_install_mode(agentm_path=base / "agentm")
-            install_state.persist_install_state(prefix, mode2, clones2, "v4.3.0")
-            d2 = install_state.read_install_state(prefix)
-            self.assertEqual(d2["mode"], "source")
-            self.assertIn("agentm", d2["source_clones"])
-
+            self.assertEqual(data["mode"], "release")
+            self.assertEqual(data["harness_version"], "v4.3.0")
 
 class TestInstallStateCLI(unittest.TestCase):
     """V4 #30 task 3: install_state CLI subcommands."""
@@ -2317,28 +2244,18 @@ class TestInstallStateCLI(unittest.TestCase):
             capture_output=True, text=True,
         )
 
-    def test_detect_neither_clone_emits_release_json(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            res = self._run(
-                "detect",
-                "--agentm-path", str(base / "no-agentm"),
-            )
-            self.assertEqual(res.returncode, 0, res.stderr)
-            data = json.loads(res.stdout)
-            self.assertEqual(data["mode"], "release")
-            self.assertEqual(data["source_clones"], {})
+    def test_there_is_no_clone_probe(self) -> None:
+        """Task 211: `detect` looked for a clone to link; it is gone."""
+        self.assertNotEqual(self._run("detect").returncode, 0)
 
     def test_persist_then_read_via_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             prefix = base / "prefix"
-            _fake_agentm_clone(base)
 
             persist = self._run(
                 "persist", str(prefix),
                 "--harness-version", "v4.3.0",
-                "--agentm-path", str(base / "agentm"),
             )
             self.assertEqual(persist.returncode, 0, persist.stderr)
             self.assertTrue(persist.stdout.strip().endswith(".agentm-config.json"))
@@ -2346,200 +2263,14 @@ class TestInstallStateCLI(unittest.TestCase):
             read = self._run("read", str(prefix))
             self.assertEqual(read.returncode, 0, read.stderr)
             data = json.loads(read.stdout)
-            self.assertEqual(data["mode"], "source")
-            self.assertIn("agentm", data["source_clones"])
+            self.assertEqual(data["mode"], "release")
+            self.assertNotIn("source_clones", data)
 
     def test_read_emits_empty_object_when_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             res = self._run("read", tmp)
             self.assertEqual(res.returncode, 0)
             self.assertEqual(json.loads(res.stdout), {})
-
-
-# -----------------------------------------------------------------------------
-# V4 #30 plan #22 task 4 — install_symlinks (source-mode symlink primitive)
-# -----------------------------------------------------------------------------
-
-_INSTALL_SYMLINKS_PATH = _HERE.parent / "lib" / "install" / "python" / "install_symlinks.py"
-_spec_isy = _ilu.spec_from_file_location("install_symlinks", _INSTALL_SYMLINKS_PATH)
-assert _spec_isy is not None and _spec_isy.loader is not None
-install_symlinks = _ilu.module_from_spec(_spec_isy)
-sys.modules["install_symlinks"] = install_symlinks
-_spec_isy.loader.exec_module(install_symlinks)
-
-
-def _fake_agentm_layout(root: Path) -> Path:
-    """Build an agentm-shaped fixture with sample customizations."""
-    ag = root / "agentm"
-    ag.mkdir(parents=True)
-    (ag / ".git").mkdir()
-    # skill bundle (dir)
-    (ag / "harness" / "skills" / "memory").mkdir(parents=True)
-    (ag / "harness" / "skills" / "memory" / "SKILL.md").write_text("# memory", encoding="utf-8")
-    # hook bundle (dir)
-    (ag / "harness" / "hooks" / "harness-context-session-start").mkdir(parents=True)
-    (ag / "harness" / "hooks" / "harness-context-session-start" / "hook.md").write_text("# hook", encoding="utf-8")
-    # agent file
-    (ag / "harness" / "agents").mkdir(parents=True)
-    (ag / "harness" / "agents" / "explorer.md").write_text("# explorer", encoding="utf-8")
-    # command file
-    (ag / "adapters" / "claude-code" / "commands").mkdir(parents=True)
-    (ag / "adapters" / "claude-code" / "commands" / "plan.md").write_text("# plan", encoding="utf-8")
-    return ag
-
-
-class TestSymlinkCustomizations(unittest.TestCase):
-    """V4 #30 task 4: symlink_customizations primitive (agentm-only since the crickets decouple)."""
-
-    def test_creates_symlinks_from_agentm(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            agentm = _fake_agentm_layout(base)
-            prefix = base / "claude"
-            result = install_symlinks.symlink_customizations(
-                {"agentm": str(agentm)}, prefix,
-            )
-            # 1 skill + 1 hook + 1 agent + 1 command = 4 created
-            self.assertEqual(len(result["created"]), 4)
-            self.assertIn("skills/memory", result["created"])
-            self.assertIn("hooks/harness-context-session-start", result["created"])
-            self.assertIn("agents/explorer.md", result["created"])
-            self.assertIn("commands/plan.md", result["created"])
-            # Verify they're real symlinks pointing at the source clone
-            self.assertTrue((prefix / "skills" / "memory").is_symlink())
-            self.assertTrue((prefix / "agents" / "explorer.md").is_symlink())
-
-    def test_idempotent_on_already_symlinked(self) -> None:
-        """Re-running on already-symlinked target classifies as 'skipped'."""
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            agentm = _fake_agentm_layout(base)
-            prefix = base / "claude"
-            install_symlinks.symlink_customizations({"agentm": str(agentm)}, prefix)
-            # Second run
-            result = install_symlinks.symlink_customizations({"agentm": str(agentm)}, prefix)
-            self.assertEqual(len(result["created"]), 0)
-            self.assertEqual(len(result["skipped"]), 4)
-
-    def test_repoints_when_symlink_target_differs(self) -> None:
-        """Existing symlink pointing elsewhere → repointed to expected source."""
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            agentm = _fake_agentm_layout(base)
-            prefix = base / "claude"
-            # Pre-existing symlink to a different source
-            (prefix / "agents").mkdir(parents=True)
-            wrong_target = base / "wrong-target.md"
-            wrong_target.write_text("wrong", encoding="utf-8")
-            os.symlink(wrong_target, prefix / "agents" / "explorer.md")
-
-            result = install_symlinks.symlink_customizations(
-                {"agentm": str(agentm)}, prefix,
-            )
-            self.assertIn("agents/explorer.md", result["repointed"])
-            # Verify the symlink now points at the agentm source. Use
-            # os.path.samefile to handle Windows UNC-prefix normalization
-            # (//?/C:/... vs C:/... refer to the same file but Path.resolve()
-            # returns different forms).
-            link = prefix / "agents" / "explorer.md"
-            expected = agentm / "harness" / "agents" / "explorer.md"
-            self.assertTrue(os.path.samefile(link, expected))
-
-    def test_repoints_broken_symlink(self) -> None:
-        """Broken symlink (target gone) is treated as needing repoint."""
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            agentm = _fake_agentm_layout(base)
-            prefix = base / "claude"
-            (prefix / "agents").mkdir(parents=True)
-            os.symlink(base / "ghost.md", prefix / "agents" / "explorer.md")
-
-            result = install_symlinks.symlink_customizations(
-                {"agentm": str(agentm)}, prefix,
-            )
-            self.assertIn("agents/explorer.md", result["repointed"])
-
-    def test_real_file_conflict_skipped_without_force(self) -> None:
-        """Real file (not a symlink) at target path → conflict + skip."""
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            agentm = _fake_agentm_layout(base)
-            prefix = base / "claude"
-            (prefix / "agents").mkdir(parents=True)
-            (prefix / "agents" / "explorer.md").write_text("real file", encoding="utf-8")
-
-            result = install_symlinks.symlink_customizations(
-                {"agentm": str(agentm)}, prefix,
-            )
-            self.assertIn("agents/explorer.md", result["conflicts"])
-            # File still in place — never clobbered
-            self.assertEqual(
-                (prefix / "agents" / "explorer.md").read_text(),
-                "real file",
-            )
-
-    def test_real_file_conflict_replaced_with_force(self) -> None:
-        """With --force, real file is replaced by the symlink."""
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            agentm = _fake_agentm_layout(base)
-            prefix = base / "claude"
-            (prefix / "agents").mkdir(parents=True)
-            (prefix / "agents" / "explorer.md").write_text("real file", encoding="utf-8")
-
-            result = install_symlinks.symlink_customizations(
-                {"agentm": str(agentm)}, prefix, force=True,
-            )
-            self.assertIn("agents/explorer.md", result["repointed"])
-            self.assertTrue((prefix / "agents" / "explorer.md").is_symlink())
-
-    def test_no_source_clones_returns_empty(self) -> None:
-        """Empty source_clones dict → no symlinks; clean result (all categories empty)."""
-        with tempfile.TemporaryDirectory() as tmp:
-            result = install_symlinks.symlink_customizations({}, Path(tmp) / "claude")
-            # Semantic intent: every result category is empty when there are no source
-            # clones — nothing to create, repoint, skip, conflict, OR reap. Tracks the
-            # `reaped` field added in 8c5af42 (orphan-symlink reaping) while preserving
-            # the "all-empty" check the test name encodes.
-            self.assertEqual(
-                result,
-                {"created": [], "repointed": [], "skipped": [], "conflicts": [], "reaped": []},
-            )
-
-    def test_missing_clone_dir_is_skipped(self) -> None:
-        """source_clones with non-existent path → quietly skipped."""
-        with tempfile.TemporaryDirectory() as tmp:
-            result = install_symlinks.symlink_customizations(
-                {"agentm": str(Path(tmp) / "no-such-clone")},
-                Path(tmp) / "claude",
-            )
-            self.assertEqual(result["created"], [])
-
-
-class TestInstallSymlinksCLI(unittest.TestCase):
-    """V4 #30 task 4: CLI smoke."""
-
-    def _run(self, *argv: str) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [sys.executable, str(_INSTALL_SYMLINKS_PATH), *argv],
-            capture_output=True, text=True,
-        )
-
-    def test_no_clones_exits_1(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            res = self._run(tmp)
-            self.assertEqual(res.returncode, 1)
-            self.assertIn("no source clones", res.stderr)
-
-    def test_install_agentm_via_cli(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            agentm = _fake_agentm_layout(base)
-            prefix = base / "claude"
-            res = self._run(str(prefix), "--agentm", str(agentm))
-            self.assertEqual(res.returncode, 0, res.stderr)
-            data = json.loads(res.stdout)
-            self.assertEqual(len(data["created"]), 4)
 
 
 # -----------------------------------------------------------------------------
@@ -2692,65 +2423,29 @@ class TestInstallCopyCLI(unittest.TestCase):
             self.assertEqual(len(data["created"]), 3)
 
 
-class TestInstallStateInstallerSourceField(unittest.TestCase):
-    """V4 #30 task 5: install_state.persist now supports installer_source + installed_shas."""
+class TestInstallStateOptionalFields(unittest.TestCase):
+    """V4 #30 task 5: install_state.persist supports installed_shas. The
+    installer_source field it also took is retired (task 211)."""
 
-    def test_persist_with_installer_source(self) -> None:
+    def test_persist_with_installed_shas(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "prefix"
             install_state.persist_install_state(
-                prefix, "release", {}, "v4.3.0",
-                installer_source="/path/to/install.sh",
+                prefix, "v4.3.0",
                 installed_shas={"agents/bar.md": "abc123"},
             )
             data = install_state.read_install_state(prefix)
-            self.assertEqual(data["installer_source"], "/path/to/install.sh")
+            self.assertNotIn("installer_source", data)
             self.assertEqual(data["installed_shas"], {"agents/bar.md": "abc123"})
 
     def test_persist_without_optional_fields(self) -> None:
         """Backward compat: omitted optional fields don't appear in JSON."""
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "prefix"
-            install_state.persist_install_state(prefix, "release", {}, "v4.3.0")
+            install_state.persist_install_state(prefix, "v4.3.0")
             data = install_state.read_install_state(prefix)
             self.assertNotIn("installer_source", data)
             self.assertNotIn("installed_shas", data)
-
-
-@unittest.skipIf(platform.system() == "Windows",
-                 "bash-only launcher; Windows uses the .ps1 twin (separate tests)")
-class TestAgentmUpdateLauncher(unittest.TestCase):
-    """V4 #30 task 5: agentm-update bash launcher behavior."""
-
-    _LAUNCHER = Path(__file__).resolve().parent.parent / "templates" / "bin" / "agentm-update"
-
-    def test_launcher_exists_and_executable(self) -> None:
-        self.assertTrue(self._LAUNCHER.is_file(), f"launcher missing at {self._LAUNCHER}")
-        self.assertTrue(os.access(self._LAUNCHER, os.X_OK), "launcher not executable")
-
-    def test_launcher_fails_when_no_install_state(self) -> None:
-        """No install state at install-prefix → exit 1 with actionable message."""
-        with tempfile.TemporaryDirectory() as tmp:
-            res = subprocess.run(
-                ["bash", str(self._LAUNCHER)],
-                capture_output=True, text=True,
-                env={**os.environ, "AGENTM_INSTALL_PREFIX": tmp, "HOME": tmp},
-            )
-            self.assertEqual(res.returncode, 1)
-            self.assertIn("no install state", res.stderr.lower())
-
-    def test_launcher_fails_when_installer_source_missing_field(self) -> None:
-        """Install state present but no installer_source field → exit 1."""
-        with tempfile.TemporaryDirectory() as tmp:
-            prefix = Path(tmp) / "prefix"
-            install_state.persist_install_state(prefix, "release", {}, "v4.3.0")
-            res = subprocess.run(
-                ["bash", str(self._LAUNCHER)],
-                capture_output=True, text=True,
-                env={**os.environ, "AGENTM_INSTALL_PREFIX": str(prefix), "HOME": tmp},
-            )
-            self.assertEqual(res.returncode, 1)
-            self.assertIn("installer_source", res.stderr.lower())
 
 
 class TestEngineConcurrencyProof(unittest.TestCase):

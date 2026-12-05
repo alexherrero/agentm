@@ -337,26 +337,17 @@ func TestThePeopleEmailEvidenceSwitchShipsOffAndIsShown(t *testing.T) {
 	}
 }
 
-// `agentmd status` compares the running daemon's build with the clone the
-// install runs from (#819). The installer writes it as a nested object.
-func TestSourceCloneIsReadFromTheNestedObject(t *testing.T) {
+// The installer's clone record is retired (task 211). A config written before
+// then still carries it, and still loads.
+func TestARetiredCloneRecordStillLoads(t *testing.T) {
 	vault := vaultWithContract(t)
-	cfg, err := loadWith(t, vault, map[string]any{
-		"source_clones": map[string]any{"agentm": " /src/agentm "},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.SourceClone != "/src/agentm" {
-		t.Errorf("SourceClone = %q, want /src/agentm", cfg.SourceClone)
-	}
-
-	cfg, err = loadWith(t, vault, map[string]any{"source_clones": map[string]any{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.SourceClone != "" {
-		t.Errorf("a release install has no clone, got %q", cfg.SourceClone)
+	for _, rec := range []map[string]any{
+		{"source_clones": map[string]any{"agentm": "/src/agentm"}, "installer_source": "/src/agentm/install.sh"},
+		{"source_clones": "not an object"},
+	} {
+		if _, err := loadWith(t, vault, rec); err != nil {
+			t.Errorf("%v: %v", rec, err)
+		}
 	}
 }
 
@@ -425,8 +416,8 @@ func TestTheContractSetsTheFadeListAndTheQuietProjectRule(t *testing.T) {
 	}
 }
 
-// The runner's state directory: the named home, the machine's own home once its
-// runner has moved there (task 209), else the cache root.
+// The runner's state directory: the named home, else the machine's own runner
+// home, moved to or not (task 211). The cache root moves nothing.
 func TestDefaultRunnerState(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -439,16 +430,8 @@ func TestDefaultRunnerState(t *testing.T) {
 			t.Fatalf("DefaultRunnerState() = %q, want %q", got, filepath.Join(p...))
 		}
 	}
-	want(home, ".cache", "agentm", "runner")
+	want(home, ".agentm", "runner", "state")
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "xdg"))
-	want(home, "xdg", "agentm", "runner")
-	if err := os.MkdirAll(filepath.Join(home, ".agentm", "runner", "jobs"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	want(home, "xdg", "agentm", "runner") // a job copied by hand has moved nothing
-	if err := os.MkdirAll(filepath.Join(home, ".agentm", "runner", "state"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	want(home, ".agentm", "runner", "state")
 	t.Setenv("AGENTM_RUNNER_HOME", filepath.Join(home, "named"))
 	want(home, "named", "state")

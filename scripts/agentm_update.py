@@ -443,10 +443,12 @@ def record_version(version: str, problems: List[str]) -> None:
     path = claude_prefix() / ".agentm-config.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
-            "schema_version": 2, "mode": "release", "source_clones": {}}
+            "schema_version": 2, "mode": "release"}
         if not isinstance(data, dict):
             raise ValueError("not an object")
         data["harness_version"] = f"v{version}"
+        for retired in ("source_clones", "installer_source"):  # clone-path-ok: drops the records task 211 retired
+            data.pop(retired, None)
         write_json(Path(os.path.realpath(path)), data)  # a link to a dotfiles repo keeps being one
     except (OSError, ValueError) as e:
         problems.append(f"{path}: {e}")

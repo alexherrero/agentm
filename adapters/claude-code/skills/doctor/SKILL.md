@@ -13,11 +13,10 @@ You are running the `doctor` skill. Full canonical spec: `harness/skills/doctor.
 
 ## Where agentm is
 
-Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, else, on a machine still installed from a clone, that clone. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
 
 ```bash
 AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
-[ -n "${AGENTM_HOME:-}" ] || [ -d "$AGENTM" ] || AGENTM="$(bash ~/.claude/hooks/lib/locate-agentm.sh)"
 ```
 
 ## Host + adapter detection
@@ -63,7 +62,7 @@ Then:
    - **Dangling active-plan marker** — if `<project>/.harness/active-plan` exists, confirm `harness_memory.py resolve-active-plan --project-root <project>` exits 0. Exit 2 is **`[WARN] .harness/active-plan -> <name> is dangling`** — never FAIL. A bare call with no marker exits 4 on a project that keeps its plans in tasks; that is the expected shape, not a finding.
    - (The `vault-state-path` subcommand this step used to call was removed when the per-project state directory was retired, agentm-vault plan 15; it now exits 2 as an unknown command.)
    - Note: `scripts/telemetry.sh` is not a state file (v4.6.2+). It runs from the agentm tree — see check 4b below.
-4b. **Helper scripts.** Check `$AGENTM/templates/scripts/telemetry.sh` exists. PASS if present, WARN if absent. It is part of the agentm tree and runs from there (`bash "$AGENTM/templates/scripts/telemetry.sh" --all`); a source install also links it at `<prefix>/scripts/telemetry.sh` until task 211.
+4b. **Helper scripts.** Check `$AGENTM/templates/scripts/telemetry.sh` exists. PASS if present, WARN if absent. It is part of the agentm tree and runs from there (`bash "$AGENTM/templates/scripts/telemetry.sh" --all`).
 4c. **Storage-backend preview (V5-1).** Shell out to `python3 $AGENTM/scripts/backend_selection.py --doctor` — the same resolver the memory engine selects through, reusing the identical install-the-plugin message the fail-loud guard raises. It resolves the selected backend (explicit `storage.backend` → existing `vault_path` → fresh `device-local`), confirms that protocol's plugin is registered, and (for `device-local`) that its root is writable — read-only, never constructing a backend. Print its single status line and map: `[OK]` (exit 0) ready; `[WARN]` (exit 0) `device-local` root not writable — preventive, never FAIL; `[FAIL]` (exit 1) unregistered plugin (prints the verbatim install-the-plugin message), `vault` with no `vault_path`, or a corrupt / non-string config. **The one structural check that legitimately FAILs** — it's the fail-loud preview shown *before* the engine refuses.
 4d. **Memory MCP surface.** Nothing to shell out to here. The Python FastMCP server this step used to probe was retired on 2026-09-07 (agentm-vault design, landing group 11a); the Go daemon serves the two memory tools, and `4a`'s daemon checks above already cover it. The payload copies the daemon's surfaces read from are reported by `machinery_doctor.py` in step 7.
 5. `AGENTS.md` + `CLAUDE.md` exist at repo root.

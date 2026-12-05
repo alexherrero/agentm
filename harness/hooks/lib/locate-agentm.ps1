@@ -19,17 +19,4 @@ $homeDir = if ($env:HOME) { $env:HOME } else { $HOME }
 $current = Join-Path $homeDir '.local/share/agentm/current'
 if (Test-AgentmTree $current) { Write-Output $current; exit 0 }
 
-# ── until task 211: the clone the installer recorded ─────────────────────────
-$prefix = if ($env:AGENTM_INSTALL_PREFIX) { $env:AGENTM_INSTALL_PREFIX } else { Join-Path $homeDir '.claude' }
-try {
-    $cfg = Get-Content -Raw -LiteralPath (Join-Path $prefix '.agentm-config.json') -ErrorAction Stop | ConvertFrom-Json
-    $roots = @($cfg.source_clones.agentm)
-    if ($cfg.installer_source) { $roots += Split-Path -Parent $cfg.installer_source }
-    foreach ($r in $roots) {
-        if ($r -isnot [string]) { continue }
-        $r = $r.Trim()
-        if ($r -match '^~([\\/]|$)') { $r = Join-Path $homeDir $r.Substring(1) }
-        if (Test-AgentmTree $r) { Write-Output $r.TrimEnd('/', '\'); exit 0 }
-    }
-} catch { }
 exit 1

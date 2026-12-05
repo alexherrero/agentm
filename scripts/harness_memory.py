@@ -2012,14 +2012,8 @@ def toolkit_scripts_dir() -> Optional[Path]:
       2. <harness_repo>/harness/skills/memory/scripts/      (v4.0.0+ canonical:
                                                               memory skill
                                                               ships with agentm)
-      3. <harness_repo>/../crickets/skills/memory/scripts/  (legacy v3.x sibling
-                                                              clone — kept for
-                                                              backward-compat
-                                                              with operators on
-                                                              old crickets
-                                                              v1.x catalogs)
-      4. ~/Antigravity/crickets/skills/memory/scripts/      (legacy v3.x
-                                                              canonical install)
+
+    Nothing else: the v3.x lookups in a crickets clone are gone (task 211).
     """
     override = os.environ.get("HARNESS_MEMORY_TOOLKIT_PATH", "").strip()
     if override:
@@ -2029,20 +2023,7 @@ def toolkit_scripts_dir() -> Optional[Path]:
     # v4.0.0+ canonical: memory skill lives at harness/skills/memory/ in agentm.
     harness_root = _HERE.parent
     local = harness_root / "harness" / "skills" / "memory" / "scripts"
-    if local.is_dir():
-        return local
-
-    # Legacy v3.x sibling clone (memory skill was in crickets).
-    sibling = harness_root.parent / "crickets" / "skills" / "memory" / "scripts"
-    if sibling.is_dir():
-        return sibling
-
-    # Legacy v3.x canonical install path.
-    canonical = Path.home() / "Antigravity" / "crickets" / "skills" / "memory" / "scripts"
-    if canonical.is_dir():
-        return canonical
-
-    return None
+    return local if local.is_dir() else None
 
 
 # -----------------------------------------------------------------------------
