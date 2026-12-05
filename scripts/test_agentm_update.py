@@ -2,8 +2,9 @@
 """agentm-update (scripts/agentm_update.py) and `install.sh --release`.
 
 Real packages from build_release.py, served by a local file server to a scratch
-HOME. The hosts are stubs on PATH (`claude`, `agy`, `launchctl`), and the daemon
-is a script that answers `version`; the clone-free CI job runs the real one.
+HOME. The hosts are stubs on PATH (`claude`, `agy`, `launchctl`, `systemctl`),
+and the daemon is a script that answers `version`; the clone-free CI job runs the
+real one, and service_install_test.py the real login service.
 
 Run: python3 scripts/test_agentm_update.py
 """
@@ -115,6 +116,8 @@ class _Case(unittest.TestCase):
         env.update(HOME=str(self.home), PATH=os.pathsep.join([str(self.bin), "/usr/bin", "/bin"]),
                    AGENTM_RELEASES_URL=f"http://127.0.0.1:{server.server_port}",
                    AGENTM_LAUNCHCTL=str(self.bin / "launchctl"), AGENTM_DAEMON_HEALTH_TIMEOUT="0",
+                   # The login service is its own tests' (TestLaunchd, TestSystemd).
+                   AGENTM_SERVICE_MANAGER="none", AGENTM_SYSTEMCTL=str(self.bin / "systemctl"),
                    PYTHONPATH=str(Path(yaml.__file__).parents[1]), PYTHONDONTWRITEBYTECODE="1")
         for p in (mock.patch.dict(os.environ, env, clear=True),
                   mock.patch.object(Path, "home", return_value=self.home),
@@ -449,7 +452,10 @@ case "$*" in
   "plugin list --json") if [[ -f "$S" ]]; then printf '[{"id":"agentm@agentm","scope":"project"},{"id":"agentm@agentm","scope":"user","enabled":%s,"readFromFolder":"%s/agentm"}]\n' "${CLAUDE_ENABLED:-true}" "$(cat "$S")"; else echo '[]'; fi ;;
   "plugin marketplace add "*) echo "$4" > "$S.market" ;;
   "plugin install agentm@agentm") [[ -n "${CLAUDE_FAILS:-}" ]] && { echo "no network" >&2; exit 1; }; cp "$S.market" "$S" ;;
-  "plugin update "*|"mcp "*) ;;
+  "plugin update "*) ;;
+  "mcp get agentmemory") [[ -f "$HOME/.claude-mcp" ]] && cat "$HOME/.claude-mcp" ;;
+  "mcp add --scope user --transport http agentmemory "*) [[ -f "$HOME/.claude-mcp" ]] && { echo "already exists" >&2; exit 1; }; echo "$8" > "$HOME/.claude-mcp" ;;
+  "mcp remove --scope user agentmemory") [[ -f "$HOME/.claude-mcp" ]] || exit 1; rm "$HOME/.claude-mcp" ;;
   *) exit 98 ;;
 esac
 '''
@@ -663,6 +669,7 @@ class TestLaunchd(_Case):
     def setUp(self) -> None:
         super().setUp()
         os.environ["CALLS"] = str(self.calls)
+        os.environ["AGENTM_SERVICE_MANAGER"] = "launchd"
         _stub(self.bin / "launchctl", _LAUNCHCTL)
         au.on_mac.return_value = True
         patch = mock.patch.object(au, "answers", return_value=True)
@@ -774,12 +781,12 @@ class TestLaunchd(_Case):
         p = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
         self.load("com.agentm.runner")
         before = p.read_bytes()
-        real = au.restart_daemon
+        real = au.ensure_service
 
-        def meanwhile(problems):
+        def meanwhile(changed, problems):
             os.environ["RUNNER_STATE"] = "running"
-            return real(problems)
-        with mock.patch.object(au, "restart_daemon", side_effect=meanwhile):
+            return real(changed, problems)
+        with mock.patch.object(au, "ensure_service", side_effect=meanwhile):
             rc, _, err = self.run_it()
         self.assertEqual((rc, self.state()[0]), (3, _V4))
         self.assertIn("a runner cycle is running", err)
@@ -818,11 +825,273 @@ class TestLaunchd(_Case):
         self.assertEqual(rc, 3)
         self.assertIn("does not answer", err)
 
-    def test_no_launchd_job_is_made(self) -> None:
+    def fresh(self) -> None:
+        """No runner to move: the daemon's job alone."""
         shutil.rmtree(self.clone)
         shutil.rmtree(self.old_state)
+
+    def test_the_daemons_job_is_written_and_started(self) -> None:
+        self.fresh()
+        out = self.ok()
+        self.assertEqual(sorted(p.name for p in self.agents.iterdir()), ["com.agentm.daemon.plist"])
+        data = plistlib.loads((self.agents / "com.agentm.daemon.plist").read_bytes())
+        self.assertEqual(data["ProgramArguments"], [str(self.home / ".local" / "bin" / "agentmd"), "serve"])
+        self.assertEqual((data["RunAtLoad"], data["KeepAlive"], data["ThrottleInterval"]), (True, True, 10))
+        self.assertTrue((self.home / "Library" / "Logs" / "agentm").is_dir())
+        calls = self.calls.read_text()
+        self.assertIn(f"bootstrap gui/{os.getuid()} {self.agents}/com.agentm.daemon.plist", calls)
+        self.assertIn(f"kickstart gui/{os.getuid()}/com.agentm.daemon", calls)
+        self.assertIn("memory daemon started (launchd)", out)
+
+    def test_a_second_run_leaves_the_daemon_alone(self) -> None:
+        self.fresh()
         self.ok()
+        path = self.agents / "com.agentm.daemon.plist"
+        before = (path.read_bytes(), path.stat().st_mtime_ns)
+        self.calls.unlink()
+        out = self.ok()
+        self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), before)
+        self.assertNotIn("bootstrap", self.calls.read_text())
+        self.assertNotIn("kickstart", self.calls.read_text())
+        self.assertIn("memory daemon running (launchd)", out)
+
+    def test_a_new_daemon_binary_restarts_it(self) -> None:
+        self.fresh()
+        self.ok("--version", _V1)
+        self.calls.unlink()
+        self.ok("--version", _V2)
+        self.assertIn("kickstart -k", self.calls.read_text())
+
+    def test_the_operators_own_job_is_kept(self) -> None:
+        self.fresh()
+        mine = plistlib.dumps({"Label": "com.agentm.daemon", "ProgramArguments": ["/opt/agentmd", "serve", "-x"]})
+        (self.agents / "com.agentm.daemon.plist").write_bytes(mine)
+        self.ok()
+        self.assertEqual((self.agents / "com.agentm.daemon.plist").read_bytes(), mine)
+        self.assertIn("bootstrap", self.calls.read_text())
+
+    def test_a_job_that_does_not_load_is_said(self) -> None:
+        self.fresh()
+        os.environ["BOOTSTRAP_FAILS"] = "1"
+        with mock.patch.object(au.time, "sleep"):
+            rc, _, err = self.run_it()
+        self.assertEqual(rc, 3)
+        self.assertIn("the memory daemon: its launchd job did not load", err)
+
+    def test_removing_it_unloads_and_deletes_the_job(self) -> None:
+        self.fresh()
+        self.ok()
+        problems: list = []
+        au.remove_service(problems)
+        self.assertEqual(problems, [])
+        self.assertIn(f"bootout gui/{os.getuid()}/com.agentm.daemon", self.calls.read_text())
+        self.assertFalse((self.agents / "com.agentm.daemon.plist").exists())
+        self.assertFalse((self.home / "loaded" / "com.agentm.daemon").exists())
+        au.remove_service(problems)  # a second time finds nothing to do
+        self.assertEqual(problems, [])
+
+    def test_no_service_manager_leaves_the_daemon_to_its_owner(self) -> None:
+        self.fresh()
+        os.environ["AGENTM_SERVICE_MANAGER"] = "none"
+        out = self.ok()
         self.assertEqual(list(self.agents.iterdir()), [])
+        self.assertNotIn("com.agentm.daemon", self.calls.read_text() if self.calls.exists() else "")
+        self.assertIn("run `agentmd serve` yourself", out)
+
+    def test_an_unknown_service_manager_is_said(self) -> None:
+        self.fresh()
+        os.environ["AGENTM_SERVICE_MANAGER"] = "runit"
+        rc, _, err = self.run_it()
+        self.assertEqual(rc, 3)
+        self.assertIn("is not launchd, systemd or none", err)
+
+
+_SYSTEMCTL = r'''
+echo "systemctl $*" >> "$CALLS"
+[[ -n "${NO_USER_MANAGER:-}" ]] && { echo "Failed to connect to bus: No medium found" >&2; exit 1; }
+S="$HOME/systemd-state"; mkdir -p "$S"
+[[ "$1" == "--user" ]] || exit 97
+case "$2" in
+  daemon-reload) ;;
+  is-enabled) [[ -e "$S/enabled" ]] ;;
+  is-active) [[ -e "$S/active" ]] ;;
+  enable) touch "$S/enabled" ;;
+  start|restart) touch "$S/active" ;;
+  disable) rm -f "$S/enabled"; [[ "$3" == "--now" ]] && rm -f "$S/active"; true ;;
+  *) exit 98 ;;
+esac
+'''
+
+
+class TestSystemd(_Case):
+    """The Linux step, against a stub systemctl."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ.update(CALLS=str(self.calls), AGENTM_SERVICE_MANAGER="systemd")
+        _stub(self.bin / "systemctl", _SYSTEMCTL)
+        patch = mock.patch.object(au, "answers", return_value=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.unit = self.home / ".config" / "systemd" / "user" / "agentmd.service"
+
+    def test_the_unit_is_written_enabled_and_started(self) -> None:
+        out = self.ok()
+        self.assertEqual(self.unit.read_bytes(), (_REPO / "templates" / "services" / "agentmd.service").read_bytes())
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual([c for c in calls if " is-" not in c], [
+            "systemctl --user daemon-reload", "systemctl --user enable agentmd.service",
+            "systemctl --user start agentmd.service"])
+        self.assertIn("memory daemon started (systemd)", out)
+
+    def test_a_second_run_changes_nothing(self) -> None:
+        self.ok()
+        before = self.unit.stat().st_mtime_ns
+        self.calls.unlink()
+        self.ok()
+        self.assertEqual(self.unit.stat().st_mtime_ns, before)
+        self.assertEqual([c for c in self.calls.read_text().splitlines() if " is-" not in c], [])
+
+    def test_a_new_daemon_binary_restarts_it(self) -> None:
+        self.ok("--version", _V1)
+        self.calls.unlink()
+        self.ok("--version", _V2)
+        self.assertIn("systemctl --user restart agentmd.service", self.calls.read_text())
+
+    def test_the_unit_follows_xdg_config_home(self) -> None:
+        os.environ["XDG_CONFIG_HOME"] = str(self.root / "xdg")
+        self.ok()
+        self.assertTrue((self.root / "xdg" / "systemd" / "user" / "agentmd.service").is_file())
+        self.assertFalse(self.unit.exists())
+
+    def test_no_user_manager_is_said(self) -> None:
+        os.environ["NO_USER_MANAGER"] = "1"
+        rc, _, err = self.run_it()
+        self.assertEqual(rc, 3)
+        self.assertIn("is a systemd user manager running?", err)
+
+    def test_removing_it_disables_and_deletes_the_unit(self) -> None:
+        self.ok()
+        problems: list = []
+        au.remove_service(problems)
+        self.assertEqual(problems, [])
+        self.assertIn("systemctl --user disable --now agentmd.service", self.calls.read_text())
+        self.assertFalse(self.unit.exists())
+        self.assertFalse((self.home / "systemd-state" / "active").exists())
+        self.assertTrue(self.calls.read_text().rstrip().endswith("systemctl --user daemon-reload"))
+
+
+_AGY = r'''
+echo "agy $*" >> "$CALLS"
+case "$*" in
+  "plugin install "*) ;;
+  "mcp list") [[ -f "$HOME/.agy-mcp" ]] && echo "agentmemory  $(cat "$HOME/.agy-mcp")"; true ;;
+  "mcp add agentmemory "*) echo "$4" > "$HOME/.agy-mcp" ;;
+  "mcp remove agentmemory") [[ -f "$HOME/.agy-mcp" ]] || exit 1; rm "$HOME/.agy-mcp" ;;
+  *) exit 98 ;;
+esac
+'''
+
+
+class TestMemoryTools(_Case):
+    """Registration with each host, once the daemon answers."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ["CALLS"] = str(self.calls)
+        _stub(self.bin / "claude", _CLAUDE)
+        _stub(self.bin / "agy", _AGY)
+        (self.home / ".gemini").mkdir()
+        patch = mock.patch.object(au, "answers", return_value=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_both_hosts_get_the_tools_once(self) -> None:
+        self.ok()
+        self.ok()
+        url = "http://127.0.0.1:7821/mcp"
+        self.assertEqual((self.home / ".claude-mcp").read_text().strip(), url)
+        self.assertEqual((self.home / ".agy-mcp").read_text().strip(), url)
+        self.assertEqual(self.calls.read_text().count("claude mcp add"), 1)
+
+    def test_a_registration_at_another_address_is_replaced(self) -> None:
+        (self.home / ".claude-mcp").write_text("http://127.0.0.1:9999/mcp\n")
+        self.ok()
+        self.assertEqual((self.home / ".claude-mcp").read_text().strip(), "http://127.0.0.1:7821/mcp")
+
+    def test_a_daemon_that_does_not_answer_registers_nothing(self) -> None:
+        au.answers.return_value = False
+        self.ok()
+        self.assertFalse((self.home / ".claude-mcp").exists())
+        self.assertFalse((self.home / ".agy-mcp").exists())
+
+    def test_unregistering_takes_them_out_of_both(self) -> None:
+        self.ok()
+        problems: list = []
+        au.unregister_tools(problems)
+        self.assertEqual(problems, [])
+        self.assertFalse((self.home / ".claude-mcp").exists())
+        self.assertFalse((self.home / ".agy-mcp").exists())
+        au.unregister_tools(problems)  # nothing left to take out
+        self.assertEqual(problems, [])
+
+
+class TestMemoryFolder(_Case):
+    def config(self) -> dict:
+        return json.loads((self.home / ".claude" / ".agentm-config.json").read_text())
+
+    def test_a_new_machine_gets_one_in_home(self) -> None:
+        out = self.ok()
+        folder = self.home / "agentm-memory"
+        self.assertTrue(folder.is_dir())
+        self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], str(folder))
+        self.assertEqual(self.config()["storage.backend"], "vault")
+        self.assertIn(f"memory folder: {folder}", out)
+
+    def test_the_flag_names_another(self) -> None:
+        self.ok("--memory-folder", str(self.root / "notes" / "mine"))
+        self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], str(self.root / "notes" / "mine"))
+        self.assertTrue((self.root / "notes" / "mine").is_dir())
+        self.assertFalse((self.home / "agentm-memory").exists())
+
+    def test_a_relative_flag_is_made_whole(self) -> None:
+        with mock.patch.object(os, "getcwd", return_value=str(self.root)):
+            self.ok("--memory-folder", "rel")
+        self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], str(self.root / "rel"))
+
+    def test_an_existing_setting_is_never_changed(self) -> None:
+        mine = self.root / "vault"
+        mine.mkdir()
+        cfg = self.home / ".claude" / ".agentm-config.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"schema_version": 2, "plugins.obsidian-vault.vault_path": str(mine)}))
+        out = self.ok("--memory-folder", str(self.root / "other"))
+        self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], str(mine))
+        self.assertFalse((self.root / "other").exists())
+        self.assertFalse((self.home / "agentm-memory").exists())
+        self.assertIn("changes no existing setting", out)
+
+    def test_another_storage_backend_is_left(self) -> None:
+        cfg = self.home / ".claude" / ".agentm-config.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"schema_version": 2, "storage.backend": "device-local"}))
+        self.ok()
+        self.assertNotIn("plugins.obsidian-vault.vault_path", self.config())
+        self.assertFalse((self.home / "agentm-memory").exists())
+
+    def test_a_second_run_changes_nothing(self) -> None:
+        self.ok()
+        cfg = self.home / ".claude" / ".agentm-config.json"
+        before = cfg.read_bytes()
+        out = self.ok()
+        self.assertEqual(cfg.read_bytes(), before)
+        self.assertNotIn("memory folder:", out)
+
+    def test_a_folder_that_cannot_be_made_is_said(self) -> None:
+        (self.home / "agentm-memory").write_text("a file")
+        rc, _, err = self.run_it()
+        self.assertEqual(rc, 3)
+        self.assertIn("the memory folder", err)
 
 
 @unittest.skipIf(shutil.which("curl") is None, "curl")
@@ -848,6 +1117,36 @@ class TestInstallSh(_Case):
         r = self.sh("--release", _V2)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.state()[0], _V2)
+
+    def config(self) -> dict:
+        return json.loads((self.home / ".claude" / ".agentm-config.json").read_text())
+
+    def test_a_memory_folder_piped(self) -> None:
+        for argv in (["--release", "--memory-folder", str(self.root / "a")],
+                     ["--release", _V2, f"--memory-folder={self.root / 'b'}"]):
+            shutil.rmtree(self.home)
+            self.home.mkdir()
+            r = self.sh(*argv, piped=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], argv[-1].split("=")[-1])
+
+    def test_a_bad_argument_installs_nothing(self) -> None:
+        for argv in (["--release", "--memory-folder"], ["--release", "--memory-folder", ""], ["--release", "--daemon"]):
+            r = self.sh(*argv)
+            self.assertEqual(r.returncode, 2, argv)
+            self.assertIn("Error:", r.stderr)
+        self.assertFalse(self.share.exists())
+
+    def test_no_pyyaml_on_the_machine(self) -> None:
+        hidden = self.root / "no-yaml"
+        (hidden / "yaml").mkdir(parents=True)
+        (hidden / "yaml" / "__init__.py").write_text("raise ImportError('PyYAML is not installed here')\n")
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(hidden)}):
+            self.assertNotEqual(subprocess.run(["python3", "-c", "import yaml"], capture_output=True).returncode, 0)
+            r = self.sh("--release", piped=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()[0], _V4)
+        self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], str(self.home / "agentm-memory"))
 
     def test_only_https_or_this_machine(self) -> None:
         for url in ("http://example.com", "http://127.0.0.1.example.com", "file:///tmp", "ftp://x"):

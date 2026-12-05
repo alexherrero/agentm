@@ -163,7 +163,8 @@ def _write_config(prefix: Path, config: dict) -> Path:
     prefix.mkdir(parents=True, exist_ok=True)
     config = dict(config)
     config["schema_version"] = _SCHEMA_VERSION
-    path = _config_path(prefix)
+    # Through a link, so a config kept in a dotfiles repo keeps being one.
+    path = Path(os.path.realpath(_config_path(prefix)))
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     try:

@@ -179,6 +179,21 @@ class TestAgentmConfig(unittest.TestCase):
         # Legacy flat key must NOT be written by the new code path.
         self.assertNotIn("vault_path", config)
 
+    @unittest.skipIf(os.name == "nt", "a symlink needs privileges on Windows")
+    def test_a_config_that_is_a_link_stays_one(self) -> None:
+        # A config kept in a dotfiles repo: the write lands in the file, the link stays.
+        kept = Path(self.tmp) / "dotfiles" / "agentm-config.json"
+        kept.parent.mkdir()
+        kept.write_text(json.dumps({"schema_version": 2, "daemon.port": 7999}))
+        (self.prefix / ".agentm-config.json").symlink_to(kept)
+        vault = Path(self.tmp) / "my-vault"
+        vault.mkdir()
+        rc, _out, err = self._run("--vault-path", str(vault))
+        self.assertEqual(rc, 0, err)
+        self.assertTrue((self.prefix / ".agentm-config.json").is_symlink())
+        config = json.loads(kept.read_text())
+        self.assertEqual((config["daemon.port"], config[ac._PLUGIN_VAULT_PATH_KEY]), (7999, str(vault.resolve())))
+
     def test_set_vault_path_refuses_nonexistent_dir(self) -> None:
         rc, out, err = self._run("--vault-path", "/no/such/dir/at/all")
         self.assertEqual(rc, 2)

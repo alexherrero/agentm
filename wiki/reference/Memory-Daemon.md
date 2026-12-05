@@ -36,6 +36,8 @@ Both `deploy-daemon.sh` and `install.sh` stamp each build with the checkout it c
 
 ## Installing it for good
 
+A release install does this itself. `install.sh --release` and `agentm-update` write the launchd agent below on macOS, or the release's `agentmd.service` systemd user unit on Linux, where there is none. They start the daemon, restart it when its binary changes, wait for `/health`, and register it with both hosts ([Installer CLI](Installer-CLI)). The rest of this section is a clone's install.
+
 One flag does the build and the launchd agent together, on macOS:
 
 ```bash
@@ -2039,7 +2041,7 @@ On the current corpus 8,845 of 8,864 notes carry neither field, so their dates c
 
 ## Registering it
 
-`install.sh` registers `agentmemory` automatically for both Claude Code (`--scope user`) and Antigravity when the daemon answers `/health` (and skips host registrations when `AGENTM_INSTALL_PREFIX` is set). By hand for Claude Code:
+`install.sh`, `install.sh --release` and `agentm-update` register `agentmemory` automatically for both Claude Code (`--scope user`) and Antigravity when the daemon answers `/health` (and skips host registrations when `AGENTM_INSTALL_PREFIX` is set). By hand for Claude Code:
 
 ```bash
 claude mcp add --scope user --transport http agentmemory http://127.0.0.1:7821/mcp

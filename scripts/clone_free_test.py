@@ -75,6 +75,9 @@ class Run:
         stub.write_text(f'#!/bin/sh\necho "$*" >> "{root / "launchctl.log"}"\nexit 113\n')
         stub.chmod(0o755)
         self.env["AGENTM_LAUNCHCTL"] = str(stub)
+        # Nor does systemd. These tests start their own daemon on their own port;
+        # the login service an install sets up is service_install_test.py's.
+        self.env["AGENTM_SERVICE_MANAGER"] = "none"
 
     def sh(self, argv: list, stdin: str = "", timeout: float = 180, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(a) for a in argv], input=stdin, capture_output=True, text=True, cwd=self.project,
