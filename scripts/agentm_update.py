@@ -6,6 +6,8 @@
     agentm-update --rollback      the release before this one
     agentm-update --from FILE     a downloaded agentm-X.tar.gz, with its
                                   SHA256SUMS.txt and daemon archive beside it
+    --memory-folder DIR           where the memory is kept, when nothing has
+                                  set it yet (default ~/agentm-memory)
 
 A release is unpacked to ~/.local/share/agentm/releases/X and `current` points at
 one of them; the last three are kept. A release on disk is never changed: another
@@ -15,10 +17,17 @@ release into ~/.local/bin, so a rollback takes them back with it.
 Nothing is switched until the release has been checked: the checksums match, it
 unpacks, and its own health check passes. Until then a failure exits 1 and
 `current` is untouched. Once `current` has moved, the hosts follow it: the Claude
-plugin, the Antigravity plugin, the daemon, and the runner's trigger and jobs. A
-step of those that does not finish is named and the exit is 3; run the command
-again and it resumes. What an older install left in ~/.claude is moved to
+plugin, the Antigravity plugin, the memory daemon, and the runner's trigger and
+jobs. A step of those that does not finish is named and the exit is 3; run the
+command again and it resumes. What an older install left in ~/.claude is moved to
 ~/.agentm/backups, after the plugin that replaces it is in.
+
+The memory daemon runs as a login service: a launchd agent on macOS, the
+release's systemd user unit on Linux. Each run writes the service where there is
+none, starts it where it is not running, restarts it when its binary changed, and
+waits for it to answer; then it registers the memory tools with Claude Code and
+Antigravity. A memory folder is set only where none is; an existing setting is
+never changed. AGENTM_SERVICE_MANAGER=none leaves the daemon to you.
 
 This is one standard-library file on purpose. It is copied to ~/.local/bin, so it
 still runs when the release `current` names does not. Python 3.8+.
@@ -53,6 +62,8 @@ DIGEST_FILE = ".package-sha256"
 DAEMON_LABEL = "com.agentm.daemon"
 RUNNER_LABEL = "com.agentm.runner"
 RUNNER_SCRIPT = "scripts/agentm-runner.sh"
+DAEMON_UNIT = "agentmd.service"
+MEMORY_FOLDER = "agentm-memory"
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 _FOLDER = re.compile(r"\d+\.\d+\.\d+(-[0-9a-f]{8}(-\d+)?)?")
 _PACKAGE = re.compile(r"agentm-(\d+\.\d+\.\d+)\.tar\.gz")
@@ -354,6 +365,13 @@ def point(link: Path, version: str) -> None:
             os.unlink(tmp)
 
 
+def same_file(a: Path, b: Path) -> bool:
+    try:
+        return b.is_file() and sha256(a) == sha256(b)
+    except OSError:
+        return False
+
+
 def stage_binaries(root: Path) -> List[Tuple[Path, Path]]:
     """Copies beside the live binaries, so the copy that can fail is made before
     `current` moves and the swap after it is a rename."""
@@ -372,7 +390,7 @@ def stage_binaries(root: Path) -> List[Tuple[Path, Path]]:
     return out
 
 
-def activate(name: str) -> List[str]:
+def activate(name: str, folder: Optional[Path] = None) -> List[str]:
     """Make a staged, healthy release the installed one. Returns what did not finish."""
     root, version = releases() / name, version_in(name)
     trigger = runner_trigger()
@@ -381,6 +399,7 @@ def activate(name: str) -> List[str]:
     before = pointed_at(current())
     pending = share() / ".previous-pending"  # so a run that cannot record it is finished by the next
     binaries = stage_binaries(root)
+    daemon_changed = any(final.name == "agentmd" and not same_file(tmp, final) for tmp, final in binaries)
     try:
         if before is not None and before != name:
             pending.write_text(before, encoding="utf-8")
@@ -413,10 +432,11 @@ def activate(name: str) -> List[str]:
         step(f"{final} was not replaced", os.replace, tmp, final)
         tmp.unlink(missing_ok=True)
     step("the installed version was not recorded", record_version, version, problems)
+    step("the memory folder", memory_folder, folder)
     claude = step("the Claude plugin", claude_plugin, problems)
     agy_ok = step("the Antigravity plugin", agy_plugin, version, problems)
     step("the older install", retire_old_install, root, claude, bool(agy_ok), problems)
-    step("the memory daemon", restart_daemon, problems)
+    step("the memory daemon", ensure_service, daemon_changed, problems)
     step("the runner", move_runner, trigger, problems)
     step("the hosts' context", refresh_context, problems)
     step("older releases", prune)
@@ -669,14 +689,63 @@ def refresh_context(problems: List[str]) -> None:
     url = f"http://127.0.0.1:{daemon_port()}"
     if not answers(f"{url}/health"):
         return
-    if shutil.which("claude") and f"{url}/mcp" not in run(["claude", "mcp", "get", "agentmemory"]).stdout:
-        r = run(["claude", "mcp", "add", "--scope", "user", "--transport", "http", "agentmemory", f"{url}/mcp"])
-        if r.returncode != 0:
-            problems.append(f"the memory tools were not registered with claude: {last_line(r)}")
+    if shutil.which("claude"):
+        got = run(["claude", "mcp", "get", "agentmemory"])
+        if f"{url}/mcp" not in got.stdout:
+            if got.returncode == 0:  # registered at another address: a port that changed
+                run(["claude", "mcp", "remove", "--scope", "user", "agentmemory"])
+            r = run(["claude", "mcp", "add", "--scope", "user", "--transport", "http", "agentmemory", f"{url}/mcp"])
+            if r.returncode != 0:
+                problems.append(f"the memory tools were not registered with claude: {last_line(r)}")
     if agy_present():
-        r = run(["agy", "mcp", "add", "agentmemory", f"{url}/mcp"])
+        r = run(["agy", "mcp", "add", "agentmemory", f"{url}/mcp"])  # adds or updates
         if r.returncode != 0:
             problems.append(f"the memory tools were not registered with agy: {last_line(r)}")
+
+
+def unregister_tools(problems: List[str]) -> None:
+    """Take the memory tools' registration out of Claude Code and Antigravity.
+    For uninstall (task 213), which calls it; nothing here does."""
+    if shutil.which("claude") and run(["claude", "mcp", "get", "agentmemory"]).returncode == 0:
+        r = run(["claude", "mcp", "remove", "--scope", "user", "agentmemory"])
+        if r.returncode != 0:
+            problems.append(f"the memory tools are still registered with claude: {last_line(r)}")
+    if agy_present() and "agentmemory" in run(["agy", "mcp", "list"]).stdout:
+        r = run(["agy", "mcp", "remove", "agentmemory"])
+        if r.returncode != 0:
+            problems.append(f"the memory tools are still registered with agy: {last_line(r)}")
+
+
+# ── the memory folder ────────────────────────────────────────────────────────
+
+def config_value(field: str) -> str:
+    r = run([sys.executable, current() / "scripts" / "agentm_config.py", "--get", field])
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def memory_folder(chosen: Optional[Path]) -> None:
+    """Name a memory folder where nothing names one. An existing setting stays."""
+    held = config_value("vault_path")
+    backend = config_value("storage.backend")
+    if held or backend not in ("", "vault"):
+        if chosen is not None and chosen != Path(held or "."):
+            say(f"the memory folder stays {held or backend}: --memory-folder changes no existing setting "
+                f"(agentm_config.py --vault-path does)")
+        return
+    folder = chosen or Path.home() / MEMORY_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    config = [sys.executable, current() / "scripts" / "agentm_config.py"]
+    r = run([*config, "--vault-path", folder])
+    if r.returncode != 0:
+        raise UpdateError(f"{folder} was not set: {last_line(r)}")
+    # --vault-path also makes the storage backend `vault`, which needs crickets'
+    # obsidian-vault plugin: without it every plan lookup refuses to run. The
+    # daemon needs only the folder, so a backend nobody chose stays unchosen.
+    if not backend:
+        r = run([*config, "--unset", "storage.backend"])
+        if r.returncode != 0:
+            raise UpdateError(f"storage.backend was not cleared: {last_line(r)}")
+    say(f"memory folder: {folder}")
 
 
 # ── launchd ──────────────────────────────────────────────────────────────────
@@ -711,17 +780,99 @@ def answers(url: str) -> bool:
         return False
 
 
-def restart_daemon(problems: List[str]) -> None:
-    if not on_mac():
-        say("restart agentmd under your service manager to run the new binary")
-        return
+def service_manager() -> Optional[str]:
+    """launchd, systemd, or None for a machine whose daemon its owner runs."""
+    chosen = os.environ.get("AGENTM_SERVICE_MANAGER", "")
+    if chosen in ("launchd", "systemd"):
+        return chosen
+    if chosen == "none":
+        return None
+    if chosen:
+        raise ValueError(f"AGENTM_SERVICE_MANAGER={chosen} is not launchd, systemd or none")
+    if on_mac():
+        return "launchd"
+    if platform.system() == "Linux" and shutil.which(os.environ.get("AGENTM_SYSTEMCTL") or "systemctl"):
+        return "systemd"
+    return None
+
+
+def systemctl(*argv: str) -> subprocess.CompletedProcess:
+    return run([os.environ.get("AGENTM_SYSTEMCTL") or "systemctl", "--user", *argv])
+
+
+def unit_path() -> Path:
+    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(config) / "systemd" / "user" / DAEMON_UNIT
+
+
+def daemon_job() -> dict:
+    """The launchd agent, as a clone's install.sh --daemon writes it."""
+    log = str(Path.home() / "Library" / "Logs" / "agentm" / "daemon.log")
+    return {"Label": DAEMON_LABEL, "ProgramArguments": [str(bin_dir() / "agentmd"), "serve"],
+            "EnvironmentVariables": {"PATH": f"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{bin_dir()}"},
+            "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Standard", "ThrottleInterval": 10,
+            "StandardOutPath": log, "StandardErrorPath": log}
+
+
+def launchd_service(changed: bool) -> Optional[str]:
+    path = plist(DAEMON_LABEL)
+    if not path.exists():  # one that is there is the operator's, and stays as it is
+        path.parent.mkdir(parents=True, exist_ok=True)
+        (Path.home() / "Library" / "Logs" / "agentm").mkdir(parents=True, exist_ok=True)
+        path.write_bytes(plistlib.dumps(daemon_job()))
+        say(f"wrote {path}")
     if launchctl("print", domain(DAEMON_LABEL)).returncode != 0:
-        say("the memory daemon is not a launchd job here; nothing to restart")
+        # bootout returns before the job is gone, so one refusal is not the answer.
+        for _ in range(5):
+            if (launchctl("bootstrap", domain(), str(path)).returncode == 0
+                    or launchctl("print", domain(DAEMON_LABEL)).returncode == 0):
+                break
+            time.sleep(1)
+        else:
+            raise UpdateError(f"its launchd job did not load: launchctl bootstrap {domain()} {path}")
+        launchctl("kickstart", domain(DAEMON_LABEL))  # a loaded job launchd has not spawned yet
+        return "started"
+    if changed:
+        r = launchctl("kickstart", "-k", domain(DAEMON_LABEL))
+        if r.returncode != 0:
+            raise UpdateError(f"it was not restarted: {last_line(r)}")
+        return "restarted"
+    return None
+
+
+def systemd_service(changed: bool) -> Optional[str]:
+    unit = unit_path()
+    if not unit.exists():  # one that is there is the operator's, and stays as it is
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current() / "templates" / "services" / DAEMON_UNIT, unit)
+        say(f"wrote {unit}")
+        r = systemctl("daemon-reload")
+        if r.returncode != 0:
+            raise UpdateError(f"systemd did not read {unit}: {last_line(r)} (is a systemd user manager running?)")
+    if systemctl("is-enabled", "--quiet", DAEMON_UNIT).returncode != 0:
+        r = systemctl("enable", DAEMON_UNIT)
+        if r.returncode != 0:
+            raise UpdateError(f"systemctl --user enable {DAEMON_UNIT}: {last_line(r)}")
+    if systemctl("is-active", "--quiet", DAEMON_UNIT).returncode != 0:
+        r = systemctl("start", DAEMON_UNIT)
+        if r.returncode != 0:
+            raise UpdateError(f"systemctl --user start {DAEMON_UNIT}: {last_line(r)}")
+        return "started"
+    if changed:
+        r = systemctl("restart", DAEMON_UNIT)
+        if r.returncode != 0:
+            raise UpdateError(f"systemctl --user restart {DAEMON_UNIT}: {last_line(r)}")
+        return "restarted"
+    return None
+
+
+def ensure_service(changed: bool, problems: List[str]) -> None:
+    """The memory daemon as a login service, running the binary just installed."""
+    manager = service_manager()
+    if manager is None:
+        say("no login service here for the memory daemon: run `agentmd serve` yourself")
         return
-    r = launchctl("kickstart", "-k", domain(DAEMON_LABEL))
-    if r.returncode != 0:
-        problems.append(f"the memory daemon was not restarted: {last_line(r)}")
-        return
+    did = (launchd_service if manager == "launchd" else systemd_service)(changed)
     url = f"http://127.0.0.1:{daemon_port()}/health"
     deadline = time.time() + float(os.environ.get("AGENTM_DAEMON_HEALTH_TIMEOUT", "45"))
     while not answers(url):
@@ -729,7 +880,29 @@ def restart_daemon(problems: List[str]) -> None:
             problems.append(f"the memory daemon does not answer on {url}")
             return
         time.sleep(0.5)
-    say("memory daemon restarted")
+    say(f"memory daemon {did or 'running'} ({manager})")
+
+
+def remove_service(problems: List[str]) -> None:
+    """Stop the memory daemon's login service and delete what ensure_service
+    wrote. For uninstall (task 213), which calls it; nothing here does."""
+    manager = service_manager()
+    if manager == "launchd":
+        if launchctl("print", domain(DAEMON_LABEL)).returncode == 0:
+            r = launchctl("bootout", domain(DAEMON_LABEL))
+            if r.returncode != 0:
+                problems.append(f"the memory daemon's launchd job did not unload: {last_line(r)}")
+                return
+        plist(DAEMON_LABEL).unlink(missing_ok=True)
+    elif manager == "systemd":
+        unit = unit_path()
+        if unit.exists():
+            r = systemctl("disable", "--now", DAEMON_UNIT)
+            if r.returncode != 0:
+                problems.append(f"systemctl --user disable --now {DAEMON_UNIT}: {last_line(r)}")
+                return
+            unit.unlink()
+            systemctl("daemon-reload")
 
 
 class Trigger:
@@ -866,14 +1039,14 @@ def update(args: argparse.Namespace) -> List[str]:
             if back is None or back == pointed_at(current()) or not (releases() / back).is_dir():
                 raise UpdateError("there is no earlier release to go back to")
             health(releases() / back, version_in(back))
-            return activate(back)
+            return activate(back, args.memory_folder)
         if args.version and not args.from_file:
             kept = kept_release(args.version)
             if kept is not None:
-                return activate(kept)
+                return activate(kept, args.memory_folder)
         with tempfile.TemporaryDirectory(dir=share(), prefix=".download-") as tmp:
             name = stage(*obtain(args.version, args.from_file, Path(tmp)))
-        return activate(name)
+        return activate(name, args.memory_folder)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -882,6 +1055,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--version", metavar="X")
     ap.add_argument("--rollback", action="store_true")
     ap.add_argument("--from", dest="from_file", metavar="FILE", type=Path)
+    ap.add_argument("--memory-folder", metavar="DIR", type=lambda v: Path(os.path.abspath(os.path.expanduser(v))))
     args = ap.parse_args(argv)
     if args.rollback and (args.version or args.from_file):
         ap.error("--rollback takes no release")

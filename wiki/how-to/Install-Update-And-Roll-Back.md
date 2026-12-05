@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > **Goal:** Run AgentM from a released package, with no clone of the repository on the machine, and move between releases.
-> **Prereqs:** macOS or Linux, `python3` with PyYAML, `bash` and `curl`. Windows has no package install; see [Install AgentM](Install-Machine-Wide).
+> **Prereqs:** macOS or Linux, `python3`, `bash` and `curl`; on Linux, a systemd user manager for the memory daemon. The background jobs also need PyYAML. Windows has no package install; see [Install AgentM](Install-Machine-Wide).
 
 A released AgentM lives in `~/.local/share/agentm/`. Each release is unpacked to `releases/<version>/`, and `current` is a link to the one in use. Claude Code, Antigravity, the scheduled jobs and the memory daemon all read the release through that link.
 
@@ -18,6 +18,12 @@ A released AgentM lives in `~/.local/share/agentm/`. Each release is unpacked to
    ```
 
    It downloads the latest release, checks it against its checksum, and unpacks it. It also copies the daemon and the `agentm-update` command into `~/.local/bin`, installs the `agentm` plugin into Claude Code, and rebuilds the Antigravity plugin when `agy` is there.
+
+   Then it sets up the memory. Your memories go in `~/agentm-memory`, unless a folder is already set. The memory daemon starts now and at every login: launchd runs it on macOS, and systemd on Linux. Once it answers, the memory tools are connected to Claude Code and to `agy`. To keep your memories somewhere else, a Google Drive folder say, name it:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/alexherrero/agentm/main/install.sh | bash -s -- --release --memory-folder ~/Drive/agentm
+   ```
 
 2. Update to the latest release:
 
@@ -56,7 +62,7 @@ The skills are called by the plugin's name afterwards: `/agentm:memory`, `/agent
 
 ## Verify
 
-`agentmd version` prints the release you installed, and `readlink ~/.local/share/agentm/current` names it.
+`agentmd version` prints the release you installed, and `readlink ~/.local/share/agentm/current` names it. `curl -s http://127.0.0.1:7821/health` answers `"ok": true` when the memory daemon is running, and `claude mcp list` lists `agentmemory`.
 
 ## When it stops
 

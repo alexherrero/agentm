@@ -80,6 +80,73 @@ jobs:
             exit 1
           fi
 
+  # The one-line install leaves a working memory (task 211 step 6): piped, with
+  # no PyYAML on the machine, into this runner's own HOME, so the real launchd or
+  # systemd user manager runs the daemon. It must leave a memory folder set, the
+  # daemon a login service answering /health, and the memory tools listed by the
+  # real claude and agy; a second install must change nothing; and the removal
+  # helpers task 213's uninstall calls must leave no service or registration.
+  service:
+    name: login service (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the package and this platform's daemon, then take PyYAML away
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/build_release.py --version 0.0.1 --out "$RUNNER_TEMP/dist"
+          bash scripts/build-daemon-release.sh --version 0.0.1 --out "$RUNNER_TEMP/dist" \
+            --targets "$(go env GOOS)/$(go env GOARCH)"
+          python3 -m pip uninstall --quiet --yes pyyaml
+          if python3 -c 'import yaml' 2>/dev/null; then echo "PyYAML is still importable" >&2; exit 1; fi
+
+      - name: Claude Code and agy, as a user has them
+        run: |
+          npm install --global --silent @anthropic-ai/claude-code
+          claude --version
+          for try in 1 2 3; do
+            curl -fsSL --retry 3 https://antigravity.google/cli/install.sh -o "$RUNNER_TEMP/agy-install.sh" \
+              && bash "$RUNNER_TEMP/agy-install.sh" --dir "$RUNNER_TEMP/agy-bin" \
+              && "$RUNNER_TEMP/agy-bin/agy" --version && break
+            rm -rf "$RUNNER_TEMP/agy-bin"; sleep 10
+          done
+          test -x "$RUNNER_TEMP/agy-bin/agy"
+          echo "$RUNNER_TEMP/agy-bin" >> "$GITHUB_PATH"
+          mkdir -p ~/.gemini
+
+      - name: Start a user manager (Linux; lingering, as the how-to says for a server)
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 30); do [ -S "/run/user/$(id -u)/bus" ] && exit 0; sleep 1; done
+          echo "no user manager bus"; exit 1
+
+      - name: Install, install again, remove
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then folder=(--memory-folder "$HOME/notes/memory"); else folder=(); fi
+          python3 scripts/service_install_test.py --dist "$RUNNER_TEMP/dist" --install-sh install.sh "${folder[@]}"
+
+      - name: The daemon's log
+        if: always()
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then journalctl --user -u agentmd --no-pager | tail -40 || true
+          else tail -40 ~/Library/Logs/agentm/daemon.log 2>/dev/null || true; fi
+
   # The release on Antigravity (task 213): install it into a fresh HOME that has
   # ~/.gemini, and ask a real `agy` whether it loads the plugin the installer
   # gave it. `agy plugin list` and `agy plugin validate --strict` need no sign-in

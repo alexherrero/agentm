@@ -106,7 +106,10 @@ class CopiedVault(_Home):
         git(self.live, "init", "-q")
         git(self.live, "remote", "add", "origin", f"https://user:{CREDENTIAL}@example.invalid/vault.git")
         git(self.live, "add", "-A")
-        git(self.live, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "live")
+        # No automatic maintenance: git starts it in the background after a
+        # commit, and it repacks .git/objects while the test compares the tree.
+        git(self.live, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false",
+            "-c", "gc.auto=0", "commit", "-qm", "live")
 
     def test_the_source_is_unchanged_and_the_copy_has_no_remote_or_credential(self) -> None:
         before = tree_sums(self.live)

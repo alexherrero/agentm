@@ -109,10 +109,14 @@ launcher that re-runs a recorded installer (task 211).
 | Command | What it does |
 |---|---|
 | `install.sh --release [X]` | Downloads the latest release, or `X`, checks it and installs it. Works piped, with no clone. A bare `install.sh` refuses on a machine installed this way |
+| `install.sh --release [X] --memory-folder DIR` | The same, keeping the memory in `DIR` instead of `~/agentm-memory`. Only where no memory folder is set yet; an existing setting never changes |
 | `agentm-update` | Installs the latest release that is not a prerelease |
 | `agentm-update --version X` | Installs `X`; no download when it is one of the three kept |
 | `agentm-update --rollback` | Goes back to the release in use before this one |
 | `agentm-update --from FILE` | Installs a downloaded `agentm-X.tar.gz`, with `SHA256SUMS.txt` and the daemon archive beside it |
+| `agentm-update --memory-folder DIR` | As `install.sh`'s flag |
+
+Every one of these also keeps the memory daemon running as a login service, and connected. It names a memory folder where none is set. It writes the service where there is none (the launchd agent on macOS, the release's `agentmd.service` unit on Linux); one already there is left as it is. It starts the daemon if it is not running and restarts it when its binary changed. Then it waits up to 45 seconds for `/health` and registers the memory tools with Claude Code and with `agy`. A second run changes nothing. None of it needs PyYAML.
 
 | Path | Contents |
 |---|---|
@@ -121,12 +125,17 @@ launcher that re-runs a recorded installer (task 211).
 | `~/.local/bin/` | `agentmd`, `agentmdream` and `agentm-update`, copied from the release |
 | `~/.agentm/runner/` | `jobs/`, `budget.yaml` and `state/`: this machine's scheduled jobs and their history |
 | `~/.agentm/backups/` | What a package install took out of `~/.claude` |
+| `~/agentm-memory/` | The memory folder, unless `--memory-folder` or an existing setting names another |
+| `~/Library/LaunchAgents/com.agentm.daemon.plist` | The daemon's login service on macOS; its log is `~/Library/Logs/agentm/daemon.log` |
+| `~/.config/systemd/user/agentmd.service` | The daemon's login service on Linux (under `$XDG_CONFIG_HOME` when that is set) |
 
 | Variable | Effect |
 |---|---|
 | `AGENTM_HOME` | The AgentM tree that hooks, skills and jobs use instead of `current`. Naming a folder that is not one is an error, never a fall-back to the installed release |
 | `AGENTM_RUNNER_HOME` | The runner's folder instead of `~/.agentm/runner` |
 | `AGENTM_RELEASES_URL` | Where releases are downloaded from; https, or a server on this machine |
+| `AGENTM_SERVICE_MANAGER` | `launchd`, `systemd` or `none`. `none` sets up no login service, for a machine where you run `agentmd serve` yourself. Unset, it is launchd on macOS and systemd on Linux where `systemctl` is there |
+| `AGENTM_DAEMON_HEALTH_TIMEOUT` | Seconds to wait for the daemon's `/health`; 45 by default |
 
 ## Phase commands
 

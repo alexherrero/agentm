@@ -50,6 +50,11 @@
 #              no clone involved: download it, check it against its checksum, and
 #              hand it to the agentm-update inside it. Works piped, on a machine
 #              with nothing: curl -fsSL <this file> | bash -s -- --release
+#              It also sets up the memory daemon as a login service, waits for
+#              it, and connects the memory tools to Claude Code and Antigravity.
+#     --memory-folder DIR  (after --release) where the memory is kept, when
+#              nothing has set it yet; ~/agentm-memory by default. An existing
+#              setting is never changed.
 #
 # Re-running is idempotent and is the supported way to refresh an install. A
 # machine that runs a released package is refreshed by agentm-update instead.
@@ -60,6 +65,7 @@ set -euo pipefail
 # Before anything below reads this file's own directory: piped, it has none.
 _agentm_release_install() {
   local version="${1:-}" base="${AGENTM_RELEASES_URL:-https://github.com/alexherrero/agentm/releases}"
+  shift || true  # the rest goes to agentm-update
   local tmp pkg os arch daemon
   command -v python3 >/dev/null 2>&1 || { echo "Error: agentm requires python3 on PATH" >&2; return 1; }
   command -v curl >/dev/null 2>&1 || { echo "Error: --release requires curl" >&2; return 1; }
@@ -95,11 +101,25 @@ top = pkg[:-len(".tar.gz")]
 with tarfile.open(tmp / pkg) as tar:
     (tmp / "agentm_update.py").write_bytes(tar.extractfile(f"{top}/scripts/agentm_update.py").read())
 PY
-  python3 "$tmp/agentm_update.py" --from "$tmp/$pkg"
+  python3 "$tmp/agentm_update.py" --from "$tmp/$pkg" "$@"
 }
 
 if [[ "${1:-}" == "--release" ]]; then
-  _agentm_release_install "${2:-}"
+  shift
+  _release_version=""
+  if [[ $# -gt 0 && "$1" != --* ]]; then _release_version="$1"; shift; fi
+  _release_args=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --memory-folder)
+        [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --memory-folder needs a folder" >&2; exit 2; }
+        _release_args+=(--memory-folder "$2"); shift 2 ;;
+      --memory-folder=?*) _release_args+=("$1"); shift ;;
+      *) echo "Error: --release takes a version and --memory-folder DIR, not $1" >&2; exit 2 ;;
+    esac
+  done
+  # ${a[@]+...}: bash 3.2 calls an empty array unbound under set -u.
+  _agentm_release_install "$_release_version" ${_release_args[@]+"${_release_args[@]}"}
   exit $?
 fi
 # A bare run would link a clone's hooks, skills and launcher beside the installed

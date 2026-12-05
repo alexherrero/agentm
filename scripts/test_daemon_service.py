@@ -63,6 +63,26 @@ class UnitShape(unittest.TestCase):
         self.assertEqual(_unit()["Install"]["WantedBy"], "default.target")
 
 
+@unittest.skipIf(os.name == "nt", "agentm_update runs on macOS and Linux")
+class TheReleaseInstallsLaunchdJob(unittest.TestCase):
+    def test_it_is_the_one_a_clones_installer_writes(self):
+        """agentm_update.daemon_job() and install.sh --daemon's plist, field for field."""
+        import plistlib
+        import sys
+        from unittest import mock
+        sys.path.insert(0, str(_REPO / "scripts"))
+        import agentm_update as au
+        home = Path("/Users/someone")
+        text = _INSTALL.read_text(encoding="utf-8")
+        body = text.split('cat > "$DAEMON_PLIST" << PLISTEOF\n', 1)[1].split("\nPLISTEOF\n", 1)[0]
+        for name, value in (("DAEMON_LABEL", "com.agentm.daemon"), ("DAEMON_BIN_DIR", f"{home}/.local/bin"),
+                            ("DAEMON_BIN", f"{home}/.local/bin/agentmd"), ("DAEMON_LOG_DIR", f"{home}/Library/Logs/agentm")):
+            self.assertIn(f'{name}="', text)  # install.sh still sets it
+            body = body.replace(f"${name}", value)
+        with mock.patch.object(Path, "home", return_value=home):
+            self.assertEqual(au.daemon_job(), plistlib.loads(body.encode()))
+
+
 @unittest.skipIf(os.name == "nt", "the memory daemon does not run on Windows")
 @unittest.skipUnless(os.environ.get("AGENTMD"), "needs a built agentmd in $AGENTMD (check-all.sh builds one)")
 class UnitRunsInAnEmptyHome(unittest.TestCase):
