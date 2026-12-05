@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.12.0] - 2026-12-05
+
+Paired with crickets v9.0.0, which ships after this release and needs it. AgentM now installs from a release package, with no clone (tasks 209 and 211): `install.sh --release` installs the latest package, the memory daemon as a login service (launchd on macOS, systemd on Linux), a memory folder and the memory tools for Claude Code and Antigravity, and `agentm-update` updates it and rolls it back. Hooks, skills and jobs find agentm through `AGENTM_HOME`, then the installed release, and nothing else. A change can be tried in a dev session and as a release candidate before it is released, and a release carries the candidate's exact files (task 210). The background jobs and the memory daemon run on Linux, Compatibility says what each system gets, and nothing that ships describes the maintainer's home setup (task 213). The runner keeps a record of missed runs (task 212).
+
 ### Added
 
 - **The one-line release install leaves a working memory (task 211).** `install.sh --release` and `agentm-update` now set a memory folder where none is set (`~/agentm-memory`, or the folder `--memory-folder DIR` names; an existing setting is never changed). They write the memory daemon's login service where there is none: the launchd agent on macOS, the release's `agentmd.service` systemd user unit on Linux. They start it, restart it when its binary changed, wait for `/health`, and register the memory tools with Claude Code and `agy`. A second install changes nothing, and nothing on the install path needs PyYAML. `AGENTM_SERVICE_MANAGER=none` sets up no service. `remove_service` and `unregister_tools` in `agentm_update.py` undo the service and the registrations, for the uninstall command to call. `scripts/service_install_test.py` checks all of it against the real launchd and systemd in a new `login service` job of the clone-free workflow, with the real `claude` and `agy`.
