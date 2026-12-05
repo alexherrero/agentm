@@ -6,10 +6,10 @@
   Contributing and License appear only here.
 -->
 <p align="center">
-  <img src="assets/agent-m/banner-1600.png" alt="AgentM — the memory your coding agent wished it had">
+  <img src="assets/agent-m/banner-1600.png" alt="AgentM — the long-term record your coding agents keep">
 </p>
 
-<p align="center"><em>The memory that follows your coding agent from one session to the next.</em></p>
+<p align="center"><em>The long-term record your coding agents keep, and read before they start.</em></p>
 
 <p align="center">
   <a href="https://github.com/alexherrero/agentm/actions/workflows/ci-all.yml"><img src="https://img.shields.io/github/actions/workflow/status/alexherrero/agentm/ci-all.yml?branch=main&style=for-the-badge&label=CI&labelColor=0a0a0a&logo=github&logoColor=f4efe6" alt="CI"></a>
@@ -18,15 +18,15 @@
   <a href="LICENSE-CONTENT"><img src="https://img.shields.io/badge/DOCS-CC--BY--4.0-f4efe6?labelColor=0a0a0a&style=for-the-badge" alt="Docs license: CC-BY-4.0"></a>
 </p>
 
-**AgentM gives a coding agent a memory that lasts between sessions.** When the agent learns something worth keeping, such as how a project is built or how its owner likes to work, AgentM saves it as a short note. When a new session starts, and again before each message, AgentM finds the notes that matter and hands them to the agent, so it picks up where the last session left off.
+**AgentM is long-term memory and record-keeping for coding agents.** Claude Code and Antigravity already remember recent things well, each inside its own tool. AgentM keeps what should outlast that: how you like to work, how each project is built, and what was decided and why. When a session starts, and again before each message, it finds the notes that matter and hands them to the agent.
 
-The notes are plain Markdown files in a folder on your machine. They can be read, edited or deleted by hand, and they never leave the machine unless that folder is synced somewhere. AgentM works with Claude Code and Antigravity, on macOS and Linux. Windows support is experimental; [Compatibility](https://github.com/alexherrero/agentm/wiki/Compatibility) has the details.
+Everything is kept as plain Markdown notes in one folder on your machine. Every agent you use reads from that folder and writes to it, so what Claude Code learned is there when you open Antigravity. You can read, edit or delete any note by hand. AgentM has no account and no cloud service of its own, and the notes stay in that folder unless you sync it somewhere. It runs on macOS and Linux. Windows support is experimental; [Compatibility](https://github.com/alexherrero/agentm/wiki/Compatibility) has the details.
 
 ## What changes
 
-**Without AgentM**, every session starts blank. On Monday a developer explains that the staging database is called `heron-7` and that migrations never run on a Friday. On Tuesday a new session has forgotten both, and it plans a migration for Friday afternoon.
+**Without AgentM**, what an agent knows stays inside one tool, and it fades. In March you and Claude Code settle that the billing service keeps its own database, and why. In June you open Antigravity to add a feature. It proposes sharing the main database, because the March decision was never written anywhere it can see.
 
-**With AgentM**, Monday's explanation is saved as a note. On Tuesday, before the agent reads the first message, AgentM finds that note and passes it along, so the agent already knows the database's name and the Friday rule.
+**With AgentM**, the March decision is saved as a note, with its reason. In June, before Antigravity reads your first message, AgentM finds that note and passes it along. The agent builds on the decision and doesn't reopen it.
 
 ## Install
 
@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/alexherrero/agentm/main/install.sh 
 
 The installer downloads the release, checks it against its published checksum, and adds AgentM to Claude Code, and to Antigravity when it finds it. It also makes a folder for the memories, `~/agentm-memory`, starts the memory service, and connects it to your agent. Nothing is written into your projects.
 
-To check it worked, start a session in any project and ask the agent to remember something it couldn't guess, such as the name of your staging database. Then start a new session and ask about it: the new session already knows.
+To check it worked, start a session in any project and ask the agent to remember something it couldn't guess, such as why your project uses the database it does. Then start a new session, in the other tool if you use both, and ask about it: the new session already knows.
 
 To keep the memories somewhere else, sync them with Google Drive, or run the optional background jobs, see the [setup guide](https://github.com/alexherrero/agentm/wiki/Install-Update-And-Roll-Back).
 
@@ -56,9 +56,9 @@ flowchart LR
     hooks -- "adds them to the message" --> agent
 ```
 
-A small memory service runs on your machine and keeps a search index of the memory folder. The agent saves notes through it, and AgentM's hooks ask it for the notes that match what is happening in the session. Optional background jobs can tidy the notes overnight, and the folder can be backed by Google Drive or opened in Obsidian; neither is needed to start.
+A small memory service runs on your machine and keeps a search index of the memory folder. The agent saves notes through it, and AgentM's hooks ask it for the notes that match what is happening in the session. In Claude Code, each session also leaves a short record of what was done. Optional background jobs go through finished sessions overnight, write up the lessons in them, and tidy the notes. The folder can be backed by Google Drive or opened in Obsidian. None of that is needed to start.
 
-AgentM works on its own. The companion [crickets](https://github.com/alexherrero/crickets) toolkit adds plugins on top of it, such as a plan-then-build workflow for larger changes.
+AgentM works on its own. The companion [crickets](https://github.com/alexherrero/crickets) toolkit adds a plan-then-build workflow on top. It keeps each project's plan, progress and decisions in the same folder, so a new session opens on where the project stands.
 
 ## Learn more
 
