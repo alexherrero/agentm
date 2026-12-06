@@ -52,6 +52,10 @@
 #              with nothing: curl -fsSL <this file> | bash -s -- --release
 #              It also sets up the memory daemon as a login service, waits for
 #              it, and connects the memory tools to Claude Code and Antigravity.
+#              Before it fetches anything it checks for python3 (3.8+), curl
+#              and an agent (`claude`, or `agy` with ~/.gemini), and names all
+#              that is missing; AGENTM_NO_HOST=1 installs with no agent.
+#              ~/.local/bin/agentm-update --uninstall [--purge] removes it.
 #     --memory-folder DIR  (after --release) where the memory is kept, when
 #              nothing has set it yet; ~/agentm-memory by default. An existing
 #              setting is never changed.
@@ -63,12 +67,40 @@ set -euo pipefail
 
 # ── --release: no clone, no source tree ─────────────────────────────────────
 # Before anything below reads this file's own directory: piped, it has none.
+# What the install needs, all of it checked before anything is fetched, and every
+# missing piece named at once. PyYAML is not one: nothing the install or the
+# session hooks run imports it, and the background jobs check for it themselves.
+_agentm_prerequisites() {
+  local missing=() py host=""
+  if ! command -v python3 >/dev/null 2>&1; then
+    missing+=("python3, 3.8 or newer: the installer and the session hooks run on it")
+  elif ! py="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2]); sys.exit(sys.version_info < (3, 8))' 2>/dev/null)"; then
+    if [[ -n "$py" ]]; then missing+=("python3 3.8 or newer: this one is $py")
+    else missing+=("a python3 that runs: the one on PATH does not (on a new Mac, xcode-select --install sets it up)"); fi
+  fi
+  command -v curl >/dev/null 2>&1 || missing+=("curl, to download the release")
+  if [[ -z "${AGENTM_NO_HOST:-}" ]] && ! command -v claude >/dev/null 2>&1 \
+      && ! { command -v agy >/dev/null 2>&1 && [[ -d "$HOME/.gemini" ]]; }; then
+    if command -v agy >/dev/null 2>&1; then
+      missing+=("an agent to install into: agy is on PATH but has no ~/.gemini yet; run agy once first")
+    else
+      missing+=("an agent to install into: Claude Code (\`claude\`) or Antigravity (\`agy\`) on PATH")
+    fi
+    host=1
+  fi
+  (( ${#missing[@]} == 0 )) && return 0
+  echo "Error: agentm cannot be installed here yet. Missing:" >&2
+  local m; for m in "${missing[@]}"; do echo "  - $m" >&2; done
+  echo "Nothing was changed." >&2
+  [[ -z "$host" ]] || echo "To install only the memory service, with no agent, set AGENTM_NO_HOST=1." >&2
+  return 1
+}
+
 _agentm_release_install() {
   local version="${1:-}" base="${AGENTM_RELEASES_URL:-https://github.com/alexherrero/agentm/releases}"
   shift || true  # the rest goes to agentm-update
   local tmp pkg os arch daemon
-  command -v python3 >/dev/null 2>&1 || { echo "Error: agentm requires python3 on PATH" >&2; return 1; }
-  command -v curl >/dev/null 2>&1 || { echo "Error: --release requires curl" >&2; return 1; }
+  _agentm_prerequisites || return 1
   case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;;
     *) echo "Error: no release package for $(uname -s)" >&2; return 1 ;; esac
   case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;;

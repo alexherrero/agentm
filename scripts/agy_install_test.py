@@ -15,6 +15,9 @@ need no sign-in and no model call. The test also checks two things agy does not:
 each hook command's script in the release install exists, and
 `~/.gemini/GEMINI.md` carries the managed section.
 
+Last, `agentm-update --uninstall` must take the plugin out of `agy plugin list`
+and the managed section out of GEMINI.md, keeping the rules that were there.
+
 `--break KIND` damages the installed plugin before the checks, so a CI step can
 prove the test notices: `hooks-json` leaves `hooks.json` unreadable, and
 `hook-script` deletes a release script that a hook command runs. One PASS or FAIL
@@ -74,6 +77,11 @@ class AgyRun(Run):
         self.gemini = self.home / ".gemini"
         self.plugin = self.gemini / "config" / "plugins" / "agentm"
         self.gemini.mkdir()
+        # Rules of the user's own, which the install adds to and uninstall keeps.
+        self.own_rules = "# My rules\n\nAlways answer in English.\n"
+        (self.gemini / "GEMINI.md").write_text(self.own_rules, encoding="utf-8")
+        # agy is the agent here: the install's prerequisite check must find it.
+        self.env.pop("AGENTM_NO_HOST", None)
         # A daemon port nobody holds: a daemon already running on this machine
         # must not be registered with the scratch HOME's agy.
         config = self.home / ".claude" / ".agentm-config.json"
@@ -94,6 +102,19 @@ class AgyRun(Run):
         rules = self.gemini / "GEMINI.md"
         self.check("GEMINI.md carries the managed section",
                    rules.is_file() and MARKER in rules.read_text(encoding="utf-8"), f"{rules}")
+
+    def uninstalled(self) -> None:
+        r = self.sh([self.home / ".local" / "bin" / "agentm-update", "--uninstall"], timeout=300)
+        self.check("agentm-update --uninstall", r.returncode == 0, r.stdout + r.stderr)
+        listed = self.agy("plugin", "list", "--json")
+        try:
+            names = [p.get("name") for p in json.loads(listed.stdout)]
+        except ValueError:
+            names = ["(no JSON)"]
+        self.check("  agy plugin list no longer shows agentm", "agentm" not in names, listed.stdout + listed.stderr)
+        rules = self.gemini / "GEMINI.md"
+        got = rules.read_text(encoding="utf-8") if rules.is_file() else "(gone)"
+        self.check("  GEMINI.md is the user's own rules again", got == self.own_rules, got)
 
     def listed(self) -> None:
         r = self.agy("plugin", "list", "--json")
@@ -163,6 +184,8 @@ def main() -> int:
                 damage(run.plugin, run.home, args.breaks)
                 print(f"broke the plugin: {args.breaks}", flush=True)
             run.checks()
+            if not args.breaks:
+                run.uninstalled()
     finally:
         if args.keep:
             print(f"kept {root}")

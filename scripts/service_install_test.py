@@ -10,9 +10,10 @@ install left a memory folder set, the memory daemon running as a login service
 and answering /health, and the memory tools registered with `claude` and `agy`
 where those are on PATH (and ~/.gemini exists, for agy). A second install must
 change nothing: the config, the service file, the daemon's process and the
-registrations stay as they were. Last, agentm_update's removal helpers, which
-task 213's uninstall calls, must leave no service and no registration behind,
-and the memory folder where it was.
+registrations stay as they were. Last, `agentm-update --uninstall --purge` must
+leave no service, no registration, no plugin in either host, nothing of
+agentm's in ~/.gemini/GEMINI.md, ~/.local or ~/.claude, and the memory folder
+where it was.
 
 By default it uses this HOME and the machine's own launchd or systemd user
 manager, as on a fresh CI runner, and refuses a machine that already runs
@@ -56,7 +57,7 @@ start() {
 }
 stop() { alive "$1" && kill "$(cat "$D/$1.pid")"; for _ in 1 2 3 4 5 6 7 8 9 10; do alive "$1" || break; sleep 0.5; done; rm -f "$D/$1.pid"; }
 case "$1" in
-  print) l="${2##*/}"; [[ -f "$D/$l.plist" ]] || exit 113; echo "	pid = $(cat "$D/$l.pid" 2>/dev/null)" ;;
+  print) l="${2##*/}"; [[ -f "$D/$l.plist" ]] || exit 113; echo "	path = $(cat "$D/$l.plist")"; echo "	pid = $(cat "$D/$l.pid" 2>/dev/null)" ;;
   bootstrap) l="$(basename "$3" .plist)"; [[ -f "$D/$l.plist" ]] && exit 5; echo "$3" > "$D/$l.plist"; start "$l" ;;
   kickstart) if [[ "$2" == -k ]]; then l="${3##*/}"; stop "$l"; start "$l"; else l="${2##*/}"; alive "$l" || start "$l"; fi ;;
   bootout) l="${2##*/}"; [[ -f "$D/$l.plist" ]] || exit 113; stop "$l"; rm -f "$D/$l.plist" ;;
@@ -101,8 +102,12 @@ class Test:
             stand_in.mkdir()
             (stand_in / "launchctl").write_text(_STAND_IN, encoding="utf-8")
             (stand_in / "launchctl").chmod(0o755)
+            # crontab is the login user's: uninstall only reads it, here a stand-in's.
+            (stand_in / "crontab").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            (stand_in / "crontab").chmod(0o755)
             self.env.update(HOME=str(self.home), STAND_IN=str(stand_in), AGENTM_LAUNCHCTL=str(stand_in / "launchctl"),
-                            AGENTM_SERVICE_MANAGER="launchd", TMPDIR=str(root))
+                            AGENTM_SERVICE_MANAGER="launchd", AGENTM_CRONTAB=str(stand_in / "crontab"),
+                            TMPDIR=str(root))
         else:
             self.home = Path.home()
         self.manager = "launchd" if sys.platform == "darwin" else "systemd"
@@ -215,12 +220,34 @@ class Test:
             self.check(f"a second install leaves the {key} as it was", before[key] == after[key],
                        f"{before[key]!r}\n      -> {after[key]!r}")
 
+    def plugins(self) -> dict:
+        """What each host on PATH lists of agentm's plugin."""
+        out = {}
+        if shutil.which("claude", path=self.env["PATH"]):
+            out["claude plugin"] = [p.get("id") for p in json.loads(self.sh(["claude", "plugin", "list", "--json"]).stdout or "[]")
+                                    if "agentm@" in str(p.get("id"))]
+            out["claude marketplace"] = [m.get("name") for m in json.loads(
+                self.sh(["claude", "plugin", "marketplace", "list", "--json"]).stdout or "[]") if m.get("name") == "agentm"]
+        if (self.home / ".gemini").is_dir() and shutil.which("agy", path=self.env["PATH"]):
+            out["agy plugin"] = [p.get("name") for p in json.loads(self.sh(["agy", "plugin", "list", "--json"]).stdout or "[]")
+                                 if p.get("name") == "agentm"]
+        return out
+
     def removal(self) -> None:
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); import agentm_update as u; p = []; "
-                "u.remove_service(p); u.unregister_tools(p); print('problems', p)")
-        r = self.sh([sys.executable, "-c", code, self.current / "scripts"], timeout=120)
-        self.check("the removal helpers report no problem", r.returncode == 0 and "problems []" in r.stdout,
-                   r.stdout + r.stderr)
+        before = self.plugins()
+        for what, listed in before.items():
+            self.check(f"before uninstall, {what} lists agentm", bool(listed), str(listed))
+        r = self.sh([self.home / ".local" / "bin" / "agentm-update", "--uninstall", "--purge"], timeout=300)
+        self.check("agentm-update --uninstall --purge", r.returncode == 0, r.stdout + r.stderr)
+        for what, listed in self.plugins().items():
+            self.check(f"{what} no longer lists agentm", not listed, str(listed))
+        gemini = self.home / ".gemini" / "GEMINI.md"
+        self.check("~/.gemini/GEMINI.md keeps no agentm section",
+                   not gemini.exists() or "AGENTMEMORY" not in gemini.read_text(encoding="utf-8"))
+        for left in (self.current.parent, self.home / ".local" / "bin" / "agentmd",
+                     self.home / ".local" / "bin" / "agentmdream", self.home / ".local" / "bin" / "agentm-update",
+                     self.home / ".claude" / ".agentm-config.json", self.home / ".agentm"):
+            self.check(f"{left} is gone", not os.path.lexists(left))
         self.check("no service file is left", not self.service_file().exists(), str(self.service_file()))
         self.check(f"{self.manager} no longer knows the daemon", not self.loaded())
         gone = False

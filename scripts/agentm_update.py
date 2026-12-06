@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agentm-update — install, update and roll back agentm from its release package.
+"""agentm-update — install, update, roll back and remove agentm's release package.
 
     agentm-update                 the latest release (never a prerelease)
     agentm-update --version X     release X, downloaded unless it is still kept
@@ -8,6 +8,17 @@
                                   SHA256SUMS.txt and daemon archive beside it
     --memory-folder DIR           where the memory is kept, when nothing has
                                   set it yet (default ~/agentm-memory)
+    agentm-update --uninstall     remove what the install put down: the Claude
+                                  and Antigravity plugins, the memory tools'
+                                  registration, the daemon's login service,
+                                  the runner's trigger, the release under
+                                  ~/.local/share/agentm and agentmd,
+                                  agentmdream and agentm-update in ~/.local/bin
+    --purge                       (with --uninstall) also agentm's settings
+                                  and state: ~/.claude/.agentm-config.json,
+                                  ~/.agentm, the daemon's index, logs and caches
+
+The memory folder is never removed by either: it holds the notes.
 
 A release is unpacked to ~/.local/share/agentm/releases/X and `current` points at
 one of them; the last three are kept. A release on disk is never changed: another
@@ -42,6 +53,7 @@ import json
 import os
 import platform
 import plistlib
+import pwd
 import re
 import shutil
 import subprocess
@@ -705,7 +717,7 @@ def refresh_context(problems: List[str]) -> None:
 
 def unregister_tools(problems: List[str]) -> None:
     """Take the memory tools' registration out of Claude Code and Antigravity.
-    For uninstall (task 213), which calls it; nothing here does."""
+    Uninstall calls it."""
     if shutil.which("claude") and run(["claude", "mcp", "get", "agentmemory"]).returncode == 0:
         r = run(["claude", "mcp", "remove", "--scope", "user", "agentmemory"])
         if r.returncode != 0:
@@ -883,26 +895,67 @@ def ensure_service(changed: bool, problems: List[str]) -> None:
     say(f"memory daemon {did or 'running'} ({manager})")
 
 
+# launchd's jobs and the systemd user manager are the login user's, not this
+# HOME's. A job is stopped only when the one loaded is this HOME's own file: a
+# scratch HOME's uninstall must never stop the machine's own daemon.
+
+def loaded_from(label: str) -> Optional[str]:
+    """"here" when launchd runs this HOME's agent file for `label`, "elsewhere"
+    when it runs another, None when no job of that name is loaded."""
+    r = launchctl("print", domain(label))
+    if r.returncode != 0:
+        return None
+    m = re.search(r"^\s*path = (.+)$", r.stdout, re.M)
+    return "here" if m and os.path.realpath(m.group(1).strip()) == os.path.realpath(plist(label)) else "elsewhere"
+
+
+def unload_launchd(label: str, what: str, problems: List[str]) -> None:
+    """Unload this HOME's job for `label` and delete its agent file."""
+    path = plist(label)
+    if not path.exists():
+        return
+    whose = loaded_from(label)
+    if whose == "here":
+        r = launchctl("bootout", domain(label))
+        if r.returncode != 0:
+            problems.append(f"{what}'s launchd job did not unload: {last_line(r)}")
+            return
+    elif whose == "elsewhere":
+        say(f"{label} is loaded from another file than {path}; that job stays loaded")
+    path.unlink()
+    say(f"removed {path}")
+
+
+def disable_systemd(files: List[Path], problems: List[str]) -> None:
+    """Stop and disable the first of `files`, this HOME's units, and delete them all."""
+    files = [f for f in files if f.exists()]
+    if not files:
+        return
+    r = systemctl("show", "-p", "FragmentPath", "--value", files[0].name)
+    loaded = r.stdout.strip() if r.returncode == 0 else ""
+    mine = bool(loaded) and os.path.realpath(loaded) == os.path.realpath(files[0])
+    if mine:
+        r = systemctl("disable", "--now", files[0].name)
+        if r.returncode != 0:
+            problems.append(f"systemctl --user disable --now {files[0].name}: {last_line(r)}")
+            return
+    elif loaded:
+        say(f"{files[0].name} runs from {loaded}, not {files[0]}; that unit stays")
+    for f in files:
+        f.unlink()
+        say(f"removed {f}")
+    if mine:
+        systemctl("daemon-reload")
+
+
 def remove_service(problems: List[str]) -> None:
     """Stop the memory daemon's login service and delete what ensure_service
-    wrote. For uninstall (task 213), which calls it; nothing here does."""
+    wrote. Uninstall calls it."""
     manager = service_manager()
     if manager == "launchd":
-        if launchctl("print", domain(DAEMON_LABEL)).returncode == 0:
-            r = launchctl("bootout", domain(DAEMON_LABEL))
-            if r.returncode != 0:
-                problems.append(f"the memory daemon's launchd job did not unload: {last_line(r)}")
-                return
-        plist(DAEMON_LABEL).unlink(missing_ok=True)
+        unload_launchd(DAEMON_LABEL, "the memory daemon", problems)
     elif manager == "systemd":
-        unit = unit_path()
-        if unit.exists():
-            r = systemctl("disable", "--now", DAEMON_UNIT)
-            if r.returncode != 0:
-                problems.append(f"systemctl --user disable --now {DAEMON_UNIT}: {last_line(r)}")
-                return
-            unit.unlink()
-            systemctl("daemon-reload")
+        disable_systemd([unit_path()], problems)
 
 
 class Trigger:
@@ -1002,6 +1055,217 @@ def load_runner(stopped: Path, problems: List[str]) -> None:
     problems.append(f"the runner's launchd job did not load again: launchctl bootstrap {domain()} {path}")
 
 
+# ── uninstall ────────────────────────────────────────────────────────────────
+
+RUNNER_UNITS = ("agentm-runner.timer", "agentm-runner.service")
+CRON_TAIL = ".local/share/agentm/current/scripts/agentm-runner.sh"
+# Inside ~/.agentm and never agentm's to remove: the device-local storage
+# backend's notes, and a Drive-backed vault's git folder.
+AGENTM_KEPT = ("memory", "vault-git")
+GEMINI_SECTION = re.compile(r"\n*<!-- AGENTMEMORY:BEGIN.*?<!-- AGENTMEMORY:END -->\n?", re.S)
+
+
+def config_path() -> Path:
+    return claude_prefix() / ".agentm-config.json"
+
+
+def memory_folders() -> List[Path]:
+    """Every folder that may hold the memory, resolved. Nothing under one of
+    them is removed, and nothing that holds one."""
+    found = [Path.home() / MEMORY_FOLDER, *(Path.home() / ".agentm" / k for k in AGENTM_KEPT)]
+    try:
+        data = json.loads(config_path().read_text(encoding="utf-8"))
+        found += [Path(os.path.expanduser(data[k])) for k in ("plugins.obsidian-vault.vault_path", "vault_path")
+                  if isinstance(data, dict) and isinstance(data.get(k), str) and data[k]]
+    except (OSError, ValueError):
+        pass
+    found += [Path(os.path.expanduser(os.environ[k])) for k in ("MEMORY_ROOT", "MEMORY_VAULT_PATH",
+                                                                 "AGENTM_DEVICE_LOCAL_ROOT") if os.environ.get(k)]
+    return [Path(os.path.realpath(p)) for p in found]
+
+
+def holds_memory(target: Path, memory: List[Path]) -> Optional[Path]:
+    """The memory folder `target` is, holds or sits in, or None."""
+    t = os.path.realpath(target)
+    for m in memory:
+        if os.path.commonpath([t, str(m)]) in (t, str(m)):
+            return m
+    return None
+
+
+def remove_path(path: Path, memory: List[Path], problems: List[str]) -> bool:
+    """Delete a file, link or folder of agentm's. A link goes, never what it names."""
+    if not os.path.lexists(path):
+        return False
+    if not path.is_symlink():
+        kept = holds_memory(path, memory)
+        if kept is not None:
+            problems.append(f"{path} was left in place: it is, holds or sits in the memory folder {kept}")
+            return False
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except OSError as e:
+        problems.append(f"{path}: {e}")
+        return False
+    say(f"removed {path}")
+    return True
+
+
+def remove_claude_plugin(problems: List[str]) -> None:
+    """The plugin and the marketplace the install added, through Claude's own CLI.
+    One that reads from somewhere other than this install is someone else's."""
+    if not shutil.which("claude"):
+        return
+    r = run(["claude", "plugin", "marketplace", "list", "--json"])
+    try:
+        market = next((m for m in json.loads(r.stdout) if m.get("name") == "agentm"), None)
+    except (ValueError, AttributeError, TypeError):
+        market = None
+    if market is None:
+        if claude_row() is not None:
+            problems.append("Claude has agentm@agentm but no agentm marketplace; remove it with "
+                            "`claude plugin uninstall agentm@agentm`")
+        return
+    where = os.path.realpath(market.get("path") or market.get("installLocation") or "")
+    if os.path.commonpath([where, os.path.realpath(share())]) != os.path.realpath(share()):
+        say(f"Claude Code: agentm@agentm comes from {where}, not this install; left as it is")
+        return
+    if claude_row() is not None:
+        r = run(["claude", "plugin", "uninstall", "--scope", "user", "agentm@agentm"])
+        if r.returncode != 0:
+            problems.append(f"the Claude plugin was not uninstalled: {last_line(r)}")
+            return
+    r = run(["claude", "plugin", "marketplace", "remove", "agentm"])
+    if r.returncode != 0:
+        problems.append(f"the agentm marketplace was not removed from Claude: {last_line(r)}")
+        return
+    say("Claude Code: plugin agentm@agentm and its marketplace removed")
+
+
+def remove_agy_plugin(problems: List[str]) -> None:
+    gemini = Path.home() / ".gemini"
+    if agy_present():
+        r = run(["agy", "plugin", "list", "--json"])
+        try:
+            listed = any(p.get("name") == "agentm" for p in json.loads(r.stdout))
+        except (ValueError, AttributeError, TypeError):
+            listed = False
+        if listed:
+            r = run(["agy", "plugin", "uninstall", "agentm"])
+            if r.returncode != 0:
+                problems.append(f"the Antigravity plugin was not uninstalled: {last_line(r)}")
+            else:
+                say("Antigravity: plugin agentm removed")
+    elif gemini.is_dir() and any(True for pattern in ("plugins", "*/plugins", "*/*/plugins")
+                                     for _ in gemini.glob(f"{pattern}/agentm")):
+        problems.append("the Antigravity plugin was left in place: `agy` is not on PATH (agy plugin uninstall agentm)")
+    rules = gemini / "GEMINI.md"
+    try:
+        text = rules.read_text(encoding="utf-8")
+    except OSError:
+        return
+    left = GEMINI_SECTION.sub("\n\n", text).strip("\n")
+    if left == text.strip("\n"):
+        return
+    try:
+        if left.strip():
+            rules.write_text(left + "\n", encoding="utf-8")
+        else:
+            rules.unlink()
+    except OSError as e:
+        problems.append(f"{rules}: {e}")
+        return
+    say(f"took agentm's section out of {rules}")
+
+
+def remove_runner(problems: List[str]) -> None:
+    """The runner's trigger, set up by hand from templates/triggers: the launchd
+    job or the systemd units. A crontab line is said, not edited: crontab is the
+    login user's, whichever HOME this runs in."""
+    unload_launchd(RUNNER_LABEL, "the runner", problems)
+    disable_systemd([unit_path().parent / u for u in RUNNER_UNITS], problems)
+    # The template's line spells HOME as $HOME, which is this HOME only when
+    # this is the login user's own.
+    marks = [str(share() / "current" / "scripts" / "agentm-runner.sh")]
+    try:
+        if os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir) == os.path.realpath(Path.home()):
+            marks += [f"$HOME/{CRON_TAIL}", f"${{HOME}}/{CRON_TAIL}", f"~/{CRON_TAIL}"]
+    except KeyError:
+        pass
+    r = run([os.environ.get("AGENTM_CRONTAB") or "crontab", "-l"])
+    if r.returncode == 0 and any(m in l and not l.lstrip().startswith("#")
+                                 for l in r.stdout.splitlines() for m in marks):
+        say("your crontab still runs agentm-runner.sh: take that line out with `crontab -e`")
+
+
+def state_paths() -> List[Path]:
+    """What agentm writes while it runs: its settings, the runner's jobs and
+    state, backups, the daemon's index, logs and caches. In ~/.agentm, all but
+    AGENTM_KEPT."""
+    home = Path.home()
+    kept = home / ".agentm"
+    out = [config_path(), *(p for p in (sorted(kept.iterdir()) if kept.is_dir() else []) if p.name not in AGENTM_KEPT),
+           home / ".local" / "state" / "agentm", home / ".cache" / "agentm"]
+    for var, leaf in (("XDG_STATE_HOME", "agentm"), ("XDG_CACHE_HOME", "agentm")):
+        if os.environ.get(var):
+            out.append(Path(os.environ[var]) / leaf)
+    if on_mac():
+        out += [home / "Library" / "Application Support" / "agentm", home / "Library" / "Logs" / "agentm"]
+    return list(dict.fromkeys(out))
+
+
+def uninstall(purge: bool) -> List[str]:
+    """Remove what an install put down; with `purge`, what agentm wrote since.
+    The memory folder stays, always."""
+    if os.environ.get("AGENTM_INSTALL_PREFIX"):
+        raise UpdateError("AGENTM_INSTALL_PREFIX is set; unset it to uninstall the release")
+    problems: List[str] = []
+    memory = memory_folders()
+    with lock():
+        def step(what: str, fn) -> bool:
+            before = len(problems)
+            try:
+                fn(problems)
+            except (OSError, ValueError, UpdateError) as e:
+                problems.append(f"{what}: {e}")
+            return len(problems) == before
+
+        step("the memory tools", unregister_tools)
+        step("the Claude plugin", remove_claude_plugin)
+        step("the Antigravity plugin", remove_agy_plugin)
+        stopped = step("the memory daemon", remove_service)
+        stopped = step("the runner", remove_runner) and stopped
+        if not stopped:
+            # A job still loaded would start a binary or script that is gone, again and again.
+            problems.append("the release and its binaries were kept, for the job that is still loaded; "
+                            "run agentm-update --uninstall again once it unloads")
+            return problems
+        for name in (*BINARIES, "agentm-update"):
+            remove_path(bin_dir() / name, memory, problems)
+        for stale in bin_dir().glob(".*.new-*") if bin_dir().is_dir() else []:
+            stale.unlink(missing_ok=True)
+        remove_path(share(), memory, problems)
+        if purge:
+            for p in state_paths():
+                remove_path(p, memory, problems)
+            try:
+                (Path.home() / ".agentm").rmdir()  # only once nothing is kept in it
+            except OSError:
+                pass
+    for m in dict.fromkeys(memory):
+        if m.is_dir():
+            say(f"kept {m}")
+    if not purge:
+        left = [p for p in state_paths() if os.path.lexists(p)]
+        if left:
+            say("kept agentm's settings and state (--uninstall --purge removes them): "
+                + ", ".join(str(p) for p in left))
+    return problems
+
+
 # ── the command ──────────────────────────────────────────────────────────────
 
 def lock() -> TextIO:
@@ -1056,13 +1320,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--rollback", action="store_true")
     ap.add_argument("--from", dest="from_file", metavar="FILE", type=Path)
     ap.add_argument("--memory-folder", metavar="DIR", type=lambda v: Path(os.path.abspath(os.path.expanduser(v))))
+    ap.add_argument("--uninstall", action="store_true")
+    ap.add_argument("--purge", action="store_true")
     args = ap.parse_args(argv)
+    if args.uninstall and (args.rollback or args.version or args.from_file or args.memory_folder):
+        ap.error("--uninstall takes only --purge")
+    if args.purge and not args.uninstall:
+        ap.error("--purge goes with --uninstall")
     if args.rollback and (args.version or args.from_file):
         ap.error("--rollback takes no release")
     if args.version and not _VERSION.fullmatch(args.version):
         ap.error("--version is a plain X.Y.Z")
     try:
-        problems = update(args)
+        problems = uninstall(args.purge) if args.uninstall else update(args)
     except (UpdateError, OSError) as e:
         print(f"agentm-update: {e}", file=sys.stderr)
         return 1

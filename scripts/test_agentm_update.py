@@ -104,6 +104,7 @@ class _Case(unittest.TestCase):
             _stub(self.bin / tool, "exit 99\n")
         (self.bin / "claude").unlink()
         (self.bin / "agy").unlink()
+        _stub(self.bin / "crontab", "echo 'no crontab' >&2; exit 1\n")  # never the login user's own
         self.calls = self.root / "calls.log"
         handler = type("H", (_Quiet,), {"cut": set()})
         self.handler = handler
@@ -118,6 +119,7 @@ class _Case(unittest.TestCase):
                    AGENTM_LAUNCHCTL=str(self.bin / "launchctl"), AGENTM_DAEMON_HEALTH_TIMEOUT="0",
                    # The login service is its own tests' (TestLaunchd, TestSystemd).
                    AGENTM_SERVICE_MANAGER="none", AGENTM_SYSTEMCTL=str(self.bin / "systemctl"),
+                   AGENTM_CRONTAB=str(self.bin / "crontab"),
                    PYTHONPATH=str(Path(yaml.__file__).parents[1]), PYTHONDONTWRITEBYTECODE="1")
         for p in (mock.patch.dict(os.environ, env, clear=True),
                   mock.patch.object(Path, "home", return_value=self.home),
@@ -453,6 +455,9 @@ case "$*" in
   "plugin marketplace add "*) echo "$4" > "$S.market" ;;
   "plugin install agentm@agentm") [[ -n "${CLAUDE_FAILS:-}" ]] && { echo "no network" >&2; exit 1; }; cp "$S.market" "$S" ;;
   "plugin update "*) ;;
+  "plugin marketplace list --json") if [[ -f "$S.market" ]]; then printf '[{"name":"agentm","source":"directory","path":"%s"}]\n' "$(cat "$S.market")"; else echo '[]'; fi ;;
+  "plugin uninstall --scope user agentm@agentm") [[ -f "$S" ]] || exit 1; rm "$S" ;;
+  "plugin marketplace remove agentm") [[ -f "$S.market" ]] || exit 1; rm -f "$S.market" "$S" ;;
   "mcp get agentmemory") [[ -f "$HOME/.claude-mcp" ]] && cat "$HOME/.claude-mcp" ;;
   "mcp add --scope user --transport http agentmemory "*) [[ -f "$HOME/.claude-mcp" ]] && { echo "already exists" >&2; exit 1; }; echo "$8" > "$HOME/.claude-mcp" ;;
   "mcp remove --scope user agentmemory") [[ -f "$HOME/.claude-mcp" ]] || exit 1; rm "$HOME/.claude-mcp" ;;
@@ -655,9 +660,9 @@ _LAUNCHCTL = r'''
 echo "$*" >> "$CALLS"
 L="$HOME/loaded"; mkdir -p "$L"
 case "$1" in
-  print) [[ -e "$L/${2##*/}" ]] && { echo "	state = ${RUNNER_STATE:-not running}"; true; } ;;
-  bootout) rm -f "$L/${2##*/}" ;;
-  bootstrap) [[ -n "${BOOTSTRAP_FAILS:-}" ]] && exit 5; touch "$L/$(basename "$3" .plist)" ;;
+  print) [[ -e "$L/${2##*/}" ]] && { echo "	path = $(cat "$L/${2##*/}")"; echo "	state = ${RUNNER_STATE:-not running}"; true; } ;;
+  bootout) [[ -n "${BOOTOUT_FAILS:-}" ]] && exit 5; rm -f "$L/${2##*/}" ;;
+  bootstrap) [[ -n "${BOOTSTRAP_FAILS:-}" ]] && exit 5; echo "$3" > "$L/$(basename "$3" .plist)" ;;
   kickstart) exit 0 ;;
 esac
 '''
@@ -693,10 +698,11 @@ class TestLaunchd(_Case):
                                       "ProgramArguments": ["/bin/bash", script, "run"]}))
         return p
 
-    def load(self, *labels: str) -> None:
+    def load(self, *labels: str, path: str = "") -> None:
+        """Loaded in launchd, from this HOME's agent file unless `path` names another."""
         (self.home / "loaded").mkdir(exist_ok=True)
         for label in labels:
-            (self.home / "loaded" / label).touch()
+            (self.home / "loaded" / label).write_text((path or str(self.agents / f"{label}.plist")) + "\n")
 
     def test_the_runner_moves_its_jobs_then_runs_current(self) -> None:
         p = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
@@ -890,6 +896,57 @@ class TestLaunchd(_Case):
         au.remove_service(problems)  # a second time finds nothing to do
         self.assertEqual(problems, [])
 
+    def test_uninstall_unloads_and_deletes_both_jobs(self) -> None:
+        self.fresh()
+        runner = self.plist(f"{self.share}/current/scripts/agentm-runner.sh")
+        self.load("com.agentm.runner")
+        self.ok()
+        self.ok("--uninstall")
+        self.assertEqual(list(self.agents.iterdir()), [])
+        calls = self.calls.read_text()
+        uid = os.getuid()
+        self.assertIn(f"bootout gui/{uid}/com.agentm.daemon", calls)
+        self.assertIn(f"bootout gui/{uid}/com.agentm.runner", calls)
+        self.assertEqual(list((self.home / "loaded").iterdir()), [])
+        self.assertFalse(runner.exists())
+
+    def test_uninstall_leaves_a_job_loaded_from_another_home(self) -> None:
+        """A scratch HOME's install writes its own agent file but finds the
+        machine's job already loaded; its uninstall must not unload that job."""
+        self.fresh()
+        self.load("com.agentm.daemon", path=str(self.root / "other-home" / "com.agentm.daemon.plist"))
+        self.ok()
+        self.assertTrue((self.agents / "com.agentm.daemon.plist").is_file())
+        out = self.ok("--uninstall")
+        self.assertNotIn("bootout", self.calls.read_text())
+        self.assertTrue((self.home / "loaded" / "com.agentm.daemon").exists())
+        self.assertFalse((self.agents / "com.agentm.daemon.plist").exists())
+        self.assertIn("that job stays loaded", out)
+
+    def test_a_job_that_will_not_unload_keeps_what_it_runs(self) -> None:
+        self.fresh()
+        self.ok()
+        os.environ["BOOTOUT_FAILS"] = "1"
+        rc, _, err = self.run_it("--uninstall")
+        self.assertEqual(rc, 3)
+        self.assertIn("the memory daemon's launchd job did not unload", err)
+        self.assertTrue((self.agents / "com.agentm.daemon.plist").is_file())
+        self.assertTrue((self.home / ".local" / "bin" / "agentmd").is_file())
+        self.assertTrue((self.share / "current").exists())
+        del os.environ["BOOTOUT_FAILS"]
+        self.ok("--uninstall")
+        self.assertFalse(self.share.exists())
+
+    def test_uninstall_leaves_a_job_whose_file_is_not_in_this_home(self) -> None:
+        """launchd's jobs are the login user's: a scratch HOME's uninstall must
+        not unload the machine's own."""
+        self.fresh()
+        self.load("com.agentm.daemon", "com.agentm.runner")
+        self.ok("--uninstall")
+        self.assertNotIn("bootout", self.calls.read_text() if self.calls.exists() else "")
+        self.assertEqual(sorted(p.name for p in (self.home / "loaded").iterdir()),
+                         ["com.agentm.daemon", "com.agentm.runner"])
+
     def test_no_service_manager_leaves_the_daemon_to_its_owner(self) -> None:
         self.fresh()
         os.environ["AGENTM_SERVICE_MANAGER"] = "none"
@@ -918,6 +975,7 @@ case "$2" in
   enable) touch "$S/enabled" ;;
   start|restart) touch "$S/active" ;;
   disable) rm -f "$S/enabled"; [[ "$3" == "--now" ]] && rm -f "$S/active"; true ;;
+  show) f="${FRAGMENT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}/$6"; [[ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$6" ]] && echo "$f"; true ;;
   *) exit 98 ;;
 esac
 '''
@@ -980,11 +1038,32 @@ class TestSystemd(_Case):
         self.assertFalse((self.home / "systemd-state" / "active").exists())
         self.assertTrue(self.calls.read_text().rstrip().endswith("systemctl --user daemon-reload"))
 
+    def test_uninstall_leaves_a_unit_run_from_another_home(self) -> None:
+        self.ok()
+        os.environ["FRAGMENT_DIR"] = str(self.root / "other-home")
+        self.calls.unlink()
+        out = self.ok("--uninstall")
+        self.assertNotIn("disable", self.calls.read_text())
+        self.assertFalse(self.unit.exists())
+        self.assertIn("that unit stays", out)
+
+    def test_uninstall_takes_the_runner_units_too(self) -> None:
+        self.ok()
+        for u in ("agentm-runner.service", "agentm-runner.timer"):
+            (self.unit.parent / u).write_text("[Unit]\n")
+        self.ok("--uninstall")
+        self.assertEqual(list(self.unit.parent.iterdir()), [])
+        calls = self.calls.read_text()
+        self.assertIn("systemctl --user disable --now agentmd.service", calls)
+        self.assertIn("systemctl --user disable --now agentm-runner.timer", calls)
+
 
 _AGY = r'''
 echo "agy $*" >> "$CALLS"
 case "$*" in
-  "plugin install "*) ;;
+  "plugin install "*) mkdir -p "$HOME/.gemini/config/plugins/agentm" ;;
+  "plugin list --json") if [[ -d "$HOME/.gemini/config/plugins/agentm" ]]; then echo '[{"name":"agentm"},{"name":"other"}]'; else echo '[{"name":"other"}]'; fi ;;
+  "plugin uninstall agentm") rm -rf "$HOME/.gemini/config/plugins/agentm" ;;
   "mcp list") [[ -f "$HOME/.agy-mcp" ]] && echo "agentmemory  $(cat "$HOME/.agy-mcp")"; true ;;
   "mcp add agentmemory "*) echo "$4" > "$HOME/.agy-mcp" ;;
   "mcp remove agentmemory") [[ -f "$HOME/.agy-mcp" ]] || exit 1; rm "$HOME/.agy-mcp" ;;
@@ -1120,6 +1199,215 @@ class TestMemoryFolder(_Case):
 
 
 @unittest.skipIf(shutil.which("curl") is None, "curl")
+class TestPrerequisites(_Case):
+    """install.sh --release checks python3, curl and an agent before it fetches
+    anything, and names every missing piece at once. PyYAML is not checked:
+    TestInstallSh.test_no_pyyaml_on_the_machine installs without it."""
+
+    def path_of(self, *tools: str, **stubs: str) -> str:
+        only = self.root / "only"
+        only.mkdir(exist_ok=True)
+        for t in tools:
+            if t == "python3":  # by its real path: a link would lose its own library
+                (only / t).write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+                (only / t).chmod(0o755)
+            else:
+                (only / t).symlink_to(shutil.which(t))
+        for t, body in stubs.items():
+            (only / t).write_text("#!/bin/sh\n" + body)
+            (only / t).chmod(0o755)
+        return str(only)
+
+    def install(self, path: str) -> subprocess.CompletedProcess:
+        # bash by its own path, so PATH holds only what the test gives it.
+        return subprocess.run([shutil.which("bash"), "-s", "--", "--release"], input=(_REPO / "install.sh").read_text(),
+                              capture_output=True, text=True, cwd=self.root, timeout=180,
+                              env={**os.environ, "PATH": path})
+
+    def stopped(self, r: subprocess.CompletedProcess, *missing: str) -> None:
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Missing:", r.stderr)
+        for m in missing:
+            self.assertIn(m, r.stderr)
+        self.assertIn("Nothing was changed.", r.stderr)
+        self.assertEqual([p.name for p in self.home.iterdir() if p.name != ".gemini"], [])
+
+    def test_no_python3_stops_the_install(self) -> None:
+        r = self.install(self.path_of("curl", claude="exit 0\n"))
+        self.stopped(r, "python3, 3.8 or newer")
+        self.assertNotIn("curl,", r.stderr)
+        self.assertNotIn("an agent", r.stderr)
+        self.assertNotIn("AGENTM_NO_HOST", r.stderr)
+
+    def test_every_missing_piece_is_named_at_once(self) -> None:
+        r = self.install(self.path_of())
+        self.stopped(r, "python3, 3.8 or newer", "curl, to download the release",
+                     "Claude Code (`claude`) or Antigravity (`agy`)", "AGENTM_NO_HOST=1")
+        self.assertEqual(r.stderr.count("\n  - "), 3, r.stderr)
+
+    def test_a_python3_that_does_not_run_or_is_too_old(self) -> None:
+        stub = 'echo "xcode-select: note: No developer tools were found, requesting install." >&2; exit 1\n'
+        r = self.install(self.path_of("curl", python3=stub, claude="exit 0\n"))
+        self.stopped(r, "a python3 that runs", "xcode-select --install")
+        shutil.rmtree(self.root / "only")
+        r = self.install(self.path_of("curl", python3="echo 3.7; exit 1\n", claude="exit 0\n"))
+        self.stopped(r, "python3 3.8 or newer: this one is 3.7")
+
+    def test_agy_counts_once_it_has_its_folder(self) -> None:
+        path = self.path_of("python3", "curl", agy="exit 0\n")
+        self.stopped(self.install(path), "agy is on PATH but has no ~/.gemini yet")
+        (self.home / ".gemini").mkdir()
+        self.assertNotIn("Missing:", self.install(path).stderr)
+
+    def test_no_agent_on_purpose(self) -> None:
+        os.environ["AGENTM_NO_HOST"] = "1"
+        self.assertNotIn("Missing:", self.install(self.path_of("python3", "curl")).stderr)
+
+    def test_with_claude_on_path_it_installs(self) -> None:
+        os.environ["CALLS"] = str(self.calls)
+        _stub(self.bin / "claude", _CLAUDE)
+        r = subprocess.run(["bash", "-s", "--", "--release"], input=(_REPO / "install.sh").read_text(),
+                           capture_output=True, text=True, cwd=self.root, timeout=180)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("claude plugin install agentm@agentm", self.calls.read_text())
+
+
+_OWN_RULES = "# My rules\n\nAlways answer in English.\n"
+
+
+class TestUninstall(_Case):
+    """agentm-update --uninstall [--purge], against the host stubs."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ["CALLS"] = str(self.calls)
+        _stub(self.bin / "claude", _CLAUDE)
+        _stub(self.bin / "agy", _AGY)
+        (self.home / ".gemini").mkdir()
+        self.rules = self.home / ".gemini" / "GEMINI.md"
+        self.rules.write_text(_OWN_RULES)
+        patch = mock.patch.object(au, "answers", return_value=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.marks = [self.home / n for n in (".claude-plugins", ".claude-plugins.market", ".claude-mcp", ".agy-mcp")]
+
+    def files(self) -> list:
+        """Every file and link in HOME, outside the memory folder."""
+        memory = [self.home / "agentm-memory", self.home / ".agentm" / "memory"]
+        return sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*")
+                      if (p.is_symlink() or not p.is_dir()) and not any(m in p.parents for m in memory))
+
+    def test_it_removes_what_the_install_put_down(self) -> None:
+        self.ok()
+        self.assertIn("AGENTMEMORY", self.rules.read_text())
+        for m in self.marks:
+            self.assertTrue(m.exists(), m)
+        out = self.ok("--uninstall")
+        for m in self.marks:
+            self.assertFalse(m.exists(), m)
+        self.assertFalse((self.home / ".gemini" / "config" / "plugins" / "agentm").exists())
+        self.assertEqual(self.rules.read_text(), _OWN_RULES)
+        self.assertFalse(self.share.exists())
+        self.assertEqual(list((self.home / ".local" / "bin").iterdir()), [])
+        calls = self.calls.read_text()
+        self.assertLess(calls.index("claude plugin uninstall --scope user agentm@agentm"),
+                        calls.index("claude plugin marketplace remove agentm"))
+        self.assertIn("agy plugin uninstall agentm", calls)
+        # Settings and state stay without --purge; the memory folder always does.
+        self.assertTrue((self.home / ".claude" / ".agentm-config.json").is_file())
+        self.assertTrue((self.home / "agentm-memory").is_dir())
+        self.assertIn(f"kept {self.home / 'agentm-memory'}", out)
+        self.assertIn("--purge removes them", out)
+
+    def test_purge_leaves_nothing_but_the_memory_folder(self) -> None:
+        self.ok()
+        note = self.home / "agentm-memory" / "n.md"
+        note.write_text("a note\n")
+        for p in (".agentm/runner/state/a.json", ".local/state/agentm/index.db", ".cache/agentm/telemetry/r.jsonl"):
+            (self.home / p).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / p).write_text("x")
+        self.ok("--uninstall", "--purge")
+        self.assertEqual(self.files(), [".gemini/GEMINI.md"])
+        self.assertEqual(self.rules.read_text(), _OWN_RULES)
+        self.assertEqual(note.read_text(), "a note\n")
+
+    def test_purge_keeps_device_local_notes_and_the_vaults_git(self) -> None:
+        self.ok()
+        for p in (".agentm/memory/n.md", ".agentm/vault-git/HEAD", ".agentm/backups/b/settings.json"):
+            (self.home / p).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / p).write_text("x")
+        out = self.ok("--uninstall", "--purge")
+        self.assertEqual(sorted(p.name for p in (self.home / ".agentm").iterdir()), ["memory", "vault-git"])
+        self.assertTrue((self.home / ".agentm" / "memory" / "n.md").is_file())
+        self.assertTrue((self.home / ".agentm" / "vault-git" / "HEAD").is_file())
+        self.assertIn(f"kept {self.home / '.agentm' / 'memory'}", out)
+
+    def test_a_section_alone_in_gemini_md_takes_the_file(self) -> None:
+        self.rules.unlink()
+        self.ok()
+        self.assertTrue(self.rules.is_file())
+        self.ok("--uninstall")
+        self.assertFalse(self.rules.exists())
+
+    def test_a_memory_folder_inside_agentms_state_is_kept(self) -> None:
+        folder = self.home / ".agentm" / "notes"
+        self.ok("--memory-folder", str(folder))
+        (folder / "n.md").write_text("a note\n")
+        rc, _, err = self.run_it("--uninstall", "--purge")
+        self.assertEqual(rc, 3)
+        self.assertIn(f"{folder} was left in place", err)
+        self.assertEqual((folder / "n.md").read_text(), "a note\n")
+        self.assertFalse(self.share.exists())
+
+    def test_a_linked_config_loses_the_link_only(self) -> None:
+        self.ok()
+        config = self.home / ".claude" / ".agentm-config.json"
+        kept = self.root / "dotfiles" / "agentm-config.json"
+        kept.parent.mkdir()
+        shutil.move(str(config), kept)
+        config.symlink_to(kept)
+        self.ok("--uninstall", "--purge")
+        self.assertFalse(os.path.lexists(config))
+        self.assertTrue(kept.is_file())
+
+    def test_a_plugin_from_another_place_stays(self) -> None:
+        self.ok()
+        (self.home / ".claude-plugins.market").write_text(str(self.root / "clone" / "claude") + "\n")
+        out = self.ok("--uninstall")
+        self.assertNotIn("claude plugin uninstall", self.calls.read_text())
+        self.assertIn("not this install; left as it is", out)
+        self.assertTrue((self.home / ".claude-plugins").exists())
+
+    def test_a_second_uninstall_finds_nothing_to_do(self) -> None:
+        self.ok()
+        self.ok("--uninstall")
+        self.calls.unlink()
+        self.ok("--uninstall", "--purge")
+        self.assertNotIn("uninstall", self.calls.read_text() if self.calls.exists() else "")
+
+    def test_a_crontab_line_is_said_not_edited(self) -> None:
+        line = f"*/30 * * * * /bin/bash {self.share}/current/scripts/agentm-runner.sh run"
+        _stub(self.bin / "crontab", f"echo '{line}'\n")
+        out = self.ok("--uninstall")
+        self.assertIn("crontab -e", out)
+        _stub(self.bin / "crontab", f"echo '# {line}'\n")
+        self.assertNotIn("crontab", self.ok("--uninstall"))
+
+    def test_a_crontab_line_of_the_login_users_own_home_is_not_this_homes(self) -> None:
+        """crontab is the login user's: in a scratch HOME, its $HOME is not this one."""
+        _stub(self.bin / "crontab", f"echo '*/30 * * * * /bin/bash $HOME/{au.CRON_TAIL} run'\n")
+        self.assertNotIn("crontab", self.ok("--uninstall"))
+        with mock.patch.object(au.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.home))):
+            self.assertIn("crontab -e", self.ok("--uninstall"))
+
+    def test_its_arguments(self) -> None:
+        for argv in (["--purge"], ["--uninstall", "--version", _V1], ["--uninstall", "--rollback"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                au.main(argv)
+
+
+
+@unittest.skipIf(shutil.which("curl") is None, "curl")
 class TestInstallSh(_Case):
     def sh(self, *argv: str, piped: bool = False) -> subprocess.CompletedProcess:
         if piped:
@@ -1130,8 +1418,9 @@ class TestInstallSh(_Case):
 
     def setUp(self) -> None:
         super().setUp()
-        # A real process: no launchd, and no host on PATH.
+        # A real process: no launchd, and no host on PATH, on purpose.
         _stub(self.bin / "launchctl", "exit 1\n")
+        os.environ["AGENTM_NO_HOST"] = "1"
 
     def test_piped_with_nothing_on_the_machine(self) -> None:
         r = self.sh("--release", piped=True)
