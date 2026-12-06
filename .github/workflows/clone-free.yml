@@ -3,8 +3,9 @@ name: "[T] Clone-free Install"
 # An installed agentm must never depend on a clone (task 209). This builds the
 # release package, deletes the checkout, installs the package into a fresh HOME
 # where neither repository exists, and then runs every hook, one runner pass and
-# a capture, search and recall round trip. scripts/clone_free_test.py is the test;
-# `ci-all` gates on this workflow.
+# a capture, search and recall round trip. Last, `agentm-update --uninstall
+# --purge` must leave nothing of agentm's in that HOME but the memory folder.
+# scripts/clone_free_test.py is the test; `ci-all` gates on this workflow.
 on:
   pull_request: {}
   workflow_dispatch: {}
@@ -72,6 +73,14 @@ jobs:
           cd "$RUNNER_TEMP"
           python3 clone_free_test.py --dist dist --install-sh install.sh
 
+      # PyYAML is no prerequisite (task 213, call 25): with it hidden from every
+      # Python, the install, the hooks, capture and recall all work, and so
+      # does uninstall. The runner is skipped: its jobs need PyYAML.
+      - name: Install and run with no PyYAML
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 clone_free_test.py --dist dist --install-sh install.sh --no-yaml
+
       - name: A package short a file fails
         run: |
           cd "$RUNNER_TEMP"
@@ -84,8 +93,9 @@ jobs:
   # no PyYAML on the machine, into this runner's own HOME, so the real launchd or
   # systemd user manager runs the daemon. It must leave a memory folder set, the
   # daemon a login service answering /health, and the memory tools listed by the
-  # real claude and agy; a second install must change nothing; and the removal
-  # helpers task 213's uninstall calls must leave no service or registration.
+  # real claude and agy; a second install must change nothing; and
+  # `agentm-update --uninstall --purge` must leave no service, registration or
+  # plugin in either host, and the memory folder where it was.
   service:
     name: login service (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

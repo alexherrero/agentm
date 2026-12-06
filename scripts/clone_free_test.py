@@ -8,8 +8,15 @@ Run from a copy outside any checkout, with the built files and install.sh:
 It serves DIR as a release, installs it into a fresh HOME through
 `install.sh --release`, and then, against a scratch vault: runs every hook the
 Claude plugin registers, one `agentm-runner.sh run`, and a capture, search and
-recall round trip through the installed daemon on a port of its own. One PASS or
-FAIL line each; exit 1 if any failed. Stdlib and PyYAML only.
+recall round trip through the installed daemon on a port of its own. Last,
+`agentm-update --uninstall --purge` must leave nothing of agentm's in HOME but
+the memory folder, and the vault as it was. One PASS or FAIL line each; exit 1
+if any failed. Stdlib and PyYAML only.
+
+    python3 clone_free_test.py --dist DIR --install-sh FILE --no-yaml
+
+does the same with PyYAML hidden from every Python it starts, as on a machine
+that never installed it, and skips the runner, whose jobs need PyYAML.
 """
 from __future__ import annotations
 
@@ -39,8 +46,8 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 class Run:
-    def __init__(self, dist: Path, install_sh: Path, root: Path) -> None:
-        self.dist, self.install_sh, self.root = dist, install_sh, root
+    def __init__(self, dist: Path, install_sh: Path, root: Path, no_yaml: bool = False) -> None:
+        self.dist, self.install_sh, self.root, self.no_yaml = dist, install_sh, root, no_yaml
         self.home = root / "home"
         self.current = self.home / ".local" / "share" / "agentm" / "current"
         self.vault = root / "vault"
@@ -60,8 +67,13 @@ class Run:
         # The interpreter by its real path: a link would lose its own library.
         (tools / "python3").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
         (tools / "python3").chmod(0o755)
-        import yaml
-        shutil.copytree(Path(yaml.__file__).parent, root / "lib" / "yaml")
+        if no_yaml:
+            (root / "lib" / "yaml").mkdir(parents=True)
+            (root / "lib" / "yaml" / "__init__.py").write_text(
+                "raise ImportError('PyYAML is not installed here')\n", encoding="utf-8")
+        else:
+            import yaml
+            shutil.copytree(Path(yaml.__file__).parent, root / "lib" / "yaml")
         self.env = {"HOME": str(self.home), "LANG": "C", "TERM": "dumb", "TMPDIR": str(root / "tmp"),
                     "PATH": os.pathsep.join([str(tools), "/usr/bin", "/bin", "/usr/sbin"]),
                     "PYTHONPATH": str(root / "lib"), "PYTHONNOUSERSITE": "1",
@@ -78,6 +90,14 @@ class Run:
         # Nor does systemd. These tests start their own daemon on their own port;
         # the login service an install sets up is service_install_test.py's.
         self.env["AGENTM_SERVICE_MANAGER"] = "none"
+        # No agent on this PATH, on purpose: the hooks are run here by hand.
+        self.env["AGENTM_NO_HOST"] = "1"
+        # crontab is the login user's too: uninstall only reads it, and here
+        # it reads a stand-in with none.
+        cron = tools / "crontab-none"
+        cron.write_text("#!/bin/sh\necho 'no crontab' >&2\nexit 1\n")
+        cron.chmod(0o755)
+        self.env["AGENTM_CRONTAB"] = str(cron)
 
     def sh(self, argv: list, stdin: str = "", timeout: float = 180, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(a) for a in argv], input=stdin, capture_output=True, text=True, cwd=self.project,
@@ -102,6 +122,11 @@ class Run:
         self.check("install.sh --release, piped", r.returncode == 0, r.stdout + r.stderr)
         self.check("current names a release", (self.current / "VERSION").is_file())
         server.shutdown()
+
+    def preflight(self) -> None:
+        r = self.sh(["python3", "-c", "import yaml"])
+        if self.no_yaml:
+            self.check("PyYAML is hidden from every Python here", r.returncode != 0, r.stdout)
 
     def configure(self) -> None:
         """A vault of its own, seeded with the contract, and a daemon port nobody holds."""
@@ -256,6 +281,31 @@ class Run:
             proc.terminate()
             proc.wait(timeout=20)
 
+    # ── uninstall ────────────────────────────────────────────────────────────
+
+    def uninstall(self) -> None:
+        """Nothing of agentm's is left in HOME but the memory folder, and the
+        vault is as it was."""
+        vault_before = sorted(str(p.relative_to(self.vault)) for p in self.vault.rglob("*") if ".git" not in p.parts)
+        r = self.sh([self.home / ".local" / "bin" / "agentm-update", "--uninstall", "--purge"], timeout=300)
+        self.check("agentm-update --uninstall --purge", r.returncode == 0, r.stdout + r.stderr)
+        memory = self.home / "agentm-memory"
+        # What this test itself put in HOME, standing in for Claude Code's own files.
+        fixtures = {self.home / ".claude" / "projects" / "x" / "memory" / "n.md",
+                    self.home / ".claude" / "projects" / ".harness" / "verify.sh"}
+        # Not agentm's: Apple's python3 keeps its bytecode here, under any HOME.
+        apple = self.home / "Library" / "Caches" / "com.apple.python"
+        # The device-local backend's notes are memory too, and are kept.
+        notes = self.home / ".agentm" / "memory"
+        left = sorted(str(p) for p in self.home.rglob("*")
+                      if (p.is_symlink() or not p.is_dir()) and p not in fixtures
+                      and not any(k in p.parents for k in (memory, notes, apple)))
+        self.check("HOME holds nothing of agentm's but the memory folder", not left, "\n".join(left[:60]))
+        self.check("  the memory folder is still there", memory.is_dir())
+        vault_after = sorted(str(p.relative_to(self.vault)) for p in self.vault.rglob("*") if ".git" not in p.parts)
+        self.check("  the vault is as it was", vault_after == vault_before,
+                   f"{set(vault_before) ^ set(vault_after)}")
+
     def round_trip(self, agentmd: Path) -> None:
         body = (f"The {CANARY} protocol governs widget alignment in the north hall: align the left flange "
                 "first, then the right, and check the gap with the brass gauge.")
@@ -279,6 +329,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--dist", required=True, type=Path, help="holds the package, the daemon archive and SHA256SUMS.txt")
     ap.add_argument("--install-sh", required=True, type=Path)
+    ap.add_argument("--no-yaml", action="store_true", help="hide PyYAML, and skip the runner, whose jobs need it")
     ap.add_argument("--keep", action="store_true", help="leave the scratch folder for a look")
     args = ap.parse_args()
     here = Path(__file__).resolve().parent
@@ -286,13 +337,16 @@ def main() -> int:
         print("clone_free_test: copy this file out of the checkout first", file=sys.stderr)
         return 2
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix="agentm-clone-free-")))
-    run = Run(args.dist.resolve(), args.install_sh.resolve(), root)
+    run = Run(args.dist.resolve(), args.install_sh.resolve(), root, no_yaml=args.no_yaml)
     try:
+        run.preflight()
         run.install()
         if not run.failures:
             run.configure()
             run.daemon()
-            run.runner()
+            if not args.no_yaml:
+                run.runner()
+            run.uninstall()
     finally:
         if args.keep:
             print(f"kept {root}")
