@@ -96,6 +96,33 @@ _agentm_prerequisites() {
   return 1
 }
 
+# The latest release's version, from the releases API: GitHub's latest/download
+# link can go on serving the release before for a while after a new one is
+# published. Prints nothing when the API cannot be asked or names no version,
+# and the download link is used.
+_agentm_latest_version() {
+  local base="$1" api="${AGENTM_RELEASES_API_URL:-}" proto='=https' answer
+  if [[ -z "$api" && "$base" =~ ^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases$ ]]; then
+    api="https://api.github.com/repos/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/releases/latest"
+  fi
+  [[ -n "$api" ]] || return 0
+  if [[ "$api" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$) ]]; then proto='=http'; fi
+  [[ "$proto" == '=http' || "$api" == https://* ]] || { echo "Error: $api is not an https address" >&2; return 1; }
+  answer="$(curl -fsSL --proto "$proto" --proto-redir "$proto" "$api" 2>/dev/null)" \
+    || { echo "Could not ask $api for the latest release; using the latest download link." >&2; return 0; }
+  printf '%s' "$answer" | python3 -c '
+import json, re, sys
+try:
+    tag = str(json.load(sys.stdin).get("tag_name") or "")
+except Exception:
+    tag = ""
+v = tag[1:] if tag.startswith("v") else tag
+if re.fullmatch(r"\d+\.\d+\.\d+", v):
+    print(v)
+else:
+    print(f"{sys.argv[1]} names no release version; using the latest download link.", file=sys.stderr)' "$api"
+}
+
 _agentm_release_install() {
   local version="${1:-}" base="${AGENTM_RELEASES_URL:-https://github.com/alexherrero/agentm/releases}"
   shift || true  # the rest goes to agentm-update
@@ -109,6 +136,7 @@ _agentm_release_install() {
   local proto='=https'
   if [[ "$base" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$) ]]; then proto='=http'; fi
   [[ "$proto" == '=http' || "$base" == https://* ]] || { echo "Error: $base is not an https address" >&2; return 1; }
+  if [[ -z "$version" ]]; then version="$(_agentm_latest_version "${base%/}")" || return 1; fi
   if [[ -n "$version" ]]; then base="$base/download/v$version"; else base="$base/latest/download"; fi
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/agentm-release.XXXXXX")"
   # shellcheck disable=SC2064  # the path, now
