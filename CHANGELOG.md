@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.13.0] - 2026-12-06
+
+One command now removes AgentM, the release install says what is missing before it starts, and the nightly lesson compile records which conversation each lesson came from, the first step toward measuring recall from dreaming instead of a nightly judge (tasks 213 and 215).
+
 ### Added
 
 - **One command removes AgentM (task 213).** `agentm-update --uninstall` takes out what a release install put down: the Claude Code plugin and its marketplace (through `claude plugin`), the Antigravity plugin and AgentM's section of `~/.gemini/GEMINI.md` (the rest of that file stays), the memory tools' registration with both, the memory daemon's login service, the runner's launchd job or systemd units, the release under `~/.local/share/agentm` (embedding models included), and `agentmd`, `agentmdream` and `agentm-update` in `~/.local/bin`. `--purge` also removes AgentM's settings (`~/.claude/.agentm-config.json`, a link there going without what it names) and state: the runner's jobs and state and the backups in `~/.agentm`, the daemon's index, logs and caches. The memory folder is never removed, nor anything that holds it, nor the device-local notes in `~/.agentm/memory` or a Drive-backed vault's `~/.agentm/vault-git`. A launchd job or systemd unit is stopped only when the one running is this HOME's own file, so an uninstall in a scratch HOME never stops the machine's own daemon. A job that will not stop keeps the release and binaries it runs, and the command says to run it again. A plugin read from somewhere other than this install is left as it is, and a crontab line that runs this install's runner is named rather than edited. The clone-free CI test uninstalls with `--purge` and requires the scratch HOME to hold nothing of AgentM's but the memory folder; the login-service and Antigravity tests check the real `claude` and `agy` no longer list the plugin or the tools.
@@ -14,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The release install says what is missing before it starts (task 213).** `install.sh --release` checks for a `python3` that runs and is 3.8 or newer, `curl`, and an agent to install into (`claude`, or `agy` with `~/.gemini`), and names every missing piece at once before it downloads anything. On a new Mac, where `python3` is a stub, it points at `xcode-select --install`. PyYAML is not checked: nothing the install or the session hooks run needs it, and a new clone-free CI run installs, runs every hook, captures and recalls with PyYAML hidden. `AGENTM_NO_HOST=1` installs the memory service with no agent.
+- **The nightly lesson compile says which conversation each lesson came from (task 215).** Every decision in its `runs.jsonl` record (new, augment or drop) now carries `sessions`, the ids of the sessions the lesson was drafted from, and `sessions_from`: `draft` when the draft named them, `night` when it named none the night read and every session of the project's night stands in. The draft names them from the session lines it already sees; no model call is added, and the compile's caps and decisions are unchanged.
 
 ## [10.12.0] - 2026-12-05
 
