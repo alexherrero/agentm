@@ -73,7 +73,7 @@ The [wiki](https://github.com/alexherrero/agentm/wiki) covers everything there i
 - [Reference](https://github.com/alexherrero/agentm/wiki/Reference) — fields, flags, schemas and more.
 
 > [!NOTE]
-> **Latest release: [v10.12.0](https://github.com/alexherrero/agentm/releases/tag/v10.12.0).** AgentM installs from a release, with no clone. One command installs the latest release package, the memory daemon as a login service on macOS and Linux, a memory folder and the memory tools for Claude Code and Antigravity; `agentm-update` updates it and rolls it back. Nothing installed looks for a clone any more, a change can be tried in a dev session and as a candidate before it is released, and the background jobs and the memory daemon run on Linux.
+> **Latest release: [v10.13.0](https://github.com/alexherrero/agentm/releases/tag/v10.13.0).** One command removes AgentM, `install.sh --release` names every missing prerequisite before it downloads anything, and the nightly lesson compile records which conversation each lesson came from. [v10.12.0](https://github.com/alexherrero/agentm/releases/tag/v10.12.0) made AgentM install from a release, with no clone.
 
 ---
 
