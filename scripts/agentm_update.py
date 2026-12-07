@@ -187,6 +187,41 @@ def fetch(url: str, dest: Path) -> None:
         raise UpdateError(f"{url} was cut off at {got} of {want} bytes")
 
 
+def latest_api_url() -> Optional[str]:
+    """Where to ask which release is the latest: `AGENTM_RELEASES_API_URL`, or
+    GitHub's releases API for a github.com releases address. Another server has
+    no API, and its `latest/download` link is all there is."""
+    url = os.environ.get("AGENTM_RELEASES_API_URL", "").strip()
+    if url:
+        if not allowed_url(url):
+            raise UpdateError(f"{url} is not an https address")
+        return url
+    m = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+)/releases", releases_url())
+    return f"https://api.github.com/repos/{m.group(1)}/{m.group(2)}/releases/latest" if m else None
+
+
+def latest_version(tmp: Path) -> Optional[str]:
+    """The latest release's version, from the releases API. GitHub's
+    `latest/download` link can go on serving the release before for a while
+    after a new one is published; the API names the new one at once. None when
+    the API cannot be asked or names no version: the download link is used."""
+    url = latest_api_url()
+    if url is None:
+        return None
+    try:
+        fetch(url, tmp / "latest.json")
+        tag = json.loads((tmp / "latest.json").read_text(encoding="utf-8")).get("tag_name")
+    except (UpdateError, ValueError, OSError, AttributeError) as e:
+        say(f"could not ask {url} for the latest release ({e}); using the latest download link")
+        return None
+    version = str(tag or "")
+    version = version[1:] if version.startswith("v") else version
+    if not _VERSION.fullmatch(version):
+        say(f"{url} names no release version ({tag!r}); using the latest download link")
+        return None
+    return version
+
+
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -234,6 +269,7 @@ def obtain(version: Optional[str], from_file: Optional[Path], tmp: Path) -> Tupl
         got = m.group(1)
     else:
         folder = tmp
+        version = version or latest_version(tmp)
         base = releases_url() + (f"/download/v{version}" if version else "/latest/download")
         fetch(f"{base}/SHA256SUMS.txt", tmp / "SHA256SUMS.txt")
         sums = read_sums(tmp / "SHA256SUMS.txt")

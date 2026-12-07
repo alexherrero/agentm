@@ -134,6 +134,7 @@ Every one of these also keeps the memory daemon running as a login service, and 
 | `AGENTM_HOME` | The AgentM tree that hooks, skills and jobs use instead of `current`. Naming a folder that is not one is an error, never a fall-back to the installed release |
 | `AGENTM_RUNNER_HOME` | The runner's folder instead of `~/.agentm/runner` |
 | `AGENTM_RELEASES_URL` | Where releases are downloaded from; https, or a server on this machine |
+| `AGENTM_RELEASES_API_URL` | Where to ask which release is the latest. Unset, it is GitHub's releases API for a github.com `AGENTM_RELEASES_URL`; another server has none, and its `latest/download` link is used. When the API does not answer, the `latest/download` link is used too |
 | `AGENTM_SERVICE_MANAGER` | `launchd`, `systemd` or `none`. `none` sets up no login service, for a machine where you run `agentmd serve` yourself. Unset, it is launchd on macOS and systemd on Linux where `systemctl` is there |
 | `AGENTM_DAEMON_HEALTH_TIMEOUT` | Seconds to wait for the daemon's `/health`; 45 by default |
 

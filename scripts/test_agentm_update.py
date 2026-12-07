@@ -157,6 +157,16 @@ class _Case(unittest.TestCase):
         self.assertEqual(list((self.home / ".local" / "bin").glob(".*.new-*")) if (self.home / ".local" / "bin").is_dir() else [], [])
 
 
+    def stale_latest(self, tag: str = f"v{_V4}") -> None:
+        """The download link still serves the release before, as GitHub's did a
+        minute after v10.13.0 was published; the releases API names `tag`."""
+        shutil.rmtree(self.site / "latest" / "download")
+        shutil.copytree(self.site / "download" / f"v{_V3}", self.site / "latest" / "download")
+        (self.site / "api").mkdir()
+        (self.site / "api" / "latest.json").write_text(json.dumps({"tag_name": tag, "assets": []}))
+        os.environ["AGENTM_RELEASES_API_URL"] = os.environ["AGENTM_RELEASES_URL"] + "/api/latest.json"
+
+
 def tearDownModule() -> None:
     if _Case._site is not None:
         _Case._site.cleanup()
@@ -177,6 +187,35 @@ class TestInstall(_Case):
         self.assertEqual(cfg["harness_version"], f"v{_V4}")
         # The runner reads its own home from now on, and has no jobs yet.
         self.assertTrue((self.home / ".agentm" / "runner" / "jobs").is_dir())
+
+    def test_the_latest_is_asked_of_the_api_not_the_download_link(self) -> None:
+        self.stale_latest()
+        self.ok()
+        self.assertEqual(self.state(), (_V4, None, f"agentmd v{_V4}"))
+
+    def test_an_api_that_does_not_answer_falls_back_to_the_download_link(self) -> None:
+        os.environ["AGENTM_RELEASES_API_URL"] = os.environ["AGENTM_RELEASES_URL"] + "/api/missing.json"
+        out = self.ok()
+        self.assertEqual(self.state()[0], _V4)
+        self.assertIn("could not ask", out)
+
+    def test_an_api_answer_that_names_no_version_falls_back(self) -> None:
+        self.stale_latest(tag="nightly")
+        self.ok()
+        self.assertEqual(self.state()[0], _V3, "the download link is all there is to go on")
+
+    def test_a_release_the_api_names_before_its_files_are_up_is_refused(self) -> None:
+        self.stale_latest(tag="v1.4.0")
+        self.refused(saying="could not download .*/download/v1.4.0/SHA256SUMS.txt")
+
+    def test_where_the_latest_is_asked(self) -> None:
+        del os.environ["AGENTM_RELEASES_URL"]
+        self.assertEqual(au.latest_api_url(), "https://api.github.com/repos/alexherrero/agentm/releases/latest")
+        os.environ["AGENTM_RELEASES_URL"] = "https://mirror.example/agentm/releases"
+        self.assertIsNone(au.latest_api_url(), "a server that is not GitHub has no releases API")
+        os.environ["AGENTM_RELEASES_API_URL"] = "http://example.com/latest"
+        with self.assertRaisesRegex(au.UpdateError, "not an https address"):
+            au.latest_api_url()
 
     def test_the_launcher_works_by_itself(self) -> None:
         self.ok("--version", _V1)
@@ -1426,6 +1465,18 @@ class TestInstallSh(_Case):
         r = self.sh("--release", piped=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.state(), (_V4, None, f"agentmd v{_V4}"))
+
+    def test_piped_asks_the_api_for_the_latest(self) -> None:
+        self.stale_latest()
+        r = self.sh("--release", piped=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()[0], _V4)
+
+    def test_piped_falls_back_when_the_api_does_not_answer(self) -> None:
+        os.environ["AGENTM_RELEASES_API_URL"] = os.environ["AGENTM_RELEASES_URL"] + "/api/missing.json"
+        r = self.sh("--release", piped=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()[0], _V4)
 
     def test_a_named_release(self) -> None:
         r = self.sh("--release", _V2)
