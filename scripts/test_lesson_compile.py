@@ -713,6 +713,67 @@ class TestCompile(_Base):
         self.assertEqual([a for a, _ in runner.calls if a[0] == "claude"], [])
         self.assertEqual(out["projects"][0]["error"], "cost cap reached")
 
+    # ── which conversation each lesson came from (task 215 step 1) ──────────
+
+    _S1 = "0a1b2c3d-1111-4000-8000-000000000001"   # made-up session ids
+    _S2 = "9f8e7d6c-2222-4000-8000-000000000002"
+
+    def stage_two_sessions(self) -> None:
+        for sid, text in ((self._S1, "OPERATOR: the widget failed cold."),
+                          (self._S2, "OPERATOR: the gadget needs its port first.")):
+            lc._append_jsonl(lc.pending_dir() / "alpha.jsonl", {
+                "host": lc.CLAUDE, "session": sid, "project": "alpha", "cwd": "",
+                "collected": _NOW.isoformat(), "text": text, "hints": [], "relayed": False})
+
+    def recorded_actions(self) -> list:
+        (run,) = lc._read_jsonl(lc.state_dir() / "runs.jsonl")
+        (proj,) = run["projects"]
+        return proj["actions"]
+
+    def test_every_decision_names_the_sessions_its_lesson_came_from(self) -> None:
+        self.stage_two_sessions()
+        widget = dict(_cand(), sessions=[self._S1[:8]])
+        gadget = dict(_cand(title="Gadget port first", lesson="The gadget needs its port before it starts.",
+                            query="gadget port"), sessions=[self._S2[:8]])
+        runner = FakeRunner(candidates=[widget, gadget], actions=[
+            {"candidate": 1, "action": "new", "title": "Widgets need a warm cache", "type": "fix",
+             "body": "A cold cache makes the widget build fail.", "evidence": [], "why": "nothing says it"},
+            {"candidate": 2, "action": "drop", "why": "already known"}])
+        self.compile(runner)
+        acts = self.recorded_actions()
+        self.assertEqual([(a["action"], a["sessions"], a["sessions_from"]) for a in acts],
+                         [("new", [self._S1], "draft"), ("drop", [self._S2], "draft")])
+        # The draft is asked for them; the decision is not, and its prompt is unchanged.
+        (draft,) = runner.prompts("Draft the durable lessons")
+        self.assertIn('"sessions": ["..."]', draft)
+        self.assertIn(f"--- session {self._S1[:8]}", draft)
+
+    def test_a_session_named_only_in_the_evidence_still_counts(self) -> None:
+        self.stage_two_sessions()
+        cand = dict(_cand(), evidence=[f"session {self._S2[:8]}, the second attempt"])
+        self.compile(FakeRunner(candidates=[cand], actions=[{"candidate": 1, "action": "drop", "why": "known"}]))
+        (act,) = self.recorded_actions()
+        self.assertEqual((act["sessions"], act["sessions_from"]), ([self._S2], "draft"))
+
+    def test_one_lesson_drafted_twice_keeps_both_sessions(self) -> None:
+        self.stage_two_sessions()
+        first = dict(_cand(), sessions=[self._S1[:8]])
+        again = dict(_cand(title="Warm the cache"), sessions=[self._S2[:8]])
+        self.compile(FakeRunner(candidates=[first, again],
+                                actions=[{"candidate": 1, "action": "drop", "why": "known"}]))
+        (act,) = self.recorded_actions()
+        self.assertEqual(act["sessions"], [self._S1, self._S2])
+
+    def test_a_lesson_naming_no_session_gets_the_nights_sessions_marked_as_such(self) -> None:
+        self.stage_two_sessions()
+        cand = dict(_cand(), evidence=["PR 7"], sessions=["deadbeef"])  # names nothing the night read
+        self.compile(FakeRunner(candidates=[cand], actions=[
+            {"candidate": 1, "action": "drop", "why": "known"},
+            {"action": "drop", "why": "no candidate number"}]))
+        acts = self.recorded_actions()
+        self.assertEqual([(a["sessions"], a["sessions_from"]) for a in acts],
+                         [([self._S1, self._S2], "night")] * 2)
+
     def test_a_failed_call_keeps_the_slices(self) -> None:
         self.stage()
         out = self.compile(FakeRunner(draft_error=True))

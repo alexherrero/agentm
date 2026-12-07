@@ -1017,6 +1017,7 @@ Rules:
 - `type` is one of: preference, convention, reference, workflow, fix.
 - `lesson` is two to five plain sentences that stand alone. `evidence` lists the sessions, commits or PRs
   it rests on, briefly. `query` is a short search phrase that would find an existing note saying the same.
+- `sessions` lists the 8-character id, from its `--- session` line, of every session the lesson came from.
 
 Also name each session above, whether or not it taught a lesson, for its record in the vault:
 - `session` is the 8-character id in its `--- session` line.
@@ -1027,7 +1028,8 @@ Also name each session above, whether or not it taught a lesson, for its record 
   what is still open. Not the steps taken.
 
 Answer with JSON only:
-{{"candidates": [{{"title": "...", "type": "...", "lesson": "...", "evidence": ["..."], "query": "..."}}],
+{{"candidates": [{{"title": "...", "type": "...", "lesson": "...", "evidence": ["..."], "query": "...",
+"sessions": ["..."]}}],
 "sessions": [{{"session": "...", "title": "...", "outcome": "..."}}]}}
 
 === INPUTS ===
@@ -1329,6 +1331,39 @@ def _render_candidates(cands: list, neighbours: list) -> str:
     return "\n".join(out)
 
 
+def _lesson_sources(cand: dict, heads: dict) -> list:
+    """The night's sessions a drafted lesson names, as full ids: its `sessions`
+    list and its evidence lines are both read, since the draft cites a session
+    either way. A head counts at the start of a word, so a full id the draft
+    wrote out matches too."""
+    named = cand.get("sessions")
+    evidence = cand.get("evidence")
+    text = "\n".join(map(str, [*(named if isinstance(named, list) else [named or ""]),
+                               *(evidence if isinstance(evidence, list) else [evidence or ""])]))
+    out: list = []
+    for head, ids in heads.items():
+        if re.search(rf"(?<![0-9A-Za-z]){re.escape(head)}", text):
+            out += [i for i in ids if i not in out]
+    return out
+
+
+def _action_sources(act: dict, sources: list, every: list) -> "tuple[list, str]":
+    """The sessions one decision rests on: its candidate's, or, when the
+    candidate names none the night read (or the decision names no candidate),
+    every session of the project's night, marked `night` so a reader can tell
+    the two apart."""
+    cands = act.get("candidate")
+    out: list = []
+    for c in cands if isinstance(cands, list) else [cands]:
+        try:
+            i = int(c) - 1
+        except (TypeError, ValueError):
+            continue
+        if 0 <= i < len(sources):
+            out += [s for s in sources[i] if s not in out]
+    return (out, "draft") if out else (list(every), "night")
+
+
 def compile_project(night: Night, project: str, *, slices: list, automemory: list, history: list,
                     traces: list, project_spent: float = 0.0) -> dict:
     """One project's compile: draft, search, decide, write. Returns its report."""
@@ -1355,11 +1390,26 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
     rep["summarized"] = apply_session_summaries(night, slices, drafted.get("sessions"))
     cands = [c for c in drafted.get("candidates") or [] if isinstance(c, dict)
              and str(c.get("lesson") or "").strip()][:MAX_CANDIDATES]
-    # The night's own duplicates, before any search: one lesson said twice is one candidate.
+    # Which conversation each lesson came from, for the record (task 215):
+    # the slices' 8-character heads, as the draft saw them, back to full ids.
+    heads: dict = {}
+    for s in slices:
+        sid = str(s.get("session") or "")
+        if sid and sid not in heads.setdefault(sid[:8], []):
+            heads[sid[:8]].append(sid)
+    every = [i for ids in heads.values() for i in ids]
+    # The night's own duplicates, before any search: one lesson said twice is
+    # one candidate, and it keeps the sessions of both.
     unique: list = []
+    sources: list = []
     for c in cands:
-        if not any(_same(str(c["lesson"]), str(u["lesson"])) for u in unique):
+        found = _lesson_sources(c, heads)
+        twin = next((k for k, u in enumerate(unique) if _same(str(c["lesson"]), str(u["lesson"]))), None)
+        if twin is None:
             unique.append(c)
+            sources.append(found)
+        else:
+            sources[twin] += [s for s in found if s not in sources[twin]]
     cands = unique
     rep["candidates"] = len(cands)
     if not cands:
@@ -1390,8 +1440,10 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         if not isinstance(act, dict):
             continue
         kind = act.get("action")
+        came_from, by = _action_sources(act, sources, every)
         rep["actions"].append({"action": str(kind), "title": _cut(str(act.get("title") or ""), 120),
-                               "target": str(act.get("target") or ""), "why": _cut(str(act.get("why") or ""), 300)})
+                               "target": str(act.get("target") or ""), "why": _cut(str(act.get("why") or ""), 300),
+                               "sessions": came_from, "sessions_from": by})
         if kind not in ("new", "augment") or writes >= night.settings.max_lessons:
             rep["dropped"] += 1
             continue
