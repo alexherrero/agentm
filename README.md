@@ -9,7 +9,7 @@
   <img src="assets/agent-m/banner-1600.png" alt="AgentM — the long-term record your coding agents keep">
 </p>
 
-<p align="center"><em>The long-term record your coding agents keep, and read before they start.</em></p>
+<p align="center"><em>AgentM remembers.</em></p>
 
 <p align="center">
   <a href="https://github.com/alexherrero/agentm/actions/workflows/ci-all.yml"><img src="https://img.shields.io/github/actions/workflow/status/alexherrero/agentm/ci-all.yml?branch=main&style=for-the-badge&label=CI&labelColor=0a0a0a&logo=github&logoColor=f4efe6" alt="CI"></a>
@@ -18,7 +18,7 @@
   <a href="LICENSE-CONTENT"><img src="https://img.shields.io/badge/DOCS-CC--BY--4.0-f4efe6?labelColor=0a0a0a&style=for-the-badge" alt="Docs license: CC-BY-4.0"></a>
 </p>
 
-**AgentM is long-term memory and record-keeping for coding agents.** Claude Code and Antigravity already remember recent things well, each inside its own tool. AgentM keeps what should outlast that: how you like to work, how each project is built, and what was decided and why. When a session starts, and again before each message, it finds the notes that matter and hands them to the agent.
+**You know what you want. Your agents do the work. AgentM keeps the record.** Claude Code and Antigravity already remember recent things well, each inside its own tool. AgentM keeps what should outlast that: how you like to work, how each project is built, and what was decided and why. When a session starts, and again before each message, it finds the notes that matter and hands them to the agent.
 
 Everything is kept as plain Markdown notes in one folder on your machine. Every agent you use reads from that folder and writes to it, so what Claude Code learned is there when you open Antigravity. You can read, edit or delete any note by hand. AgentM has no account and no cloud service of its own, and the notes stay in that folder unless you sync it somewhere. It runs on macOS and Linux. Windows support is experimental; [Compatibility](https://github.com/alexherrero/agentm/wiki/Compatibility) has the details.
 
