@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.13.1] - 2026-12-07
+
+A fix to updating: `agentm-update` run right after a release now installs that release, not the one before.
+
 ### Fixed
 
 - **An update right after a release gets that release.** `agentm-update` and `install.sh --release` with no version now ask GitHub's releases API which release is the latest, and download that one by its version. They used to follow GitHub's `latest/download` link, which went on serving v10.12.0's files for a while after v10.13.0 was published, so an update run then installed the release before without a word. When the API does not answer or names no version, they fall back to the link and say so; `AGENTM_RELEASES_API_URL` names another place to ask. A release the API names before its files are up is refused, with nothing switched.

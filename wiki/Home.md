@@ -71,4 +71,4 @@ Any other sub-agent you see named — such as `explorer`, `adversarial-reviewer`
 ---
 
 > [!NOTE]
-> **Latest release: [v10.13.0](https://github.com/alexherrero/agentm/releases/tag/v10.13.0).** One command removes AgentM, `install.sh --release` names every missing prerequisite before it downloads anything, and the nightly lesson compile records which conversation each lesson came from. [v10.12.0](https://github.com/alexherrero/agentm/releases/tag/v10.12.0) made AgentM install from a release, with no clone.
+> **Latest release: [v10.13.1](https://github.com/alexherrero/agentm/releases/tag/v10.13.1).** `agentm-update` run right after a release now installs that release. [v10.13.0](https://github.com/alexherrero/agentm/releases/tag/v10.13.0) added a one-command uninstall, a prerequisite check before install, and a record of which conversation each lesson came from; [v10.12.0](https://github.com/alexherrero/agentm/releases/tag/v10.12.0) made AgentM install from a release, with no clone.
