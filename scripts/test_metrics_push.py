@@ -404,9 +404,23 @@ class OverHttp(unittest.TestCase):
         srv.listen(1)
 
         def answer():
+            # Read the whole request and close gently, so the client sees the
+            # wrong answer rather than a reset (Windows resets on an early close).
             conn, _ = srv.accept()
-            conn.recv(65536)
+            got = b""
+            while not (b"\r\n\r\n" in got and got.endswith(b"x")):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                got += chunk
             conn.sendall(b"SSH-2.0-OpenSSH_9.0\r\n")
+            conn.shutdown(socket.SHUT_WR)
+            conn.settimeout(5)
+            try:
+                while conn.recv(65536):
+                    pass
+            except OSError:
+                pass
             conn.close()
         threading.Thread(target=answer, daemon=True).start()
         try:
