@@ -1089,5 +1089,107 @@ from engine_state_isolation import isolate_module  # noqa: E402
 isolate_module(globals())
 
 
+class CrossReviewLoginsTests(unittest.TestCase):
+    """The cross-review-logins row: agy's sign-in from its own logs, the claude
+    CLI's from `claude auth status`. On 2026-11-26 both were signed out during
+    an Antigravity /work run and nothing said so; the log lines below are
+    agy 1.5.26's own, from 2026-12-08."""
+
+    _FAILED = ("I1208 07:51:57.208303 1 printmode.go:410] Print mode: not authenticated, trying silent auth\n"
+               "I1208 07:51:57.219729 1 printmode.go:416] Print mode: silent auth failed\n"
+               "I1208 07:51:57.219777 1 printmode.go:433] Print mode: triggering interactive OAuth\n"
+               "E1208 07:52:57.220490 1 printmode.go:483] Print mode: auth timed out\n")
+    _SIGNED_IN = ("I1208 07:53:17.305878 1 printmode.go:410] Print mode: not authenticated, trying silent auth\n"
+                  "I1208 07:53:18.173611 1 printmode.go:412] Print mode: silent auth succeeded\n")
+    _SESSION = ("W1208 07:52:52.1 83 cache.go:269] error getting token source: You are not logged into Antigravity.\n"
+                "I1208 07:52:52.930047 1 server_oauth.go:226] OAuth: authenticated successfully as someone\n")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.logs = Path(tmp.name)
+
+    def log(self, stamp: str, text: str) -> None:
+        (self.logs / f"cli-{stamp}.log").write_text(text, encoding="utf-8")
+
+    @staticmethod
+    def claude(payload) -> "callable":
+        def run(cmd, **_kw):
+            assert cmd == ["claude", "auth", "status"], cmd
+            out = payload if isinstance(payload, str) else json.dumps(payload)
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+        return run
+
+    def row(self, run=None, *, installed=("agy", "claude"), now=None):
+        run = run or self.claude({"loggedIn": True, "loginExpiresAt": "2027-01-06T19:21:48.121Z"})
+        return md.check_cross_review_logins(
+            which=lambda n: f"/bin/{n}" if n in installed else None,
+            run=run, agy_log_dir=self.logs, now=now or time.mktime((2026, 12, 8, 8, 0, 0, 0, 0, -1)))
+
+    def test_both_signed_in_is_ok(self):
+        self.log("20261208_075157", self._FAILED)
+        self.log("20261208_075317", self._SIGNED_IN)
+        r = self.row()
+        self.assertEqual(r.status, "OK", r.detail)
+        self.assertIn("agy: a print-mode call signed in at 2026-12-08 07:53", r.detail)
+        self.assertIn("claude CLI: signed in until 2027-01-06", r.detail)
+        self.assertIsNone(r.owner)
+
+    def test_a_signed_out_agy_fails_with_the_fix(self):
+        self.log("20261208_065317", self._SIGNED_IN)  # an older run signed in
+        self.log("20261208_075157", self._FAILED)     # the newest could not
+        r = self.row()
+        self.assertEqual(r.status, "FAIL", r.detail)
+        self.assertIn("agy is signed out (a print-mode call could not sign in at 2026-12-08 07:51)", r.detail)
+        self.assertIn("run `agy` in a terminal", r.detail)
+        self.assertTrue(r.owner)
+
+    def test_an_interactive_sign_in_since_the_failure_is_a_warn(self):
+        self.log("20261208_075157", self._FAILED)
+        self.log("20261208_075252", self._SESSION)
+        r = self.row()
+        self.assertEqual(r.status, "WARN", r.detail)
+        self.assertIn("signed in at 2026-12-08 07:52 since", r.detail)
+
+    def test_startup_noise_alone_says_nothing(self):
+        # "not logged into Antigravity" is logged at startup even on runs that sign in.
+        self.log("20261208_075252", self._SESSION.splitlines()[0] + "\n")
+        r = self.row(installed=("agy",))
+        self.assertEqual(r.status, "UNVERIFIED", r.detail)
+        self.assertIn("no print-mode call", r.detail)
+
+    def test_a_signed_out_claude_cli_fails_with_the_fix(self):
+        self.log("20261208_075317", self._SIGNED_IN)
+        r = self.row(self.claude({"loggedIn": False}))
+        self.assertEqual(r.status, "FAIL", r.detail)
+        self.assertIn("the claude CLI is signed out: run `claude` in a terminal, then `/login`", r.detail)
+
+    def test_a_claude_sign_in_about_to_expire_warns_and_an_expired_one_fails(self):
+        self.log("20261208_075317", self._SIGNED_IN)
+        now = time.mktime((2026, 12, 8, 8, 0, 0, 0, 0, -1))
+        soon = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 3600))
+        r = self.row(self.claude({"loggedIn": True, "loginExpiresAt": soon}), now=now)
+        self.assertEqual(r.status, "WARN", r.detail)
+        r = self.row(self.claude({"loggedIn": True, "loginExpiresAt": "2026-12-01T00:00:00Z"}), now=now)
+        self.assertEqual(r.status, "FAIL", r.detail)
+        self.assertIn("expired on 2026-12-01", r.detail)
+
+    def test_an_unreadable_status_or_missing_clis_are_unverified(self):
+        r = self.row(self.claude("not json"), installed=("claude",))
+        self.assertEqual(r.status, "UNVERIFIED", r.detail)
+        self.assertIn("agy: not installed", r.detail)
+
+        def hangs(cmd, **kw):
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+        r = self.row(hangs, installed=("claude",))
+        self.assertEqual(r.status, "UNVERIFIED", r.detail)
+        r = self.row(installed=())
+        self.assertEqual(r.status, "UNVERIFIED", r.detail)
+
+    def test_the_row_is_in_the_inventory(self):
+        rows = {c.name for c in md.run_inventory(md.repo_root())}
+        self.assertIn("cross-review-logins", rows)
+
+
 if __name__ == "__main__":
     unittest.main()
