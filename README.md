@@ -26,7 +26,7 @@ M stores records and memories as 'cards'. These plain Markdown notes are stored 
 
 **Without AgentM**, your agent works only with its built-in memory, which doesn't last very long, fades, and gives you little control over how it works. It might remember something you did in June, or have that spec you built in March handy, or it might not. If you switch to another harness or agent, you won't have those memories, or you'll have to teach it what to do, so you spend a lot of time retraining your agents.
 
-**With AgentM**, your March spec from Claude is saved as a memory card, with its reason. In June, when you switch to Antigravity to add a feature, AgentM finds that card and passes it along. Your agents then build on each other's work, seamlessly. Each knows how to use the vault, so they can read and write to the same long term memory. As AgentM dreams and learns about you, both your harnesses pick up what it learned at the same time.
+**With AgentM**, your March spec from Claude is saved as a memory card. In June, when you switch to Antigravity to add a feature, AgentM finds that card and passes it along. Your agents then build on each other's work, seamlessly. Each knows how to use the vault, so they can read and write to the same long term memory. As AgentM dreams and learns about you, both your harnesses pick up what it learned at the same time.
 
 ## Install
 
@@ -35,7 +35,7 @@ One command will install AgentM using default settings. Works with Claude Code o
 curl -fsSL https://raw.githubusercontent.com/alexherrero/agentm/main/install.sh | bash -s -- --release
 ```
 
-The installer downloads the release, installs dependencies and adds AgentM to Claude Code and/or Antigravity. For more information, including how to sync your memory vault to multiple machines, see the [setup guide](https://github.com/alexherrero/agentm/wiki/Install-Update-And-Roll-Back).
+The installer downloads the release, checks that what it needs is there, and adds AgentM to Claude Code and/or Antigravity. For more information, including how to sync your memory vault to multiple machines, see the [setup guide](https://github.com/alexherrero/agentm/wiki/Install-Update-And-Roll-Back).
 
 ## How it works
 
@@ -57,7 +57,7 @@ Want workflows that know about and understand how to use the vault? The companio
 
 ## Learn more
 
-- [Setup guide](https://github.com/alexherrero/agentm/wiki/Install-Update-And-Roll-Back): how to set up a memory folder, sync it, updating, and removing AgentM.
+- [Setup guide](https://github.com/alexherrero/agentm/wiki/Install-Update-And-Roll-Back): setting up a memory folder, syncing it, updating, and removing AgentM.
 - [How-to guides](https://github.com/alexherrero/agentm/wiki/How-To): updating, running the background jobs, syncing the folder with Google Drive, and more.
 - [Compatibility](https://github.com/alexherrero/agentm/wiki/Compatibility): what works on which harness and OS.
 - [Reference](https://github.com/alexherrero/agentm/wiki/Reference): commands, settings and specifications.
