@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.14.0] - 2026-12-08
+
+The Mac can now push its numbers to a metrics door, the vault backup's alert waits three days, the nightly lesson compile sorts the cards it finds already on file into missed and given-but-unused recall, and the README and wiki front page are rewritten for newcomers (tasks 212, 215 and 213).
+
+### Added
+
+- **A nightly job pushes AgentM's numbers (task 212).** `metrics-push` reads a fixed list of 20 numbers from `agentmd status` and the runner's records (daemon up, alerts, unfiled and refused captures, the index, stale vectors, commit failures, the backup's waiting commits and last push, the self-probe, the runner's last cycle and its loaded, refused, failed and missed jobs) and sends them as InfluxDB line protocol, with a token from the macOS keychain, to the address under `plugins.autonomy.metrics` in `.agentm-config.json`. Each number keeps the time it was read; what can't be sent waits in a local queue and goes with the next run under that time. Only listed names, finite numbers and epoch seconds leave, checked on the way into the queue and again on the way out. With nothing configured it reads, queues and sends nothing. The template is `templates/jobs/metrics-push.yaml`; copy it to `~/.agentm/runner/jobs/` to turn it on.
+- **The lesson compile sorts recall misses (task 215).** For each lesson it augments or drops because a card was already on file, a no-model pass reads the source session's transcript and sorts the match: missed (on file, never injected), given but unused (injected), or unknown. It writes `recall-misses/<night>.json` under the engine state, and a failure never fails the compile.
+
+### Changed
+
+- **The vault backup's alert waits three days (task 212).** `backup-stale` now pages when a commit has waited past three days, not twelve hours. Two failed runs in a row in the push job's log still page at once.
+- **A README and wiki front page for newcomers (task 213).** Both say what AgentM is, how to install it and where to go next, in plain words.
+
 ## [10.13.1] - 2026-12-07
 
 A fix to updating: `agentm-update` run right after a release now installs that release, not the one before.
