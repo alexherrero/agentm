@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The machinery doctor shows whether the cross-review CLIs are signed in.** A new `cross-review-logins` row reads `agy`'s own logs for its newest print-mode sign-in, and `claude auth status` for the `claude` CLI, which makes no model call. A signed-out CLI is a FAIL that names the command to run in a terminal. A `claude` sign-in that expires within two days is a WARN, and so is an `agy` session that signed in after the last failed review, until the next review confirms it. `agy` is read from its logs because it has no status command, and with no session any `agy` call starts a browser sign-in. On 2026-11-26 both CLIs were signed out during an Antigravity `/work` run, and every review fell back to a same-model reviewer with nothing asking you to sign in. crickets `code-review` 2.4.0 now stops that review and asks; this row shows the same thing before a review runs.
+
 ## [10.14.0] - 2026-12-08
 
 The Mac can now push its numbers to a metrics door, the vault backup's alert waits three days, the nightly lesson compile sorts the cards it finds already on file into missed and given-but-unused recall, and the README and wiki front page are rewritten for newcomers (tasks 212, 215 and 213).

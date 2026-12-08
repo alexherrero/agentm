@@ -427,6 +427,116 @@ def check_claude_login(*, engine_dir: Optional[Path] = None) -> Check:
                  f"({last.get('model_calls', 0)} call(s))", last_fired=fired)
 
 
+# agy writes one log per run here, named cli-YYYYMMDD_HHMMSS.log in local time.
+AGY_LOG_DIR = Path.home() / ".gemini" / "antigravity-cli" / "log"
+_AGY_SIGNED_IN = re.compile(r"Print mode: silent auth succeeded")
+_AGY_SIGNED_OUT = re.compile(r"Print mode: (?:silent auth failed|auth timed out)")
+_AGY_SESSION_SIGNED_IN = re.compile(r"OAuth: authenticated successfully")
+_AGY_LOG_NAME = re.compile(r"^cli-(\d{8}_\d{6})\.log$")
+_AGY_LOGS_READ = 300
+_CLAUDE_EXPIRY_WARN_SECS = 2 * 86400
+AGY_SIGN_IN = "run `agy` in a terminal and finish the sign-in it opens"
+CLAUDE_SIGN_IN = "run `claude` in a terminal, then `/login`"
+
+
+def _agy_login(log_dir: Path) -> "tuple[str, str]":
+    """agy's sign-in as its own logs last saw it, from the newest print-mode
+    run: every `agy -p` call, a cross-review included, logs "silent auth
+    succeeded" or "silent auth failed" and then "auth timed out". Read from
+    the logs because agy has no status command: with no session, any agy
+    call starts a browser sign-in. An interactive session that signed in after
+    a failed print-mode run makes it a WARN, not OK: on 2026-12-08 one signed
+    in at 07:49 and a print-mode call two minutes later still failed."""
+    try:
+        logs = sorted((f for f in log_dir.iterdir() if _AGY_LOG_NAME.match(f.name)),
+                      key=lambda f: f.name, reverse=True)[:_AGY_LOGS_READ]
+    except OSError:
+        return "UNVERIFIED", f"agy: no logs at {log_dir}"
+    session_since = None
+    for f in logs:
+        stamp = datetime.strptime(_AGY_LOG_NAME.match(f.name).group(1), "%Y%m%d_%H%M%S")
+        when = stamp.strftime("%Y-%m-%d %H:%M")
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        verdict = None
+        for line in text.splitlines():
+            if _AGY_SIGNED_IN.search(line):
+                verdict = "in"
+            elif _AGY_SIGNED_OUT.search(line):
+                verdict = "out"
+        if verdict == "in":
+            return "OK", f"agy: a print-mode call signed in at {when}"
+        if verdict == "out":
+            if session_since:
+                return "WARN", (f"agy: a print-mode call could not sign in at {when}; an agy session signed in "
+                                f"at {session_since} since, and the next review will confirm it")
+            return "FAIL", f"agy is signed out (a print-mode call could not sign in at {when}): {AGY_SIGN_IN}"
+        if session_since is None and _AGY_SESSION_SIGNED_IN.search(text):
+            session_since = when
+    return "UNVERIFIED", f"agy: no print-mode call in the newest {len(logs)} log(s) at {log_dir}"
+
+
+def _claude_cli_login(run=subprocess.run, now: Optional[float] = None) -> "tuple[str, str]":
+    """`claude auth status`, which makes no model call."""
+    try:
+        out = run(["claude", "auth", "status"], capture_output=True, text=True, timeout=20,
+                  stdin=subprocess.DEVNULL)
+        data = json.loads(out.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        return "UNVERIFIED", f"claude CLI: `claude auth status` gave no answer ({e.__class__.__name__})"
+    if not isinstance(data, dict) or not isinstance(data.get("loggedIn"), bool):
+        return "UNVERIFIED", "claude CLI: `claude auth status` printed no loggedIn field"
+    if not data["loggedIn"]:
+        return "FAIL", f"the claude CLI is signed out: {CLAUDE_SIGN_IN}"
+    expires = data.get("loginExpiresAt")
+    try:
+        at = datetime.fromisoformat(str(expires).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return "OK", "claude CLI: signed in"
+    left = at - (time.time() if now is None else now)
+    day = datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%d")
+    if left <= 0:
+        return "FAIL", f"the claude CLI's sign-in expired on {day}: {CLAUDE_SIGN_IN}"
+    if left < _CLAUDE_EXPIRY_WARN_SECS:
+        return "WARN", f"the claude CLI's sign-in expires on {day}: {CLAUDE_SIGN_IN} before then"
+    return "OK", f"claude CLI: signed in until {day}"
+
+
+def check_cross_review_logins(
+    *, which=shutil.which, run=subprocess.run, agy_log_dir: Optional[Path] = None,
+    now: Optional[float] = None,
+) -> Check:
+    """Are the CLIs cross-review.sh calls signed in? `agy` reviews on both
+    hosts, and the `claude` CLI is the second reviewer on Antigravity.
+
+    On 2026-11-26 both were signed out during an Antigravity /work run, every
+    review pass fell back to a same-model reviewer, and nothing asked the
+    operator to sign in. crickets code-review 2.4.0 now stops the review with
+    CROSS-REVIEW-NEEDS-LOGIN; this row shows the same thing before a review
+    runs. Reported, never repaired: signing in is the operator's."""
+    name = "cross-review-logins"
+    owner = "operator (sign in, in a terminal)"
+    parts = []
+    if which("agy"):
+        parts.append(_agy_login(agy_log_dir if agy_log_dir is not None else AGY_LOG_DIR))
+    else:
+        parts.append(("UNVERIFIED", "agy: not installed"))
+    if which("claude"):
+        parts.append(_claude_cli_login(run, now))
+    else:
+        parts.append(("UNVERIFIED", "claude CLI: not installed"))
+    statuses = {status for status, _ in parts}
+    for status in ("FAIL", "WARN", "OK"):
+        if status in statuses:
+            break
+    else:
+        status = "UNVERIFIED"
+    return Check(name, status, "; ".join(detail for _, detail in parts),
+                 owner=owner if status in ("FAIL", "WARN") else None)
+
+
 def _skill_dir() -> str:
     skill = str(repo_root() / "harness" / "skills" / "memory" / "scripts")
     if skill not in sys.path:
@@ -1556,6 +1666,7 @@ def run_inventory(
     checks.append(check_backup_push())
     checks.append(check_runner_cycle(state_root=state_root))
     checks.append(check_claude_login())
+    checks.append(check_cross_review_logins())
     for job_name in job_names(repo):
         checks.append(check_runner_job(repo, job_name, state_root=state_root))
     for job_name, keys_label in _JOB_CONFIG_CHECKS:
