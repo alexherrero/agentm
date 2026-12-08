@@ -211,66 +211,82 @@ def iter_injections(projects: pathlib.Path = None, include_synthetic: bool = Fal
     for f in sorted(projects.rglob("*.jsonl")):
         if not include_synthetic and SYNTHETIC_MARKER in str(f):
             continue
-        try:
-            raw = f.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
+        recs = read_records(f)
+        if recs is None:
             continue
-        recs = []
-        for line in raw:
-            try:
-                recs.append(json.loads(line))
-            except ValueError:
-                continue
-        by_uuid = {r["uuid"]: r for r in recs if r.get("uuid")}
-        order = {r["uuid"]: n for n, r in enumerate(recs) if r.get("uuid")}
-        kids = collections.defaultdict(list)
-        for r in recs:
-            if r.get("parentUuid"):
-                kids[r["parentUuid"]].append(r)
+        yield from injections_from(recs, f.stem, with_text=with_text)
 
-        for rec in recs:
-            att = rec.get("attachment") or {}
-            if att.get("hookName") != HOOK_NAME:
-                continue
-            if HOOK_TAG not in (att.get("stderr") or ""):
-                continue
 
-            # Up through the attachment chain to the prompt.
-            prompt, node, guard = None, by_uuid.get(rec.get("parentUuid")), 0
-            while node is not None and guard < 20:
-                if node.get("type") == "user":
-                    prompt = _text(node)
-                    break
-                node = by_uuid.get(node.get("parentUuid"))
-                guard += 1
+def read_records(f: pathlib.Path):
+    """One transcript's records, or None when the file cannot be read. A line
+    that does not parse is skipped: these files are written live."""
+    try:
+        raw = f.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    recs = []
+    for line in raw:
+        try:
+            recs.append(json.loads(line))
+        except ValueError:
+            continue
+    return recs
 
-            # The response span, not the single child: 408 of 676 immediate
-            # children are thinking blocks and 192 are tool calls, so reading
-            # only the child found prose on 11% of turns and called the rest
-            # answerless.
-            answer = _response_span(rec.get("uuid"), recs, order) or None
 
-            row = {
-                "session": f.stem,
-                "ts": rec.get("timestamp"),
-                "version": rec.get("version"),
-                "duration_ms": att.get("durationMs"),
-                "exit_code": att.get("exitCode"),
-                "prompt_hash": query_hash(prompt) if prompt else None,
-                "answer_chars": len(answer) if answer else 0,
-                "has_answer": answer is not None,
-            }
-            if with_text:
-                # In memory, for the caller's own pass. Never persisted — the
-                # module's contract is no prompt or answer text on disk. A
-                # judge needs all three: the query it is judging, the block
-                # that was injected, and what came back.
-                row["_answer"] = answer or ""
-                row["_prompt"] = prompt or ""
-                row["_injected"] = att.get("stdout") or ""
-            row.update(parse_stderr(att.get("stderr") or ""))
-            row.update(parse_stdout(att.get("stdout") or ""))
-            yield row
+def injections_from(recs: list, session: str, with_text: bool = False):
+    """The recall injections in one session's records — the per-file half of
+    `iter_injections`, for a reader that already knows which session it wants
+    (the night's missed-recall sort reads one transcript, not the whole tree)."""
+    by_uuid = {r["uuid"]: r for r in recs if r.get("uuid")}
+    order = {r["uuid"]: n for n, r in enumerate(recs) if r.get("uuid")}
+    kids = collections.defaultdict(list)
+    for r in recs:
+        if r.get("parentUuid"):
+            kids[r["parentUuid"]].append(r)
+
+    for rec in recs:
+        att = rec.get("attachment") or {}
+        if att.get("hookName") != HOOK_NAME:
+            continue
+        if HOOK_TAG not in (att.get("stderr") or ""):
+            continue
+
+        # Up through the attachment chain to the prompt.
+        prompt, node, guard = None, by_uuid.get(rec.get("parentUuid")), 0
+        while node is not None and guard < 20:
+            if node.get("type") == "user":
+                prompt = _text(node)
+                break
+            node = by_uuid.get(node.get("parentUuid"))
+            guard += 1
+
+        # The response span, not the single child: 408 of 676 immediate
+        # children are thinking blocks and 192 are tool calls, so reading
+        # only the child found prose on 11% of turns and called the rest
+        # answerless.
+        answer = _response_span(rec.get("uuid"), recs, order) or None
+
+        row = {
+            "session": session,
+            "ts": rec.get("timestamp"),
+            "version": rec.get("version"),
+            "duration_ms": att.get("durationMs"),
+            "exit_code": att.get("exitCode"),
+            "prompt_hash": query_hash(prompt) if prompt else None,
+            "answer_chars": len(answer) if answer else 0,
+            "has_answer": answer is not None,
+        }
+        if with_text:
+            # In memory, for the caller's own pass. Never persisted — the
+            # module's contract is no prompt or answer text on disk. A
+            # judge needs all three: the query it is judging, the block
+            # that was injected, and what came back.
+            row["_answer"] = answer or ""
+            row["_prompt"] = prompt or ""
+            row["_injected"] = att.get("stdout") or ""
+        row.update(parse_stderr(att.get("stderr") or ""))
+        row.update(parse_stdout(att.get("stdout") or ""))
+        yield row
 
 
 # ── the deterministic signal ────────────────────────────────────────────────

@@ -1800,6 +1800,17 @@ def _memory_root(arg: "str | None") -> "Path | None":
     return Path(raw).expanduser() if raw else None
 
 
+def sort_recall_misses(memory_root: Path) -> dict:
+    """Tonight's matches sorted into missed and given-but-unused (task 215),
+    from the record just written: no model, no spend. Its failure is reported
+    here and never fails the compile."""
+    try:
+        import recall_misses
+        return recall_misses.sort_latest(memory_root=memory_root)
+    except Exception as e:  # a reader's fault must not cost the night its lessons
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+
+
 def main(argv: "list | None" = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("night", "collect", "compile", "note-automemory",
@@ -1832,6 +1843,8 @@ def main(argv: "list | None" = None) -> int:
                                  only=Path(args.transcript) if args.transcript else None)
     if args.command in ("compile", "night"):
         out.update(compile_night(memory_root=memory_root, only_project=args.project, dry_run=args.dry_run))
+        if not args.dry_run:
+            out["recall_misses"] = sort_recall_misses(memory_root)
     if args.command == "backfill-automemory":
         out.update(backfill_automemory(memory_root=memory_root, only_project=args.project,
                                        dry_run=args.dry_run))
