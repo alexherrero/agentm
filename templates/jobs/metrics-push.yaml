@@ -1,0 +1,31 @@
+# metrics-push.yaml — push AgentM's numbers to a metrics door (agentm task 212).
+#
+# Reads a fixed list of numbers from the memory daemon's status and the
+# runner's records, queues them with the time they were read, and sends the
+# queue to an InfluxDB v2 write endpoint with a token from the macOS keychain.
+# What it cannot send waits in ~/.agentm/runner/state/metrics-queue.jsonl and
+# goes with the next run, each number with its original time. Only numbers
+# leave: no tags, no text, no paths. The script's docstring has the list.
+#
+# The door's address and the keychain item's name live under
+# `plugins.autonomy.metrics` in .agentm-config.json. With neither set the job
+# reads, queues and sends nothing, and exits 0.
+#
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying it to
+# ~/.agentm/runner/jobs/metrics-push.yaml on the machine that runs the runner.
+schedule: daily
+
+# A night the machine sleeps through runs the next morning; 36h, not 24h, so a
+# missed morning does not cost the next one too.
+lookback: 36h
+
+# After the night's batch, beside the urgent check, so the numbers read what
+# the night did.
+window: "06:00-09:00"
+
+command: python3 ../harness/skills/memory/scripts/metrics_push.py
+
+tier: T2
+
+dry_run: false

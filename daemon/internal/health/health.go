@@ -200,9 +200,8 @@ type Thresholds struct {
 	ProbeStale time.Duration `json:"probe_stale"`
 	// ProbeBudget is how long one round trip may take.
 	ProbeBudget time.Duration `json:"probe_budget"`
-	// BackupStale is how long a commit may wait for the backup push. Three of
-	// the push job's runs, which is two missed: a commit made just after a push
-	// waits one full run on a healthy job, so two runs' wait is one miss.
+	// BackupStale is how long a commit may wait for the backup push: three days
+	// (task 212). Two failed runs in the push job's log page sooner.
 	BackupStale time.Duration `json:"backup_stale"`
 	// RunnerInterval is the scheduled-job runner's interval. Its last cycle is
 	// late past one and stopped past two.
