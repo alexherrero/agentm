@@ -9,6 +9,11 @@
 # section — after searching the whole vault for the lesson first. A quiet day
 # writes nothing. See harness/skills/memory/scripts/lesson_compile.py.
 #
+# After the compile writes its record, the same run sorts the night's matches
+# to cards already on file into missed and given-but-unused recall
+# (recall_misses.py, task 215): no model call, no spend, one dated record under
+# the engine's state dir. A failure there is reported and never fails the night.
+#
 # ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
 # tracked, shipped source. Register it by copying it to
 # ~/.agentm/runner/jobs/dreaming-lessons.yaml on the machine that runs the
