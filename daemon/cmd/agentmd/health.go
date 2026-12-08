@@ -33,20 +33,21 @@ func thresholds(cfg *config.Config) health.Thresholds {
 		// tick, and half an hour is long enough to outlast any CLI command
 		// holding index.lock and short enough to page well inside the hour.
 		CommitStalled: 30 * time.Minute,
-		// Not configured either: three runs of the backup push job, which launchd
-		// starts every four hours. A commit made just after a push waits one full
-		// run on a healthy job, so three runs' wait is two missed. Two failed runs
-		// in the job's own log page sooner (task 198).
-		BackupStale: 3 * backupEvery,
+		// Not configured either: three days (task 212, from the home-monitoring
+		// design). The backup pushes by a private-network name, so it lands
+		// away from home too, and a backup a day or two behind is not urgent. It was
+		// three runs of the four-hourly job, twelve hours, until 2026-12-08.
+		// Two failed runs in the job's own log still page sooner (task 198).
+		BackupStale: backupStale,
 		// The runner's launchd StartInterval (com.agentm.runner.plist), and the
 		// memory skill's runner_pulse.RUNNER_INTERVAL.
 		RunnerInterval: runnerEvery,
 	}
 }
 
-// backupEvery is the backup push job's schedule (`StartInterval` 14400 in
-// com.agentm.vault-backup.plist).
-const backupEvery = 4 * time.Hour
+// backupStale is how long a commit may wait for the backup push before it
+// pages.
+const backupStale = 3 * 24 * time.Hour
 
 // runnerEvery is the scheduled-job runner's schedule (`StartInterval` 1800 in
 // com.agentm.runner.plist).
