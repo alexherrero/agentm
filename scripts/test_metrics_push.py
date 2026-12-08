@@ -7,6 +7,7 @@ request's header."""
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import re
@@ -281,6 +282,7 @@ class TheQueueCannotJam(unittest.TestCase):
                 self.assertIn(NIGHT2, stamps)
                 self.assertEqual(mp.read_queue(q), ([], 0))
 
+    @unittest.skipIf(importlib.util.find_spec("fcntl") is None, "no fcntl: the run goes unlocked here")
     def test_a_second_run_while_one_holds_the_queue_does_nothing(self):
         def never(*a):
             raise AssertionError("ran while the queue was held")
