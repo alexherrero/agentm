@@ -3,20 +3,11 @@
 
 These pages explain *why* AgentM works the way it does — the choices behind it and the trade-offs each one accepts. If you are looking for technical specifications, see [Reference](Reference). To see why AgentM exists and what its parts are, read [How AgentM works](How-AgentM-Works); [Architecture](Architecture) goes into detail on each part.
 
-## What AgentM is
+## How M remembers
 
-AgentM gives your coding agent a permanent memory. It writes what it learns — about you, and about each project — as plain Markdown notes in a folder you own, brings the right notes back at the right moment, and looks after the collection over time so it gets better instead of messier. Every note is a file: readable, editable, yours, with no hidden database behind it. The agent curates that collection, but you hold the vetoes — nothing durable gets written, linked, or forgotten without you somewhere in the loop.
-
-## The life of a memory
-
-A note moves through six stages between the moment it's noticed and the moment it's quietly retired:
-
-1. **Capture** — reflection notices something durable in a session you took part in. A clear signal you typed, such as "from now on…", becomes a card for the night to judge; anything weaker stays a line in the session's trace. An idea you mention in passing is recorded word for word in that trace, and the night's judge drops it if it was only steering the session, adds it to the card of an idea you already have, or puts a new idea in your inbox for you to file or drop. See [Experience & Dreaming](agentm-experience-and-dreaming).
-2. **Index** — the note is embedded into the vector index and linked to its neighbors by typed edges (`uses`, `fixed`, `supersedes`, and six more), so recall can follow a relationship, not just match text. See [Memory index](agentm-memory-index).
-3. **Recall** — every prompt searches the vault by meaning and by keyword, on top of a small always-load floor of standing rules that never has to be searched for.
-4. **Heat** — notes that keep getting used float up toward that always-load floor; notes nobody's touched cool back down. Forgetting is a managed policy here, not an accident.
-5. **Sleep** — each night, the dreaming binary sinks notes nobody has recalled in a year, collapses exact copies, refiles, and redraws the maps, journaling every change it makes. A Python pass runs after it and writes no note: it lists possible twins, notes that share a key, and proposed facets on the needs-review page, where the call is yours. See [Experience & Dreaming](agentm-experience-and-dreaming).
-6. **Watch** — `/console`, the morning note the night leaves behind (see [Read the morning note and the nightly scorecard](Read-The-Nightly-Scorecards)), the session-start briefing (see [Auto-orchestration](Auto-Orchestration)), and the nightly [health score](Health-Scorecard) keep the collection's shape visible, so drift shows up before it becomes a problem.
+- **[Memory](Memory-Cards)**: what a card is, who writes cards, and how they age.
+- **[Recall](Recall)**: how cards get back into a session, and which are left out.
+- **[Dreaming](Dreaming)**: what M does overnight, and what it costs.
 
 ## What's here
 

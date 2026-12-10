@@ -64,5 +64,6 @@ None of these is needed to start, and each can be added on its own.
 ## Related
 
 - [Architecture](Architecture): each part in more detail, what happens in a session, and what stays on your machine.
+- [Memory](Memory-Cards), [Recall](Recall) and [Dreaming](Dreaming): how M keeps cards, brings them back, and looks after them.
 - [Setup guide](Set-Up-AgentM): installing AgentM and keeping it up to date.
 - [Compatibility](Compatibility): what each harness and operating system gets.
