@@ -163,7 +163,10 @@ class AFailedCallIsNotAVerdict(TheAccumulation):
 
     @staticmethod
     def _fails(_p, **_kw):
-        return {"result": "Not logged in", "total_cost_usd": 0.0}
+        # A refused call uses no tokens, and its usage says so; a zero with no
+        # usage behind it would read as no price and stop the night.
+        return {"result": "Not logged in", "total_cost_usd": 0.0,
+                "usage": {"input_tokens": 0, "output_tokens": 0}}
 
     @staticmethod
     def _answers(_p, **_kw):
@@ -313,6 +316,43 @@ class StopsWhenTheLedgerSays(TheAccumulation):
         self.assertEqual(len(calls), 1)
         self.assertEqual(got["stopped_by_ledger"]["why"], spend_ledger.NO_PRICE)
         self.assertEqual(ledger.tonight()["spent_usd"], job.HOLD_PER_CALL_USD)
+        # The runner is told what the ledger counted, not the $0 reported.
+        self.assertEqual((got["cost_usd"], got["ledger_usd"]),
+                         (0.0, job.HOLD_PER_CALL_USD))
+
+    def test_a_ledger_that_fails_mid_run_keeps_the_verdicts_paid_for(self):
+        self._serve(turns(6))
+        ledger = self.ledger(10.0)
+        real, n = ledger.settle, []
+
+        def settle(*a, **k):
+            n.append(1)
+            if len(n) == 4:
+                raise OSError("disk full")
+            return real(*a, **k)
+        ledger.settle = settle
+        got = job.run(self.vault, cap=2.0, ledger=ledger)
+        self.assertEqual(got["judged_tonight"], 3)
+        self.assertEqual(got["stopped_by_ledger"]["why"], "ledger error")
+        pool = json.loads(job.pool_path(self.vault).read_text())
+        self.assertEqual(len(pool["rows"]), 3)
+        self.assertEqual(pool["runs"][-1]["stopped_by_ledger"]["why"], "ledger error")
+
+    def test_a_run_that_crosses_noon_charges_the_new_night(self):
+        clock = [datetime.datetime(2026, 12, 10, 11, 59).timestamp()]
+        ledger = spend_ledger.Ledger(self.vault / "ledger", cap=10.0,
+                                     clock=lambda: clock[0])
+        real = sc.completeness_grade._call_claude_json
+
+        def call(p, **kw):
+            clock[0] += 60       # each call takes a minute
+            return real(p, **kw)
+        sc.completeness_grade._call_claude_json = call
+        self._serve(turns(3))
+        job.run(self.vault, cap=2.0, ledger=ledger)
+        data = json.loads(ledger.path.read_text())["nights"]
+        self.assertEqual(data["2026-12-09"]["calls"], 1)
+        self.assertEqual(data["2026-12-10"]["calls"], 2)
 
     def test_the_runner_can_read_what_it_cost(self):
         out = []
@@ -320,14 +360,14 @@ class StopsWhenTheLedgerSays(TheAccumulation):
                 "judged_tonight": 3, "failed_tonight": 0,
                 "stopped_on_failures": False, "stopped_by_ledger": {
                     "why": "cap", "said": "stopped at cap: x"},
-                "cost_usd": 0.6, "pool_total": 3, "pool_scored": 3,
+                "cost_usd": 0.6, "ledger_usd": 0.7, "pool_total": 3, "pool_scored": 3,
                 "pool_failed": 0, "unjudged_remaining": 0, "pool": "p"}), \
                 mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))), \
                 mock.patch.dict(sys.modules, {"harness_memory": mock.Mock(
                     vault_path=lambda: str(self.vault))}):
             self.assertEqual(job.main([]), 0)
         self.assertIn("online-recall: stopped at cap: x", out)
-        self.assertEqual(json.loads(out[-1]), {"total_cost_usd": 0.6})
+        self.assertEqual(json.loads(out[-1]), {"total_cost_usd": 0.7})
 
 
 if __name__ == "__main__":

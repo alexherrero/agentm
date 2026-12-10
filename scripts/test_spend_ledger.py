@@ -140,8 +140,15 @@ class NoPriceStopsTheNight(Base):
     def test_zero_for_a_call_that_used_tokens_is_no_price(self):
         self.assertIsNone(sl.cost_of({"total_cost_usd": 0,
                                       "usage": {"input_tokens": 12}}))
-        self.assertEqual(sl.cost_of({"total_cost_usd": 0, "usage": {}}), 0.0)
-        self.assertEqual(sl.cost_of({"total_cost_usd": 0.0}), 0.0)
+        self.assertEqual(sl.cost_of({"total_cost_usd": 0,
+                                     "usage": {"input_tokens": 0, "output_tokens": 0}}), 0.0)
+
+    def test_zero_with_no_usage_to_back_it_is_no_price(self):
+        for env in ({"result": "an answer", "total_cost_usd": 0},
+                    {"total_cost_usd": 0.0, "usage": {}},
+                    {"total_cost_usd": 0, "usage": "none"},
+                    {"total_cost_usd": 0, "usage": {"input_tokens": "?"}}):
+            self.assertIsNone(sl.cost_of(env), env)
 
     def test_nothing_that_is_not_a_plain_number_is_a_price(self):
         for bad in ("0.20", None, True, float("nan"), float("inf"), -0.1, 10 ** 400, [0.2]):
@@ -190,10 +197,30 @@ class TheGuardedCaller(Base):
 
         def boom(p, **kw):
             raise TimeoutError("slow")
+        call = sl.guarded(boom, led, "a", hold_usd=0.50)
         with self.assertRaises(TimeoutError):
-            sl.guarded(boom, led, "a", hold_usd=0.50)("p")
+            call("p")
         t = led.tonight()
         self.assertEqual((t["spent_usd"], t["held_usd"]), (0.5, 0))
+        self.assertEqual(call.counted, 0.5)
+
+    def test_a_ledger_error_never_hides_why_the_call_failed(self):
+        led = self.ledger(10.0)
+
+        def boom(p, **kw):
+            raise KeyboardInterrupt
+
+        with mock.patch.object(led, "settle", side_effect=OSError("disk full")):
+            with self.assertRaises(KeyboardInterrupt):
+                sl.guarded(boom, led, "a", hold_usd=0.50)("p")
+
+    def test_counted_is_what_the_ledger_counted(self):
+        led = self.ledger(10.0)
+        call = sl.guarded(lambda p, **kw: PRICED, led, "a", hold_usd=0.50)
+        call("p")
+        failed = sl.guarded(lambda p, **kw: {}, led, "a", hold_usd=0.50)
+        failed("p")
+        self.assertEqual((call.counted, failed.counted), (0.2, 0.5))
 
 
 class TheNight(Base):

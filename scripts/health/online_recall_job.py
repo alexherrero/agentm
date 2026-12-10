@@ -156,8 +156,9 @@ def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
         ledger: spend_ledger.Ledger = None) -> dict:
     """One night's contribution to the pool."""
     now = time.time() if now is None else now
-    # The night is the one this run belongs to, by the run's own clock.
-    ledger = ledger or spend_ledger.Ledger(clock=lambda: now)
+    # The ledger reads the real clock at each call, so a run that crosses noon
+    # charges its later calls to the new night.
+    ledger = ledger or spend_ledger.Ledger()
     inner = sc.caller_for(judge)
 
     def default_call(prompt, **kw):
@@ -184,6 +185,12 @@ def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
         except spend_ledger.Stopped as exc:
             stopped_by = {"why": exc.why, "said": str(exc)}
             break
+        except OSError as exc:
+            # The ledger couldn't be written or locked. Stop asking, but keep
+            # the verdicts already paid for tonight: the pool is still written.
+            stopped_by = {"why": "ledger error",
+                          "said": f"stopped: the spend ledger failed ({exc})"}
+            break
         spent += float(row.get("cost_usd") or 0)
         row["arm"] = t.get("arm")
         row["ts"] = t.get("ts")
@@ -202,6 +209,7 @@ def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
     pool["runs"] = pool.get("runs", []) + [{
         "at": at, "judged": len(judged), "failed": len(failed),
         "stopped_on_failures": stopped, "cost_usd": round(spent, 2),
+        "ledger_usd": round(call.counted, 2),
         "stopped_by_ledger": stopped_by,
         "corpus": len(everything), "unjudged_remaining": left,
     }]
@@ -216,6 +224,9 @@ def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
         "stopped_on_failures": stopped,
         "stopped_by_ledger": stopped_by,
         "cost_usd": round(spent, 2),
+        # What counted against the night's cap: failed and unpriced calls are
+        # counted at their hold, so this can be more than cost_usd.
+        "ledger_usd": round(call.counted, 2),
         "pool_total": len(pool["rows"]),
         "pool_scored": len(scored),
         "pool_failed": len(pool["failed"]),
@@ -257,7 +268,7 @@ def main(argv=None) -> int:
             print(f"online-recall: {got['stopped_by_ledger']['said']}")
         # The runner books a job's cost from a JSON last line; without it the
         # judge's nightly spend was booked as $0.00.
-        print(json.dumps({"total_cost_usd": got["cost_usd"]}))
+        print(json.dumps({"total_cost_usd": got["ledger_usd"]}))
     return 0
 
 

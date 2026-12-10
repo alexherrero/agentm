@@ -134,7 +134,8 @@ def _number(v) -> Optional[float]:
 def cost_of(envelope) -> Optional[float]:
     """What a `claude -p` envelope says the call cost, or None if it can't say.
 
-    Zero is a price only for a call that used no tokens.
+    Zero is a price only for a call whose usage shows it used no tokens; a zero
+    with no usage to back it is no price.
     """
     if not isinstance(envelope, dict):
         return None
@@ -143,9 +144,10 @@ def cost_of(envelope) -> Optional[float]:
         return None
     if usd == 0:
         usage = envelope.get("usage")
-        used = sum(_number(v) or 0 for v in usage.values()
-                   if not isinstance(v, dict)) if isinstance(usage, dict) else 0
-        if used > 0:
+        if not isinstance(usage, dict) or not usage:
+            return None
+        counts = [v for v in usage.values() if not isinstance(v, dict)]
+        if any(_number(v) is None or _number(v) > 0 for v in counts):
             return None
     return usd
 
@@ -333,17 +335,25 @@ class Ledger:
 def guarded(caller: Callable, ledger: Ledger, check: str, *, hold_usd: float) -> Callable:
     """Wrap a `caller(prompt, **kw) -> envelope` so each call asks the ledger first.
 
-    Raises Stopped instead of calling when the ledger refuses.
+    Raises Stopped instead of calling when the ledger refuses. `call.counted`
+    is what the ledger has counted for this caller's calls, holds of failed and
+    unpriced calls included: the figure to report as the check's cost.
     """
     def call(prompt, **kw):
         hold = ledger.ask(check, hold_usd, model=str(kw.get("model") or ""))
         try:
             envelope = caller(prompt, **kw)
         except BaseException:
-            ledger.settle(hold, None, answered=False)
+            # Count the hold if the ledger can take it, but never let a ledger
+            # error hide why the call itself failed.
+            try:
+                call.counted += ledger.settle(hold, None, answered=False)
+            except Exception:  # noqa: BLE001
+                pass
             raise
-        ledger.settle(hold, envelope, answered=bool(envelope))
+        call.counted += ledger.settle(hold, envelope, answered=bool(envelope))
         return envelope
+    call.counted = 0.0
     return call
 
 
