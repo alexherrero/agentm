@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **One setup guide replaces eight install pages.** A new wiki page, "Setup guide", covers the one-command install, choosing where the vault lives, Google Drive, Git history, Obsidian, Dreaming, crickets, the memory service on Linux, updating, rolling back and uninstalling. It replaces the pages for installing from a clone, the first-install tutorial, refreshing a clone install, installing and rolling back a release, running without a vault, Google Drive, Obsidian, and the memory daemon on Linux. Every command it shows was run in a scratch home folder on macOS; the Linux service commands are carried over from the page they replace. The reference tables from the old pages (what moves on the first package install, `agentm-update`'s exit codes, what a clone re-run touches) are now in the Installer CLI reference, which also lists `--uninstall` and `--purge`. The page runs past the how-to length guide (about 1,250 words) because it is the one place a newcomer is sent for all of setup.
+
 ## [10.15.0] - 2026-12-09
 
 AgentM's Claude-driven checks now share one spend ledger capped at 10 dollars a night, the machinery doctor shows whether the cross-review CLIs are signed in, and a new wiki page says how AgentM works (tasks 212 and 213).

@@ -77,4 +77,4 @@ Afterwards, `git -C "$vault" diff before-<date>` shows what changed, and `git -C
 | Dev code never runs on the schedule | `job` runs one job once, with a runner home of its own |
 | A rollback does not undo vault changes | Use a restore point, as above |
 
-Each script's `--help` lists its options. `agentm-update`'s flags are in the [Installer CLI reference](Installer-CLI), and installing and moving between releases is in [Install, update and roll back a release](Install-Update-And-Roll-Back).
+Each script's `--help` lists its options. `agentm-update`'s flags are in the [Installer CLI reference](Installer-CLI), and installing and moving between releases is in the [setup guide](Setup-Guide#update-and-roll-back).

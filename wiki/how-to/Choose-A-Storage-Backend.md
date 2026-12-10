@@ -124,4 +124,4 @@ The `[FAIL]` row proving the preview never silently demotes to `device-local` is
 - [Storage seam](Storage-Seam) — the verb-by-verb contract, the `BackendRegistry`, and the [backend selection (part 5)](Storage-Seam#backend-selection-part-5) surface.
 - [The memory↔storage seam](Storage-Seam-Concepts) — why selection fails loud instead of demoting, and why the engine cutover was a step beyond V5-1 (it shipped in V5-3).
 - [Installer CLI reference](Installer-CLI#config-cli--agentm_configpy) — the `agentm_config.py` config CLI that stores `storage.backend` alongside `vault_path` / `state_mode`.
-- [Run without a vault](Run-Without-A-Vault) — the related `state_mode` / device-local path on a vault-less machine.
+- [Single-repo state mode](Single-Repo-State-Mode) — the related `state_mode` / device-local path on a vault-less machine.

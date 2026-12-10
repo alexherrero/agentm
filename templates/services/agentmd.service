@@ -3,7 +3,7 @@
 # macOS launchd agent install.sh writes: the same `agentmd serve`, started at
 # login and restarted if it dies.
 #
-# Install: wiki/how-to/Run-The-Memory-Daemon-On-Linux.md. %h is your home
+# Install: wiki/how-to/Setup-Guide.md. %h is your home
 # folder. The release install puts agentmd in ~/.local/bin. The daemon reads
 # its vault and port from ~/.claude/.agentm-config.json at every start, so
 # nothing about them is written here.

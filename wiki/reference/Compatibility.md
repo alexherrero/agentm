@@ -25,7 +25,7 @@ macOS and Linux are fully supported. Windows is **experimental**: the installer 
 | Daily on-device notification | ✅ | ❌ | ❌ |
 | Tests on every pull request | Full suite ([`tests-mac.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-mac.yml)), plus a real launchd run of the install ([`clone-free.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/clone-free.yml)) | Full suite, plus real systemd runs of the jobs, the daemon and the install ([`tests-linux.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-linux.yml), [`clone-free.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/clone-free.yml)) | A narrower suite ([`tests-windows.yml`](https://github.com/alexherrero/agentm/blob/main/.github/workflows/tests-windows.yml), PowerShell 7+) |
 
-[Run the background jobs](Run-The-Background-Jobs) has the scheduler set-up for macOS and Linux, and [Run the memory daemon on Linux](Run-The-Memory-Daemon-On-Linux) covers the daemon's service there.
+[Run the background jobs](Run-The-Background-Jobs) has the scheduler set-up for macOS and Linux, and the [setup guide](Setup-Guide#the-memory-service-on-linux) covers the memory service on Linux.
 
 The single aggregate `CI` badge in the README and wiki Home rolls up all three OS workflows into one status. To drill into a failure, you click the badge. You open the Actions tab. You pick the failing OS.
 
@@ -37,9 +37,9 @@ The MemoryVault is a folder of markdown. You can place it anywhere on your machi
 
 | Option | Status | Best for |
 |---|---|---|
-| **Google Drive** | ✅ recommended right now | the simplest setup — background sync across devices with nothing to run. See [Back the vault with Google Drive](Back-The-Vault-With-Drive). |
+| **Google Drive** | ✅ recommended right now | the simplest setup — background sync across devices with nothing to run. See [Sync with Google Drive](Setup-Guide#sync-with-google-drive). |
 | **git** | forthcoming (turnkey via [vault-git](https://github.com/alexherrero/crickets/wiki/crickets-vault-git)) | version history, off-device backup, and a safe chat-write path. Doable manually today; turnkey once `vault-git` ships. |
-| **Device-local (no sync)** | ✅ supported | one machine, zero vault/Drive dependency. See [Run without a vault](Run-Without-A-Vault). |
+| **Device-local (no sync)** | ✅ supported | one machine, zero vault/Drive dependency. See [Single-repo state mode](Single-Repo-State-Mode). |
 
 The search index stays device-local (`~/.agentm/memory/_meta/`). It never syncs.
 

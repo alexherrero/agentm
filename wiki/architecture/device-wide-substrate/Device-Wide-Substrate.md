@@ -30,7 +30,7 @@ Detail:
 - [Installer CLI](Installer-CLI) — the `--local-state` flag and the `agentm_config.py` state-mode setter.
 - [Project config](Project-Config) · [Repo layout](Repo-Layout) — the config fields and where the `.project-mode` marker sits.
 - [Single-repo state mode](Single-Repo-State-Mode) — the vault-vs-local resolution model.
-- [Run without a vault](Run-Without-A-Vault) — the recipe for opting a machine into local mode.
+- [Setup guide](Setup-Guide#add-crickets) — the command that opts a machine into local mode.
 
 Designs:
 

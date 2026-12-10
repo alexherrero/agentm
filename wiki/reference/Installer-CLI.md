@@ -104,7 +104,7 @@ launcher that re-runs a recorded installer (task 211).
 
 ## The released package
 
-`install.sh --release [X]` and `agentm-update` install the [released package](Install-Update-And-Roll-Back) instead of linking a clone.
+`install.sh --release [X]` and `agentm-update` install the released package; the [setup guide](Setup-Guide) walks through it.
 
 | Command | What it does |
 |---|---|
@@ -115,6 +115,8 @@ launcher that re-runs a recorded installer (task 211).
 | `agentm-update --rollback` | Goes back to the release in use before this one |
 | `agentm-update --from FILE` | Installs a downloaded `agentm-X.tar.gz`, with `SHA256SUMS.txt` and the daemon archive beside it |
 | `agentm-update --memory-folder DIR` | As `install.sh`'s flag |
+| `agentm-update --uninstall` | Removes the plugins, the memory tools' registration, the daemon's login service, the runner's trigger, the release and the three programs in `~/.local/bin`. Settings and state stay |
+| `agentm-update --uninstall --purge` | The same, and also `~/.claude/.agentm-config.json`, the runner's folder, the daemon's index, logs and caches. The memory folder and `~/.agentm/vault-git` are never removed |
 
 Every one of these also keeps the memory daemon running as a login service, and connected. It names a memory folder where none is set. It writes the service where there is none (the launchd agent on macOS, the release's `agentmd.service` unit on Linux); one already there is left as it is. It starts the daemon if it is not running and restarts it when its binary changed. Then it waits up to 45 seconds for `/health` and registers the memory tools with Claude Code and with `agy`. A second run changes nothing. None of it needs PyYAML.
 
@@ -137,6 +139,42 @@ Every one of these also keeps the memory daemon running as a login service, and 
 | `AGENTM_RELEASES_API_URL` | Where to ask which release is the latest. Unset, it is GitHub's releases API for a github.com `AGENTM_RELEASES_URL`; another server has none, and its `latest/download` link is used. When the API does not answer, the `latest/download` link is used too |
 | `AGENTM_SERVICE_MANAGER` | `launchd`, `systemd` or `none`. `none` sets up no login service, for a machine where you run `agentmd serve` yourself. Unset, it is launchd on macOS and systemd on Linux where `systemctl` is there |
 | `AGENTM_DAEMON_HEALTH_TIMEOUT` | Seconds to wait for the daemon's `/health`; 45 by default |
+
+### What moves the first time
+
+On a machine installed from a clone, the first package install also moves what the clone was holding:
+
+| What | Where it goes |
+|---|---|
+| AgentM's hook entries in `~/.claude/settings.json` | Removed; the plugin registers the same hooks. Your own entries stay |
+| AgentM's hooks, skills and agent under `~/.claude` | `~/.agentm/backups/package-install-<time>/` |
+| Scheduled jobs and their history | Copied to `~/.agentm/runner/`; the clone's copies are left alone |
+| The runner's launchd job on macOS | Runs `current` instead of the clone |
+
+The skills are called by the plugin's name afterwards: `/agentm:memory`, `/agentm:doctor` and `/agentm:console`.
+
+### When `agentm-update` stops
+
+| Exit | Meaning |
+|---|---|
+| `0` | Done |
+| `1` | Nothing was switched: a checksum, a download, the release's own health check, or a scheduled job that was running |
+| `3` | The release is in use, and a later step named on screen did not finish. Run the command again |
+
+## What a re-run touches
+
+This is for a machine installed from a clone, where running `install.sh` again is the refresh. A machine that runs a released package is refreshed by `agentm-update`, and the installer refuses to run there.
+
+| Path | Behavior on re-run |
+|---|---|
+| `<prefix>/agents/`, `skills/`, `hooks/` | Re-copied |
+| `<prefix>/scripts/` | Refreshed |
+| `<prefix>/settings.json` | **Merged, not overwritten.** Hook registrations are deduped by command, so a refresh adds nothing twice, and entries you wrote yourself are preserved |
+| `<prefix>/.agentm-config.json` | The installer updates only the keys it owns (`harness_version`, `mode`, `installed_at`, `installed_shas`, `fragments`, `vault_path`, `state_mode`), deletes the retired `source_clones` and `installer_source`, and carries everything else forward, including every `plugins.*` key set via `agentm_config.py` |
+| `~/.gemini/GEMINI.md` | Its managed AgentMemory section is refreshed; the rest of your file is untouched |
+| The memory daemon | Rebuilt and reloaded if already installed. Skip it for one run with `--no-daemon` |
+
+Project state (`PLAN.md`, `progress.md`, `features.json`) lives in the vault, or in `<repo>/.harness/` under [single-repo state mode](Single-Repo-State-Mode), not in the install prefix. A refresh never touches it.
 
 ## Phase commands
 
@@ -162,7 +200,6 @@ The agentm installer does **not** ship the phase loop (`/setup` `/plan` `/work` 
 
 ## Related
 
-- [Tutorial 1: Your first harness install](01-First-Install) — Read this end-to-end walkthrough.
-- [Install AgentM machine-wide](Install-Machine-Wide) — Follow this recipe for production use.
+- [Setup guide](Setup-Guide) — installing a release, choosing the vault, updating and uninstalling.
 - [Foundations HLD](agentm-foundations-hld) — Learn why the installer boundary exists.
 - [Memory-storage seam — On-host state-mode config](memory-storage-seam) — Understand why `--local-state` / `--state-mode` write to `.agentm-config.json` and never to the vault.
