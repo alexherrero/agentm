@@ -17,7 +17,7 @@ mkdir -p ~/.agentm/runner/jobs ~/.agentm/runner/state ~/.agentm/runner/telemetry
 cp ~/.local/share/agentm/current/templates/jobs/vault-lint.yaml ~/.agentm/runner/jobs/
 ```
 
-A new job starts in dry-run mode: it reports what it would do and changes nothing. Set `dry_run: false` in its file once you trust it.
+Each job's file says whether the job is live. With `dry_run: true`, as in `vault-lint.yaml`, the runner records the command it would run and changes nothing; set it to `false` once you trust the job. Many of the other files ship with `dry_run: false`, and a few of those call the `claude` command, so read a job's file before you copy it in.
 
 ### 2. Turn on the scheduler
 
@@ -78,4 +78,4 @@ After the scheduler has run it, `~/.agentm/runner/state/last-cycle.json` holds t
 ## See also
 
 - [Compatibility](Compatibility): what each operating system gets.
-- [Install, update and roll back a release](Install-Update-And-Roll-Back)
+- [Setup guide](Setup-Guide)

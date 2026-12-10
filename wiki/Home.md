@@ -28,7 +28,7 @@ One command will install AgentM using default settings. Works with Claude Code o
 curl -fsSL https://raw.githubusercontent.com/alexherrero/agentm/main/install.sh | bash -s -- --release
 ```
 
-The installer downloads the release, checks that what it needs is there, and adds AgentM to Claude Code and/or Antigravity. For more information, including how to sync your memory vault to multiple machines, see the [setup guide](Install-Update-And-Roll-Back).
+The installer downloads the release, checks that what it needs is there, and adds AgentM to Claude Code and/or Antigravity. For more information, including how to sync your memory vault to multiple machines, see the [setup guide](Setup-Guide).
 
 ## How it works
 
@@ -50,7 +50,7 @@ Want workflows that know about and understand how to use the vault? The companio
 
 ## Learn more
 
-- [Setup guide](Install-Update-And-Roll-Back): setting up a memory folder, syncing it, updating, and removing AgentM.
+- [Setup guide](Setup-Guide): setting up a memory folder, syncing it, updating, and removing AgentM.
 - [How-to guides](How-To): updating, running the background jobs, syncing the folder with Google Drive, and more.
 - [Compatibility](Compatibility): what works on which harness and OS.
 - [Reference](Reference): commands, settings and specifications.

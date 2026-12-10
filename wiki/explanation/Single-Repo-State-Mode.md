@@ -1,6 +1,6 @@
 # Single-repo (vault-less) state mode
 
-Why the harness can run on one repo with no Obsidian / Google Drive / vault dependency — and the resolution model that decides where a phase write lands. The design is in the [Memory-storage seam](memory-storage-seam); for the operator steps, see [Run without a vault](Run-Without-A-Vault).
+Why the harness can run on one repo with no Obsidian / Google Drive / vault dependency — and the resolution model that decides where a phase write lands. The design is in the [Memory-storage seam](memory-storage-seam); to turn it on, see the [setup guide](Setup-Guide#add-crickets).
 
 ## Why this mode exists
 
@@ -31,7 +31,7 @@ It makes local mode *reachable and writable* without a vault — it does not mig
 ## Related
 
 - [Memory-storage seam — On-host state-mode config](memory-storage-seam) — why the mode is configured on-host only, never in the vault, and never inferred from a missing `vault_path`.
-- [Run without a vault](Run-Without-A-Vault) — the operator recipe for enabling single-repo local state.
+- [Setup guide](Setup-Guide#add-crickets) — the command that turns single-repo local state on.
 - [Installer CLI](Installer-CLI) — the `--local-state` flag and the `agentm_config.py --state-mode` setter.
 - [Project config](Project-Config) — how `register()` degrades when no vault is present.
 - [Vault write protocol](Vault-Write-Protocol) — the per-vault mutex that guards *vault*-mode writes; repo-local writes are partitioned by construction and take the atomic writer with no mutex.

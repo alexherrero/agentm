@@ -41,7 +41,7 @@ A new vault starts empty and fills up as you work. What M learns goes under `mem
 
 ### Updates
 
-`agentm-update` moves you to the latest release, or to one you choose. It can also remove AgentM, leaving the vault in place. The [setup guide](Install-Update-And-Roll-Back) covers usage.
+`agentm-update` moves you to the latest release, or to one you choose. It can also remove AgentM, leaving the vault in place. The [setup guide](Setup-Guide#update-and-roll-back) covers usage.
 
 ## The parts you can add
 
@@ -51,8 +51,8 @@ None of these is needed to start, and each can be added on its own.
 |---|---|---|
 | **Dreaming** | M dreams. Overnight it goes through finished sessions, writes up the lessons in them, and tidies the vault. It can also leave a morning note, or email it. | The background jobs, turned on by hand and run by your system's scheduler. They need PyYAML, and the lessons job uses your `claude` command. See [Run the background jobs](Run-The-Background-Jobs). |
 | **crickets** | Development workflows that keep each project's plans, progress and decisions in the vault. | The [crickets](https://github.com/alexherrero/crickets) toolkit. |
-| **Obsidian** | A comfortable way to read and edit the vault yourself. | Nothing from AgentM: open the folder in Obsidian. See [Set up Obsidian on the vault](Use-Obsidian-With-The-Vault). |
-| **Google Drive** | The same vault on more than one machine. | Keep the vault in a folder Drive syncs. See [Back the vault with Google Drive](Back-The-Vault-With-Drive). |
+| **Obsidian** | A comfortable way to read and edit the vault yourself. | Nothing from AgentM: open the folder in Obsidian. See [Read the vault in Obsidian](Setup-Guide#read-the-vault-in-obsidian). |
+| **Google Drive** | The same vault on more than one machine. | Keep the vault in a folder Drive syncs. See [Sync with Google Drive](Setup-Guide#sync-with-google-drive). |
 
 ## What happens in a session
 
