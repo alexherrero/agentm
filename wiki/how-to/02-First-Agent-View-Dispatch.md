@@ -3,7 +3,7 @@
 > [!NOTE]
 > **Goal:** Run a background Agent View session and verify your machine's auth setup.
 > **Time:** ~5 minutes.
-> **Prereqs:** Claude Code installed and harness installed into a project ([Your first install](01-First-Install)). No vault required.
+> **Prereqs:** Claude Code installed and harness installed into a project ([Setup guide](Set-Up-AgentM)). No vault required.
 
 By the end of this tutorial you'll have run one real background session through Agent View, and you'll know the one setup step every new machine needs before dispatch works at all.
 
@@ -77,4 +77,4 @@ Run `claude agents --json --all` to view the final status after completion — `
 ## Next
 
 - **Understand the design behind Agent View:** [Autonomy](agentm-autonomy).
-- **Install AgentM on your machine:** [Install AgentM machine-wide](Install-Machine-Wide).
+- **Install AgentM on your machine:** [Setup guide](Set-Up-AgentM).

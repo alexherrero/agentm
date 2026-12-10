@@ -64,5 +64,5 @@ None of these is needed to start, and each can be added on its own.
 ## Related
 
 - [Architecture](Architecture): each part in more detail, what happens in a session, and what stays on your machine.
-- [Setup guide](Install-Update-And-Roll-Back): installing AgentM and keeping it up to date.
+- [Setup guide](Set-Up-AgentM): installing AgentM and keeping it up to date.
 - [Compatibility](Compatibility): what each harness and operating system gets.

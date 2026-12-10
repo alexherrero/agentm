@@ -21,9 +21,9 @@ You choose where the MemoryVault lives. You choose how it reaches your other dev
 
 | Option | Status | Where to read |
 |---|---|---|
-| **Google Drive** | recommended right now | [Back the vault with Google Drive](Back-The-Vault-With-Drive) |
+| **Google Drive** | recommended right now | [Sync the vault with Google Drive](Set-Up-AgentM#3-sync-the-vault-with-google-drive) |
 | **git** | forthcoming (turnkey via `vault-git`) | [vault-git](https://github.com/alexherrero/crickets/wiki/crickets-vault-git) |
-| **Device-local** *(no sync)* | supported | [Run without a vault](Run-Without-A-Vault) |
+| **Device-local** *(no sync)* | supported | [Where the vault lives](Set-Up-AgentM#2-where-the-vault-lives) |
 
 The search index always stays device-local. It never syncs. You can see the full picture in [Compatibility](Compatibility).
 

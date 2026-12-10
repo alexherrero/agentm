@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **One setup guide.** A new wiki page, "Setup guide", covers installing a release and its options, where the vault lives and keeping its history in Git, syncing it with Google Drive, reading it in Obsidian, turning on Dreaming, updating and going back, and removing AgentM. It replaces nine how-to pages: the two installs from a clone, installing and updating a release, refreshing a clone install, running without a vault, Google Drive, Obsidian, the background jobs, and the memory service on Linux. Every link to them now points at the guide or, for the clone and state-mode details, the Installer reference.
 - **One page says how AgentM works.** A new wiki page, "How AgentM works", says why AgentM exists and names its parts in plain words, with one diagram: the vault, the memory service and the plugin, and what you can add (background jobs, crickets, Obsidian, Google Drive). It replaces "Product intent" and "How the pieces fit"; links to both now point at it.
 - **The Architecture page is rewritten for someone who uses AgentM.** It says where each part runs and what it needs, what happens in a session, what leaves your machine, and what Windows gets. The old diagram image is removed.
 

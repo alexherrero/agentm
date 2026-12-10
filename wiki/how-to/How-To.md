@@ -7,23 +7,17 @@ Task-focused recipes for learning how to use the AgentM harness. For field-level
 
 | How-to | What it does |
 |---|---|
-| [Install machine-wide (recommended)](Install-Machine-Wide) | The recommended setup — user scope, hooks, Drive vault. |
-| [Your first install](01-First-Install) | Fresh clone to a working scratch project. |
+| [Setup guide](Set-Up-AgentM) | Install AgentM, choose where the vault lives, add Drive, Obsidian or Dreaming, and update or remove it. |
 | [Your first Agent View dispatch](02-First-Agent-View-Dispatch) | The one-time auth setup a new machine needs before background dispatch works. |
 | [Configure a new project](Configure-A-New-Project) | First-session detect, propose, approve, then persist. |
 | [Re-detect a configured project](Re-Detect-A-Configured-Project) | Re-scan a configured repo and diff against the stored config. |
-| [Install, update and roll back a release](Install-Update-And-Roll-Back) | Run AgentM from a released package, with no clone. |
 | [Try a change before it is released](Develop-And-Release) | A dev session in one folder, then a release candidate, before the installed copy changes. |
-| [Update an installed harness](Update-Installed-Harness) | Pull a newer AgentM version onto your machine. |
 
 ## Configure your Vault
 
 | How-to | What it does |
 |---|---|
-| [Run without a vault](Run-Without-A-Vault) | Run the harness with no vault configured. |
 | [Choose a storage backend](Choose-A-Storage-Backend) | Pick the storage backend, confirm its plugin. |
-| [Back the vault with Google Drive](Back-The-Vault-With-Drive) | Sync the vault across devices with Drive. |
-| [Set up Obsidian on the vault](Use-Obsidian-With-The-Vault) | Add the optional Obsidian layer over the vault. |
 | [Find your way around the vault](Find-Your-Way-Around-The-Vault) | The seven root spaces and what each holds, the memory root, and the four checks that confirm every tool agrees. |
 | [Run the memory-root trims migration](Run-The-Memory-Root-Trims-Migration) | Move an existing vault onto the post-plan-05 shape — `standards/`, `Projects/agentm/`, and the engine's own files out of the vault. |
 | [Run the card backfill](Run-The-Card-Backfill) | Bring every surviving note in the class directories to the card's shape — locked field order, required fields stamped, retired fields dropped, counter slugs renamed. |
@@ -48,8 +42,6 @@ Task-focused recipes for learning how to use the AgentM harness. For field-level
 | [Read the weekly field brief](Read-The-Weekly-Field-Brief) | Read the week's note on what is new in agent harnesses, memory, automation and skills, steer what it looks for, ask it a question, and keep the items worth keeping (pending). |
 | [Capture from your phone](Capture-From-Your-Phone) | Forward a link or a thought from the Claude app on your phone; it becomes a processed, recallable memory within about two sweep cycles. |
 | [Ingest an article](Ingest-An-Article) | Turn a web page or a local file into a searchable memory — one intact full-document note plus reading-order-linked chunks. |
-| [Run the background jobs](Run-The-Background-Jobs) | Have macOS (launchd) or Linux (systemd or cron) run AgentM's scheduled jobs every 30 minutes. |
-| [Run the memory daemon on Linux](Run-The-Memory-Daemon-On-Linux) | Keep the memory daemon running under systemd and connect it to Claude Code and Antigravity. |
 | [Enable the daily email](Enable-Email-Digest-Delivery) | Opt in to a daily email carrying the morning note, whose headline the SessionStart brief shows. |
 | [Enable the on-device notification](Enable-On-Device-Notifications) | Opt in to a once-daily native notification with the brief's headline, for days you never open a session. |
 | [Persist a morning report to disk](Persist-A-Morning-Report) | Write an overnight run's morning report to a file, so it survives the terminal that produced it. |

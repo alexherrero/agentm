@@ -45,7 +45,7 @@ Code that ships with plan 05 already resolves these files through `vault_layout.
    bash ~/Antigravity/agentm/install.sh --daemon
    ```
 
-   This rebuilds both binaries, reloads `agentmd`, and verifies it answers `/health` before returning (see [Refresh an installed harness](Update-Installed-Harness) for what else a plain re-run touches).
+   This rebuilds both binaries, reloads `agentmd`, and verifies it answers `/health` before returning (see the [Installer reference](Installer-CLI) for what else a plain re-run touches).
 
 7. **Bootstrap and kickstart the runner.** The installer manages `agentmd`'s launch agent for you. The runner's job you bootout'd in step 1 needs bootstrapping back into launchd yourself, then a kickstart so it doesn't wait for its next scheduled window:
 
@@ -95,5 +95,5 @@ Code that ships with plan 05 already resolves these files through `vault_layout.
 - [scripts/migrate/memory_root_trims.py](https://github.com/alexherrero/agentm/blob/main/scripts/migrate/memory_root_trims.py) — the migration script this page runs.
 - [CI gates reference § check-memory-root-shape](CI-Gates) — the gate this page's step 9 runs by hand.
 - [Memory daemon reference](Memory-Daemon) — installing and reloading `agentmd`, and why `launchctl list` alone isn't proof of health.
-- [Refresh an installed harness](Update-Installed-Harness) — the general rebuild-and-reinstall recipe steps 6 and 7 specialize.
+- [Installer reference](Installer-CLI) — the general rebuild-and-reinstall recipe steps 6 and 7 specialize.
 - [AgentM Vault design](../designs/agentm-vault) — the governing design for the layout this migration moves the vault onto.

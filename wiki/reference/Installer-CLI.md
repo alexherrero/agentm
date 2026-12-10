@@ -104,7 +104,7 @@ launcher that re-runs a recorded installer (task 211).
 
 ## The released package
 
-`install.sh --release [X]` and `agentm-update` install the [released package](Install-Update-And-Roll-Back) instead of linking a clone.
+`install.sh --release [X]` and `agentm-update` install the [released package](Set-Up-AgentM) instead of linking a clone.
 
 | Command | What it does |
 |---|---|
@@ -162,7 +162,6 @@ The agentm installer does **not** ship the phase loop (`/setup` `/plan` `/work` 
 
 ## Related
 
-- [Tutorial 1: Your first harness install](01-First-Install) — Read this end-to-end walkthrough.
-- [Install AgentM machine-wide](Install-Machine-Wide) — Follow this recipe for production use.
+- [Setup guide](Set-Up-AgentM) — Install a release, and keep it up to date.
 - [Foundations HLD](agentm-foundations-hld) — Learn why the installer boundary exists.
 - [Memory-storage seam — On-host state-mode config](memory-storage-seam) — Understand why `--local-state` / `--state-mode` write to `.agentm-config.json` and never to the vault.

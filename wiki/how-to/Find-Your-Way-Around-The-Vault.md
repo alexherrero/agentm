@@ -66,6 +66,6 @@ The vault is seven lowercase root spaces beside two root notes. Every space is s
 
 - [AgentM Vault design](../designs/agentm-vault) — "The root spaces are lowercase," the ruling this layout follows.
 - [Run the root casing migration](Run-The-Root-Casing-Migration) — the migration that got the vault here.
-- [Set up Obsidian on the vault](Use-Obsidian-With-The-Vault) — reading this same layout through Obsidian's graph and backlinks.
+- [Read the vault in Obsidian](Set-Up-AgentM#4-read-the-vault-in-obsidian) — reading this same layout through Obsidian's graph and backlinks.
 - [Manage your ideas list](Manage-Your-Ideas-List) — `personal/ideas/`, the one code-recognized folder inside `personal/`.
 - [CI gates reference](CI-Gates) — `check-no-title-case-roots` and `check-memory-root-consistency`, the two gates step 8 runs by hand.
