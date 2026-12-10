@@ -168,7 +168,7 @@ Part 5 adds the read side of the seam: a config key naming the chosen backend, a
 
 ### The `storage.backend` config key
 
-A new operator-facing field on the on-host `.agentm-config.json`, set via the [config CLI](Installer-CLI#config-cli--agentm_configpy) — see the [forthcoming row](Installer-CLI#config-cli--agentm_configpy) there and the how-to [Choose a storage backend](Choose-A-Storage-Backend).
+A new operator-facing field on the on-host `.agentm-config.json`, set via the [config CLI](Installer-CLI#settings) — see the [forthcoming row](Installer-CLI#settings) there and the how-to [Choose a storage backend](Choose-A-Storage-Backend).
 
 | Aspect | Detail |
 |---|---|

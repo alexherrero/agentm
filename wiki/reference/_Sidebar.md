@@ -2,7 +2,7 @@
 
 ### 🔧 [How-to](How-To)
 ### 📖 [Reference](Reference)
-- [Installer CLI](Installer-CLI)
+- [Installer reference](Installer-CLI)
 - [Supported configurations](Supported-Configurations)
 - [Detection rules](Detection-Rules)
 - [Project config](Project-Config)
@@ -28,7 +28,7 @@
 - [Known issues](Known-Issues)
 - [Memory daemon (agentmd)](Memory-Daemon)
 - [Vault project.yaml](Vault-Project-Yaml)
-- [Memory MCP tools](Memory-MCP-Tools)
+- [Memory tools](Memory-MCP-Tools)
 - [Kind-taxonomy registry](Kind-Taxonomy-Registry)
 - [MOC generator](MOC-Generator)
 ### 🏛️ [Architecture](Architecture)

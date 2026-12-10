@@ -54,5 +54,5 @@
 ## See also
 
 - [Capture from your phone](Capture-From-Your-Phone) — the automated, staged counterpart to this explicit door.
-- [Memory MCP tools reference](Memory-MCP-Tools) — field-level detail for the sibling `memory_capture`/`memory_search`/`memory_append`/`memory_forget` tools.
+- [Memory tools reference](Memory-MCP-Tools) — field-level detail for the `memory_capture` and `memory_search` tools.
 - `wiki/designs/agentm-capture.md` — the full design.
