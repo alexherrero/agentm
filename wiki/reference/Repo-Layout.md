@@ -1,7 +1,7 @@
 <!-- mode: reference -->
 # Repo layout
 
-This page shows the top-level layout of agentm on disk. You can read [How the pieces fit](How-The-Pieces-Fit) to understand *why* the project uses this shape. The [AgentM HLD](agentm-hld) and the [Foundations HLD](agentm-foundations-hld) also explain these design choices.
+This page shows the top-level layout of agentm on disk. You can read [How AgentM works](How-AgentM-Works) to see what each part does once it is installed. The [AgentM HLD](agentm-hld) and the [Foundations HLD](agentm-foundations-hld) also explain these design choices.
 
 ## ⚡ Quick Reference
 
@@ -88,7 +88,7 @@ A third directory, `adapters/gemini/`, remains in the tree. This is **not a supp
 
 ## Related
 
-- [How the pieces fit](How-The-Pieces-Fit) shows how phases, adapters, templates, and scripts interact.
+- [Architecture](Architecture) shows the parts of an installed AgentM and what runs where.
 - [Installer CLI](Installer-CLI) explains flags and the owned-vs-managed tree.
 - [CI gates](CI-Gates) lists what each workflow proves.
 - [Compatibility](Compatibility) lists the supported hosts and dropped hosts.

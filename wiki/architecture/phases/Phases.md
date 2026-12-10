@@ -30,7 +30,7 @@ The canonical spec for each lives in the crickets **development-lifecycle** plug
 
 Detail:
 
-- [How the pieces fit](How-The-Pieces-Fit) · [Product intent](Product-Intent) — why the workflow is shaped this way.
+- [How AgentM works](How-AgentM-Works) — why AgentM exists, what its parts are, and where the workflow sits beside it.
 - [Use auto-context in harness phases](Use-Auto-Context-In-Harness-Phases) — phase recipes. Cutting a release is the crickets [Releasing Conventions](https://github.com/alexherrero/crickets/wiki/Releasing-Conventions) skill's job, not agentm's.
 - [Phase-gated workflow design](agentm-hld) — the founding decision.
 
