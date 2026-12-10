@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.15.0] - 2026-12-09
+
+AgentM's Claude-driven checks now share one spend ledger capped at 10 dollars a night, the machinery doctor shows whether the cross-review CLIs are signed in, and a new wiki page says how AgentM works (tasks 212 and 213).
+
 ### Added
 
 - **One spend ledger for every Claude-driven check, capped at 10 dollars a night.** `scripts/health/spend_ledger.py` keeps the night's spending in the runner's state folder (`spend-ledger.json`). Before each model call a check asks it for a hold, and after the call it settles with the cost the call reported at list price. Holds are taken under a file lock, so two checks running together can't pass the cap between them. A call that answers with no usable cost counts its hold in full and stops the night for every check, so a call is never counted as free. The cap is `plugins.autonomy.check_spend_cap_usd` in `.agentm-config.json`, else 10 dollars, and a night runs noon to noon. The recall judge now asks the ledger before each call and says "stopped at cap" when refused, inside its own 2 dollars. It also prints a cost line, so the runner stops booking it at $0.00. `python3 -m health.spend_ledger` prints tonight's spending and each stop. The memory's own model work (enrichment, the lesson compile, crystallize, the field brief) is not a check and keeps its own caps (task 212 step 5).
