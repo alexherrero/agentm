@@ -25,7 +25,7 @@ Because the dependency is soft in every direction, a bare agentm memory engine r
 
 Detail:
 
-- [Product intent](Product-Intent) · [How the pieces fit](How-The-Pieces-Fit) — what the harness is, and where the toolkit sits beside it.
+- [How AgentM works](How-AgentM-Works) — why AgentM exists, what its parts are, and where the toolkit sits beside it.
 - [Foundations HLD — crickets split](agentm-foundations-hld) — the decision that drew this seam.
 - [crickets wiki ↗](https://github.com/alexherrero/crickets/wiki) — the toolkit's own documentation, from the other side of the seam.
 

@@ -108,7 +108,7 @@ A single primary source per principle, grouped by where it lives today. Repo pat
 - `harness/principles.md` — memory-on-disk (P1), single ownership (P2), the evaluator section (P3), simplest-thing (P7), re-audit (P8)
 - `AGENTS.md` — state-on-disk (P1), single-thread + sub-agent rules (P2), checks-first (P3)
 - `scripts/` — `harness_memory.py`, `vault_lock.py`, `harness/skills/memory/scripts/recall.py` (P1); `check-all.sh` (P3); `check-process-seam-import-direction.sh`, `queue_status_lite.py` (P2); `capability_resolver.py` (P6); `heat_policy.py` (P9)
-- `wiki/reference/CI-Gates.md`, `Vault-Write-Protocol.md` (P1, P3); `wiki/explanation/Product-Intent.md` (P7, P8)
+- `wiki/reference/CI-Gates.md`, `Vault-Write-Protocol.md` (P1, P3); `wiki/explanation/How-AgentM-Works.md` (P7, P8)
 - [memory-storage-seam](memory-storage-seam.md) (P1 — the storage + write-protocol decisions); [agentm-hld](agentm-hld.md) (P4 phase-gating · P6 unbundling · P9 model-routing); [agentm-foundations-hld](agentm-foundations-hld.md) (P6 crickets-split · P8 the doc + vault-taxonomy conventions); [persona-tier](persona-tier.md) (P8 — the persona tier)
 
 **crickets repo**

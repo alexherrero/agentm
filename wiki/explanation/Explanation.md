@@ -1,7 +1,7 @@
 <!-- mode: index -->
 # Explanation
 
-These pages explain *why* AgentM works the way it does — the choices behind it and the trade-offs each one accepts. If you are looking for technical specifications, see [Reference](Reference). For high-level design, see [Architecture](Architecture).
+These pages explain *why* AgentM works the way it does — the choices behind it and the trade-offs each one accepts. If you are looking for technical specifications, see [Reference](Reference). To see why AgentM exists and what its parts are, read [How AgentM works](How-AgentM-Works); [Architecture](Architecture) goes into detail on each part.
 
 ## What AgentM is
 
@@ -20,8 +20,7 @@ A note moves through six stages between the moment it's noticed and the moment i
 
 ## What's here
 
-- **[Product intent](Product-Intent)** — why we created AgentM, and who it is for.
-- **[How the pieces fit](How-The-Pieces-Fit)** — how the phases, adapters, templates, and scripts work together.
+- **[How AgentM works](How-AgentM-Works)** — why AgentM exists, and what each of its parts does.
 - **[Memory↔storage seam](Storage-Seam-Concepts)** — why the engine uses an interface for generalized storage access, and why the default store is plain markdown.
 - **[Memory↔process seam](Memory-Process-Seam)** — why a process reaches the engine through a client, and why that dependency is one way.
 - **[Soft composition and hard composition](Soft-Composition)** — why in plugins `enhances:` and `requires:` stay separate, and what the capability resolver does.
