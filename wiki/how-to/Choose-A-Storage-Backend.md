@@ -4,9 +4,9 @@
 > **Status: implemented.** V5-1 part 5 shipped backend selection, the fail-loud guard, and the `doctor` storage preview this page describes — including V5-7 Part 2's `--requires <CAPS>` capability pre-flight (see [step 4](#step-4-optional-pre-flight-a-capability-requirement)). The engine cutover shipped separately, in V5-3 (v5.5.0); the [Memory-storage seam design § 3](memory-storage-seam) is the canonical account of what it changed.
 >
 > **Goal:** Tell agentm which [storage backend](Storage-Seam) the memory engine should use, and confirm — before any memory operation could refuse — that the named backend's plugin is installed.
-> **Prereqs:** agentm with V5-1 part 5 installed; `python3` on `PATH`; the [config CLI](Installer-CLI#config-cli--agentm_configpy) (`scripts/agentm_config.py`).
+> **Prereqs:** agentm with V5-1 part 5 installed; `python3` on `PATH`; the [config CLI](Installer-CLI#settings) (`scripts/agentm_config.py`).
 
-The selected backend resolves from the on-host `.agentm-config.json` ([config reference](Installer-CLI#config-cli--agentm_configpy)). The resolution chain: an explicit `storage.backend` value wins; otherwise an existing `vault_path` resolves to the built-in `vault`; otherwise a fresh install (no `vault_path`) resolves to `device-local`. If `storage.backend` names a backend whose plugin is **not** installed, the engine **refuses the memory operation with a clear "install the `<name>` backend plugin" error** — it never silently falls back. Use the `doctor` preview to see the selected backend and its plugin-installed state *before* that refusal could bite.
+The selected backend resolves from the on-host `.agentm-config.json` ([config reference](Installer-CLI#settings)). The resolution chain: an explicit `storage.backend` value wins; otherwise an existing `vault_path` resolves to the built-in `vault`; otherwise a fresh install (no `vault_path`) resolves to `device-local`. If `storage.backend` names a backend whose plugin is **not** installed, the engine **refuses the memory operation with a clear "install the `<name>` backend plugin" error** — it never silently falls back. Use the `doctor` preview to see the selected backend and its plugin-installed state *before* that refusal could bite.
 
 ## Steps
 
@@ -123,5 +123,5 @@ The `[FAIL]` row proving the preview never silently demotes to `device-local` is
 
 - [Storage seam](Storage-Seam) — the verb-by-verb contract, the `BackendRegistry`, and the [backend selection (part 5)](Storage-Seam#backend-selection-part-5) surface.
 - [The memory↔storage seam](Storage-Seam-Concepts) — why selection fails loud instead of demoting, and why the engine cutover was a step beyond V5-1 (it shipped in V5-3).
-- [Installer CLI reference](Installer-CLI#config-cli--agentm_configpy) — the `agentm_config.py` config CLI that stores `storage.backend` alongside `vault_path` / `state_mode`.
+- [Installer CLI reference](Installer-CLI#settings) — the `agentm_config.py` config CLI that stores `storage.backend` alongside `vault_path` / `state_mode`.
 - [Single-repo state mode](Single-Repo-State-Mode) — the related `state_mode` / device-local path on a vault-less machine.

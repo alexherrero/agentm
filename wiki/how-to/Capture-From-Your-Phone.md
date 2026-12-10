@@ -55,5 +55,5 @@ The first version of this design would have written the fetched content straight
 - [Ingest an article](Ingest-An-Article) — the explicit, human-invoked door this sweep's promotion step reuses.
 - [Drop a card in the inbox](Drop-A-Card-In-The-Inbox) — filing a candidate once it lands, including an idea.
 - [Manage your ideas list](Manage-Your-Ideas-List) — where a filed idea goes from here.
-- [Memory MCP tools reference](Memory-MCP-Tools) — `memory_capture`'s field-level detail, the capture contract this sweep's candidates share.
+- [Memory tools reference](Memory-MCP-Tools) — `memory_capture`'s field-level detail, the capture contract this sweep's candidates share.
 - `wiki/designs/agentm-capture.md` — the full design, including the Trust Boundary section this page's "Why the delay" summarizes.

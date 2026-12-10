@@ -7,10 +7,10 @@ Look up the exact details of the AgentM harness — the install flags, config sc
 
 | Page | What it covers |
 |---|---|
-| [Installer CLI](Installer-CLI) | The flags and prerequisites for `install.sh` / `install.ps1`, and which files each owns. |
+| [Installer reference](Installer-CLI) | Every command, flag, file and setting of the installer and `agentm-update`. |
 | [Supported configurations](Supported-Configurations) | The install-scope, vault-storage, and state-mode choices, with a pointer to each. |
 | [Repo layout](Repo-Layout) | The top-level directory map, and how the host adapters line up. |
-| [Compatibility](Compatibility) | The supported hosts and operating systems. |
+| [Compatibility](Compatibility) | What each harness and operating system gets. |
 
 ## Detection & config
 
@@ -34,7 +34,7 @@ Look up the exact details of the AgentM harness — the install flags, config sc
 | [Queue status lite](Queue-Status-Lite) | The read-only coordinator dashboard that lists every active plan and its status. |
 | [Memory daemon (agentmd)](Memory-Daemon) | The resident Go daemon: index, search, capture, commit. |
 | [Vault project.yaml](Vault-Project-Yaml) | The grounding config at every vault project's root. |
-| [Memory MCP tools](Memory-MCP-Tools) | The memory-engine tool surface exposed over MCP. |
+| [Memory tools](Memory-MCP-Tools) | The two tools the memory service gives an agent: search and capture. |
 
 ## Plugin capabilities
 
@@ -52,7 +52,7 @@ Look up the exact details of the AgentM harness — the install flags, config sc
 | [GitHub Projects sync](GitHub-Projects-Sync) | The board-sync surface agentm exposes — the config it reads, when phases emit updates, and the graceful-skip. |
 | [PII Guardrail](PII) | What to keep out of the public repo, and how the scan enforces it. |
 | [Completed features](Completed-Features) | The log of shipped work, newest first. |
-| [Known issues](Known-Issues) | Fixed gotchas worth knowing before you hit them — non-obvious repro conditions, environmental dependencies, surprising interactions. |
+| [Known issues](Known-Issues) | Limits and rough edges in the current release, and what to do about each. |
 
 ## See also
 

@@ -12,7 +12,7 @@ Adapter for running agentm in [Antigravity](https://antigravity.google.com/). Si
 | — | `agy mcp add agentmemory …` (user level, by `install.sh`) | The `memory_search` and `memory_capture` tools |
 | `UserPromptSubmit` / `SessionStart` hooks in `settings.json` | an `agy` plugin named `agentm` (`agy plugin install`, by `install.sh`) | The session-start brief and the per-message recall |
 
-The MCP registration happens only when `~/.gemini/` exists, `agy` is on the path and the memory daemon answers `/health` (the daemon is macOS-only, so `install.ps1` has no counterpart). It uses the daemon's own `daemon.port`.
+The MCP registration happens only when `~/.gemini/` exists, `agy` is on the path and the memory daemon answers `/health` (the daemon runs on macOS and Linux but not on Windows, so `install.ps1` has no counterpart). It uses the daemon's own `daemon.port`.
 
 The shared skill is delivered to `.agents/skills/` by `install.sh` / `install.ps1` (sourced from `adapters/claude-code/skills/`, the parity-enforced single copy). Antigravity reads that path natively per the Agent Skills standard.
 
