@@ -13,13 +13,16 @@ import datetime
 import json
 import pathlib
 import sys
+import os
 import tempfile
 import unittest
+from unittest import mock
 
 _REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "scripts" / "health"))
 
 import online_recall_job as job  # noqa: E402
+import spend_ledger  # noqa: E402
 import sufficient_context as sc  # noqa: E402
 
 
@@ -34,6 +37,18 @@ class TheAccumulation(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.vault = pathlib.Path(self.tmp.name)
+        # The night's spend ledger and its cap live in a scratch folder, never
+        # the machine's. These tests are about the judge's own rules, so the
+        # shared cap is set out of their way; StopsWhenTheLedgerSays tests it.
+        prefix = self.vault / "prefix"
+        prefix.mkdir()
+        (prefix / ".agentm-config.json").write_text(json.dumps(
+            {spend_ledger.CONFIG_KEY: 1000.0}))
+        env = mock.patch.dict(os.environ, {
+            "AGENTM_RUNNER_HOME": str(self.vault / "runner"),
+            "AGENTM_INSTALL_PREFIX": str(prefix)})
+        env.start()
+        self.addCleanup(env.stop)
         self._iter = job.recall_traffic.iter_injections
         self._call = sc.completeness_grade._call_claude_json
         sc.completeness_grade._call_claude_json = lambda _p, **_kw: {
@@ -248,6 +263,71 @@ class AFailedCallIsNotAVerdict(TheAccumulation):
         self._judge_with(self._answers)
         got = job.run(self.vault, cap=100.0, now=self.NOW)
         self.assertGreaterEqual(got["judged_tonight"], 55)
+
+
+class StopsWhenTheLedgerSays(TheAccumulation):
+    """The judge asks the night's shared ledger before every call (task 212
+    step 5), and the ledger's word ends the night."""
+
+    def ledger(self, cap):
+        return spend_ledger.Ledger(self.vault / "ledger", cap=cap)
+
+    def test_a_one_cent_cap_stops_it_before_any_call(self):
+        calls = []
+        sc.completeness_grade._call_claude_json = lambda _p, **_kw: calls.append(1) or {
+            "result": '{"verdict": "insufficient", "missing": ["x"]}',
+            "total_cost_usd": 0.20}
+        self._serve(turns(5))
+        ledger = self.ledger(0.01)
+        got = job.run(self.vault, cap=2.0, ledger=ledger)
+        self.assertEqual(calls, [])
+        self.assertEqual(got["judged_tonight"], 0)
+        self.assertEqual(got["stopped_by_ledger"]["why"], spend_ledger.CAP)
+        self.assertIn("stopped at cap", got["stopped_by_ledger"]["said"])
+        self.assertEqual(got["unjudged_remaining"], 5)
+        # The page reads the stop from the ledger, and from the pool's run.
+        stops = ledger.tonight()["stops"]
+        self.assertEqual([(s["check"], s["why"]) for s in stops],
+                         [(job.CHECK, spend_ledger.CAP)])
+        run = json.loads(job.pool_path(self.vault).read_text())["runs"][-1]
+        self.assertEqual(run["stopped_by_ledger"]["why"], spend_ledger.CAP)
+
+    def test_what_another_check_spent_counts_against_the_judge(self):
+        ledger = self.ledger(1.0)
+        other = ledger.ask("canary", 0.60)
+        ledger.settle(other, {"total_cost_usd": 0.60})
+        self._serve(turns(10))
+        got = job.run(self.vault, cap=2.0, ledger=ledger)
+        # $0.40 of room and a $0.50 hold per call: nothing is asked.
+        self.assertEqual(got["judged_tonight"], 0)
+        self.assertEqual(got["stopped_by_ledger"]["why"], spend_ledger.CAP)
+
+    def test_a_judge_that_reports_no_price_stops_after_one_call(self):
+        # agy reports no cost. Counting it as zero would let it run unbounded.
+        calls = []
+        sc.completeness_grade._call_claude_json = lambda _p, **_kw: calls.append(1) or {
+            "result": '{"verdict": "insufficient", "missing": ["x"]}'}
+        self._serve(turns(10))
+        ledger = self.ledger(10.0)
+        got = job.run(self.vault, cap=2.0, ledger=ledger)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(got["stopped_by_ledger"]["why"], spend_ledger.NO_PRICE)
+        self.assertEqual(ledger.tonight()["spent_usd"], job.HOLD_PER_CALL_USD)
+
+    def test_the_runner_can_read_what_it_cost(self):
+        out = []
+        with mock.patch.object(job, "run", lambda *a, **k: {
+                "judged_tonight": 3, "failed_tonight": 0,
+                "stopped_on_failures": False, "stopped_by_ledger": {
+                    "why": "cap", "said": "stopped at cap: x"},
+                "cost_usd": 0.6, "pool_total": 3, "pool_scored": 3,
+                "pool_failed": 0, "unjudged_remaining": 0, "pool": "p"}), \
+                mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))), \
+                mock.patch.dict(sys.modules, {"harness_memory": mock.Mock(
+                    vault_path=lambda: str(self.vault))}):
+            self.assertEqual(job.main([]), 0)
+        self.assertIn("online-recall: stopped at cap: x", out)
+        self.assertEqual(json.loads(out[-1]), {"total_cost_usd": 0.6})
 
 
 if __name__ == "__main__":

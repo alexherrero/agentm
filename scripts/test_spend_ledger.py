@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""The night's spend ledger: one cap for every Claude-driven check (task 212 step 5).
+
+Three properties carry it. A check over the cap stops and says so. Two checks
+running together can't pass the cap between them. And a call whose cost can't
+be read stops the night rather than counting as free.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from unittest import mock
+
+_REPO = pathlib.Path(__file__).resolve().parent.parent
+_HEALTH = _REPO / "scripts" / "health"
+sys.path.insert(0, str(_HEALTH))
+
+import spend_ledger as sl  # noqa: E402
+
+
+def at(y, mo, d, h, mi=0):
+    return datetime.datetime(y, mo, d, h, mi).timestamp()
+
+
+PRICED = {"result": "ok", "total_cost_usd": 0.20,
+          "usage": {"input_tokens": 900, "output_tokens": 40}}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name) / "state"
+        self.now = at(2026, 12, 9, 23)
+
+    def ledger(self, cap, **kw):
+        return sl.Ledger(self.dir, cap=cap, clock=lambda: self.now, **kw)
+
+
+class StopsAtTheCap(Base):
+    def test_a_one_cent_cap_refuses_the_first_call_and_records_why(self):
+        led = self.ledger(0.01)
+        with self.assertRaises(sl.Stopped) as cm:
+            led.ask("recall-judge", 0.50)
+        self.assertEqual(cm.exception.why, sl.CAP)
+        self.assertIn("stopped at cap", str(cm.exception))
+        t = led.tonight()
+        self.assertEqual([(s["check"], s["why"], s["times"]) for s in t["stops"]],
+                         [("recall-judge", sl.CAP, 1)])
+        self.assertEqual((t["spent_usd"], t["held_usd"], t["calls"]), (0, 0, 0))
+
+    def test_every_check_is_stopped_not_only_the_first(self):
+        led = self.ledger(0.01)
+        for check in ("recall-judge", "canary", "card-grading", "dreaming-check"):
+            with self.assertRaises(sl.Stopped):
+                led.ask(check, 0.10)
+        self.assertEqual(len(led.tonight()["stops"]), 4)
+
+    def test_open_holds_count_until_settled_or_released(self):
+        led = self.ledger(1.0)
+        first = led.ask("a", 0.60)
+        with self.assertRaises(sl.Stopped):
+            led.ask("b", 0.50)
+        led.release(first)
+        led.ask("b", 0.50)
+
+    def test_a_hold_becomes_what_the_call_reported(self):
+        led = self.ledger(1.0)
+        h = led.ask("a", 0.50)
+        self.assertEqual(led.settle(h, PRICED), 0.20)
+        t = led.tonight()
+        self.assertEqual((t["spent_usd"], t["held_usd"], t["calls"]), (0.2, 0, 1))
+        self.assertEqual(t["by_check"], {"a": 0.2})
+
+    def test_a_call_dearer_than_its_hold_counts_in_full(self):
+        led = self.ledger(10.0)
+        h = led.ask("a", 0.50)
+        led.settle(h, {"result": "ok", "total_cost_usd": 0.80})
+        self.assertEqual(led.tonight()["spent_usd"], 0.8)
+
+    def test_the_cap_is_exact_at_the_edge(self):
+        led = self.ledger(1.0)
+        for _ in range(5):
+            led.settle(led.ask("a", 0.20), {"total_cost_usd": 0.20})
+        with self.assertRaises(sl.Stopped):
+            led.ask("a", 0.01)
+
+
+class TwoChecksTogether(Base):
+    """Separate processes, as the runner starts them, each asking until refused."""
+
+    def test_they_cannot_pass_the_cap_between_them(self):
+        worker = textwrap.dedent(f"""
+            import sys, time
+            sys.path.insert(0, {str(_HEALTH)!r})
+            import spend_ledger as sl
+            led = sl.Ledger({str(self.dir)!r}, cap=1.0, clock=lambda: {self.now!r})
+            got = 0
+            while True:
+                try:
+                    h = led.ask(sys.argv[1], 0.30)
+                except sl.Stopped:
+                    break
+                time.sleep(0.02)          # the call
+                led.settle(h, {{"total_cost_usd": 0.30}})
+                got += 1
+            print(got)
+        """)
+        procs = [subprocess.Popen([sys.executable, "-c", worker, f"check-{i}"],
+                                  stdout=subprocess.PIPE, text=True)
+                 for i in range(6)]
+        granted = sum(int(p.communicate(timeout=120)[0].strip()) for p in procs)
+        self.assertEqual(granted, 3)
+        t = self.ledger(1.0).tonight()
+        self.assertLessEqual(t["spent_usd"], 1.0)
+        self.assertAlmostEqual(t["spent_usd"], 0.9)
+        self.assertEqual(t["held_usd"], 0)
+
+
+class NoPriceStopsTheNight(Base):
+    def test_an_answer_with_no_cost_counts_its_hold_and_stops_every_check(self):
+        led = self.ledger(10.0)
+        h = led.ask("recall-judge", 0.50, model="gemini")
+        self.assertEqual(led.settle(h, {"result": "an answer"}), 0.50)
+        for check in ("recall-judge", "canary"):
+            with self.assertRaises(sl.Stopped) as cm:
+                led.ask(check, 0.10)
+            self.assertEqual(cm.exception.why, sl.NO_PRICE)
+        t = led.tonight()
+        self.assertEqual(t["spent_usd"], 0.5)
+        self.assertEqual(t["unpriced"]["model"], "gemini")
+
+    def test_zero_for_a_call_that_used_tokens_is_no_price(self):
+        self.assertIsNone(sl.cost_of({"total_cost_usd": 0,
+                                      "usage": {"input_tokens": 12}}))
+        self.assertEqual(sl.cost_of({"total_cost_usd": 0, "usage": {}}), 0.0)
+        self.assertEqual(sl.cost_of({"total_cost_usd": 0.0}), 0.0)
+
+    def test_nothing_that_is_not_a_plain_number_is_a_price(self):
+        for bad in ("0.20", None, True, float("nan"), float("inf"), -0.1, 10 ** 400, [0.2]):
+            self.assertIsNone(sl.cost_of({"total_cost_usd": bad}), bad)
+        self.assertIsNone(sl.cost_of("text"))
+        self.assertIsNone(sl.cost_of(None))
+
+    def test_a_failed_call_counts_its_hold_but_the_night_goes_on(self):
+        led = self.ledger(10.0)
+        h = led.ask("a", 0.50)
+        self.assertEqual(led.settle(h, None, answered=False), 0.50)
+        led.ask("a", 0.50)
+        self.assertIsNone(led.tonight()["unpriced"])
+
+    def test_a_ledger_that_cannot_be_read_grants_nothing(self):
+        self.dir.mkdir(parents=True)
+        (self.dir / sl.LEDGER_NAME).write_text("{not json")
+        with self.assertRaises(sl.Stopped) as cm:
+            self.ledger(10.0).ask("a", 0.10)
+        self.assertEqual(cm.exception.why, sl.NO_PRICE)
+
+
+class TheGuardedCaller(Base):
+    def test_it_asks_before_calling_and_never_calls_when_refused(self):
+        calls = []
+        call = sl.guarded(lambda p, **kw: calls.append(p) or PRICED,
+                          self.ledger(0.01), "a", hold_usd=0.50)
+        with self.assertRaises(sl.Stopped):
+            call("prompt", model="sonnet")
+        self.assertEqual(calls, [])
+
+    def test_it_settles_what_came_back(self):
+        led = self.ledger(10.0)
+        call = sl.guarded(lambda p, **kw: PRICED, led, "a", hold_usd=0.50)
+        self.assertEqual(call("p", model="sonnet"), PRICED)
+        self.assertEqual(led.tonight()["spent_usd"], 0.2)
+
+    def test_an_empty_answer_is_a_failed_call_not_a_missing_price(self):
+        led = self.ledger(10.0)
+        sl.guarded(lambda p, **kw: {}, led, "a", hold_usd=0.50)("p")
+        t = led.tonight()
+        self.assertEqual((t["spent_usd"], t["unpriced"]), (0.5, None))
+
+    def test_a_caller_that_raises_still_counts_its_hold(self):
+        led = self.ledger(10.0)
+
+        def boom(p, **kw):
+            raise TimeoutError("slow")
+        with self.assertRaises(TimeoutError):
+            sl.guarded(boom, led, "a", hold_usd=0.50)("p")
+        t = led.tonight()
+        self.assertEqual((t["spent_usd"], t["held_usd"]), (0.5, 0))
+
+
+class TheNight(Base):
+    def test_an_evening_and_the_next_morning_are_one_night(self):
+        led = self.ledger(1.0)
+        led.settle(led.ask("a", 0.60), {"total_cost_usd": 0.60})
+        self.now = at(2026, 12, 10, 8)
+        with self.assertRaises(sl.Stopped):
+            led.ask("a", 0.60)
+        self.assertEqual(sl.night_of(self.now), "2026-12-09")
+
+    def test_the_next_afternoon_starts_a_new_night(self):
+        led = self.ledger(1.0)
+        led.settle(led.ask("a", 0.60), {"total_cost_usd": 0.60})
+        self.now = at(2026, 12, 10, 13)
+        led.ask("a", 0.60)
+        self.assertEqual(led.tonight()["night"], "2026-12-10")
+
+    def test_old_nights_are_dropped(self):
+        led = self.ledger(1.0)
+        for d in range(1, 21):
+            self.now = at(2026, 11, d, 23)
+            led.settle(led.ask("a", 0.10), {"total_cost_usd": 0.10})
+        nights = json.loads((self.dir / sl.LEDGER_NAME).read_text())["nights"]
+        self.assertEqual(len(nights), sl.KEEP_NIGHTS)
+        self.assertEqual(max(nights), "2026-11-20")
+
+
+class TheCapItself(unittest.TestCase):
+    def cap_with(self, value):
+        with tempfile.TemporaryDirectory() as d:
+            if value is not ...:
+                pathlib.Path(d, ".agentm-config.json").write_text(
+                    json.dumps({sl.CONFIG_KEY: value}))
+            return sl.configured_cap(pathlib.Path(d))
+
+    def test_ten_dollars_unless_set(self):
+        self.assertEqual(self.cap_with(...), 10.0)
+
+    def test_a_set_number_is_the_cap_zero_included(self):
+        self.assertEqual(self.cap_with(0.01), 0.01)
+        self.assertEqual(self.cap_with(0), 0.0)
+
+    def test_a_typo_never_lifts_the_cap(self):
+        for bad in ("ten", None, True, -1, [5]):
+            self.assertEqual(self.cap_with(bad), 10.0, bad)
+
+    def test_the_ledger_lives_in_the_runners_state_folder(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": d}):
+            self.assertEqual(sl.default_state_dir(), pathlib.Path(d) / "state")
+
+
+class TheReport(Base):
+    def test_it_prints_tonights_spending_and_each_stop(self):
+        led = self.ledger(0.01)
+        with self.assertRaises(sl.Stopped):
+            led.ask("canary", 0.10)
+        out = []
+        real = sl.Ledger
+        with mock.patch.object(sl, "Ledger", lambda: real(
+                self.dir, cap=0.01, clock=lambda: self.now)), \
+                mock.patch("builtins.print", lambda *a, **k: out.append(a[0])):
+            self.assertEqual(sl.main(["--json"]), 0)
+        got = json.loads(out[0])
+        self.assertEqual(got["stops"][0]["why"], sl.CAP)
+        self.assertEqual(got["cap_usd"], 0.01)
+
+
+if __name__ == "__main__":
+    unittest.main()

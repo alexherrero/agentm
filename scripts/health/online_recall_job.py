@@ -52,6 +52,15 @@ failures would take every night of it for most of a year:
 * `STOP_AFTER_FAILURES` failures in a row end the night. A dead login fails every
   call the same way and for free, so the cap alone would let it spend one attempt
   on every turn in the queue.
+
+# It asks the night's spend ledger before every call
+
+The judge is one of several checks sharing one cap a night (`spend_ledger`,
+10 dollars by default; task 212 step 5). Each call first takes a hold of
+`HOLD_PER_CALL_USD` from the ledger. When the ledger refuses, at its cap or
+because a call came back with no price, the night ends there, the run records
+why, and the job says "stopped at cap". The judge's own `--max-spend` still
+applies inside that.
 """
 from __future__ import annotations
 
@@ -68,9 +77,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import build_label_worksheet as bw  # noqa: E402
 import online_recall_row  # noqa: E402
 import recall_traffic  # noqa: E402
+import spend_ledger  # noqa: E402
 import sufficient_context as sc  # noqa: E402
 
 DEFAULT_CAP_USD = 2.0
+CHECK = "recall-judge"
+# A call usually costs about $0.20 (CLAUDE_RATE_USD); the hold is well above
+# that so a dear call stays inside what the ledger set aside for it.
+HOLD_PER_CALL_USD = 0.50
 POOL_NAME = "online-recall-pool.json"
 
 VERDICTS = ("sufficient", "insufficient", "n/a")
@@ -138,9 +152,19 @@ def unjudged(turns: list, pool: dict, *, now: float = None) -> list:
 
 
 def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
-        judge: str = "claude", now: float = None) -> dict:
+        judge: str = "claude", now: float = None,
+        ledger: spend_ledger.Ledger = None) -> dict:
     """One night's contribution to the pool."""
     now = time.time() if now is None else now
+    # The night is the one this run belongs to, by the run's own clock.
+    ledger = ledger or spend_ledger.Ledger(clock=lambda: now)
+    inner = sc.caller_for(judge)
+
+    def default_call(prompt, **kw):
+        return sc.completeness_grade._call_claude_json(prompt, **kw)
+
+    call = spend_ledger.guarded(inner or default_call, ledger, CHECK,
+                                hold_usd=HOLD_PER_CALL_USD)
     out = pool_path(vault)
     pool = load_pool(out)
 
@@ -151,10 +175,15 @@ def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
 
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     spent, judged, failed, in_a_row = 0.0, [], [], 0
+    stopped_by = None
     for t in todo:
         if spent >= cap or in_a_row >= STOP_AFTER_FAILURES:
             break
-        row = sc.judge_turn(t, replicates=1, caller=sc.caller_for(judge))
+        try:
+            row = sc.judge_turn(t, replicates=1, caller=call)
+        except spend_ledger.Stopped as exc:
+            stopped_by = {"why": exc.why, "said": str(exc)}
+            break
         spent += float(row.get("cost_usd") or 0)
         row["arm"] = t.get("arm")
         row["ts"] = t.get("ts")
@@ -173,6 +202,7 @@ def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
     pool["runs"] = pool.get("runs", []) + [{
         "at": at, "judged": len(judged), "failed": len(failed),
         "stopped_on_failures": stopped, "cost_usd": round(spent, 2),
+        "stopped_by_ledger": stopped_by,
         "corpus": len(everything), "unjudged_remaining": left,
     }]
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -184,6 +214,7 @@ def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
         "judged_tonight": len(judged),
         "failed_tonight": len(failed),
         "stopped_on_failures": stopped,
+        "stopped_by_ledger": stopped_by,
         "cost_usd": round(spent, 2),
         "pool_total": len(pool["rows"]),
         "pool_scored": len(scored),
@@ -222,6 +253,11 @@ def main(argv=None) -> int:
               f"{got['failed_tonight']} calls failed"
               + (", stopped early on failures"
                  if got["stopped_on_failures"] else ""))
+        if got["stopped_by_ledger"]:
+            print(f"online-recall: {got['stopped_by_ledger']['said']}")
+        # The runner books a job's cost from a JSON last line; without it the
+        # judge's nightly spend was booked as $0.00.
+        print(json.dumps({"total_cost_usd": got["cost_usd"]}))
     return 0
 
 
