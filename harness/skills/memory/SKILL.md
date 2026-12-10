@@ -1088,7 +1088,7 @@ Reports vault-wide rot the write-time guards can't catch on their own: orphans (
 
 `dream.py`'s nightly cycle runs the identical engine via `_stage_lint()` and reports its counts, the mis-cased links it would repair among them. It applies nothing: the cycle's auto-repair lane retired with every other lane that applied anything (agentm-vault plan 04). `/memory lint` and the nightly stage share one code path, so they can't drift.
 
-**`Ideas.md` is not linted here.** The separate idea-ledger pass (`incubator_lint.py`) retired in agentm-vault part 13: the file is generated over `personal/ideas/` by the dreaming binary, which holds its shape with its own tests, and a lint of the old heading form would only report the new one as wrong. Full catalog: [Vault lint checks reference](../../../wiki/reference/Vault-Lint-Checks.md).
+**`Ideas.md` is not linted here.** The separate idea-ledger pass (`incubator_lint.py`) retired in agentm-vault part 13: the file is generated over `personal/ideas/` by the dreaming binary, which holds its shape with its own tests, and a lint of the old heading form would only report the new one as wrong. Full catalog: [Vault lint checks reference](../../../wiki/internals/Vault-Lint-Checks.md).
 
 #### Invocation
 
@@ -1143,7 +1143,7 @@ longer exists finds nothing, says nothing, and answers from its own knowledge.
 **A re-paste is owed only when the posture, the card guide or the surface list
 changes.** A layout change never triggers one — that is the whole point of the
 layout-free text. The four checks that prove a paste took live in the
-[AgentMemory context payload reference](../../../wiki/reference/AgentMemory-Context-Payload.md).
+[AgentMemory context payload reference](../../../wiki/internals/AgentMemory-Context-Payload.md).
 
 The posture paragraph names one write path and it is not conditional on any
 config key: a chat surface drops a card into `agent/inbox/` over the Drive
@@ -1168,7 +1168,7 @@ python3 "$AGENTM/harness/skills/memory/scripts/recall.py" query "<query>" -k 5
 
 The same engine the hook uses: a BM25 walk with frontmatter filtering, rank-merged through RRF, deduped, top-5 by default. On a daemon-backed machine the hook asks `agentmd` first and falls back to this engine. `_inbox/` is excluded unless you pass `--include-inbox`; archived notes are excluded unless you pass `--include-archive`, which is the explicit archive query.
 
-A project's `recall_excludes:` and `recall_cwd_match:` rules apply to the folder this runs in, and to `--deep` below, and no flag lifts it. If the rule cannot be read, the command prints the reason and exits 1 rather than search. See [Vault project.yaml reference](../../../wiki/reference/Vault-Project-Yaml.md#recall-excludes).
+A project's `recall_excludes:` and `recall_cwd_match:` rules apply to the folder this runs in, and to `--deep` below, and no flag lifts it. If the rule cannot be read, the command prints the reason and exits 1 rather than search. See [Vault project.yaml reference](../../../wiki/internals/Vault-Project-Yaml.md#recall-excludes).
 
 #### `--deep`
 
@@ -1289,7 +1289,7 @@ Every `/memory save` + `/memory evolve` write goes through the **vault-write pro
 2. **Don't leave an agent-owned file open and dirty in Obsidian.** Obsidian's auto-merge / "changed on disk" popup is an out-of-band writer the mutex can't see — close `PLAN.md` / `progress.md` before a `/work` run, or let the agent own them while it works.
 3. **Name cross-cutting `_inbox/` captures uniquely** as `<timestamp>-<pid>-<slug>.md`, so two sessions writing the inbox at once land disjoint files instead of racing one name (ownership-partitioning — different writers touch different files, so real contention stays ≈0).
 
-Mechanics, for reference: the advisory mutex is a `mkdir` lockdir at `~/.cache/agentm/locks/<sha256(realpath vault)>/lock` — **outside** the synced vault (a lock inside Drive would itself sync/conflict); replace-style shared files re-check a **content hash (sha256) CAS** inside the lock and abort-and-retry on a concurrent edit (including your own Obsidian hand-edits); writes land via temp→`fsync`→rename. Full table + the conflict-janitor's four marker families: [Vault write protocol](../../wiki/reference/Vault-Write-Protocol.md).
+Mechanics, for reference: the advisory mutex is a `mkdir` lockdir at `~/.cache/agentm/locks/<sha256(realpath vault)>/lock` — **outside** the synced vault (a lock inside Drive would itself sync/conflict); replace-style shared files re-check a **content hash (sha256) CAS** inside the lock and abort-and-retry on a concurrent edit (including your own Obsidian hand-edits); writes land via temp→`fsync`→rename. Full table + the conflict-janitor's four marker families: [Vault write protocol](../../wiki/internals/Vault-Write-Protocol.md).
 
 ## Tool allowlist
 

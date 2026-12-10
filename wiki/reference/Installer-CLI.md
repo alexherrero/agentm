@@ -105,12 +105,12 @@ Every install, update and rollback then does the same things, and a second run c
 | `--list` | Print every setting as JSON |
 | `--unset <field>` | Clear one setting |
 | `--vault-path <path>` | Set the vault folder, which must exist. It also sets `storage.backend` to `vault`; clear that with `--unset storage.backend` unless you chose a backend. Restart the memory service afterwards |
-| `--state-mode <local\|backend>` | `local` keeps a project's plans and progress inside its repository; `backend` keeps them in the vault. See [Single-repo state mode](Single-Repo-State-Mode) |
-| `--storage-backend <name>` | Choose a [storage backend](Storage-Seam) by name: `device-local`, `vault`, or one a plugin adds. Unset, AgentM picks from what is there. See [Choose a storage backend](Choose-A-Storage-Backend) |
+| `--state-mode <local\|backend>` | `local` keeps a project's plans and progress inside its repository; `backend` keeps them in the vault |
+| `--storage-backend <name>` | Choose a storage backend by name: `device-local`, `vault`, or one a plugin adds. Unset, AgentM picks from what is there |
 | `--set-space <name> <folder>` | Set the folder inside the vault that one kind of note is written to: `memory`, `projects` or `diagnostics` |
 | `--enrich-enabled <true\|false>` | Let the nightly pass that improves cards run on its own. Off by default, because it is the one setting here that spends money on model calls |
-| `--notify-enabled <true\|false>` | Turn the daily on-device notification on or off. See [Enable on-device notifications](Enable-On-Device-Notifications) |
-| `--email-to <address>` | Who the daily email goes to. See [Enable the daily email](Enable-Email-Digest-Delivery) |
+| `--notify-enabled <true\|false>` | Turn the daily on-device notification on or off |
+| `--email-to <address>` | Who the daily email goes to |
 | `--email-smtp-url <url>` | Your own mail relay, as `smtp://[user[:password]@]host[:port]` |
 | `--email-from <address>` | The sending address, for a relay that needs one different from its login |
 
@@ -164,7 +164,7 @@ Four older flags now stop with a message that names what replaced them: `--scope
 | `~/.gemini/GEMINI.md` | Its managed section is refreshed; the rest of your file is untouched |
 | The memory service | Rebuilt and reloaded if already installed. Skip it for one run with `--no-daemon` |
 
-Project records (`PLAN.md`, `progress.md`, `features.json`) live in the vault, or in `<repo>/.harness/` under [single-repo state mode](Single-Repo-State-Mode). A refresh never touches them.
+Project records (`PLAN.md`, `progress.md`, `features.json`) live in the vault, or in `<repo>/.harness/` when `--state-mode` is `local`. A refresh never touches them.
 
 ### What moves the first time
 
@@ -201,5 +201,3 @@ The skills are called by the plugin's name afterwards: `/agentm:memory`, `/agent
 
 - [Setup guide](Setup-Guide): installing a release, choosing the vault, updating and uninstalling.
 - [Compatibility](Compatibility): what each harness and operating system gets.
-- [Single-repo state mode](Single-Repo-State-Mode): keeping project records in the repository.
-- [Repo layout](Repo-Layout): where the installer's source files sit.

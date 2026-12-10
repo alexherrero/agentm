@@ -114,6 +114,6 @@ design call in ADR 0016 § Design Calls.
 ## Related
 
 - [ADR 0016 — Persona tier](../wiki/decisions/0016-persona-tier.md)
-- [Persona tier schema reference](../wiki/reference/persona-tier-schema.md)
+- [Persona tier schema reference](../wiki/internals/persona-tier-schema.md)
 - [check-personas gate](../scripts/check-personas.py)
 - V5-11 design doc — `projects/agentm/designs/v5-11-pm-chief-of-staff/design-doc.md` in the vault

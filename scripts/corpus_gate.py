@@ -59,7 +59,7 @@ def require_corpus_write_gate(
         raise SystemExit(
             f"could not run `{' '.join(cmd)}` ({exc}).\n"
             "No corpus-wide write job starts without the gate. Install the daemon "
-            "(see wiki/reference/Memory-Daemon.md) or point at it with --agentmd."
+            "(see wiki/internals/Memory-Daemon.md) or point at it with --agentmd."
         ) from exc
 
     explanation = (proc.stdout or "").strip() or (proc.stderr or "").strip()

@@ -545,7 +545,7 @@ Four parts, sequenced so that each is measurable before the next depends on it.
 
 ### Documentation Plan
 
-`wiki/reference/Memory-Daemon.md` gains the enrichment trigger and the new indexes. `wiki/reference/CI-Gates.md` gains whatever gates land with the contract. This document is the canonical account of the filing contract; the rescope memory document gains an amendment pointing here.
+`wiki/internals/Memory-Daemon.md` gains the enrichment trigger and the new indexes. `wiki/internals/CI-Gates.md` gains whatever gates land with the contract. This document is the canonical account of the filing contract; the rescope memory document gains an amendment pointing here.
 
 ### Launch Plans
 

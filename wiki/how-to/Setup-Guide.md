@@ -114,7 +114,7 @@ If you would sooner keep those records inside each repository, say so once:
 python3 ~/.local/share/agentm/current/scripts/agentm_config.py --state-mode local
 ```
 
-[Single-repo state mode](Single-Repo-State-Mode) explains the difference.
+After that, the records go in a `.harness/` folder inside each repository, not in the vault.
 
 ## The memory service on Linux
 

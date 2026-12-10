@@ -1,7 +1,7 @@
 # RULE — <mechanism name> (<task/arc>)
 
 **Registered before any run.** The contract this template serves is
-`wiki/reference/Retrieval-Eval-Contract.md`; a RULE file missing any section
+`wiki/internals/Retrieval-Eval-Contract.md`; a RULE file missing any section
 below is not a pre-registration.
 
 ## Mechanism

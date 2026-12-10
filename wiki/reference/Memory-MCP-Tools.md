@@ -55,6 +55,5 @@ A card that names its `type` and gives a `why` is filed as `active`. One that do
 
 ## Related
 
-- [Memory service reference](Memory-Daemon): everything the service does, in depth.
+- [Memory service reference](Memory-Daemon): everything the service does, in depth. It is written for maintainers and kept in the repository.
 - [How AgentM works](How-AgentM-Works): where the memory service fits.
-- [Capture from your phone](Capture-From-Your-Phone): another way a card arrives.

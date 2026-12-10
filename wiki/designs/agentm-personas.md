@@ -84,7 +84,7 @@ A persona is a file in `personas/` (`kind: persona`) — a light manifest plus a
 - **triggers** — the automatic-adoption signals it answers to (a workflow step, or a detection cue).
 - **tier** — the model + reasoning-effort tier it runs at (T0 Mechanical … T4 Deep), from the [model + effort routing](agentm-model-effort-routing.md) scale. The per-persona tier is the roster's rightmost column; the scale + the Claude/Gemini equivalents + the enforcement live in that design. One-way: the persona declares its tier, the routing design owns the scale.
 
-The state a persona acts on is **not** in the manifest — it comes from Memory beneath. The manifest field schema is finalized — the `tier:` / `opinions:` / `modes:` / `triggers:` activation axes shipped and were retrofitted onto the live manifests (Wave B/D); the contract + quick-reference live in [persona-tier](persona-tier.md) + `wiki/reference/persona-tier-schema.md`.
+The state a persona acts on is **not** in the manifest — it comes from Memory beneath. The manifest field schema is finalized — the `tier:` / `opinions:` / `modes:` / `triggers:` activation axes shipped and were retrofitted onto the live manifests (Wave B/D); the contract + quick-reference live in [persona-tier](persona-tier.md) + `wiki/internals/persona-tier-schema.md`.
 
 ### How a persona is composed, and invoked
 

@@ -158,4 +158,4 @@ Each expected note was sorted by the daemon index's flags on the day of the spli
 
 A question with at least one gate note is a gate question. When it also names report notes, `gate_note_paths` lists the notes it is scored on. Both fields change the gold-set hash, so changing either one is a re-pin.
 
-The groups are fixed in the file and never recomputed. When a gate question's note is later demoted, the eval reads that off the note itself (never the index) and prints it on a `left the gate:` line. It then leaves the question out of the paired test, and the next re-pin moves it. See `wiki/reference/Retrieval-Eval-Contract.md`.
+The groups are fixed in the file and never recomputed. When a gate question's note is later demoted, the eval reads that off the note itself (never the index) and prints it on a `left the gate:` line. It then leaves the question out of the paired test, and the next re-pin moves it. See `wiki/internals/Retrieval-Eval-Contract.md`.

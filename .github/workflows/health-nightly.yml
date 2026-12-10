@@ -24,7 +24,7 @@ name: "[H] Health Nightly"
 # day to day is produced locally instead, by the `health-pass` runner job
 # (templates/jobs/health-pass.yaml) appending to the vault-resolved history
 # ledger and rendering `~/.cache/agentm/telemetry/scorecard.html` — see
-# wiki/explanation/Health-Scorecard.md.
+# wiki/internals/Health-Scorecard.md.
 
 on:
   schedule:

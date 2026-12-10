@@ -36,7 +36,7 @@ import governs_resolver  # noqa: E402
 
 # The canonical AG area vocabulary (area-taxonomy.md in the vault — mirrored
 # here so this gate runs without vault access; see governs_resolver.py's
-# module docstring / wiki/reference/Design-Governance.md for the same list).
+# module docstring / wiki/internals/Design-Governance.md for the same list).
 _KNOWN_AREAS = frozenset({
     "shared/foundations",
     "agentm/architecture", "agentm/memory", "agentm/memory-index",

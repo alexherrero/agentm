@@ -1,6 +1,6 @@
 # online-recall-nightly.yaml — measure recall against real work, a little each
 # night (online-recall task 9; contract at
-# wiki/reference/Retrieval-Eval-Contract.md).
+# wiki/internals/Retrieval-Eval-Contract.md).
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
 # ~/.agentm/runner/jobs/ is per-machine data; register by copying this

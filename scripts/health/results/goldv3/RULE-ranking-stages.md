@@ -2,7 +2,7 @@
 
 **Registered 2026-10-04, before any stage code and before any arm runs.
 Template: `../RULE-TEMPLATE.md`; contract:
-`wiki/reference/Retrieval-Eval-Contract.md`; ladder row 7 of
+`wiki/internals/Retrieval-Eval-Contract.md`; ladder row 7 of
 `wiki/designs/agentm-hybrid-retrieval.md`.**
 
 ## Mechanism
