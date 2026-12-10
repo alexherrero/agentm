@@ -11,6 +11,11 @@
 # sibling-interface) but are free-formed here to hold their slots and to carry
 # agentm-specific wording. See crickets wiki/designs/wiki-section-taxonomy.md
 # (part: agentm-dogfood).
+#
+# Since task 213 step 11 the six overview pages live in wiki/internals/ (kept in
+# the repo, not published), and wiki/architecture/ holds only Architecture.md,
+# the page written for someone who uses AgentM. The manifest still names the six
+# components; do not re-scaffold their folders under wiki/architecture/.
 architecture:
   components:
     - slug: agentmemory

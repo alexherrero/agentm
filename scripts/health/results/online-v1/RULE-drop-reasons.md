@@ -1,7 +1,7 @@
 # RULE — record why a recall came back empty (online-recall task 3)
 
 **Registered before the code changes. Contract:
-`wiki/reference/Retrieval-Eval-Contract.md`.**
+`wiki/internals/Retrieval-Eval-Contract.md`.**
 
 ## The gap this closes
 

@@ -109,7 +109,7 @@ done
 if [ "$fail" -ne 0 ]; then
   echo "" >&2
   echo "  Rewrite 'the PLAN.md' / \"PLAN.md's\" to acknowledge named plans, e.g." >&2
-  echo "  'a plan file (\`PLAN.md\` or \`PLAN-<name>.md\`)'. See wiki/explanation/Named-Plans.md." >&2
+  echo "  'a plan file (\`PLAN.md\` or \`PLAN-<name>.md\`)'. See wiki/internals/Named-Plans.md." >&2
   echo "  (Or: restore the PLAN-*.md glob in harness-context-session-start.{sh,ps1}.)" >&2
   exit 1
 fi

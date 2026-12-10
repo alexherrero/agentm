@@ -358,7 +358,7 @@ FTS match set, a deterministic fact per target. The difference between those
 two closures is the whole lesson, and it is now a requirement:
 `coin_pass_probability(bar, n) ≤ 0.05` before a bar may be registered,
 computed by the eval's own function and quoted in the RULE file. Contract:
-`wiki/reference/Retrieval-Eval-Contract.md`; template:
+`wiki/internals/Retrieval-Eval-Contract.md`; template:
 `scripts/health/results/RULE-TEMPLATE.md`.
 
 # Enrichment as a vocabulary bridge — NULL at the probe, and the thread closes

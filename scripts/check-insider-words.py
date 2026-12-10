@@ -23,11 +23,12 @@ What it looks for, in four kinds:
   amendment-log     "amendment log(s)" and any heading starting "Amendment"
   internal-name     the `internal_names` list in insider-words.json
 
-Exit: 0 by default (report-only). With --strict, 1 when anything is found.
+Exit: 0 by default (report-only). With --strict, 1 when anything is found;
+check-all.sh and CI run it that way, so an insider word blocks a change.
 A term file that cannot be read or holds a bad pattern exits 2.
 
 Stdlib only, one file plus its term list, so crickets can copy it as is.
-Task 213 step 2; step 11 runs it with --strict.
+Task 213 step 2; blocking since step 11.
 """
 from __future__ import annotations
 

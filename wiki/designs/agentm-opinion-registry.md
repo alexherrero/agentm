@@ -222,7 +222,7 @@ Plus **`test_opinion_resolver.py`**, copying `test_governs_resolver.py` (served 
 
 - **The resolver precedents to copy:** agentm `scripts/governs_resolver.py` + `test_governs_resolver.py` (markdown-data resolve-by-name, never-raise) · agentm `scripts/capability_resolver.py` with crickets' `find_capability.py` (the one-way bridge) · crickets `style_resolver.py` (wiki / diataxis-author — the base⊕overlay fold) · agentm `scripts/capability_version_match.py` (graceful-degrade matching)
 - **The guard to reconcile:** crickets `scripts/check-capability-naming.py` (the reserved `OPINION_NAMES` set)
-- **The coded bases today:** `AGENTS.md` + `harness/principles.md` · `scripts/check-all.sh` + `wiki/reference/CI-Gates.md` (*done*) · crickets `code-review` (*good*) · `harness/skills/memory/scripts/heat_policy.py` + opusplan (*efficient* levers) · `development-lifecycle` (*how we engineer*)
+- **The coded bases today:** `AGENTS.md` + `harness/principles.md` · `scripts/check-all.sh` + `wiki/internals/CI-Gates.md` (*done*) · crickets `code-review` (*good*) · `harness/skills/memory/scripts/heat_policy.py` + opusplan (*efficient* levers) · `development-lifecycle` (*how we engineer*)
 - **Up:** [opinions pillar](agentm-opinions-and-gates) (the `[PENDING-IMPL]` this implements) · [agentm HLD](agentm-hld) §Opinions
 - **Consumers:** [composition](https://github.com/alexherrero/crickets/wiki/crickets-composition) (the capability wiring) · [personas](agentm-personas) (the "Leans on" column)
 - design-doc **Forward plan** — the Opinion slice (Phase 3 → 4), the migration this realizes

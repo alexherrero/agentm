@@ -1,7 +1,7 @@
 # RULE — characterizing the zero-hit half (online-recall task 2)
 
 **Registered before any sweep runs. Contract:
-`wiki/reference/Retrieval-Eval-Contract.md`; template:
+`wiki/internals/Retrieval-Eval-Contract.md`; template:
 `scripts/health/results/RULE-TEMPLATE.md`.**
 
 ## Mechanism under test

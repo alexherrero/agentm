@@ -1,5 +1,5 @@
 # retrieval-gate-nightly.yaml — the retrieval regression gate, on a schedule
-# (recall-verdict task 8; contract at wiki/reference/Retrieval-Eval-Contract.md).
+# (recall-verdict task 8; contract at wiki/internals/Retrieval-Eval-Contract.md).
 #
 # Per agentm-runner.md's job-manifest contract (scripts/runner/manifest.py).
 # ~/.agentm/runner/jobs/ is per-machine data; register by copying this

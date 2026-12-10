@@ -1,7 +1,7 @@
 # RULE — enrichment as a write-side vocabulary bridge (recall-verdict task 7)
 
 **Registered before any run. Template: `../RULE-TEMPLATE.md`; contract:
-`wiki/reference/Retrieval-Eval-Contract.md`.**
+`wiki/internals/Retrieval-Eval-Contract.md`.**
 
 ## Mechanism
 

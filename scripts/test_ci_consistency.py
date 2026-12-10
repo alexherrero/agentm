@@ -105,9 +105,6 @@ UNIT_WRAPPED = {
     "check-crickets-plugin-refs.py": "test_check_crickets_plugin_refs.py",
     "check-storage-seam-no-path-leak.py": "test_storage_seam.py",
     "check-worktree-slug.sh": "test_worktree_slug_probe.py",
-    # Report-only for now: it reads the repo's own wiki, so its findings are
-    # the same everywhere, and the wrapper covers what it finds and skips.
-    "check-insider-words.py": "test_check_insider_words.py",
 }
 # Note: check-vendored-parity.sh (CONS-1 merge of check-lib-parity.sh,
 # check-vault-lock-parity.sh, check-storage-seam-vendor-parity.sh,
@@ -178,7 +175,8 @@ class TestBatteryMatchesLinuxWorkflow(unittest.TestCase):
 
     def test_gate_flags_match(self):
         battery = CHECK_ALL.read_text(encoding="utf-8")
-        for script, flag in (("check-wiki.py", "--strict"), ("check-no-pii.sh", "--all")):
+        for script, flag in (("check-wiki.py", "--strict"), ("check-no-pii.sh", "--all"),
+                             ("check-insider-words.py", "--strict")):
             for name, text in (("check-all.sh", battery), ("tests-linux.yml", self.linux)):
                 pattern = re.compile(re.escape(script) + r"[^\n]*" + re.escape(flag))
                 self.assertRegex(

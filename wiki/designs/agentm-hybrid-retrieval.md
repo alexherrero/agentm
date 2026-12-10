@@ -515,7 +515,7 @@ it.
   of miss answers grows past 5 of 17 (12 currently answer into desk/ and
   external/, out of the mechanism's lane); (3) the floorless ordering probe
   at ≥8 of 9 only if R@1 ever becomes a product metric (2026-08-28 entry
-  below). Contract page: `wiki/reference/Retrieval-Eval-Contract.md`. Recall
+  below). Contract page: `wiki/internals/Retrieval-Eval-Contract.md`. Recall
   testing is **done**.
 
 - **2026-08-28 · The floorless-rerank refutation is withdrawn as unproven —
@@ -529,7 +529,7 @@ it.
   in place: unproven, not refuted, with the body reconciled. Pre-registration
   now requires `coin_pass_probability(bar, n) ≤ 0.05`, computed by the eval
   itself and quoted in the RULE file — the contract lives at
-  `wiki/reference/Retrieval-Eval-Contract.md`. **Re-audit trigger:** an
+  `wiki/internals/Retrieval-Eval-Contract.md`. **Re-audit trigger:** an
   ordering rung matters only if R@1 becomes a product metric; if it does,
   re-probe with a power-checked bar (e.g. ≥8 of 9, coin-pass 0.020) before
   any implementation is bought. Why not re-run now: the R@5 residue is
