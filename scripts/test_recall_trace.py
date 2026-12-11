@@ -107,10 +107,13 @@ class TestPackedCaptureAlignment(unittest.TestCase):
             for i in range(3):
                 _write_entry(vault, f"memory/big-{i}.md", f"{token} " + "w" * 500 + f" {i}")
 
-            captured = self._run_and_capture(vault, token, token_budget=150)
+            # Hits are pointers since task 220, a line or two each, so the
+            # budget has to be tiny for the tail to be dropped at all.
+            captured = self._run_and_capture(vault, token, token_budget=60)
 
             self.assertEqual(captured["hit_slugs"], [h["slug"] for h in captured["hits"]])
-            self.assertLess(len(captured["hits"]), 3, "budget=150 should truncate at least one of three ~500-char bodies")
+            self.assertGreater(len(captured["hits"]), 0)
+            self.assertLess(len(captured["hits"]), 3, "budget=60 should drop at least one of three pointers")
 
     def test_hits_carry_the_same_evidence_query_already_computed(self):
         """No re-scoring: sim/keyword/combined on a captured hit must match

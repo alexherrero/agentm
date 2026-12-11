@@ -5,5 +5,5 @@
 # the gate fails. To take a newer adapter, copy crickets' file over this one and
 # put the new commit and sha256 below in the same change.
 source: alexherrero/crickets scripts/agy_hook_adapter.py
-commit: 0fed550e5238139e369b0027130910548a85d16f
-sha256: aeca65efde965d9d8726bbf5756289ade0728ed26b2783e9d848ffc22be9d5a7
+commit: 4aee0192f0fab3d78823515b177f87ba097e1ded
+sha256: acab04fb49cc32026af2de8cb7dfd75d4d65aa83247ec429d54bda2bb1a0fcc2

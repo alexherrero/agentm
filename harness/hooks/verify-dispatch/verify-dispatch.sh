@@ -64,6 +64,33 @@ if isinstance(p, str) and p:
 [[ -n "$file_path" ]] || exit 0
 [[ -e "$file_path" ]] || exit 0
 
+# The verify script's own output passes straight through, but not without
+# limit: Claude Code replaces any hook output over 10,000 characters with a
+# ~2 KB preview, and a failing project check can print far more. Each stream
+# keeps its last 4,500 characters, since a failing check prints its verdict
+# last. The script's exit code is the hook's.
+_emit_tail() {
+    local f="$1" n
+    n="$(wc -c < "$f" | tr -d ' ')"
+    if [[ "${n:-0}" -gt 4500 ]]; then
+        printf '[verify output cut to its last 4500 characters]\n'
+        tail -c 4500 "$f"
+    else
+        cat "$f"
+    fi
+}
+_run_capped() {
+    local out err rc
+    out="$(mktemp 2>/dev/null)" || { "$@"; return $?; }
+    err="$(mktemp 2>/dev/null)" || { rm -f "$out"; "$@"; return $?; }
+    "$@" >"$out" 2>"$err"
+    rc=$?
+    _emit_tail "$out"
+    _emit_tail "$err" >&2
+    rm -f "$out" "$err"
+    return $rc
+}
+
 dir="$(cd "$(dirname "$file_path")" 2>/dev/null && pwd)" || exit 0
 
 # Walk up looking for the project that owns this file. Bounded by $HOME so a
@@ -85,9 +112,11 @@ while [[ -n "$dir" && "$dir" != "/" ]]; do
         # and the shipped reference template is bash, so this is the right
         # default for the file that is actually there.
         if [[ -x "$candidate" ]]; then
-            exec "$candidate" "$file_path"
+            _run_capped "$candidate" "$file_path"
+            exit $?
         fi
-        exec bash "$candidate" "$file_path"
+        _run_capped bash "$candidate" "$file_path"
+        exit $?
     fi
 
     parent="$(dirname "$dir")"

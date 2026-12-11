@@ -95,9 +95,9 @@ if ($HostIsClaude -and (Test-Path $BriefingPy)) {
     try {
         $VaultEnv = if ($env:MEMORY_ROOT) { $env:MEMORY_ROOT } else { $env:MEMORY_VAULT_PATH }
         if ($VaultEnv) {
-            & $Py $BriefingPy --vault-path $VaultEnv 2>$null
+            $b = (& $Py $BriefingPy --vault-path $VaultEnv 2>$null | Out-String); if ($b.Length -gt 1000) { $b = $b.Substring(0, 1000) }; [Console]::Out.Write($b)
         } else {
-            & $Py $BriefingPy 2>$null
+            $b = (& $Py $BriefingPy 2>$null | Out-String); if ($b.Length -gt 1000) { $b = $b.Substring(0, 1000) }; [Console]::Out.Write($b)
         }
     } catch {}
 }

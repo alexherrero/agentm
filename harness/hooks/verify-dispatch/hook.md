@@ -30,7 +30,7 @@ The edited file's own path is the only anchor that is always right. The walk is 
 
 **A non-executable `verify.sh` still runs.** When the file is executable it is exec'd directly, so its own shebang chooses the interpreter and you may write verification in something other than bash. When it is present but not executable, it runs under `bash` anyway rather than being skipped. A verify script that exists and silently never runs because of a missing `+x` bit is the most confusing outcome available here, and the shipped reference is bash.
 
-**A failing verify script fails.** Its exit code and output pass straight through. The predecessor ended its command in `|| true`, which meant a project's typecheck could fail on every single edit and never once say so. Verification that cannot fail is not verification.
+**A failing verify script fails.** Its exit code and output pass through, each stream cut to its last 4,500 characters (9,000 on PowerShell) so a noisy project check cannot pass the 10,000-character limit at which Claude Code replaces a hook's output with a preview; a failing check prints its verdict last, so the tail is what is kept. The predecessor ended its command in `|| true`, which meant a project's typecheck could fail on every single edit and never once say so. Verification that cannot fail is not verification.
 
 ## Dependencies
 
