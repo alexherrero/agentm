@@ -44,7 +44,7 @@ def _note(vault: Path, rel: str, *, title: str = "", summary: str = "", body: st
     fm += "---\n\n"
     path = vault / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(fm + (body or f"Opening line of {rel}.\n\nSecond paragraph.\n\n{BODY_SENTINEL}\n"))
+    path.write_text(fm + (body or f"Opening line of {rel}.\n\nSecond paragraph.\n\n{BODY_SENTINEL}\n"), encoding="utf-8")
 
 
 def _hit(rel: str, score: float, mode: str = "hybrid", **extra) -> dict:
@@ -181,7 +181,7 @@ class RecallSkipsWhatTheSessionHas(unittest.TestCase):
 
     def test_an_unwritable_state_directory_leaves_recall_working(self):
         blocked = Path(self.tmp.name) / "a-file"
-        blocked.write_text("not a directory")
+        blocked.write_text("not a directory", encoding="utf-8")
         with mock.patch.dict(os.environ, {"AGENTM_STATE_DIR": str(blocked)}):
             self.assertIn("`memory/widgets.md`", self.recall("s1"))
             self.assertIn("`memory/widgets.md`", self.recall("s1"))  # nothing was remembered
@@ -225,9 +225,9 @@ class AlwaysLoadSendsWhatD2Says(unittest.TestCase):
         root = Path(self.tmp.name)
         self.std = root / "standards"
         self.std.mkdir()
-        (self.std / "user-preferences.md").write_text(_PREFS)
-        (self.std / "security-and-secret-governance.md").write_text(_SECURITY)
-        (self.std / "storage-rules.md").write_text(_RULES)
+        (self.std / "user-preferences.md").write_text(_PREFS, encoding="utf-8")
+        (self.std / "security-and-secret-governance.md").write_text(_SECURITY, encoding="utf-8")
+        (self.std / "storage-rules.md").write_text(_RULES, encoding="utf-8")
         self.vault = root / "agent"
         self.vault.mkdir()
 
@@ -266,7 +266,7 @@ class AlwaysLoadSendsWhatD2Says(unittest.TestCase):
         (self.std / "security-and-secret-governance.md").write_text(
             "---\nslug: security-and-secret-governance\n---\n\n## Where\n\n"
             "Intro " + _FAKE + " here.\n\n"
-            "- GitHub PAT `" + _FAKE + "abcdef` in the keychain\n")
+            "- GitHub PAT `" + _FAKE + "abcdef` in the keychain\n", encoding="utf-8")
         out = self._start()
         self.assertNotIn("FAKEVALUE", out)
         self.assertIn("[redacted]", out)
@@ -281,12 +281,12 @@ class AlwaysLoadSendsWhatD2Says(unittest.TestCase):
 
     def test_a_reworded_security_note_still_carries_the_rule(self):
         (self.std / "security-and-secret-governance.md").write_text(
-            "---\nslug: security-and-secret-governance\n---\n\nNo headings at all.\n")
+            "---\nslug: security-and-secret-governance\n---\n\nNo headings at all.\n", encoding="utf-8")
         out = self._start()
         self.assertIn("Never print, quote, echo or reproduce a secret's value", out)
 
     def test_a_user_preferences_too_large_to_send_becomes_a_pointer_and_says_so(self):
-        (self.std / "user-preferences.md").write_text(_PREFS + ("more preferences here\n" * 3_000))
+        (self.std / "user-preferences.md").write_text(_PREFS + ("more preferences here\n" * 3_000), encoding="utf-8")
         out = self._start()
         self.assertLess(len(out), recall.hook_output_cap.CAP)
         self.assertIn("**user-preferences**", out)
