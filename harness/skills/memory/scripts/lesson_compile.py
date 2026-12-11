@@ -748,8 +748,8 @@ def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = F
                     now: "datetime | None" = None) -> dict:
     """Queue again every slice a night dropped on or after `since` (a date,
     `YYYY-MM-DD`), rebuilt from its transcript read from the top, with its
-    attempts reset and `collected` stamped now, so it gets a full
-    PENDING_MAX_DAYS. A session already pending is left alone, which makes a
+    attempts reset, `collected` stamped now and `requeued` set, so it is not
+    aged out again. A session already pending is left alone, which makes a
     second run a no-op. Returns what was queued and what could not be, and
     why (task 219: the 62 slices the 12-01 model outage dropped)."""
     import session_binding
@@ -1770,10 +1770,20 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     leftover: dict = {}
     dropped: list = []
     fresh_by: dict = {}
+    if any(s.get("host") == AGY and len(s.get("text") or "") >= AGY_MIN_SLICE_CHARS
+           for p in projects for s in pending.get(p, [])):
+        # Chosen before the age check: a night with no model to digest with
+        # is a fault in the setup, and an Antigravity slice is not dropped
+        # for waiting through it.
+        agy_chosen = True
+        flash, agy_error = choose_agy_model(runner, settings.flash_model)
     for project in projects:
         fresh_by[project] = []
         for s in pending.get(project, []):
-            if _age_days(s.get("collected"), now) <= PENDING_MAX_DAYS:
+            # A slice put back by `requeue-dropped` already lost its nights
+            # to a fault that was not its own; it waits until it is digested.
+            if (_age_days(s.get("collected"), now) <= PENDING_MAX_DAYS or s.get("requeued")
+                    or (agy_error and s.get("host") == AGY)):
                 fresh_by[project].append(s)
             else:
                 dropped.append(_dropped(project, s, f"waited over {PENDING_MAX_DAYS} days"))
@@ -1802,7 +1812,6 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                 if agy_error:
                     leftover.setdefault(project, []).append(s)
                     continue
-            agy_digests += 1
             d = digest_agy(s.get("text") or "", model=flash, runner=runner)
             if d.error and agy_model_unknown(d.error):
                 # agy does not know the model: no slice is at fault, so none
@@ -1810,6 +1819,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                 agy_error = f"agy does not serve {flash}: {d.error}"
                 leftover.setdefault(project, []).append(s)
                 continue
+            agy_digests += 1
             if d.error:
                 agy_failed += 1
                 agy_first_failure = agy_first_failure or d.error

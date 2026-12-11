@@ -1403,6 +1403,34 @@ class TestAntigravity(_Base):
         self.assertEqual(int(left.get("attempts") or 0), 0, "a setup fault spends no attempt")
         self.assertEqual(lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]["agy_error"], out["agy_error"])
 
+    def test_a_setup_outage_does_not_age_a_slice_out(self) -> None:
+        """Four nights with no model to digest with: the slice is still
+        waiting afterwards, with no attempt spent (reviewer's probe)."""
+        self.stage("alpha", "t1", _NOW)
+
+        class NoLightModel(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "models"]:
+                    return 0, "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n", ""
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        for night in range(lc.PENDING_MAX_DAYS + 2):
+            out = self.compile(NoLightModel(candidates=[]), settings=lc.Settings(agy_enabled=True),
+                               now=_NOW + timedelta(days=night))
+            self.assertEqual(out["dropped"], [], f"night {night}")
+        (left,) = self.pending("alpha")
+        self.assertEqual(int(left.get("attempts") or 0), 0)
+
+    def test_a_requeued_slice_is_not_aged_out(self) -> None:
+        self.stage("alpha", "t1", _NOW - timedelta(days=lc.PENDING_MAX_DAYS + 3))
+        rows = self.pending("alpha")
+        rows[0]["requeued"] = True
+        (lc.pending_dir() / "alpha.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        runner = FakeRunner(candidates=[])
+        out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(out["dropped"], [])
+        self.assertEqual(out["agy_digests"], 1)
+
     def test_agy_refusing_the_model_spends_no_attempt_and_stops_the_night(self) -> None:
         self.stage("alpha", "t1", _NOW - timedelta(hours=2))
         self.stage("alpha", "t2", _NOW - timedelta(hours=1))
@@ -1422,6 +1450,7 @@ class TestAntigravity(_Base):
         self.assertIn("invalid model selection", out["agy_error"])
         self.assertEqual([int(r.get("attempts") or 0) for r in self.pending("alpha")], [0, 0])
         self.assertEqual(out["dropped"], [])
+        self.assertEqual(out["agy_digests"], 0, "a refused call digested nothing")
 
     def test_every_digest_failing_is_the_nights_error(self) -> None:
         self.stage("alpha", "t1", _NOW)
