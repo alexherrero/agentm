@@ -67,9 +67,9 @@ Synchronously writes a markdown entry to MemoryVault. File write returns immedia
 |---|---|---|---|
 | `<kind>` | yes | — | Entry kind (preference / workflow / fix / domain-reference / idea / etc.). Subdir name under the chosen group. |
 | `<slug>` | yes | — | Kebab-case identifier; filename stem. Validated as `^[a-z0-9-]+$`. |
-| `--group <group>` | no | `personal-private` | Memory group: `personal-private` / `personal-skills` / `desk/projects/<project-slug>`. |
-| `--always-load` | no | false | Routes to `MemoryVault/personal-private/_always-load/<slug>.md` and sets `always_load: true` frontmatter — entry gets injected at SessionStart per the recall-loop part. Overrides `--group` (always lands in `_always-load`). |
-| `--vault-path <path>` | no | from config | Absolute path to the MemoryVault folder. Resolution order: `--vault-path` arg > `MEMORY_ROOT` env var > `~/.config/crickets/memory.yml` `vault_path:` key > error. |
+| `--group <group>` | no | `memory` | Memory group (`memory`, `personal`, `projects/<slug>`, `desk/…`). |
+| `--always-load` | no | false | Stamps `lifecycle: pinned` in the entry's class directory. The always-load tier is `<vault>/standards/`, which you write by hand; the old `_always-load/` pen is retired. |
+| `--vault-path <path>` | no | from `MEMORY_ROOT` | Absolute path to the MemoryVault folder. Resolution order: `--vault-path` arg > `MEMORY_ROOT` env var (or `MEMORY_VAULT_PATH`) > error. `save.py` reads no config file. |
 | `--tags <tag1,tag2>` | no | empty list | Comma-separated tags; written to `tags:` frontmatter list. |
 | `--supersedes <old-path>` | no | empty | Path to an existing entry this new entry supersedes. Sets `supersedes:` frontmatter; **does NOT archive the old entry** — that's `/memory evolve`'s job (task 3). `--supersedes` is for cross-link-without-archive cases. |
 
@@ -77,14 +77,14 @@ The entry body (free-form markdown after the YAML frontmatter) comes from stdin 
 
 #### Step-by-step flow
 
-**Step 1 — Resolve vault path.** Walk the resolution order: `--vault-path` arg → `MEMORY_ROOT` env var → `~/.config/crickets/memory.yml` (`vault_path:` key). If none found, halt with `"No vault path resolved. Set --vault-path, MEMORY_ROOT, or ~/.config/crickets/memory.yml vault_path: <path>."`. Verify the resolved path exists and is a directory; halt otherwise with a clear error.
+**Step 1 — Resolve vault path.** Walk the resolution order: `--vault-path` arg → `MEMORY_ROOT` env var. If none found, halt with `"No vault path resolved. Set --vault-path or the MEMORY_ROOT environment variable."`. Verify the resolved path exists and is a directory; halt otherwise with a clear error.
 
 **Step 2 — Validate inputs.** `<kind>` and `<slug>` must match `^[a-z0-9-]+$` (kebab-case). `--group` (if provided) must match `^[a-z0-9-]+(/[a-z0-9-]+)?$` (kebab-case; one optional `/<project-slug>` segment for `desk/projects/<slug>`). Tags (if provided) each must match `^[a-z0-9-]+$`. Halt on any validation failure with a clear error pointing at the offending arg.
 
 **Step 3 — Compute target path.** Two cases:
 
 - `--always-load` set: the entry's class directory, stamped `lifecycle: pinned` (the pen `memory/_always-load/` retired with the memory-root trims; the always-load tier is `standards/`, yours to write — a vault that still has the pen keeps using it)
-- `--always-load` not set: `<vault-path>/<group>/<kind>/<slug>.md` (with `<group>` defaulting to `personal-private`)
+- `--always-load` not set: `<vault-path>/<group>/<kind>/<slug>.md` (with `<group>` defaulting to `memory`)
 
 Create parent directories if they don't exist (via Write tool's implicit dir creation, or explicit `Glob` + `Write` for clarity).
 
@@ -99,7 +99,7 @@ status: active
 created: <today UTC, YYYY-MM-DD>
 updated: <today UTC, YYYY-MM-DD>
 tags: [<tag1>, <tag2>, ...]   # empty list [] if no --tags
-group: <group-or-personal-private>
+group: <group-or-memory>
 slug: <slug>
 always_load: <true-if-flag-set-else-false>
 supersedes: <old-path-if-flag-set>   # omit field entirely if no --supersedes
@@ -145,75 +145,9 @@ Saved entry to <relative-path-from-vault-root>/<slug>.md
 - **Vault path must resolve** — no implicit fallback to `cwd` or `~`; explicit error if no resolution path succeeds. Prevents accidental writes to wrong directories.
 - **Kind / slug / group validation** is strict — kebab-case only. Catches typos before they create unparseable directory structures.
 
-#### Worked example
-
-Saving a dev-flow convention as an `_always-load` entry:
-
-**Invocation:**
-
-```
-/memory save preferences paragraph-long-status-narratives \
-  --always-load \
-  --tags dev-flow,status-reports,locked-design-call \
-  --vault-path ~/Library/CloudStorage/GoogleDrive-<account>/My\ Drive/Obsidian/MemoryVault
-```
-
-(With the entry body provided via stdin or the agent prompting interactively.)
-
-**Step 1** — `--vault-path` provided → resolved to the synced Obsidian vault root. Exists + is a directory. ✓
-
-**Step 2** — `kind=preferences` ✓; `slug=paragraph-long-status-narratives` ✓; `--always-load` set → group ignored. Tags `[dev-flow, status-reports, locked-design-call]` each match `^[a-z0-9-]+$` ✓.
-
-**Step 3** — `--always-load` set → target path: `<vault>/personal-private/_always-load/paragraph-long-status-narratives.md`. Parent dir created if absent.
-
-**Step 4** — Collision check: path does not exist → proceed.
-
-**Step 5** — Build frontmatter:
-
-```yaml
----
-kind: preferences
-status: active
-created: 2026-05-17
-updated: 2026-05-17
-tags: [dev-flow, status-reports, locked-design-call]
-group: personal-private
-slug: paragraph-long-status-narratives
-always_load: true
----
-```
-
-**Step 6** — Compose with body:
-
-```
----
-<frontmatter>
----
-
-Status:[x] task closeouts in the active plan file (`.harness/PLAN.md` or `PLAN-<name>.md`) must be paragraph-long narratives,
-not just checkmarks. The next session's context is whatever the closeout captures —
-so capture everything that matters: files changed, design calls, scope adjustments,
-CI per-OS times, manual verification scenarios, negative-test results when relevant.
-```
-
-**Step 7** — Write file at the target path. ✓
-
-
-**Step 9** — Report:
-
-```
-Saved entry to personal-private/_always-load/paragraph-long-status-narratives.md
-  kind:  preferences
-  group: personal-private (overridden by --always-load → _always-load)
-  tags:  dev-flow, status-reports, locked-design-call
-  flags: always_load
-
-(Embedding deferred to plan #7a part 1 task 4; index will populate on next reindex.)
-```
-
 #### Failure modes
 
-- **Missing vault path** — all 3 resolution paths fail → halt with clear next-step text pointing at the 3 resolution options.
+- **Missing vault path** — both resolution paths fail → halt with clear next-step text pointing at the 2 resolution options.
 - **Vault path exists but is not a directory** — halt with `"<path>: not a directory."` and exit; never write to a file path treated as a vault root.
 - **Invalid kind / slug / group / tags** — halt with the specific arg + the expected kebab-case shape; never coerce or silently lowercase.
 - **Target file exists** — halt with the `/memory evolve` recommendation; never overwrite from `/memory save`.
@@ -234,7 +168,7 @@ In parallel with the agent-driven skill body, this part also ships a standalone 
 
 The script exposes:
 
-- **Function**: `save_entry(vault_path, kind, slug, body, *, group="personal-private", always_load=False, tags=None, supersedes=None) -> pathlib.Path` — the canonical save primitive. Returns the absolute path written. Raises `FileExistsError` on collision; `ValueError` on validation failure; `FileNotFoundError` if vault path doesn't exist.
+- **Function**: `save_entry(vault_path, kind, slug, body, *, group="memory", always_load=False, tags=None, supersedes=None) -> pathlib.Path` — the canonical save primitive. Returns the absolute path written. Raises `FileExistsError` on collision; `ValueError` on validation failure; `FileNotFoundError` if vault path doesn't exist.
 - **CLI entry point**: `python3 save.py <kind> <slug> --vault-path <path> [--group <g>] [--always-load] [--tags <t1,t2>] [--supersedes <p>] [--body-file <path-or-->]` — same flag semantics as the skill body's `/memory save` invocation. `--body-file -` reads from stdin.
 
 Both paths (skill-body Write + script-CLI Python) produce byte-identical entry files for the same inputs. Future hooks (plan #7a part 3's reflection sidecar) import + call `save_entry()` directly. The skill body's documented flow is operator-facing; the script is hook-facing; they don't compete.

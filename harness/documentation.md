@@ -8,8 +8,7 @@ A project's documentation is for two readers: a human who needs to understand th
 
 1. Both readers find docs in the same place with the same shape across every project.
 2. Docs are narrative and rich (tables, diagrams, cross-links) — not a spec dump.
-3. Updates happen at phase boundaries, not dynamically alongside code, so they reflect what shipped — not what was planned.
-4. Drift is caught by an adversarial full-pass at `/release`, not left to human vigilance.
+3. Docs are not part of `/work` or `/release`: run `wiki-author` when a page should change, or let `wiki-watch` catch up on a schedule.
 
 ## Where docs live
 
@@ -190,18 +189,11 @@ The wiki `Home.md` is the **canonical home page**, and the repo's root `README.m
 
 **Write scope:** `wiki/**` and `.harness/project.json`. Nothing else in the repo.
 
-**Invoked at phase boundaries only. Never during `/work`'s implement step.**
+**Invoked on request (`wiki-author`) or on a schedule (`wiki-watch`). Never during `/work`'s implement step.**
 
 **Preview-before-write + per-repo override (carried over unchanged).** Every documenter write — per-repo or cross-repo — emits a unified diff and waits for explicit operator approval (a per-write gate, not per-batch), and honors a per-repo `.diataxis-conventions.md` override when present in the target repo root. Both are long-standing parts of the `documentation` convention; the six-section frame leaves this I/O contract intact.
 
-| Phase | When | Goal | Write targets |
-|---|---|---|---|
-| `/setup` | After scaffold drops | Populate `how-to/01-Getting-Started.md` (onboarding walkthrough), a `reference/` CLI/commands page, and `explanation/Product-Intent.md` from a codebase scan. Initialize `Home.md`, `_Sidebar.md`. Offer to create GitHub Project. | `how-to/` · `reference/` · `explanation/` (no task how-tos yet — those earn their keep from real demand) |
-| `/plan` | After `PLAN.md` written | Create pending how-to pages for each user-visible task; reserve `explanation/<slug>.md` Status pages for architectural changes. Add rows to `reference/` for new commands / flags / keys. | `how-to/` · `reference/` · `explanation/` |
-| `/work` | After gates green, before commit | Flip pending → implemented on matching how-to / Feature pages. Fill `## Steps` from the diff. Update `reference/` tables. Never add rationale to a how-to. | `how-to/` · `reference/` · `explanation/` |
-| `/review` | — | Not invoked. Reviewer may note stale docs secondarily. | — |
-| `/release` | After gates green | Full-pass sweep across all six sections. Create missing pages. Record any load-bearing decisions in the governing design's amendment log (`designs/`). Update `Home`/`_Sidebar`. Append to `reference/Completed-Features.md`. Block release on unresolved questions. | all sections |
-| `/bugfix` | Post-fix | Update `reference/Known-Issues.md` if a gotcha emerged. Amend the governing design (its `## Amendment log`) if the fix changes a design decision. | `reference/` · `designs/` |
+The documenter is not part of `/work` or `/release`. Run `wiki-author` when a page should change, or let `wiki-watch` catch up on a schedule.
 
 Humans may edit any wiki file anytime. Docsub respects existing content and asks before deprecating, moving, or deleting pages.
 

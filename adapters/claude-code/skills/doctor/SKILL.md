@@ -43,7 +43,7 @@ Expected name sets:
 
 | Surface | Required (harness-shipped) | Crickets-provided / optional (graceful-skip if absent — never FAIL) |
 |---|---|---|
-| `$ROOT/commands/*.md` | — (agentm vendors no commands) | `bugfix, plan, release, review, setup, work` (crickets development-lifecycle — moved out of agentm in the V5 dev-loop slim); `recent-wiki-changes` (crickets wiki — retired from agentm 2026-08-12) |
+| `$ROOT/commands/*.md` | — (agentm vendors no commands) | `bugfix, build-it, create-it, open, plan, release, setup, spec, work` (crickets development-lifecycle — moved out of agentm in the V5 dev-loop slim); `recent-wiki-changes` (crickets wiki — retired from agentm 2026-08-12) |
 | `$ROOT/agents/*.md` | `adapt-evaluator` (memory engine) | `adversarial-reviewer, adversarial-reviewer-cross, explorer` (crickets code-review / development-lifecycle); `diataxis-evaluator, documenter, evaluator` (crickets wiki) |
 | `$ROOT/skills/*/` | `doctor` | `memory` (harness compound); `dependabot-fixer, pii-scrubber, ship-release, wiki-author`, plus the `/design` command (crickets — `design` fully crickets-owned since 2026-11-21; `diataxis-author` (with its `/diataxis migrate`, which had absorbed the retired four-mode `migrate-to-diataxis`) folded into `wiki-author` in crickets plan 105; `ship-release` fully crickets-owned since 2026-07-01; `wiki-author` fully crickets-owned since 2026-08-12) |
 
@@ -175,7 +175,7 @@ doctor: claude-code — <PASS|FAIL>     (host: claude-code | antigravity | gemin
   state mode:         vault-resident   (or: legacy .harness/)
 
   structural:
-    phase-commands    [OK]  0 harness-vendored; 6 dev-loop + recent-wiki-changes crickets-provided ([SKIP] if unpaired)
+    phase-commands    [OK]  0 harness-vendored; 9 dev-loop + recent-wiki-changes crickets-provided ([SKIP] if unpaired)
     sub-agents        [OK]  1/1 required (adapt-evaluator); review agents crickets-provided
     skills            [OK]  1/1 required, optional present
     state files       [OK]  vault-resident — <vault>/projects/<slug>/tasks/

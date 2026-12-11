@@ -2,7 +2,7 @@
 
 **Purpose:** verify an installed agentm is actually wired up correctly in *this* host — that the expected sub-agents, skills, slash commands, and hooks are discoverable and runnable. Companion to `templates/scripts/telemetry.sh`: telemetry answers "is the harness being used well over time?"; `doctor` answers "is it installed correctly right now?".
 
-**Not for:** ongoing health monitoring, CI gating, or replacing `/review`. Run it after a fresh install, after a harness update, or when something feels broken.
+**Not for:** ongoing health monitoring, CI gating, or replacing `/build-it --check`. Run it after a fresh install, after a harness update, or when something feels broken.
 
 ## Modes
 
@@ -57,7 +57,7 @@ Multiple adapters may be present in the same project (the installer supports tha
 
 For each detected adapter, verify the expected name set is present and each file parses. The expected sets come from the same source as `scripts/check-parity.sh`:
 
-- **Phase commands**: agentm vendors **none**. `recent-wiki-changes` was the last one and retired to crickets' **wiki** plugin (2026-08-12) — report it `[OK] present` if crickets is paired, `[SKIP] not installed` if absent, **never FAIL**. The six phase-gated dev-loop commands (`bugfix, plan, release, review, setup, work`) moved to the crickets **development-lifecycle** plugin in the V5 dev-loop slim — report `[OK] present` if crickets is paired, `[SKIP] not installed` if absent, **never FAIL**. A bare agentm install has no dev-loop commands and that is the expected, healthy shape (DC-2: agentm is unaware of the dev loop, no pointer, no requirement).
+- **Phase commands**: agentm vendors **none**. `recent-wiki-changes` was the last one and retired to crickets' **wiki** plugin (2026-08-12) — report it `[OK] present` if crickets is paired, `[SKIP] not installed` if absent, **never FAIL**. The nine phase-gated dev-loop commands (`bugfix, build-it, create-it, open, plan, release, setup, spec, work`) moved to the crickets **development-lifecycle** plugin in the V5 dev-loop slim — report `[OK] present` if crickets is paired, `[SKIP] not installed` if absent, **never FAIL**. A bare agentm install has no dev-loop commands and that is the expected, healthy shape (DC-2: agentm is unaware of the dev loop, no pointer, no requirement).
 - **Sub-agents** (required, harness-shipped): `adapt-evaluator` — the memory-engine sub-agent agentm keeps (its sibling `memory-idea-researcher` retired with the idea incubator, 2026-11-03). Crickets-provided (graceful-skip if crickets is not paired, **never FAIL**): `adversarial-reviewer, adversarial-reviewer-cross, explorer` (code-review / development-lifecycle — moved out of agentm in the V5 dev-loop slim) and `diataxis-evaluator, documenter, evaluator` (wiki — `documenter` retired from agentm in the seven-section convergence, canonical in crickets' `wiki` plugin).
 - **Skills** (required, harness-shipped): `doctor`. Optional harness-shipped compound skill: `memory` — graceful-skip if absent (they may be deferred via `install.sh --no-compound-skills` or similar). Optional crickets-shipped skills: `dependabot-fixer, pii-scrubber, ship-release, wiki-author`, plus the `/design` command — graceful-skip if crickets is not paired (`design` retired its agentm-local copy 2026-11-21 to crickets' `design` plugin: as a bare `~/.claude/skills/design` standalone it had been shadowing the newer plugin; `diataxis-author` retired from agentm in the seven-section convergence; in crickets it and its `/diataxis migrate` (which had absorbed the old four-mode `migrate-to-diataxis`) folded into `wiki-author` in plan 105; canonical in crickets' `wiki` plugin; `wiki-author` retired its agentm-local copy 2026-08-12 to that same plugin, which had already diverged ahead of it; `ship-release` retired its agentm-local copy 2026-07-01 and is now fully owned by crickets' `conventions` skill of the same name, covering both discipline and mechanics).
 
@@ -254,7 +254,7 @@ doctor: <adapter> — <PASS|FAIL>
   state mode:         vault-resident   (or: legacy .harness/)
 
   structural:
-    phase-commands    [OK]  0 harness-vendored; 6 dev-loop + recent-wiki-changes crickets-provided ([SKIP] if unpaired)
+    phase-commands    [OK]  0 harness-vendored; 9 dev-loop + recent-wiki-changes crickets-provided ([SKIP] if unpaired)
     sub-agents        [OK]  1/1 required (adapt-evaluator); review agents crickets-provided
     skills            [OK]  1/1 required (doctor);
                             2 optional harness-shipped + crickets present

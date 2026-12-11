@@ -86,7 +86,7 @@ trap 'rm -f "$TMP"' EXIT
     [[ -n "$CUSTOM" ]] && printf -- '- /compact instructions: %s\n' "$CUSTOM"
     printf -- '- The session was compacted at this point. Entries above this marker\n'
     printf -- '  were written before the context was lost; the compaction summary\n'
-    printf -- '  alone does not carry the per-file specifics /work and /review need.\n'
+    printf -- '  alone does not carry the per-file specifics /work needs.\n'
 } > "$TMP"
 
 # ── Append it to the active plan's log ───────────────────────────────────────

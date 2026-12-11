@@ -53,7 +53,7 @@ $lines.Add("- branch: $branch")
 if ($custom) { $lines.Add("- /compact instructions: $custom") }
 $lines.Add('- The session was compacted at this point. Entries above this marker')
 $lines.Add('  were written before the context was lost; the compaction summary')
-$lines.Add('  alone does not carry the per-file specifics /work and /review need.')
+$lines.Add('  alone does not carry the per-file specifics /work needs.')
 
 $tmp = [System.IO.Path]::GetTempFileName()
 try {

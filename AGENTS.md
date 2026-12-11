@@ -23,7 +23,7 @@ Each phase's canonical spec ships in the crickets **development-lifecycle** plug
 3. **Verification must be executable.** LLM-judge "looks good to me" is not verification. Deterministic checks (typecheck, lint, tests, build) come first; LLM review augments, never replaces.
 4. **State is on disk, not in this conversation.** Write progress to `.harness/progress.md` at the end of every phase. The next session won't have your context.
 5. **Tests check real behavior. Don't dumb them down, disable them, or convert them into change-detectors.** A failing test is information — read it, understand the behavior it asserts, and fix the implementation. The forbidden moves are: weakening an assertion so it tolerates the broken output ("dumbing down"); slapping `@skip` / `xfail` on a real failure ("disabling"); or rewriting an assertion to match whatever the code now produces without preserving what's being checked ("change-detector"). When an accepted code change genuinely extends or alters the contract a test exercises, **updating the test is required** — not optional, not "stop for input" — to keep it checking the same semantic intent against the new contract. The distinction is *why* you're editing: to keep verifying the same behavior under a changed shape (allowed), or to make a real failure go away (forbidden).
-6. **Sub-agents are for read-only fan-out**, not parallel implementation. Dispatch them to gather context; never to edit code.
+6. **Sub-agents are for read-only fan-out**, not parallel implementation. Dispatch them to gather context; never to edit code. The one exception is the `worker`, the single implementer of its plan in its own worktree (on Antigravity, the sub-agent the host's worktree primitive spawns for it); there is still never more than one implementer per plan.
 
 ## Conventions
 
@@ -89,6 +89,58 @@ These entrypoints are provided by the crickets **development-lifecycle** plugin 
 ## Personal customizations
 
 Skills, sub-agents, hooks, MCP servers, slash commands, bundles, etc. live in the sibling [`crickets`](https://github.com/alexherrero/crickets) repo (since v2.0.0); since the V5 unbundling the phase loop lives there too. Install both repos as siblings (e.g. `~/Antigravity/agentm/`, `~/Antigravity/crickets/`) to get the full set. The development-lifecycle `/release` and `/work` phases reference `ship-release` (also from crickets) as a graceful-skip suggestion — neither requires the other to exist.
+
+## Git and worktree doctrine (moved from the global CLAUDE.md, 2026-12-11)
+
+This applies in agentm and crickets (crickets imports this file). The global `~/.claude/CLAUDE.md` keeps a short rule for every other squash-merge repo.
+
+### Worktrees
+
+**Per-repo carve-out — `agentm` + `crickets` carry a durable opt-in (worktree-native flow, 2026-07-06).** Both repos ship a local, gitignored `.harness/project.json` with `isolation.mode: worktree-per-plan` — the durable authority this doctrine already names, now actually exercised. In those two repos, `/work` auto-spawns a worktree per plan and integrates via an auto-merged PR; every other repo on this machine (and every non-`/work` session in agentm/crickets) keeps the default above — no config, no authority, no auto-spawn. See the vault's `projects/agentm/completed/designs/architecture-governance/worktree-native-verdict-draft.md` memo for the full adjudication; the landed decision lives in crickets' `development-lifecycle` / `developer-safety` / `conventions` designs.
+
+### Refreshing a stale branch — rebase, never back-merge
+
+**In a squash-merge repo, never merge `main` backwards into a branch. Rebase.** Applies to every repo on this device that squash-merges — today `agentm` and `crickets`, whose `main` protection sets `required_status_checks.strict = true` (a branch **must** be up to date before it can merge) and `required_linear_history` (merge commits are barred from `main` outright).
+
+**Why it is not a style preference.** A squashed commit on `main` carries no ancestry link to the branch commits it was built from. Git therefore cannot tell that the squashed commit already contains work the branch has since reverted, and merging `main` backwards re-adds that work **with no conflict and no signal**. The revert is correct; git simply cannot see that the two touched the same change.
+
+**The trap is the default.** `gh pr update-branch` merges the base branch into the PR branch unless told otherwise — its own help text says so. Because `strict` makes the refresh mandatory whenever `main` moves under an open PR, the dangerous command runs by policy rather than by mistake.
+
+- **Refresh with** `gh pr update-branch --rebase <N>`, or `git fetch origin && git rebase origin/main`.
+- **Force-pushing your own un-shared branch afterwards is recoverable** → announce + proceed, per the doctrine above.
+- **Squash stays.** It gives one commit per plan on `main`, and merge commits are blocked by branch protection anyway.
+
+`development-lifecycle`'s stalled-PR shepherd passes `--rebase` itself; the rule above governs any refresh you run by hand.
+
+**A related consequence, unchanged by that fix:** commit-identity tests still lie about whether a branch has *landed* (`git merge-base --is-ancestor`, subject matching, `merge-tree`). When deciding whether a stale branch is safe to delete, file-level presence on `main` is the only reliable test.
+
+### Merging from a worktree — arm auto-merge, never `--delete-branch`
+
+**Never pass `--delete-branch` (`-d`) to `gh pr merge` from inside a worktree.** Applies to every repo on this device that uses worktrees — today `agentm` and `crickets`.
+
+**What it does.** To delete the *local* branch, `gh` first has to leave it — so it runs `git checkout main && git pull --ff-only` **in the worktree you are standing in**, then deletes the branch you were on. The worktree now holds `refs/heads/main`; its feature branch is gone; the session that spawned it is on `main` without having chosen to be. Seen twice on 2026-09-04 alone, in two different sessions.
+
+**The trap is the default.** `-d` is the obvious flag, and nothing in the flow needs it: both repos set `delete_branch_on_merge`, so GitHub deletes the remote branch itself the moment a PR merges. The only thing `-d` adds is the local `checkout main` — the harmful part.
+
+- **Default: arm auto-merge at open time and walk away** — `gh pr merge --auto --squash <N>` right after `gh pr create`. GitHub merges on green, deletes the remote branch, touches nothing local. This is what `/work` already does, and it is what "auto-merge on green" in the chip-session doctrine below means.
+- **A hand merge, when one is actually wanted now:** `gh pr merge --squash <N>`, no `-d`. The worktree and its local branch are cleaned up by worktree teardown, not by the merge.
+- **If a worktree is already stranded on `main`:** `git -C <worktree> checkout --detach` frees the ref and loses nothing — the working tree stays put; the slot can then be removed normally.
+
+`development-lifecycle`'s `doctor_worktrees.py` reports a linked worktree holding the integration branch as `stranded-on-main`, and `worktree_shepherd.py` detaches a clean one.
+
+**Why the primary clone does not stop this.** `~/Antigravity/agentm` is deliberately kept detached at `origin/main` — release commits are made there detached and pushed `HEAD:main` — so local `main` is never held anywhere and is always free for a worktree to take. That is fine: a stolen ref never blocks the primary. It just means the guard has to be the rule above, not a failing checkout.
+
+### Background-task chip sessions
+
+A session spun off from a background-task chip (`start_session` on an interactive desktop session, `spawn_task` in a scheduled-task session) carries the same authority as an explicit operator command for the task it names — clicking the chip **is** the "yes, do this" the generic ask-before-every-commit default requires. In any harness-installed repo (signal: `.harness/PLAN.md` or `.harness/ROADMAP.md` present — today `agentm` + `crickets`), a chip-spawned session runs its task to completion under the same recoverable → proceed doctrine as `/work` / `/release` (see the global CLAUDE.md's Push and confirmation): commit, push, open a PR, and — where the worktree-native carve-out already applies (agentm + crickets) — auto-merge on green required checks, then clean up the worktree/branch. Announce each step; don't wait for conversational confirmation on any of it.
+
+Stop and ask only when the task itself hits something in the **Explicit permission required** / **Prohibited** action categories, or the push doctrine's unrecoverable bucket above — the same exceptions that gate `/work`, not a lower bar. When the run finishes, say so and stop; the operator archives the completed plan/PR on their own schedule — don't wait around for that or nudge for it.
+
+Outside a harness-installed repo, a chip-spawned session has no plan/progress safety net to run against — keep the generic ask-before-commit default there.
+
+### GitHub `claude` contributor chip
+
+The user has accepted the residual `claude` entry in `mentionableUsers` / contributor sidebar on `alexherrero/agentm` and `alexherrero/sherwood` (the former from cache lag after a history rewrite, the latter anchored to immutable closed PR #23). Do not propose a GitHub Support ticket, PR deletion, or any further cleanup for this. If the topic comes up again, treat it as resolved unless the user explicitly reopens it.
 
 ## Core principles (why the harness looks like this)
 

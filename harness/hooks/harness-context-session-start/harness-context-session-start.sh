@@ -145,7 +145,7 @@ elif [[ ${#NAMED_PLANS[@]} -gt 0 ]]; then
                 echo "Active plan (.harness/active-plan -> $ACTIVE_BINDING): DANGLING - PLAN-$ACTIVE_BINDING.md not found, nor tasks/$ACTIVE_BINDING/plan.md; run doctor."
             fi
         fi
-        echo "Read the plan you own (or the .harness/active-plan one) before /work, /review, /release."
+        echo "Read the plan you own (or the .harness/active-plan one) before /work or /release."
     }
     SLUG="$(basename "$EVENT_CWD" 2>/dev/null || echo '?')"
     echo "[harness-context] injected ${#NAMED_PLANS[@]} named plan(s) for slug=$SLUG" >&2
@@ -156,7 +156,7 @@ elif [[ -n "$PLAN_PATH" && -n "$PROGRESS_PATH" && -f "$PLAN_PATH" && -f "$PROGRE
 [agentm] Project state for this repo lives in .harness/:
   PLAN.md:     $PLAN_PATH
   progress.md: $PROGRESS_PATH
-Read PLAN.md before answering plan-status questions or running /work, /review, /release.
+Read PLAN.md before answering plan-status questions or running /work or /release.
 EOF
     # Transparency line on stderr. Slug = basename of project root dir.
     SLUG="$(basename "$EVENT_CWD" 2>/dev/null || echo '?')"
