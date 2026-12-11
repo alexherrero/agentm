@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -376,5 +377,33 @@ func TestUnparseableResponsesAreErrors(t *testing.T) {
 		if _, err := extractJSON(raw); err == nil {
 			t.Errorf("extractJSON(%q) returned no error", raw)
 		}
+	}
+}
+
+// A directory pre-made at the shared name with open permissions must not be
+// used as it is: anyone who can write in it can put instructions in front of
+// the model.
+func TestAnOpenDirectoryAtTheSharedNameIsTightenedBeforeUse(t *testing.T) {
+	if os.Getuid() < 0 {
+		t.Skip("no unix permissions here")
+	}
+	tmp := t.TempDir()
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, tmp)
+	}
+	dir := filepath.Join(os.TempDir(), "agentm-neutral-cwd-"+strconv.Itoa(os.Getuid()))
+	if err := os.Mkdir(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	got, err := neutralCwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(got)
+	if fi.Mode().Perm()&0o077 != 0 {
+		t.Errorf("the shared directory is still open to others: %v", fi.Mode().Perm())
 	}
 }

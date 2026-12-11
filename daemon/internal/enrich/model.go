@@ -250,7 +250,7 @@ func (c *Caller) command(ctx context.Context, prompt, cwd string) *exec.Cmd {
 // writes here: no tool is offered, and no transcript is saved. And every call
 // removes the instruction files Claude Code would pick up before it runs,
 // so a file that did appear is gone by the next call. The directory is private
-// to the user and is not a symlink. Calls run concurrently and share it; it is
+// to the user (its mode is tightened to 0700, or the call refuses it) and is not a symlink. Calls run concurrently and share it; it is
 // only ever read.
 func neutralCwd() (string, error) {
 	name := "agentm-neutral-cwd"
@@ -271,6 +271,15 @@ func neutralCwd() (string, error) {
 	}
 	if !fi.IsDir() {
 		return "", fmt.Errorf("%s is not a directory", dir)
+	}
+	// MkdirAll accepts a directory that already exists, whoever made it and
+	// whatever its mode. On a shared /tmp another user could have made this
+	// name first and kept the right to write in it. Only the owner can
+	// chmod, so tightening the mode both repairs ours and refuses theirs.
+	if os.Getuid() >= 0 && fi.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return "", fmt.Errorf("%s is open to other users and is not ours to close: %w", dir, err)
+		}
 	}
 	for _, stray := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude"} {
 		if err := os.RemoveAll(filepath.Join(dir, stray)); err != nil {
