@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -109,7 +111,25 @@ func TestEmbedderSpawnPortStaysFreeWhenConfigURLIsSet(t *testing.T) {
 	}
 }
 
+// installModel puts an empty file where an installed model's weights would be,
+// in a home of its own. Discovery only asks whether the file is there.
+func installModel(t *testing.T) {
+	t.Helper()
+	home := emptyHome(t)
+	m, err := embed.Lookup(filepath.Join(home, ".local", "share", "agentm", "models"), embed.Known()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(m.Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.Path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEmbedderAttachDefaultPointsAtTheFixedPortWhenNothingElseResolves(t *testing.T) {
+	installModel(t)
 	got := embedderAttachDefault(embedderFlags{}, &config.Config{})
 	want := "http://127.0.0.1:8901"
 	if got != want {
@@ -119,6 +139,49 @@ func TestEmbedderAttachDefaultPointsAtTheFixedPortWhenNothingElseResolves(t *tes
 	// somewhere a bare search's default never looks.
 	if embed.DefaultAttachPort != 8901 {
 		t.Fatalf("embed.DefaultAttachPort = %d, this test's %q is now stale", embed.DefaultAttachPort, want)
+	}
+}
+
+// With no model installed and none named there is nothing to speak to the
+// resident embedder with, and nothing listening there either: `serve` starts no
+// embedder without a model. The default has to stay out of the way, because
+// resolveEmbedder reads a URL with no model as an operator's mistake and stops
+// the search — which is what every prompt on a fresh install got (GH #1034).
+func TestEmbedderAttachDefaultStaysEmptyWhenNoModelIsInstalledOrNamed(t *testing.T) {
+	emptyHome(t)
+	if got := embedderAttachDefault(embedderFlags{}, &config.Config{}); got != "" {
+		t.Fatalf("embedderAttachDefault = %q, want \"\" on a machine with no model", got)
+	}
+	sup, err := resolveEmbedder(&config.Config{EmbedEnabled: true}, embedderFlags{}, quietLogger())
+	if err != nil {
+		t.Fatalf("resolveEmbedder with no model and no URL: %v", err)
+	}
+	if sup.Available() {
+		t.Fatal("an embedder with no model reports itself available")
+	}
+}
+
+// A model named by flag or config is enough: attaching needs the model's name
+// and shape, not its weights on this machine.
+func TestEmbedderAttachDefaultHoldsWhenAModelIsNamedButNotInstalled(t *testing.T) {
+	emptyHome(t)
+	want := "http://127.0.0.1:8901"
+	if got := embedderAttachDefault(embedderFlags{model: embed.Known()[0]}, &config.Config{}); got != want {
+		t.Fatalf("embedderAttachDefault with -embed-model = %q, want %q", got, want)
+	}
+	if got := embedderAttachDefault(embedderFlags{}, &config.Config{EmbedModel: embed.Known()[0]}); got != want {
+		t.Fatalf("embedderAttachDefault with daemon.embed_model = %q, want %q", got, want)
+	}
+}
+
+// An address somebody did give, with no model to go with it, is still refused:
+// the fix is about the default, not about that message.
+func TestAGivenEmbedderURLWithNoModelIsStillRefused(t *testing.T) {
+	emptyHome(t)
+	_, err := resolveEmbedder(&config.Config{EmbedEnabled: true},
+		embedderFlags{url: "http://127.0.0.1:9"}, quietLogger())
+	if err == nil || !strings.Contains(err.Error(), "an embedder URL was given") {
+		t.Fatalf("err = %v, want the refusal of a URL with no model", err)
 	}
 }
 

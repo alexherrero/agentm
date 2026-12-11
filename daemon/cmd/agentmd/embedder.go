@@ -153,6 +153,17 @@ func embedderSpawnPort(f embedderFlags, cfg *config.Config) int {
 	return embed.DefaultAttachPort
 }
 
+// embedderHasModel reports whether resolution has a model to work with: one
+// named by -embed-model or daemon.embed_model, or one installed in the model
+// directory. It asks the same three places resolveEmbedder does, in its order.
+func embedderHasModel(f embedderFlags, cfg *config.Config) bool {
+	if f.model != "" || cfg.EmbedModel != "" {
+		return true
+	}
+	_, ok := embed.Discover(embed.DefaultModelDir())
+	return ok
+}
+
 // embedderAttachDefault is the URL a one-shot `agentmd search -mode hybrid`
 // should attach to when nothing more specific was given — the resident
 // `agentmd serve` daemon's own embedder, which embedderSpawnPort binds to this
@@ -164,8 +175,19 @@ func embedderSpawnPort(f embedderFlags, cfg *config.Config) int {
 // Returns "" once something already resolves an explicit target, leaving it
 // untouched — an operator's own -embedder-url or daemon.embedder_url is never
 // second-guessed.
+//
+// Returns "" too when there is no model, named or installed. That is every
+// machine straight after an install, since the installer fetches no model.
+// There is nothing to attach with, and `serve` on such a machine runs no
+// embedder to attach to. A default URL there is worse than useless:
+// resolveEmbedder reads "a URL and no model" as an operator's mistake and
+// refuses, so the default turned a search that should have answered from its
+// lexical arm into an error on every prompt (GH #1034).
 func embedderAttachDefault(f embedderFlags, cfg *config.Config) string {
 	if embedderAttachTarget(f, cfg) {
+		return ""
+	}
+	if !embedderHasModel(f, cfg) {
 		return ""
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d", embed.DefaultAttachPort)
