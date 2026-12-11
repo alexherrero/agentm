@@ -46,11 +46,13 @@ One JSON line per event, appended to `~/.agentm/telemetry/events-YYYYMM.jsonl` �
  "cost_usd": 0.0, "tags": {"plan": "...", "task": "...", "arc": "...", "grade": "..."}}
 ```
 
+A `session-cost` event is one session's lifetime snapshot for one model, re-emitted on each turn. Since crickets `tokens` 0.11.0 it also carries `by_day` (its cost split by the day of each message's own timestamp), and a sub-agent has its own event: `session_id` the agent, `parent_id` the session it ran under, plus `agent_type`. Events written earlier have none of these, and every reader treats them as optional.
+
 Every line carries `device` and `schema_version` from day one — if a second machine ever joins, the aggregator merges logs by device id, and a cheap field now saves a migration later. The harness stamps the plan and task tags at write time from its own active-plan marker and dispatch context. A `run-start` line also records the authorization grade the run was launched under, so the console and the morning report can show what authority it claimed — the grade policy itself lives with the control-plane plan.
 
 ### The rollup
 
-A scheduled runner job folds the raw events into a small SQLite file with per-plan, per-task, per-model, and per-window tables, reusing the five-hour bucketing the token-audit analyzer already has. A session's total that goes down is a corrected measurement: its earlier windows scale to the new total, so no window is negative and the windows still sum to the models. The log is the source of truth and the rollup is derived from it — if the aggregation logic changes, the rollup rebuilds from the events and loses nothing. The health dashboard's history file and the GitHub board mirror stay where they are; the console reads them alongside the rollup, and one read surface is enough.
+A scheduled runner job folds the raw events into a small SQLite file with per-plan, per-task, per-model, and per-window tables, reusing the five-hour bucketing the token-audit analyzer already has. A session's total that goes down is a corrected measurement: its earlier windows scale to the new total, so no window is negative and the windows still sum to the models. `by_plan`, `by_task` and `by_model` are each session's lifetime total, not a period's spend; `by_window` and `by_day` are period figures. `by_day` (day, kind `main` or `subagent`) sums the latest snapshot's own `by_day` per session and model, so a session's spend lands on the days it happened; an event without `by_day` is left out of it rather than booked to one day. The log is the source of truth and the rollup is derived from it — if the aggregation logic changes, the rollup rebuilds from the events and loses nothing. The health dashboard's history file and the GitHub board mirror stay where they are; the console reads them alongside the rollup, and one read surface is enough.
 
 ### The console
 
@@ -66,6 +68,8 @@ Each horizon reads the rollup at its own window and lands as a note under the me
 | Every 3 days | 3-day rollup |
 | Weekly | weekly rollup |
 | Monthly | trends across all of the above |
+
+The weekly, 3-day and monthly notes carry a **sub-agent share** line: sub-agent dollars over all dollars `by_day` captured in the lookback, with the number of days and the first day it covers, or "not captured yet" before any event carries `by_day`. The total on each note is still `by_window`'s.
 
 A window with no spend and no events writes no note and adds no history row. The monthly rung skips when its thirty-day total is empty and no history exists.
 
@@ -134,6 +138,8 @@ In an interactive session the gate keeps its shipped behavior: it asks the opera
 - Built by: `PLAN-observability-ledger` → `PLAN-observability-console` → `PLAN-autonomy-control-plane` (carries the launch-time grade statement + substrate decision) → `PLAN-board-tracking-model` (gated on the control-plane plan's first real team run) — staged in the vault `_harness/queued-plans/`
 
 ## Amendment log
+
+**2026-12-11 — spend by period, and sub-agents counted (agentm task 222, finding U4).** `parent_id` was null in all 22,466 events, so sub-agent spend was missing (8.07% of the 14 days to 2026-12-11), and "$6,740" summed each session's latest lifetime snapshot, booking spend back to September into a session's last month; snapshots before 2026-11-28 also counted streamed lines more than once. crickets `tokens` 0.11.0 now writes sub-agent events and `by_day`; the aggregator builds a `by_day` table from them and the digests show the sub-agent share; the console labels its total as lifetime. Reading transcripts, Nov 1 to Dec 11 comes to $5,306 ($4,789 main, $517 sub-agents) against the audit's $5,251. *Why not a backfill of the old events:* it rewrites live history, left as a follow-up. *Why not split a legacy event's lifetime total across days:* any split is a guess; it stays out of `by_day`. *Re-audit trigger:* `by_day` still empty a week after the tokens release, or a backfill run.
 
 **2026-11-08 — the daily email becomes one weekly email, with an urgent lane (agentm task 200).** The operator asked for AgentM's many status emails to get the treatment another system's status mail already had: one weekly email, HTML, concise, green / yellow / red, each status linking to its detail. Four weeks of mail held 28 daily emails, 4 field briefs, 4 alert emails and 28 GitHub CI emails, most of them deleted unread. The Delivery subsection's daily email is replaced by the weekly one; the daemon's alert email keeps only an allowlist (`health.UrgentCodes`) and logs each send to `urgent-log.jsonl` in the engine state dir, where the weekly email reads it. The design was chosen by the operator from agy drafts sent as real test emails. *Why not a daily digest in the new design:* the daily email was being deleted unread; what cannot wait a week has the urgent lane. *Why links to a web view and not `obsidian://`:* Gmail strips the `obsidian://` scheme from links (checked with a test email). *Re-audit trigger:* a week where something on the weekly email should have reached the operator sooner, which means the allowlist is missing a code.
 

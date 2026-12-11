@@ -21,6 +21,12 @@ a missing tokens plugin is a loud, non-zero-exit failure, not a silent no-op --
 the runner's own per-job outcome capture (`cycle._run_one`) already isolates
 one job's failure from the rest of the cycle.
 
+The rollup's `by_plan` / `by_task` / `by_model` tables are LIFETIME totals per
+session (the latest snapshot of each); only `by_window` and `by_day` are
+period figures. `by_day` (day, kind main or subagent) comes from events that
+carry their own `by_day` (crickets tokens 0.11.0 onward); older events lack it
+and are absent from that table, so a reader reports which days it covers.
+
 Only single-device merging exists today (every event log file under the
 telemetry dir is read as one corpus) -- multi-machine support is designed,
 not live, per the schema's own `device`/`schema_version` fields.
@@ -294,6 +300,11 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
             CREATE TABLE by_window (
                 window_start TEXT PRIMARY KEY, cost_usd REAL NOT NULL, event_count INTEGER NOT NULL
             );
+            CREATE TABLE by_day (
+                day TEXT NOT NULL, kind TEXT NOT NULL,
+                cost_usd REAL NOT NULL, event_count INTEGER NOT NULL,
+                PRIMARY KEY (day, kind)
+            );
             CREATE TABLE unpriced_models (
                 model TEXT PRIMARY KEY, total_tokens INTEGER NOT NULL, event_count INTEGER NOT NULL
             );
@@ -329,6 +340,28 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
                 uagg = unpriced_models.setdefault(model, [0, 0])
                 uagg[0] += total_tokens
                 uagg[1] += 1
+
+        # by_day: spend per calendar day and kind, from each latest snapshot's
+        # own `by_day` (its cost split by the day of each message's timestamp).
+        # Unlike by_plan / by_model, which are lifetime totals, this is a period
+        # figure. Kind is "subagent" when the event has a parent_id. An event
+        # written before the writer gained `by_day` is left out: it cannot be
+        # split by day, and guessing would book its whole history to one day.
+        by_day: dict[tuple, list] = {}
+        for e in ordered:
+            days = e.get("by_day")
+            if not isinstance(days, dict):
+                continue
+            kind = "subagent" if e.get("parent_id") else "main"
+            for day, cost in days.items():
+                if not isinstance(day, str) or not isinstance(cost, (int, float)):
+                    continue
+                dagg = by_day.setdefault((day, kind), [0.0, 0])
+                dagg[0] += float(cost)
+                dagg[1] += 1
+        for day, kind in sorted(by_day):
+            cost, count = by_day[(day, kind)]
+            conn.execute("INSERT INTO by_day VALUES (?, ?, ?, ?)", (day, kind, cost, count))
 
         for plan in sorted(by_plan):
             cost, count = by_plan[plan]
