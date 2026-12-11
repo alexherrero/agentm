@@ -1029,6 +1029,17 @@ class TheLessonLine(_Night):
         text, *_ = self.build()
         self.assertIn("— ⚠ dropped zero-mission-reborn 0571d1c4 (waited over 3 days)", text)
 
+    def test_failed_antigravity_digests_are_a_warning_with_the_reason(self):
+        why = "agy does not serve Gemini 3.8 Flash (Medium): error: invalid model selection"
+        self.lessons(self.night_run(agy_error=why))
+        text, *_ = self.build()
+        self.assertIn(f"— ⚠ Antigravity digests failed: {why}", text)
+
+    def test_a_good_night_gives_no_antigravity_warning(self):
+        self.lessons(self.night_run(agy_error=""))
+        text, *_ = self.build()
+        self.assertNotIn("Antigravity digests failed", text)
+
     def test_a_corrected_card_is_named_for_a_rewrite(self):
         run = self.night_run()
         run["projects"][0]["corrected"] = ["memory/semantic/morph-ball-unmorph-is-reserved-for-up.md"]

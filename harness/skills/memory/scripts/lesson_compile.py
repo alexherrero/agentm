@@ -1913,6 +1913,12 @@ def main(argv: "list | None" = None) -> int:
                                        dry_run=args.dry_run))
     out.setdefault("total_cost_usd", 0.0)
     print(json.dumps(out, sort_keys=True))
+    if out.get("agy_error") and not args.dry_run:
+        # The Claude half has run and the record is written; a non-zero exit
+        # is what turns the runner's watchdog for this job, so a night whose
+        # Antigravity digests all failed is not reported as healthy.
+        print(f"[lesson-compile] Antigravity digests failed: {out['agy_error']}", file=sys.stderr)
+        return 1
     return 0
 
 

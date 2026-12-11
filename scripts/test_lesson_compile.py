@@ -17,6 +17,7 @@ Run: python3 scripts/test_lesson_compile.py
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -1372,6 +1373,44 @@ class TestAntigravity(_Base):
         self.assertEqual(out["agy_error"], "all 1 Antigravity digests failed; the first said: "
                                            "error: print timeout after 3m0s")
         self.assertEqual(self.pending("alpha")[0]["attempts"], 1, "an ordinary failure still counts")
+
+    def test_a_failed_agy_night_exits_non_zero_after_the_claude_half_writes(self) -> None:
+        """The forced failure: agy serves no fitting model. The Claude half
+        still compiles and the record is written, the exit is 1 so the
+        runner's watchdog counts a failure, and the reason reaches the
+        morning note's Lessons line."""
+        self.stage("alpha", "t1", _NOW)
+        lc._append_jsonl(lc.pending_dir() / "alpha.jsonl", {
+            "host": lc.CLAUDE, "session": "s-alpha", "project": "alpha", "cwd": "",
+            "collected": _NOW.isoformat(), "text": "OPERATOR: the widget failed cold.", "hints": [],
+            "relayed": False})
+
+        class NoLightModel(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "models"]:
+                    return 0, "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n", ""
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        runner = NoLightModel(candidates=[])
+        real = lc.compile_night
+        with mock.patch.object(lc, "compile_night",
+                               lambda **kw: real(runner=runner, settings=lc.Settings(agy_enabled=True),
+                                                 now=_NOW, **kw)), \
+                mock.patch.object(lc, "collect", lambda **kw: {}), \
+                mock.patch.object(lc, "sort_recall_misses", lambda root: {}), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            code = lc.main(["night", "--vault-path", str(self.vault)])
+        self.assertEqual(code, 1)
+        self.assertIn("serves no Hydrogen or Flash model", err.getvalue())
+        printed = json.loads(out.getvalue().strip().splitlines()[-1])
+        self.assertIn("total_cost_usd", printed, "the runner still reads the night's cost")
+        self.assertTrue(runner.prompts("Draft the durable lessons"), "the Claude half still compiled")
+        last = lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]
+        self.assertIn("serves no Hydrogen or Flash model", last["agy_error"])
+        import morning_note
+        line = morning_note.lessons_line(morning_note.Night(now=0.0, start=0.0, lessons=last))
+        self.assertIn("⚠ Antigravity digests failed: agy serves no Hydrogen or Flash model", line[0])
 
     def test_a_good_night_has_no_agy_error(self) -> None:
         self.stage("alpha", "t1", _NOW)
