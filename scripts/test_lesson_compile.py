@@ -205,6 +205,35 @@ class TestBookmarks(_Base):
         self.assertIn("Then the beta fact", second["text"])
         self.assertNotIn("First the alpha fact", second["text"])
 
+    def test_a_temp_rooted_folder_is_not_collected(self) -> None:
+        """Task 219: the harness's own headless calls run from temp folders."""
+        for folder in ("-private-tmp-claude-501--Users-x-scratchpad", "-private-var-folders-ab-cd-T-hyde-neutral-q",
+                       "-tmp", "-private-tmp"):
+            self.transcript(folder, f"s-{len(folder)}", [_user("A temp fact."),
+                                                        _assistant("ok", [("Bash", {"command": "ls"})])],
+                            cwd=self.repo)
+        self.collect()
+        self.assertEqual(self.pending("alpha"), [])
+        marks = lc.load_bookmarks() or {}
+        self.assertFalse([k for k in marks if "tmp" in k or "folders" in k], marks)
+
+    def test_a_folder_that_only_mentions_tmp_is_still_collected(self) -> None:
+        self.transcript("-Users-x-code-tmp-notes", "s1", [_user("A real fact."),
+                                                          _assistant("ok", [("Bash", {"command": "ls"})])],
+                        cwd=self.repo)
+        self.collect()
+        self.assertEqual(len(self.pending("alpha")), 1)
+
+    def test_old_temp_marks_are_pruned_and_the_rest_kept(self) -> None:
+        mark = {"lines": 1, "size": 1, "host": lc.CLAUDE, "path": "/nowhere"}
+        lc._write_json(lc.bookmarks_path(), {
+            f"{lc.CLAUDE}:-private-tmp-claude-501--Users-x-scratchpad/s9": mark,
+            f"{lc.CLAUDE}:-private-var-folders-ab-cd-T-hyde-neutral-q/s8": mark,
+            f"{lc.CLAUDE}:-Users-x-code-alpha/s7": mark,
+            f"{lc.AGY}:a1": dict(mark, host=lc.AGY)})
+        self.collect()
+        self.assertEqual(sorted(lc.load_bookmarks()), [f"{lc.AGY}:a1", f"{lc.CLAUDE}:-Users-x-code-alpha/s7"])
+
     def test_nothing_new_stages_nothing(self) -> None:
         self.transcript("-x", "s1", [_user("Once."), _assistant("ok", [("Bash", {"command": "ls"})])], cwd=self.repo)
         self.collect()
@@ -1277,6 +1306,40 @@ class TestAntigravity(_Base):
             return 0, "digest", ""
         lc.digest_agy("x", model="m", runner=runner)
         self.assertEqual(seen["env"]["AGENTM_AGY_RECALL"], "off")
+
+    # ── a dropped slice can be queued again (task 219) ──
+
+    def drop_run(self, at, *sessions) -> None:
+        lc._append_jsonl(lc.state_dir() / "runs.jsonl", {
+            "at": at.isoformat(timespec="seconds"), "projects": [],
+            "dropped": [{"project": "alpha", "host": lc.AGY, "session": sid, "collected": "",
+                         "why": "digest failed 3 times: error"} for sid in sessions]})
+
+    def test_requeue_rebuilds_a_dropped_slice_from_its_transcript(self) -> None:
+        self.agy_transcript("a1", self.rows(str(self.repo)))
+        self.collect()
+        (lc.pending_dir() / "alpha.jsonl").unlink()  # the night dropped it
+        self.drop_run(_NOW - timedelta(days=10), "old1")
+        self.drop_run(_NOW - timedelta(days=1), "a1", "gone")
+        since = (_NOW - timedelta(days=2)).date().isoformat()
+        out = lc.requeue_dropped(memory_root=self.vault, since=since, now=_NOW)
+        self.assertEqual([e["session"] for e in out["queued"]], ["a1"])
+        self.assertEqual([(e["session"], e["why"]) for e in out["lost"]], [("gone", "its transcript is gone")])
+        (rec,) = self.pending("alpha")
+        self.assertEqual((rec["session"], rec.get("attempts"), rec["requeued"]), ("a1", None, True))
+        self.assertEqual(rec["collected"], _NOW.isoformat(timespec="seconds"), "a full window from now")
+        again = lc.requeue_dropped(memory_root=self.vault, since=since, now=_NOW)
+        self.assertEqual((again["queued"], [e["session"] for e in again["pending_already"]]), ([], ["a1"]))
+        self.assertEqual(len(self.pending("alpha")), 1)
+
+    def test_requeue_dry_run_writes_nothing(self) -> None:
+        self.agy_transcript("a1", self.rows(str(self.repo)))
+        self.collect()
+        (lc.pending_dir() / "alpha.jsonl").unlink()
+        self.drop_run(_NOW - timedelta(days=1), "a1")
+        out = lc.requeue_dropped(memory_root=self.vault, since="2000-01-01", now=_NOW, dry_run=True)
+        self.assertEqual([e["session"] for e in out["queued"]], ["a1"])
+        self.assertEqual(self.pending("alpha"), [])
 
     # ── the digest model comes from what agy serves (task 219) ──
 
