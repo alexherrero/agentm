@@ -1277,6 +1277,108 @@ class TestAntigravity(_Base):
         lc.digest_agy("x", model="m", runner=runner)
         self.assertEqual(seen["env"]["AGENTM_AGY_RECALL"], "off")
 
+    # ── the digest model comes from what agy serves (task 219) ──
+
+    SERVED = ("gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+              "gemini-3-hydrogen-medium\tGemini 3 Hydrogen (Medium)\n"
+              "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+              "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n"
+              "gemini-3.9-flash-medium\tGemini 3.9 Flash (Medium)\n")
+
+    def models(self, listing: str, code: int = 0):
+        def runner(argv, input_text=None, cwd=None, timeout=60, env=None):
+            assert argv == ["agy", "models"], argv
+            return code, listing, "" if code == 0 else "agy: not signed in"
+        return runner
+
+    def test_the_digest_model_is_the_newest_hydrogen_at_medium(self) -> None:
+        self.assertEqual(lc.choose_agy_model(self.models(self.SERVED)), ("Gemini 4 Hydrogen (Medium)", ""))
+
+    def test_flash_is_the_second_choice(self) -> None:
+        listing = "gemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-3.9-flash-medium\tGemini 3.9 Flash (Medium)\n"
+        self.assertEqual(lc.choose_agy_model(self.models(listing)), ("Gemini 3.9 Flash (Medium)", ""))
+
+    def test_no_fitting_model_is_a_reason_not_a_fallback(self) -> None:
+        model, why = lc.choose_agy_model(self.models("gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"))
+        self.assertEqual(model, "")
+        self.assertIn("serves no Hydrogen or Flash model", why)
+        model, why = lc.choose_agy_model(self.models("", code=1))
+        self.assertEqual(model, "")
+        self.assertIn("not signed in", why)
+
+    def test_a_configured_model_must_be_served(self) -> None:
+        runner = self.models(self.SERVED)
+        self.assertEqual(lc.choose_agy_model(runner, "gemini-4-neon-medium"), ("gemini-4-neon-medium", ""))
+        self.assertEqual(lc.choose_agy_model(runner, "Gemini 4 Neon (Medium)"), ("Gemini 4 Neon (Medium)", ""))
+        model, why = lc.choose_agy_model(runner, "Gemini 3.8 Flash (Medium)")
+        self.assertEqual(model, "")
+        self.assertIn("which agy does not serve", why)
+
+    def test_a_failed_digest_keeps_the_head_of_agys_error(self) -> None:
+        def runner(argv, input_text=None, cwd=None, timeout=60, env=None):
+            return 1, "", "error: the reason comes first\n" + "  Gemini 4 Neon (Medium)\n" * 60
+        d = lc.digest_agy("x", model="m", runner=runner)
+        self.assertTrue(d.error.startswith("error: the reason comes first"), d.error)
+        self.assertLessEqual(len(d.error), lc.AGY_ERROR_CHARS)
+
+    def test_with_no_model_nothing_is_digested_and_no_attempt_is_spent(self) -> None:
+        self.stage("alpha", "t1", _NOW)
+
+        class NoLightModel(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "models"]:
+                    return 0, "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n", ""
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        runner = NoLightModel(candidates=[])
+        out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(out["agy_digests"], 0)
+        self.assertEqual([a for a, _ in runner.calls if a[:2] == ["agy", "-p"]], [])
+        self.assertIn("serves no Hydrogen or Flash model", out["agy_error"])
+        (left,) = self.pending("alpha")
+        self.assertEqual(int(left.get("attempts") or 0), 0, "a setup fault spends no attempt")
+        self.assertEqual(lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]["agy_error"], out["agy_error"])
+
+    def test_agy_refusing_the_model_spends_no_attempt_and_stops_the_night(self) -> None:
+        self.stage("alpha", "t1", _NOW - timedelta(hours=2))
+        self.stage("alpha", "t2", _NOW - timedelta(hours=1))
+
+        class Refusing(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "-p"]:
+                    self.calls.append((list(argv), input_text))
+                    return 1, "", ("error: invalid model selection (--model \"X\"): model X is not recognized "
+                                   "as a known model or custom model in settings\nAvailable models:\n  Y\n")
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        runner = Refusing(candidates=[])
+        out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(len([a for a, _ in runner.calls if a[:2] == ["agy", "-p"]]), 1)
+        self.assertTrue(out["agy_error"].startswith("agy does not serve "), out["agy_error"])
+        self.assertIn("invalid model selection", out["agy_error"])
+        self.assertEqual([int(r.get("attempts") or 0) for r in self.pending("alpha")], [0, 0])
+        self.assertEqual(out["dropped"], [])
+
+    def test_every_digest_failing_is_the_nights_error(self) -> None:
+        self.stage("alpha", "t1", _NOW)
+
+        class TimingOut(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "-p"]:
+                    return 0, "", "error: print timeout after 3m0s"
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        out = self.compile(TimingOut(candidates=[]), settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(out["agy_error"], "all 1 Antigravity digests failed; the first said: "
+                                           "error: print timeout after 3m0s")
+        self.assertEqual(self.pending("alpha")[0]["attempts"], 1, "an ordinary failure still counts")
+
+    def test_a_good_night_has_no_agy_error(self) -> None:
+        self.stage("alpha", "t1", _NOW)
+        out = self.compile(FakeRunner(candidates=[]), settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(out["agy_error"], "")
+        self.assertEqual(out["agy_model"], "Gemini 3.9 Flash (Medium)")
+
 
 from engine_state_isolation import isolate_module  # noqa: E402
 

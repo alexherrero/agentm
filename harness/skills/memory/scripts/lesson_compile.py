@@ -30,7 +30,10 @@ moves the work to the night (task 199):
     touched. Lessons written earlier in the night are shown to each later
     project, so two projects do not file the same lesson twice.
   * **Antigravity.** agy transcripts are read with their own bookmarks and
-    pre-digested by the newest Flash through `agy -p`. Until
+    pre-digested through `agy -p` by a model `agy models` serves (the newest
+    of the first family in AGY_DIGEST_FAMILIES, or `lesson_compile.flash_model`
+    when it is set and served); with none, the night digests nothing and its
+    record says why. Until
     `lesson_compile.agy_enabled` is true the digests go to a dry report and
     never reach the compile.
   * **Auto-memory.** A PostToolUse hook records each note written under
@@ -120,7 +123,16 @@ AGY_MAX_ATTEMPTS = 3
 AGY_MIN_SLICE_CHARS = 600
 
 DEFAULT_MODEL = "sonnet"
-FLASH_FALLBACK = "Gemini 3.8 Flash (Medium)"
+# The model families an agy digest may use, in order of preference, each at
+# medium effort and newest version first. Hydrogen is Gemini's light tier
+# (cross-review.sh uses it for its wording passes); Flash was the light tier
+# before it. A night whose `agy models` list holds none of them digests
+# nothing and says why: there is no hardcoded fallback, because a model agy
+# no longer serves fails every call (the 12-01 outage).
+AGY_DIGEST_FAMILIES = ("Hydrogen", "Flash")
+# How much of agy's stderr a failed digest keeps. The head, not the tail:
+# agy prints the reason first and then, for a bad model, its whole model list.
+AGY_ERROR_CHARS = 300
 CLAUDE_TIMEOUT_SEC = 600
 AGY_TIMEOUT_SEC = 180
 
@@ -909,24 +921,51 @@ def run_claude(prompt: str, *, model: str, budget: float, runner) -> CallResult:
     return CallResult(text=str(res.get("result") or ""), cost_usd=cost)
 
 
-_FLASH = re.compile(r"^\S+\t(Gemini (\d+(?:\.\d+)*) Flash \(Medium\))\s*$")
+_AGY_MEDIUM = re.compile(r"^(\S+)\t(Gemini (\d+(?:\.\d+)*) (\w+) \(Medium\))\s*$")
+# What agy says first when it does not know the model it was given.
+_AGY_UNKNOWN_MODEL = ("invalid model selection", "not recognized as a known model")
 
 
-def newest_flash(runner) -> str:
-    """The newest Flash `agy models` serves, at medium effort; the fallback
-    when the list cannot be read."""
+def _head(text: str, n: int = AGY_ERROR_CHARS) -> str:
+    return (text or "").strip()[:n]
+
+
+def choose_agy_model(runner, configured: str = "") -> "tuple[str, str]":
+    """`(model, "")` for the model tonight's agy digests use, or `("", reason)`
+    when there is none. A configured model must be one `agy models` serves,
+    by its name or its id. Otherwise the newest medium-effort model of the
+    first family in AGY_DIGEST_FAMILIES that agy serves."""
     try:
-        code, out, _ = runner(["agy", "models"], timeout=60)
-    except Exception:
-        return FLASH_FALLBACK
-    best, best_v = FLASH_FALLBACK, ()
-    for line in out.splitlines() if code == 0 else []:
-        m = _FLASH.match(line.strip())
-        if m:
-            v = tuple(int(x) for x in m.group(2).split("."))
-            if v > best_v:
-                best, best_v = m.group(1), v
-    return best
+        code, out, err = runner(["agy", "models"], timeout=60)
+    except Exception as e:
+        return "", f"`agy models` failed ({type(e).__name__})"
+    if code != 0:
+        return "", f"`agy models` exited {code}: {_head(err) or 'no message'}"
+    rows = [line.strip().split("\t", 1) for line in out.splitlines() if "\t" in line]
+    if configured:
+        if any(configured in (r[0].strip(), r[1].strip()) for r in rows if len(r) == 2):
+            return configured, ""
+        return "", (f"lesson_compile.flash_model is {configured!r}, which agy does not serve: "
+                    "set it to a model `agy models` lists, or clear it")
+    for family in AGY_DIGEST_FAMILIES:
+        best, best_v = "", ()
+        for line in out.splitlines():
+            m = _AGY_MEDIUM.match(line.strip())
+            if m and m.group(4) == family:
+                v = tuple(int(x) for x in m.group(3).split("."))
+                if v > best_v:
+                    best, best_v = m.group(2), v
+        if best:
+            return best, ""
+    return "", ("agy serves no " + " or ".join(AGY_DIGEST_FAMILIES)
+                + " model at medium effort: set lesson_compile.flash_model to one `agy models` lists")
+
+
+def agy_model_unknown(error: str) -> bool:
+    """True when a digest failed because agy did not know the model: a fault
+    in the setup, not the session, so it does not count against the slice."""
+    low = (error or "").lower()
+    return any(k in low for k in _AGY_UNKNOWN_MODEL)
 
 
 AGY_DIGEST_PROMPT = """You are condensing one Antigravity session for a nightly memory compile.
@@ -948,7 +987,7 @@ def digest_agy(text: str, *, model: str, runner) -> CallResult:
     except Exception as e:
         return CallResult(error=f"agy failed ({type(e).__name__})")
     if code != 0 or not out.strip():
-        return CallResult(error=(err or "").strip()[-300:] or f"agy exited {code}")
+        return CallResult(error=_head(err) or f"agy exited {code}")
     return CallResult(text=out.strip())
 
 
@@ -1624,6 +1663,12 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     if only_project:
         projects = [p for p in projects if p == only_project]
     flash = ""
+    # Why tonight's agy digests failed as a whole: no model to choose, agy
+    # refusing the chosen one, or every digest erroring. Empty on a good night.
+    agy_error = ""
+    agy_chosen = False
+    agy_failed = 0
+    agy_first_failure = ""
     agy_dry: list = []
     agy_digests = 0
     reports = []
@@ -1654,13 +1699,26 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                 continue
             if len(s.get("text") or "") < AGY_MIN_SLICE_CHARS:
                 continue
-            if id(s) not in tonight:
+            if id(s) not in tonight or agy_error:
                 leftover.setdefault(project, []).append(s)
                 continue
+            if not agy_chosen:
+                agy_chosen = True
+                flash, agy_error = choose_agy_model(runner, settings.flash_model)
+                if agy_error:
+                    leftover.setdefault(project, []).append(s)
+                    continue
             agy_digests += 1
-            flash = flash or settings.flash_model or newest_flash(runner)
             d = digest_agy(s.get("text") or "", model=flash, runner=runner)
+            if d.error and agy_model_unknown(d.error):
+                # agy does not know the model: no slice is at fault, so none
+                # spends an attempt, and the rest of tonight's digests wait.
+                agy_error = f"agy does not serve {flash}: {d.error}"
+                leftover.setdefault(project, []).append(s)
+                continue
             if d.error:
+                agy_failed += 1
+                agy_first_failure = agy_first_failure or d.error
                 # A digest that failed (agy's print timeout, a quota refusal) is
                 # not a verdict on the session: the slice waits for the next
                 # night, until it has failed AGY_MAX_ATTEMPTS times.
@@ -1697,6 +1755,9 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         reports.append(rep)
         if not rep["error"] or rep["error"].startswith("filing"):
             done_projects.add(project)
+    if not agy_error and agy_digests and agy_failed == agy_digests:
+        agy_error = (f"all {agy_digests} Antigravity digests failed; the first said: "
+                     f"{agy_first_failure}")
     waiting = {p: len(leftover.get(p, []) if p in done_projects else pending.get(p, [])) for p in projects}
     waiting = {p: n for p, n in waiting.items() if n}
     if not dry_run:
@@ -1709,7 +1770,8 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         _append_jsonl(state_dir() / "runs.jsonl", {"at": now.isoformat(timespec="seconds"),
                                                    "projects": reports, "spent": round(night.spent, 4),
                                                    "night_cap_usd": settings.night_cap_usd,
-                                                   "agy_digests": agy_digests, "pending": waiting,
+                                                   "agy_digests": agy_digests, "agy_model": flash,
+                                                   "agy_error": agy_error, "pending": waiting,
                                                    "dropped": dropped})
     if agy_dry:
         out = state_dir() / "agy-dry" / f"{day}.jsonl"
@@ -1717,6 +1779,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             _append_jsonl(out, rec)
     return {"pass": "compile", "day": day, "dry_run": dry_run, "projects": reports,
             "agy_digests": agy_digests, "agy_enabled": settings.agy_enabled,
+            "agy_model": flash, "agy_error": agy_error,
             "pending": waiting, "dropped": dropped,
             "total_cost_usd": round(sum(r["cost_usd"] for r in reports), 4)}
 
