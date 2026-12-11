@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The insider-words check now blocks.** `check-all.sh` and the Linux workflow run `check-insider-words.py --strict`, so a task number, a plan number, the name of a past development phase or an internal name on the README or a published wiki page fails the change. The count on those pages is zero.
 - **The repository's GitHub page matches the README.** The About text now opens with "AgentM remembers." and says what AgentM is in one sentence, the website link opens the wiki, and the page carries twelve topics. A social preview image (`assets/agent-m/social-preview-1280.png`, 1280 by 640) is built from the README banner's design; its source is `assets/social-preview.html`, and `scripts/regenerate-banner.sh` renders it with the banners.
 
+### Fixed
+
+- **The prompt hook's search answers on a machine with no embedding model.** The installer fetches no model, so every fresh install is such a machine. There, the search the prompt hook runs before each message (`agentmd search -mode hybrid`) stopped with "an embedder URL was given but no model was named", and the hook fell back to its built-in search on every prompt. Nobody had given a URL: the search points itself at the memory service's embedder by default, and with no model that default was read as a mistake. The default now applies only when a model is named or installed. Without one the search answers from the words alone and says so, which is what the hook expects. An address someone does give, with no model to go with it, is still refused. A machine with a model installed behaves as before ([#1034](https://github.com/alexherrero/agentm/issues/1034)).
+
 ## [10.15.0] - 2026-12-09
 
 AgentM's Claude-driven checks now share one spend ledger capped at 10 dollars a night, the machinery doctor shows whether the cross-review CLIs are signed in, and a new wiki page says how AgentM works (tasks 212 and 213).
