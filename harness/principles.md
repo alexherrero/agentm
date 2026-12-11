@@ -17,13 +17,13 @@ This is the same discipline agentm's own memory engine applies to the agents it 
 
 ## 2. Phase-gated workflow over free-form conversation
 
-A single session should do exactly one of: scaffold, plan, implement, review, release. The boundaries exist because:
+A single session should do exactly one of: scaffold, plan, implement, release. The boundaries exist because:
 
 - Each phase has a different success criterion. Mixing them makes all of them worse.
 - Fresh context at each boundary is cheaper and more reliable than trying to compact across roles. ([Trail of Bits' fresh-session discipline](https://github.com/trailofbits/claude-code-config) — "interview first, implement second, in a clean session.")
 - When something goes wrong, you can see *which phase* broke.
 
-**The five verbs:** `setup / plan / work / review / release`, plus a `bugfix` pipeline for triage-first work. Borrowed from [Chachamaru127/claude-code-harness](https://github.com/Chachamaru127/claude-code-harness). Since the V5 unbundling, the phase loop itself ships from the companion crickets `development-lifecycle` plugin — this repo owns the state substrate and memory engine the phases run on, not the phase specs.
+**The verbs:** `setup / spec / plan / work / release`, with `/build-it` and `/create-it` doing each step and `--check` reviewing, plus a `bugfix` pipeline for triage-first work. Borrowed from [Chachamaru127/claude-code-harness](https://github.com/Chachamaru127/claude-code-harness). Since the V5 unbundling, the phase loop itself ships from the companion crickets `development-lifecycle` plugin — this repo owns the state substrate and memory engine the phases run on, not the phase specs.
 
 ## 3. Single-threaded for coherence, fan-out only for read-only breadth
 
@@ -37,7 +37,7 @@ But parallel *read-only* sub-agents are fine and often strictly better than sequ
 
 LLM judges are sycophantic under pressure and degrade >50% when rebutted ([Challenging the Evaluator, 2025](https://arxiv.org/html/2511.10871v1)). Typecheckers and tests are neither sycophantic nor expensive.
 
-**Ordering for the `/review` phase:**
+**Ordering for a review (`/build-it`'s passes and `/build-it --check`):**
 1. Typecheck
 2. Lint
 3. Unit tests
@@ -45,7 +45,7 @@ LLM judges are sycophantic under pressure and degrade >50% when rebutted ([Chall
 5. Build
 6. *Then* the adversarial LLM reviewer, for things the above can't see (API design, spec adherence, subtle logic, security issues without a lint rule).
 
-A `/review` that skips steps 1–5 is not a review.
+A review that skips steps 1–5 is not a review.
 
 ## 5. Adversarial review with "assume bugs" framing
 

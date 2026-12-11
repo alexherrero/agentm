@@ -28,7 +28,7 @@ A `SessionStart` event hook — installed machine-wide, so it fires in every pro
   [agentm] Project state for this repo lives in the vault, not in .harness/:
     PLAN.md:     <resolved path>
     progress.md: <resolved path>
-  Read PLAN.md before answering plan-status questions or running /work, /review, /release.
+  Read PLAN.md before answering plan-status questions or running /work or /release.
   ```
 
 - **Output block — named-plan mode** (additive; emitted when ≥1 `PLAN-<name>.md` exists). Keeps the `[agentm] Project state` opening (the `--live` doctor probe asserts that substring), then lists every plan and the active binding:
@@ -40,7 +40,7 @@ A `SessionStart` event hook — installed machine-wide, so it fires in every pro
     PLAN-foo.md            <resolved path>
     PLAN-bar.md            <resolved path>
   Active plan (.harness/active-plan -> foo): <resolved path>   (or "DANGLING - PLAN-foo.md not found" when unresolvable)
-  Read the plan you own (or the .harness/active-plan one) before /work, /review, /release.
+  Read the plan you own (or the .harness/active-plan one) before /work or /release.
   ```
 
 ## Antigravity equivalent

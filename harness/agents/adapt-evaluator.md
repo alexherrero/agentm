@@ -44,7 +44,7 @@ For each JSON:
 
 3. CROSS-REFERENCE against the operator's vault to judge fit:
    - personal-skills/<repo>/*.md (already-indexed skills — does this overlap?)
-   - personal-private/_always-load/*.md (operator's locked conventions —
+   - standards/*.md at the vault root (the always-load tier, operator's conventions —
      does this complement or contradict?)
    - projects/<slug>/docs/conventions.md (per-project conventions —
      does this fit the operator's tech stack?)
@@ -156,7 +156,7 @@ The `tools:` line cannot narrow Write to one folder, so writes outside this path
 ## What it never does
 
 - **Never writes to `crickets/skills/<x>/SKILL.md`.** Adapt-don't-import is architectural — only the operator authors real skills.
-- **Never writes to `personal-projects/`, `personal-skills/`, `_idea-incubator/`, `_always-load/`.** Watchlist is the only sink.
+- **Never writes outside `projects/agentm/_skill-watchlist/`.** The watchlist is the only sink.
 - **Never modifies the enriched candidate JSONs.** Those are Pass 1 artifacts; this sub-agent reads them, never writes them.
 - **Never invokes `/memory save` or `/memory evolve`.** The operator graduates a watchlist entry to a real skill by hand (the `/memory watchlist` command retired in 2026-10).
 - **Never enriches further via WebFetch.** Pass 1 owns GitHub API; Pass 2 owns judgment. Keeps the latency budget bounded + the verification surface narrow.
@@ -172,5 +172,4 @@ The `tools:` line cannot narrow Write to one folder, so writes outside this path
 
 - [`adapt_skills.py`](../skills/memory/scripts/adapt_skills.py) — Pass 1 Python pipeline that produces the enriched JSONs this sub-agent consumes.
 - [`discover_skills.py`](../skills/memory/scripts/discover_skills.py) — upstream fetcher whose diff files feed Pass 1.
-- [evaluator sub-agent](evaluator.md) — reference shape for the caller-supplies-inline-rubric pattern.
-- [MemoryVault discovery-mining part](../wiki/explanation/designs/memoryvault/parts/discovery-mining.md) — full architectural context including the adapt-don't-import locked design call.
+- [MemoryVault discovery-mining part](../../wiki/designs/memoryvault/parts/discovery-mining.md) — full architectural context including the adapt-don't-import locked design call.

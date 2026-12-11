@@ -252,7 +252,9 @@ class TestDevloopSlimRetired(unittest.TestCase):
         harness-required sub-agent set.
         """
         required_subagents = "adapt-evaluator"
-        phase_commands = "bugfix, plan, release, review, setup, work"
+        # Changed on purpose (agentm task 224, U17): /review retired; the doctor
+        # now names the nine real crickets development-lifecycle commands.
+        phase_commands = "bugfix, build-it, create-it, open, plan, release, setup, spec, work"
         review_agents = "adversarial-reviewer, adversarial-reviewer-cross, explorer"
         for rel in (
             "harness/skills/doctor.md",
@@ -268,7 +270,7 @@ class TestDevloopSlimRetired(unittest.TestCase):
             self.assertIn(
                 phase_commands,
                 text,
-                f"{rel}: the six phase commands `{phase_commands}` must be named "
+                f"{rel}: the phase commands `{phase_commands}` must be named "
                 "as crickets-provided (development-lifecycle).",
             )
             self.assertIn(

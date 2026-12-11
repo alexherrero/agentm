@@ -124,7 +124,7 @@ if ($briefRegistered) {
             Write-Output "Active plan (.harness/active-plan -> $activeBinding): DANGLING - PLAN-$activeBinding.md not found, nor tasks/$activeBinding/plan.md; run doctor."
         }
     }
-    Write-Output "Read the plan you own (or the .harness/active-plan one) before /work, /review, /release."
+    Write-Output "Read the plan you own (or the .harness/active-plan one) before /work or /release."
     $slug = Split-Path $eventCwd -Leaf
     [Console]::Error.WriteLine("[harness-context] injected $($namedPlans.Count) named plan(s) for slug=$slug")
 } elseif ($planPath -and $progressPath -and (Test-Path -LiteralPath $planPath) -and (Test-Path -LiteralPath $progressPath)) {
@@ -132,7 +132,7 @@ if ($briefRegistered) {
     Write-Output "[agentm] Project state for this repo lives in .harness/:"
     Write-Output "  PLAN.md:     $planPath"
     Write-Output "  progress.md: $progressPath"
-    Write-Output "Read PLAN.md before answering plan-status questions or running /work, /review, /release."
+    Write-Output "Read PLAN.md before answering plan-status questions or running /work or /release."
     $slug = Split-Path $eventCwd -Leaf
     [Console]::Error.WriteLine("[harness-context] injected vault paths for slug=$slug")
 } else {

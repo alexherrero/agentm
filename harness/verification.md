@@ -2,7 +2,7 @@
 
 How the harness verifies that work is actually done. Deterministic first, LLM second.
 
-## Deterministic gates (mandatory in `/review` and `/release`)
+## Deterministic gates (mandatory before a task's `[x]` and in `/release`)
 
 Run in order. Short-circuit on first failure — feed the full error output back to the implementer, don't summarize.
 
@@ -14,9 +14,9 @@ Run in order. Short-circuit on first failure — feed the full error output back
 
 These commands are defined per project in `.harness/init.sh` so every phase uses the same ones.
 
-## LLM review (in `/review` only, after deterministic gates pass)
+## LLM review (`/build-it`'s review passes and `/build-it --check`, after deterministic gates pass)
 
-The adversarial reviewer is invoked once deterministic gates are green. See [agents/adversarial-reviewer.md](agents/adversarial-reviewer.md) for the spec.
+The adversarial reviewer (crickets code-review's `adversarial-reviewer`) is invoked once deterministic gates are green.
 
 The reviewer looks for:
 - Spec adherence — does the change actually satisfy the active plan's task criteria (`PLAN.md` or `PLAN-<name>.md`)?

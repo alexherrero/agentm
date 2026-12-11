@@ -8,12 +8,12 @@ This project uses [agentm](https://github.com/alexherrero/agentm). The authorita
 
 ## Invocation surface
 
-Antigravity's native surface maps as follows. Since the V5 unbundling ([ADR 0011](../../wiki/decisions/0011-v5-unbundling-dev-loop.md)) the phase loop and the review sub-agents come from the companion crickets plugins, which install their own Antigravity surface; `agentm` itself ships the always-on operating contract plus the utility skills.
+Antigravity's native surface maps as follows. Since the V5 unbundling ([agentm HLD](../../wiki/designs/agentm-hld.md)) the phase loop and the review sub-agents come from the companion crickets plugins, which install their own Antigravity surface; `agentm` itself ships the always-on operating contract plus the utility skills.
 
 | Surface | Antigravity primitive | Provided by |
 |---|---|---|
-| Always-on operating contract | Rules (`.agents/rules/*.md`) | `agentm` |
-| Utility skills (doctor, memory, console) | Skills (`.agents/skills/<name>/SKILL.md`) | `agentm` |
+| Always-on operating contract | Rules (always-on) | `agentm` |
+| Utility skills (doctor, memory, console) | Skills (`<name>/SKILL.md`) | `agentm` |
 | Wiki authoring (`wiki-author`, `wiki-init`, `wiki-watch`) | Skills (slash commands `/<name>`) | crickets **wiki** |
 | Phase loop (`setup/plan/work/release/bugfix` + `spec/build-it/create-it`) | Skills (slash commands `/<name>`; `/development-lifecycle:plan` for `/plan`) | crickets **development-lifecycle** |
 | Review sub-agents (`explorer`, `evaluator`, `adversarial-reviewer`, `adversarial-reviewer-cross`, `security-auditor`) | Agents (`agents/*.md`) | crickets **code-review** / **development-lifecycle** |

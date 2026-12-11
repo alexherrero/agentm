@@ -740,7 +740,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--group",
         default="memory",
-        help="memory group (default: personal)",
+        help="memory group (default: memory)",
     )
     parser.add_argument(
         "--always-load",
@@ -792,8 +792,7 @@ def _resolve_vault_path(arg_vault_path: str | None) -> Path:
     """Resolve vault path per the documented chain.
 
     Order: --vault-path arg > MEMORY_ROOT env > error.
-    (The third level — ~/.config/crickets/memory.yml — is deferred to a
-    future task; documented in SKILL.md.)
+    (No config file is read; MEMORY_VAULT_PATH is accepted as an alias.)
     """
     if arg_vault_path:
         return Path(arg_vault_path).expanduser()
@@ -802,9 +801,7 @@ def _resolve_vault_path(arg_vault_path: str | None) -> Path:
         return Path(env_path).expanduser()
     raise FileNotFoundError(
         "No vault path resolved. Set --vault-path or the MEMORY_ROOT "
-        "environment variable. (Config-file resolution path "
-        "~/.config/crickets/memory.yml is documented but not yet "
-        "implemented as of v0.9.0; tracked for a future task.)"
+        "environment variable."
     )
 
 

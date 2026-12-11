@@ -1,12 +1,10 @@
 # Hooks
 
-Optional Claude Code hooks that strengthen the harness. Installed by `install.sh --hooks`.
-
-All hook scripts live in `.harness/hooks/` (per-project, editable). Hook *registration* lives in `.claude/settings.json`.
+Claude Code hooks that strengthen the harness. They ship in `harness/hooks/<name>/` and register machine-wide during a normal install (or through the agentm plugin's `hooks.json`). Each hook's contract is in its own `hook.md`; the notes below are the shape of the three that guard a work session.
 
 ## PostToolUse — verification after every Write/Edit
 
-After every Write or Edit, runs `.harness/verify.sh <file>`. Lets the harness's verification gates fire incrementally, not just at `/review` time.
+After every Write or Edit, runs `.harness/verify.sh <file>`. Lets the harness's verification gates fire incrementally, not just at review time.
 
 - Script: `.harness/verify.sh` (per-project — uncomment your stack's typecheck/lint)
 - Matcher: `Write|Edit`
@@ -16,7 +14,7 @@ After every Write or Edit, runs `.harness/verify.sh <file>`. Lets the harness's 
 
 Compaction (manual `/compact` or automatic) wipes most of the conversation. The hook appends a timestamped "compaction event" entry to `.harness/progress.md` so the post-compaction session has an explicit anchor in the durable state.
 
-- Script: `.harness/hooks/precompact.sh`
+- Script: `harness/hooks/compaction-marker/`
 - Matcher: `manual|auto`
 - Pure side-effect — never blocks compaction
 - stdin payload: `{ trigger: "manual"|"auto", custom_instructions: "..." }`
@@ -25,7 +23,7 @@ Compaction (manual `/compact` or automatic) wipes most of the conversation. The 
 
 Fires once when a session resumes after compaction. Outputs a reminder that points Claude at the active plan file (`.harness/PLAN.md`, or a named `PLAN-<name>.md`) and `.harness/progress.md`. Claude Code injects the stdout into the post-compaction context.
 
-- Script: `.harness/hooks/session-start-compact.sh`
+- Script: `harness/hooks/compaction-reanchor/`
 - Matcher: `compact` (does not fire on normal session start)
 
 ## Why both `PreCompact` and `SessionStart`
