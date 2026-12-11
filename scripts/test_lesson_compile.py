@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -216,6 +217,13 @@ class TestBookmarks(_Base):
         self.assertEqual(self.pending("alpha"), [])
         marks = lc.load_bookmarks() or {}
         self.assertFalse([k for k in marks if "tmp" in k or "folders" in k], marks)
+
+    def test_an_odd_tmpdir_does_not_make_every_folder_temp(self) -> None:
+        for tmpdir in ("/", "//", str(Path.home() / "tmp")):
+            with mock.patch.dict(os.environ, {"TMPDIR": tmpdir}):
+                self.assertFalse(lc.temp_folder("-Users-x-code-alpha"), tmpdir)
+                self.assertFalse(lc.temp_folder(re.sub(r"[^A-Za-z0-9]", "-", str(Path.home() / "tmp-notes"))))
+        self.assertTrue(lc.temp_folder("-private-var-folders-ab-cd-T-x"))
 
     def test_a_folder_that_only_mentions_tmp_is_still_collected(self) -> None:
         self.transcript("-Users-x-code-tmp-notes", "s1", [_user("A real fact."),
@@ -1331,6 +1339,36 @@ class TestAntigravity(_Base):
         again = lc.requeue_dropped(memory_root=self.vault, since=since, now=_NOW)
         self.assertEqual((again["queued"], [e["session"] for e in again["pending_already"]]), ([], ["a1"]))
         self.assertEqual(len(self.pending("alpha")), 1)
+
+    def test_requeue_moves_the_bookmark_so_collect_stages_nothing_twice(self) -> None:
+        path = self.agy_transcript("a1", self.rows(str(self.repo)))
+        self.collect()
+        (lc.pending_dir() / "alpha.jsonl").unlink()
+        with path.open("a", encoding="utf-8") as f:  # the conversation carries on
+            f.write(_lines(self.rows(str(self.repo))))
+        self.drop_run(_NOW - timedelta(days=1), "a1")
+        lc.requeue_dropped(memory_root=self.vault, since="2000-01-01", now=_NOW)
+        self.collect()
+        self.assertEqual([r["session"] for r in self.pending("alpha")], ["a1"], "one slice, not two")
+
+    def test_requeue_replaces_a_newer_pending_slice_of_the_same_session(self) -> None:
+        path = self.agy_transcript("a1", self.rows(str(self.repo)))
+        self.collect()
+        (lc.pending_dir() / "alpha.jsonl").unlink()  # the first slice dropped
+        with path.open("a", encoding="utf-8") as f:
+            f.write(_lines(self.rows(str(self.repo))))
+        self.collect()  # a newer slice of a1 is pending
+        newer = self.pending("alpha")[0]["text"]
+        self.drop_run(_NOW - timedelta(days=1), "a1")
+        out = lc.requeue_dropped(memory_root=self.vault, since="2000-01-01", now=_NOW)
+        self.assertEqual([e["session"] for e in out["queued"]], ["a1"])
+        (rec,) = self.pending("alpha")
+        self.assertTrue(rec["requeued"])
+        self.assertGreater(len(rec["text"]), len(newer), "the rebuild holds the dropped rows and the newer ones")
+
+    def test_requeue_needs_a_real_date(self) -> None:
+        with self.assertRaises(ValueError):
+            lc.requeue_dropped(memory_root=self.vault, since="12-01", now=_NOW)
 
     def test_requeue_dry_run_writes_nothing(self) -> None:
         self.agy_transcript("a1", self.rows(str(self.repo)))

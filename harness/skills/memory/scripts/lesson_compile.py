@@ -266,11 +266,11 @@ def agy_roots() -> list:
     return [gemini / "antigravity-cli", gemini / "antigravity", gemini / "antigravity-ide"]
 
 
-def _temp_roots() -> list:
-    roots = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]
-    if os.environ.get("TMPDIR"):
-        roots.append(os.environ["TMPDIR"].rstrip("/"))
-    return roots
+# The system's temp roots. `$TMPDIR` is not added: on macOS it is under
+# /var/folders already, and a TMPDIR someone set to `/` or under their home
+# would make real folders look like temp ones, because the folder name cannot
+# tell `/` from `-` (`~/tmp` would swallow `~/tmp-notes`).
+TEMP_ROOTS = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
 
 
 def temp_folder(folder: str) -> bool:
@@ -280,7 +280,7 @@ def temp_folder(folder: str) -> bool:
     sessions are the harness's own headless calls — a scratch-folder
     `claude -p`, a recall expansion — not conversations, and before task 219
     they were 2,818 of the night's 18,707 bookmarks."""
-    for root in _temp_roots():
+    for root in TEMP_ROOTS:
         enc = re.sub(r"[^A-Za-z0-9]", "-", root)
         if folder == enc or folder.startswith(enc + "-"):
             return True
@@ -747,18 +747,28 @@ def stage_record(s: Source, rows: list, *, memory_root, vault_root, scripted, no
 def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = False,
                     now: "datetime | None" = None) -> dict:
     """Queue again every slice a night dropped on or after `since` (a date,
-    `YYYY-MM-DD`), rebuilt from its transcript read from the top, with its
-    attempts reset, `collected` stamped now and `requeued` set, so it is not
-    aged out again. A session already pending is left alone, which makes a
-    second run a no-op. Returns what was queued and what could not be, and
-    why (task 219: the 62 slices the 12-01 model outage dropped)."""
+    `YYYY-MM-DD`), rebuilt from its transcript read from the top to its end,
+    with `collected` stamped now and `requeued` set, so it is not aged out
+    again. The rebuild replaces any slice of that session already pending (a
+    conversation carried on after its slice dropped has a newer one), and the
+    session's bookmark moves to the end it read, so the next collect does not
+    stage the same rows again. A session already rebuilt (`requeued` and
+    pending) is left alone, which makes a second run a no-op. Returns what was
+    queued and what could not be, and why (task 219: the 62 slices the 12-01
+    model outage dropped)."""
     import session_binding
     now = now or datetime.now(timezone.utc)
     vault_root = session_binding._vault_root(memory_root) if memory_root else None
+    try:
+        date.fromisoformat(since)
+    except (TypeError, ValueError):
+        raise ValueError(f"--since must be a date, YYYY-MM-DD, not {since!r}")
     marks = load_bookmarks() or {}
-    pending = {str(r.get("session")) for f in pending_dir().glob("*.jsonl") for r in _read_jsonl(f)}
+    pending = {f.stem: _read_jsonl(f) for f in sorted(pending_dir().glob("*.jsonl"))}
+    rebuilt = {str(r.get("session")) for rs in pending.values() for r in rs if r.get("requeued")}
     scripted = scripted_agy(now)
     out = {"queued": [], "pending_already": [], "lost": []}
+    moved: dict = {}
     seen = set()
     for run in _read_jsonl(state_dir() / "runs.jsonl"):
         if str(run.get("at") or "")[:10] < since:
@@ -769,21 +779,23 @@ def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = F
                 continue
             seen.add((host, sid))
             entry = {"host": host, "session": sid, "project": d.get("project") or ""}
-            if sid in pending:
+            if sid in rebuilt:
                 out["pending_already"].append(entry)
                 continue
             if host == AGY:
                 keys = [f"{AGY}:{sid}"]
             else:
-                keys = [k for k in marks if k.startswith(f"{CLAUDE}:") and k.endswith("/" + sid)]
+                keys = [k for k in marks if k.startswith(f"{CLAUDE}:") and k.endswith("/" + sid)
+                        and not _temp_key(k)]
             paths = [Path(str((marks.get(k) or {}).get("path") or "")) for k in keys]
             paths = [p for p in paths if str(p) not in ("", ".") and p.is_file()]
             if not paths:
                 out["lost"].append(dict(entry, why="its transcript is gone"))
                 continue
-            src = Source(host, keys[0], sid, paths[0])
+            key = next(k for k in keys if Path(str((marks.get(k) or {}).get("path") or "")) == paths[0])
+            src = Source(host, key, sid, paths[0])
             try:
-                rows, _ = read_new(src, None)
+                rows, new_mark = read_new(src, None)
             except OSError as e:
                 out["lost"].append(dict(entry, why=f"its transcript could not be read ({type(e).__name__})"))
                 continue
@@ -794,9 +806,19 @@ def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = F
                 continue
             rec["requeued"] = True
             out["queued"].append(dict(entry, project=rec["project"]))
-            pending.add(sid)
-            if not dry_run:
-                _append_jsonl(pending_dir() / f"{rec['project']}.jsonl", rec)
+            rebuilt.add(sid)
+            for proj in list(pending):
+                kept = [r for r in pending[proj] if str(r.get("session")) != sid]
+                if len(kept) != len(pending[proj]):
+                    pending[proj] = kept
+                    moved[proj] = True
+            pending.setdefault(rec["project"], []).append(rec)
+            moved[rec["project"]] = True
+            marks[key] = new_mark
+    if not dry_run and out["queued"]:
+        for proj in moved:
+            _write_lines(pending_dir() / f"{proj}.jsonl", pending[proj])
+        _write_json(bookmarks_path(), marks)
     return out
 
 
@@ -2017,7 +2039,11 @@ def main(argv: "list | None" = None) -> int:
         if not args.since:
             print("[lesson-compile] requeue-dropped needs --since YYYY-MM-DD", file=sys.stderr)
             return 2
-        out.update(requeue_dropped(memory_root=memory_root, since=args.since, dry_run=args.dry_run))
+        try:
+            out.update(requeue_dropped(memory_root=memory_root, since=args.since, dry_run=args.dry_run))
+        except ValueError as e:
+            print(f"[lesson-compile] {e}", file=sys.stderr)
+            return 2
     if args.command == "backfill-automemory":
         out.update(backfill_automemory(memory_root=memory_root, only_project=args.project,
                                        dry_run=args.dry_run))

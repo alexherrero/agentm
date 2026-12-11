@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`lesson_compile.py requeue-dropped --since DATE`** puts back every conversation a night dropped on or after DATE, rebuilt from its transcript, with its attempts reset, and keeps it waiting until it is digested. A conversation that is already waiting is left alone, and one whose transcript is gone is listed with the reason.
+- **`lesson_compile.py requeue-dropped --since DATE`** puts back every conversation a night dropped on or after DATE, rebuilt from its transcript, with its attempts reset, and keeps it waiting until it is digested. It replaces any newer waiting part of the same conversation and moves the conversation's bookmark to its end, so nothing is read twice. Running it again changes nothing, and a conversation whose transcript is gone is listed with the reason.
 - **Enrichment can say it cannot do the job.** Its answer may carry a `problem` field. Nothing is written to that card, it is not asked about again until it or the prompt changes, and the morning note lists what the model said.
 
 ### Changed
