@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -118,23 +119,50 @@ func TestTheCommandRunsFromANeutralDirectory(t *testing.T) {
 	}
 }
 
-// Call has to actually create that directory, not just accept one. A neutral cwd
-// the caller forgot to supply is the same bug with an extra step.
-func TestCallCreatesItsOwnNeutralDirectoryWithNothingAboveIt(t *testing.T) {
+// Every call runs in the same directory, and Call has to create it, not just
+// accept one: a neutral cwd the caller forgot to supply is the bug with an extra
+// step.
+//
+// Contract changed on purpose (task 221, audit finding U3). This test used to
+// assert a fresh directory per call that was removed afterwards. The working
+// directory is part of the prompt's prefix, so a new one per call meant no two
+// calls shared a cached prefix. What the test still holds is the guarantee the
+// fresh directory was for: nothing above it for Claude Code to load.
+func TestCallRunsEveryCallInOneSharedNeutralDirectoryWithNothingAboveIt(t *testing.T) {
+	tmp := t.TempDir()
+	// os.TempDir reads TMPDIR on unix and TMP/TEMP on Windows. The directory is
+	// made under the test's own, never under the real one.
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, tmp)
+	}
 	c := newStubCaller(t, stubOpts{cwd: true})
 
-	var got struct {
-		Cwd string `json:"cwd"`
+	cwdOf := func() string {
+		var got struct {
+			Cwd string `json:"cwd"`
+		}
+		if err := c.CallJSON(context.Background(), "prompt", &got); err != nil {
+			t.Fatalf("CallJSON: %v", err)
+		}
+		if got.Cwd == "" {
+			t.Fatal("the subprocess reported no working directory")
+		}
+		return got.Cwd
 	}
-	if err := c.CallJSON(context.Background(), "prompt", &got); err != nil {
-		t.Fatalf("CallJSON: %v", err)
+	first, second := cwdOf(), cwdOf()
+	if first != second {
+		t.Errorf("two calls ran in different directories (%s, %s), so their "+
+			"prompt prefixes differ and the cache shares nothing", first, second)
 	}
-	if got.Cwd == "" {
-		t.Fatal("the subprocess reported no working directory")
+	// Resolve symlinks (macOS /var is /private/var) before comparing.
+	want, _ := filepath.EvalSymlinks(tmp)
+	got, _ := filepath.EvalSymlinks(first)
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("the working directory %s is not under the test's temp %s", got, want)
 	}
 	// The guarantee is "no CLAUDE.md or AGENTS.md above this path". Walk up and
 	// check, rather than trusting that a temp directory is clean.
-	for dir := got.Cwd; ; {
+	for dir := first; ; {
 		for _, name := range []string{"CLAUDE.md", "AGENTS.md"} {
 			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 				t.Errorf("%s sits above the neutral cwd at %s", name, dir)
@@ -146,10 +174,96 @@ func TestCallCreatesItsOwnNeutralDirectoryWithNothingAboveIt(t *testing.T) {
 		}
 		dir = parent
 	}
-	// And it is cleaned up.
-	if _, err := os.Stat(got.Cwd); !os.IsNotExist(err) {
-		t.Errorf("the neutral directory survived the call: %s", got.Cwd)
+	// It is shared, so a call leaves nothing in it.
+	entries, err := os.ReadDir(first)
+	if err != nil {
+		t.Fatalf("the shared directory is gone after a call: %v", err)
 	}
+	if len(entries) != 0 {
+		t.Errorf("the shared directory is not empty after a call: %v", entries)
+	}
+}
+
+// The directory is shared and long-lived, so a file that lands in it must not
+// reach a later call. This is the risk the fresh directory per call guarded.
+func TestAnInstructionFileLeftInTheSharedDirectoryIsGoneBeforeTheNextCall(t *testing.T) {
+	tmp := t.TempDir()
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, tmp)
+	}
+	dir, err := neutralCwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	again, err := neutralCwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != dir {
+		t.Fatalf("a second look found a different directory: %s, %s", dir, again)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		t.Errorf("instruction files survived into the next call: %v", entries)
+	}
+}
+
+// Calls run concurrently (daemon.enrich_concurrency) and share the directory.
+func TestConcurrentCallsShareTheNeutralDirectoryWithoutTrouble(t *testing.T) {
+	tmp := t.TempDir()
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, tmp)
+	}
+	c := newStubCaller(t, stubOpts{cwd: true})
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var got struct {
+				Cwd string `json:"cwd"`
+			}
+			errs <- c.CallJSON(context.Background(), "prompt", &got)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("a concurrent call failed: %v", err)
+		}
+	}
+}
+
+// No tool is offered at all, so the prompt carries no tool definitions.
+func TestTheCommandOffersNoToolAtAll(t *testing.T) {
+	c := DefaultCaller("sonnet")
+	cmd := c.command(context.Background(), "a prompt", t.TempDir())
+
+	for i, a := range cmd.Args {
+		if a == "--tools" {
+			if i+1 >= len(cmd.Args) || cmd.Args[i+1] != "" {
+				t.Fatalf("--tools is not followed by the empty value: %v", cmd.Args)
+			}
+			// The value must be followed by another flag, or the CLI's
+			// variadic --tools would swallow it as a tool name.
+			if i+2 >= len(cmd.Args) || !strings.HasPrefix(cmd.Args[i+2], "--") {
+				t.Errorf("--tools \"\" is not followed by a flag: %v", cmd.Args)
+			}
+			return
+		}
+	}
+	t.Errorf("no --tools flag, so the call is offered the CLI's whole default tool "+
+		"set and bills for its definitions: %v", cmd.Args)
 }
 
 func TestTheCommandBlocksEveryToolThatReachesDiskOrNetwork(t *testing.T) {

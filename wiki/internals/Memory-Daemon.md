@@ -868,15 +868,18 @@ processed; see [Usage, printed and recorded](#usage-printed-and-recorded).
 
 ### What the call keeps out
 
-Each call is a `claude -p` subprocess, isolated four ways in
+Each call is a `claude -p` subprocess, isolated five ways in
 `Caller.command` and `Caller.Call` (`daemon/internal/enrich/model.go:130-229`):
 
 | Measure | How | What it keeps out |
 |---|---|---|
 | Hooks | `--settings '{"disableAllHooks":true}'` | this project's recall hooks, which would query the daemon and put the vault into the prompt that is rewriting it |
 | MCP servers | `--strict-mcp-config --mcp-config '{"mcpServers":{}}'` | every MCP server the operator has configured, with its tool definitions |
-| Working directory | a fresh temporary directory per call (`agentm-neutral-cwd-*`) | any `CLAUDE.md` or `AGENTS.md` above the daemon's own directory |
+| Working directory | one shared empty directory, `agentm-neutral-cwd-<uid>` under the temporary directory, cleared of `CLAUDE.md`, `AGENTS.md` and `.claude` before each call | any `CLAUDE.md` or `AGENTS.md` above the daemon's own directory |
+| Tools | `--tools ""`, with the named-tool denials kept beside it | every built-in tool, and its definition in the prompt |
 | Transcript | `--no-session-persistence` | the note, from `~/.claude/projects/`, where Claude Code would save the call as a plaintext transcript outside the vault |
+
+The working directory is one directory for every call, not one each: it is part of the prompt's prefix, and a fresh one per call meant no two calls shared a cached prefix. Over the 30 days before 2026-12-11 each call wrote about 21,600 tokens to the cache and read about 20,800.
 
 A missing measure fails silently, because the call still returns a
 well-formed answer, so `model_test.go` asserts each one on the command
