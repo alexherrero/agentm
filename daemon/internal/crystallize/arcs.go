@@ -156,6 +156,7 @@ func arcPrompt(c Cluster, now time.Time) string {
 	for i, s := range c.Sources {
 		b.WriteString(sourceBlock(i, s))
 	}
+	b.WriteString(plainEnglishSection())
 	b.WriteString(`Answer with one JSON object.
 
 Write the arc's synthesis — what the whole of this turned out to be about, that

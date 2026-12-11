@@ -35,6 +35,11 @@
 #   agy-adapter  — adapters/antigravity/hooks/_agy_hook_adapter.py (crickets'
 #                  Antigravity hook adapter, vendored so agentm needs no
 #                  crickets) still hashes to the sha256 its UPSTREAM pin records.
+#   plain-english — harness/skills/memory/plain-english.md, the one definition
+#                  of plain English for memory cards, is the same text as the
+#                  memory service's built-in copy (daemon/internal/style/) and
+#                  as the block the claude.ai inbox prompt carries between its
+#                  plain-english markers (templates/inbox-card-prompt.md).
 #
 # Retired with the per-project install: the `wiki-publish-transform` and
 # `workflow` modes both guarded template copies that existed only to be
@@ -54,7 +59,7 @@ set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-MODES=(lib vault-lock corpus-gate storage-seam hook-config agy-adapter)
+MODES=(lib vault-lock corpus-gate storage-seam hook-config agy-adapter plain-english)
 
 _sha_cmd() {
   # SHA-256 tool: prefer sha256sum (Linux/coreutils, Git Bash on Windows),
@@ -299,6 +304,53 @@ mode_agy_adapter() {
   return 0
 }
 
+# ── plain-english: the one definition and its two copies ────────────────────
+# harness/skills/memory/plain-english.md is read directly by the Python writers.
+# The memory service ships without the repo's text files, so it builds in a
+# copy; the claude.ai inbox prompt is pasted by hand, so it carries one too.
+# Line endings are ignored, because a Windows checkout may convert them.
+mode_plain_english() {
+  local src="$REPO_ROOT/harness/skills/memory/plain-english.md"
+  local go_copy="$REPO_ROOT/daemon/internal/style/plain-english.md"
+  local inbox="$REPO_ROOT/templates/inbox-card-prompt.md"
+  local f
+  for f in "$src" "$go_copy" "$inbox"; do
+    if [[ ! -f "$f" ]]; then
+      echo "check-vendored-parity[plain-english]: missing $f" >&2
+      return 2
+    fi
+  done
+  local TMPDIR; TMPDIR="$(mktemp -d)"
+  tr -d '\r' < "$src" > "$TMPDIR/src"
+  tr -d '\r' < "$go_copy" > "$TMPDIR/go"
+  tr -d '\r' < "$inbox" \
+    | sed -n '/^<!-- plain-english:begin -->$/,/^<!-- plain-english:end -->$/p' \
+    | sed -e '1d' -e '$d' | grep -v '^```' > "$TMPDIR/inbox"
+  local drift=0
+  if [[ ! -s "$TMPDIR/inbox" ]]; then
+    echo "check-vendored-parity[plain-english]: $inbox has no plain-english block" >&2
+    rm -rf "$TMPDIR"
+    return 2
+  fi
+  if ! diff -q "$TMPDIR/src" "$TMPDIR/go" >/dev/null 2>&1; then
+    echo "check-vendored-parity[plain-english]: DRIFT — $go_copy differs from $src" >&2
+    diff -u "$TMPDIR/src" "$TMPDIR/go" >&2 || true
+    drift=1
+  fi
+  if ! diff -q "$TMPDIR/src" "$TMPDIR/inbox" >/dev/null 2>&1; then
+    echo "check-vendored-parity[plain-english]: DRIFT — the inbox prompt's plain-english block differs from $src" >&2
+    diff -u "$TMPDIR/src" "$TMPDIR/inbox" >&2 || true
+    drift=1
+  fi
+  rm -rf "$TMPDIR"
+  if [[ "$drift" -ne 0 ]]; then
+    echo "  Edit $src, then copy it to the other two places." >&2
+    return 1
+  fi
+  echo "check-vendored-parity[plain-english]: clean (the memory service's copy and the inbox prompt's block match the definition)"
+  return 0
+}
+
 # ── workflow: templated dir vs active dir, wildcard byte-compare ───────────
 
 # ── dispatcher ───────────────────────────────────────────────────────────────
@@ -325,6 +377,7 @@ main() {
       storage-seam) mode_storage_seam ;;
       hook-config)  mode_hook_config ;;
       agy-adapter)  mode_agy_adapter ;;
+      plain-english) mode_plain_english ;;
       # A mode named in MODES but missing an arm here reached this point
       # silently and passed, which is how a parity check reports clean on a
       # pair it never compared. Unknown modes are a setup error, not a pass.

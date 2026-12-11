@@ -340,6 +340,14 @@ class PromptTests(Base):
         self.assertIn("untrusted", prompt.lower())
         self.assertIn("Do not ask any", prompt)
 
+    def test_the_prompt_asks_for_plain_english(self):
+        # A kept item becomes a card, so its write-up follows the one
+        # plain-English definition every card writer shares.
+        import plain_english
+        fb_runner = FakeRunner(stream([_item(1)]))
+        self.run_brief(fb_runner)
+        self.assertIn(plain_english.text(), fb_runner.claude[0]["input"])
+
     def test_the_prompt_names_what_was_already_shown(self):
         fb.record_seen(self.state, ["https://example.com/already"], today=date(2026, 10, 1))
         r = FakeRunner(stream([_item(1)]))

@@ -599,6 +599,21 @@ class TestCompile(_Base):
         self.assertIn("Two rules learned in the same session are two candidates", draft)
         self.assertNotIn("fold related notes into one lesson", draft)
 
+    def test_both_prompts_ask_for_plain_english(self) -> None:
+        # The draft writes the lesson and the conversation records; the
+        # decision writes the card's body and any addition. Both carry the one
+        # plain-English definition, and nothing about what is decided changes.
+        import plain_english
+        self.stage()
+        runner = FakeRunner(candidates=[_cand()], actions=[{"candidate": 1, "action": "drop", "why": "known"}])
+        self.compile(runner)
+        (draft,) = runner.prompts("Draft the durable lessons")
+        (decide,) = runner.prompts("You are deciding")
+        for prompt in (draft, decide):
+            self.assertIn(plain_english.text(), prompt)
+        self.assertIn("every title, lesson and outcome in plain English", draft)
+        self.assertIn("every title, body and added text in plain English", decide)
+
     def test_the_decision_keeps_a_second_lesson_out_of_an_addition(self) -> None:
         self.stage()
         existing = self.vault / "memory" / "procedural" / "warm-the-widget-cache.md"

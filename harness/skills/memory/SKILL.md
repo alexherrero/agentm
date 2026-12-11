@@ -56,6 +56,8 @@ Auto-recall happens via the [SessionStart + UserPromptSubmit hooks](https://gith
 
 Synchronously writes a markdown entry to MemoryVault. File write returns immediately (<50ms target). There is no indexing step: the vector index a save used to enqueue against was removed (see [the week-1 experiment design](../../../wiki/designs/agentm-rescope-week1-experiment.md)), and recall searches the corpus itself.
 
+Write the entry in plain English, as [`plain-english.md`](plain-english.md) beside this file says: its title, its summary and its text.
+
 #### Invocation
 
 ```
@@ -362,6 +364,8 @@ python3 "$AGENTM/harness/skills/memory/scripts/ingest.py" <url-or-file> \
 ### `/memory evolve`
 
 Atomic archive-and-replace primitive that prevents memory rot when preferences change. The old entry gets archived with `status: superseded`; the new entry takes the old entry's place (in-place by default; renamed slot via `--new-slug` for evolutions that also rename). Both files cross-link via `supersedes` / `superseded_by` frontmatter so the supersession graph is queryable. Recall filters skip `status: superseded` entries by default (documented contract — implemented in the recall engine, plan #7a part 2).
+
+Write the new entry in plain English, as [`plain-english.md`](plain-english.md) says.
 
 #### Invocation
 
