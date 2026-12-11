@@ -104,10 +104,16 @@ if ($briefRegistered) {
     if ($planPath) {
         Write-Output ("  {0,-22} {1}" -f "PLAN.md", $planPath)
     }
-    foreach ($pf in $namedPlans) {
+    # At most 25 are listed: the host replaces a hook's output over 10,000
+    # characters with a preview, and a project with hundreds of task plans would
+    # pass that on this list alone. The active plan is named below either way.
+    foreach ($pf in ($namedPlans | Select-Object -First 25)) {
         # A task's plan is tasks/<slug>/plan.md (agentm-vault plan 09).
         $pfName = if ($pf -match '[\\/]tasks[\\/]([^\\/]+)[\\/]plan\.md$') { "tasks/$($Matches[1])" } else { Split-Path $pf -Leaf }
         Write-Output ("  {0,-22} {1}" -f $pfName, $pf)
+    }
+    if ($namedPlans.Count -gt 25) {
+        Write-Output ("  ... and {0} more (the active plan is named below)" -f ($namedPlans.Count - 25))
     }
     # Active-plan binding — resolved by list-plans from .harness/active-plan.
     if ($activeBinding) {

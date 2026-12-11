@@ -117,8 +117,18 @@ elif [[ ${#NAMED_PLANS[@]} -gt 0 ]]; then
         # Unnamed singleton first (only if it exists), then named alphabetically.
         # Each plan's progress is its progress-<name>.md.
         [[ -n "$PLAN_PATH" ]] && printf '  %-22s %s\n' "PLAN.md" "$PLAN_PATH"
+        # At most 25 are listed: the host replaces a hook's output over 10,000
+        # characters with a preview, and a project with hundreds of task plans
+        # would pass that on this list alone. The active plan is named below
+        # whether or not it is listed here.
+        _listed=0
         for _pf in "${NAMED_PLANS[@]}"; do
+            if (( _listed >= 25 )); then
+                printf '  ... and %d more (the active plan is named below)\n' $(( ${#NAMED_PLANS[@]} - 25 ))
+                break
+            fi
             printf '  %-22s %s\n' "$(_plan_label "$_pf")" "$_pf"
+            _listed=$(( _listed + 1 ))
         done
         # Active-plan binding — resolved by list-plans from .harness/active-plan.
         # A binding whose plan file is absent in the output is dangling — surfaced, not fatal.

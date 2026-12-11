@@ -643,7 +643,7 @@ func cmdCapture(args []string) error {
 	instructions := fs.String("instructions", "",
 		"an operator-typed action to run after absorb; typed here and nowhere else")
 	tags := fs.String("tags", "", "comma-separated tags")
-	aliases := fs.String("aliases", "", "comma-separated alternate phrasings")
+	aliases := fs.String("aliases", "", "comma-separated other names the note itself uses")
 	source := fs.String("source", "", "how it arrived: operator-direct | conversation | external-fetch | email")
 	sourceID := fs.String("source-id", "",
 		"the unit it was mined from, as <namespace>:<ref>")

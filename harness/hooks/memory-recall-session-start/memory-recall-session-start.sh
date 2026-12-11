@@ -162,11 +162,13 @@ printf '%s' "$PAYLOAD" | "$AGENTM_PY" "$RECALL_PY" session-start --stdin-payload
 # boot. orchestration_briefing.py is a sibling of recall.py in the same memory
 # scripts dir.
 BRIEFING_PY="$AGENTM_ROOT/harness/skills/memory/scripts/orchestration_briefing.py"
+# The always-load text is held to 8,000 characters; the briefing gets 1,000 more,
+# so the two together stay under the 9,000-character cap.
 if [[ -f "$BRIEFING_PY" && "$HOST_IS_CLAUDE" == 1 ]]; then
     if [[ -n "${MEMORY_ROOT:-}" ]]; then
-        "$AGENTM_PY" "$BRIEFING_PY" --vault-path "$MEMORY_ROOT" 2>/dev/null || true
+        "$AGENTM_PY" "$BRIEFING_PY" --vault-path "$MEMORY_ROOT" 2>/dev/null | head -c 1000 || true
     else
-        "$AGENTM_PY" "$BRIEFING_PY" 2>/dev/null || true
+        "$AGENTM_PY" "$BRIEFING_PY" 2>/dev/null | head -c 1000 || true
     fi
 fi
 

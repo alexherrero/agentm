@@ -591,7 +591,7 @@ func toolSpecs(r *rules.Rules) []map[string]any {
 					},
 					"aliases": map[string]any{
 						"type": "array", "items": map[string]any{"type": "string"},
-						"description": "Alternate phrasings someone might later search for. Indexed above the body — this is the direct fix for asking in words the note does not contain.",
+						"description": "Other names the note itself uses for its subject. Indexed above the body. Leave it empty when the note uses none: a name nobody wrote in the note does not belong here.",
 					},
 					"source": map[string]any{
 						"type": "string",

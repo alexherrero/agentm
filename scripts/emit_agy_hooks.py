@@ -31,7 +31,7 @@ rest with `<truncated N bytes>` (measured on agy 1.4.12 with English text and wi
 hex text: the stored message was the same length both times, so it is a character
 cap, not a token cap). Left at 20,000 the engine would hand agy a message it then
 cuts mid-entry. For agy, SessionStart keeps a default of 10,000 (about 40 KB, leaving room
-for header lines) so the ~25 KB always-load payload is not truncated, while PreInvocation
+for header lines) so an always-load payload is not truncated (it is held to 9,000 characters regardless), while PreInvocation
 (per-message prompt recall) defaults to 5,000 to conserve context on prompt turns. A
 `RECALL_TOKEN_BUDGET` already in the environment wins.
 
@@ -87,7 +87,7 @@ _AGENTM_AGENTS = frozenset(
 
 # Estimated tokens (the engine counts characters / 4) one agy injection may carry:
 # about 40 KB, under the 49,309-character cut agy makes. See the module docstring.
-# SessionStart keeps 10,000 so the always-load set (~25 KB) is never truncated.
+# SessionStart keeps 10,000; the always-load text is held to 9,000 characters regardless.
 # PreInvocation (per-message prompt recall) defaults to 5,000 to conserve context on prompt turns.
 AGY_SESSION_START_TOKEN_BUDGET = 10_000
 AGY_PROMPT_SUBMIT_TOKEN_BUDGET = 5_000

@@ -466,10 +466,16 @@ model_exempt_spaces: []
 # of every arm at once, so both use it rather than a second list that would
 # have to be held to the same walkers.
 #
+# A third area is retired text: `standards/voice/retired/` holds voice rules the
+# operator has withdrawn, kept on disk for the record. A retired rule that a
+# search can still serve reads as a live one, and recall served them as the
+# current house voice (audit finding U40, 2026-12-11).
+#
 # Matched by path from the vault root, directory and everything under it.
 recall_exempt_areas:
   - personal/Home/Important Docs
   - standards/templates
+  - standards/voice/retired
 
 # Two narrower walls are kept per project, in its `project.yaml`, because they
 # depend on who is asking: `recall_excludes:` keeps the projects it names out of

@@ -113,23 +113,38 @@ def claude_payload(event: str, p: dict, workspace: str) -> dict:
     return out
 
 
-def _state_file(conversation_id: str) -> Path:
-    key = hashlib.sha256(conversation_id.encode("utf-8")).hexdigest()[:16]
+def _state_file(conversation_id: str, hook_id: str = "") -> Path:
+    """The "already handed over" record for one hook in one conversation.
+
+    Keyed by the hook as well as the conversation: every UserPromptSubmit hook
+    runs on the same PreInvocation event, and a record shared between them lets
+    the first hook to run mark the message seen for all the others, so only one
+    of them ever answers a given message.
+    """
+    key = hashlib.sha256(
+        f"{conversation_id}\0{hook_id}".encode("utf-8")).hexdigest()[:16]
     d = Path(tempfile.gettempdir()) / "crickets-agy-hooks"
     d.mkdir(parents=True, exist_ok=True)
     return d / f"{key}.last-prompt"
 
 
-def already_seen_prompt(p: dict) -> bool:
-    """True when this user message has already been handed to the hook.
+def hook_id(plugin_dir: str, cmd: list[str]) -> str:
+    """Names one registered hook: its plugin and the command it runs."""
+    return f"{Path(plugin_dir).name}\0{' '.join(cmd)}"
+
+
+def already_seen_prompt(p: dict, hook: str = "") -> bool:
+    """True when this user message has already been handed to this hook.
 
     agy's PreInvocation fires before every model call in a turn; Claude's
     UserPromptSubmit fires once per user message. Record a hash of the
-    message per conversation and say "seen" for every call after the first.
+    message per conversation and hook, and say "seen" for every call after the
+    first. `hook` is `hook_id(...)`; hooks that share an event each keep their
+    own record, so one of them cannot silence the others.
     """
     text = p.get("lastUserInput") or ""
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    f = _state_file(p.get("conversationId") or "no-conversation")
+    f = _state_file(p.get("conversationId") or "no-conversation", hook)
     try:
         if f.read_text(encoding="utf-8") == digest:
             return True
@@ -303,7 +318,7 @@ def main(argv: list[str]) -> int:
             text = take_feedback(payload)
             _answer({"injectSteps": [{"ephemeralMessage": text}]} if text else {})
             return 0
-        if event == "UserPromptSubmit" and already_seen_prompt(payload):
+        if event == "UserPromptSubmit" and already_seen_prompt(payload, hook_id(plugin_dir, cmd)):
             _answer(no_opinion(event))
             return 0
         workspace = _workspace(payload)
