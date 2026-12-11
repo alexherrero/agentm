@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -40,10 +41,14 @@ type Caller struct {
 	Timeout time.Duration
 	// MaxTurns caps the conversation.
 	//
-	// Not 1. Tool use is already blocked by the disallowed-tools list, and the
-	// Python pass this is ported from found that a batch whose honest answer is
-	// "skip all of these" reliably needs a second turn — capping at one turned
-	// 132 of those into hard errors instead of into skips.
+	// Still 4, with no tool offered at all (see noTools). The Python pass this
+	// is ported from found that a batch whose honest answer is "skip all of
+	// these" reliably needs a second turn — capping at one turned 132 of those
+	// into hard errors instead of into skips. Whether turning the tools off
+	// removes that second turn is a measurement this code cannot make without a
+	// real call, and the cap is a ceiling, not a spend: a call that finishes in
+	// one turn pays for one. It is a candidate to lower once a week of
+	// post-release runs shows no call using more than one.
 	MaxTurns int
 	// SystemPrompt is prepended to every call.
 	SystemPrompt string
@@ -119,9 +124,22 @@ const DefaultStrongModel = "opus"
 const defaultSystemPrompt = "You rewrite notes in a personal memory vault. " +
 	"You reply with JSON and nothing else — no preamble, no code fence, no commentary."
 
-// disallowedTools is everything that would let the call reach the disk or the
-// network. Enrichment reads one note, which is handed to it in the prompt, and
-// returns one object. It has no business opening anything.
+// noTools is the value of `--tools` that offers the call no built-in tool at
+// all. Enrichment reads one note, which is handed to it in the prompt, and
+// returns one object; it has no business opening anything.
+//
+// It is also a spend. Every tool offered is a definition in the prompt, and the
+// prompt is what the night is billed for: output was about 2.5% of the 30-day
+// cost, the rest a prefix that the model never used (vault task 218, finding
+// U3). Offering nothing shortens that prefix and, because it no longer varies
+// with what the CLI would have offered, keeps it the same from one call to the
+// next.
+const noTools = ""
+
+// disallowedTools is the same wall, named tool by tool, kept beside noTools on
+// purpose. `--tools ""` is the whole measure when the CLI honours it; this list
+// is what still holds if a later CLI reads an empty value as "the default set".
+// It costs nothing: a denial is a filter, not a definition in the prompt.
 var disallowedTools = []string{
 	"Bash", "Read", "Write", "Edit", "Glob", "Grep",
 	"WebFetch", "WebSearch", "Task", "ToolSearch",
@@ -186,6 +204,8 @@ func (c *Caller) command(ctx context.Context, prompt, cwd string) *exec.Cmd {
 		// Load-bearing, and the cheapest tokens in the night. See mcpIsolation.
 		"--strict-mcp-config", "--mcp-config", mcpIsolation,
 		"--system-prompt", c.SystemPrompt,
+		// Load-bearing for cost and for the wall. See noTools.
+		"--tools", noTools,
 		"--disallowed-tools", strings.Join(disallowedTools, ","),
 		"--max-turns", fmt.Sprint(c.MaxTurns),
 		// The envelope carries the call's usage beside its text; see usage.go.
@@ -207,9 +227,66 @@ func (c *Caller) command(ctx context.Context, prompt, cwd string) *exec.Cmd {
 	// cwd would feed this repository's own instructions into a generation that is
 	// supposed to be blind to them. The Python pass this is ported from ran two
 	// alias pilots before someone noticed, and both were very likely contaminated
-	// that way. A fresh temporary directory has no such file above it.
+	// that way. A temporary directory has no such file above it. It is also the
+	// same directory for every call (neutralCwd), because the working directory
+	// is part of the prompt's prefix and a different one per call made every
+	// prefix new.
 	cmd.Dir = cwd
 	return cmd
+}
+
+// neutralCwd is the one working directory every call runs in, created on first
+// use.
+//
+// It used to be a fresh directory per call, on the reasoning that a long-lived
+// directory is somewhere another process can drop a file. The price was that
+// the working directory is part of what the CLI puts in front of the model, so
+// no two calls shared a prefix and the cache could share nothing: 21,586 tokens
+// written to it per call, against 20,799 read, over 1,874 calls in 30 days. One
+// directory makes the prefix the same.
+//
+// The guarantee is unchanged — no CLAUDE.md or AGENTS.md above it — and the
+// risk the fresh directory guarded against is closed two ways. Nothing in a call
+// writes here: no tool is offered, and no transcript is saved. And every call
+// removes the instruction files Claude Code would pick up before it runs,
+// so a file that did appear is gone by the next call. The directory is private
+// to the user (its mode is tightened to 0700, or the call refuses it) and is not a symlink. Calls run concurrently and share it; it is
+// only ever read.
+func neutralCwd() (string, error) {
+	name := "agentm-neutral-cwd"
+	// A shared temp directory (Linux's /tmp) holds one per user; macOS's is
+	// already the user's own.
+	if uid := os.Getuid(); uid >= 0 {
+		name = fmt.Sprintf("%s-%d", name, uid)
+	}
+	dir := filepath.Join(os.TempDir(), name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	// Lstat, not Stat: a symlink planted at this name would point the call
+	// somewhere with files above it.
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", dir)
+	}
+	// MkdirAll accepts a directory that already exists, whoever made it and
+	// whatever its mode. On a shared /tmp another user could have made this
+	// name first and kept the right to write in it. Only the owner can
+	// chmod, so tightening the mode both repairs ours and refuses theirs.
+	if os.Getuid() >= 0 && fi.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return "", fmt.Errorf("%s is open to other users and is not ours to close: %w", dir, err)
+		}
+	}
+	for _, stray := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude"} {
+		if err := os.RemoveAll(filepath.Join(dir, stray)); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
 // ErrNoResponse is returned when the model produced nothing usable. It is an
@@ -219,14 +296,10 @@ var ErrNoResponse = errors.New("enrich: model returned no usable response")
 
 // Call runs one enrichment call and returns the raw response text.
 func (c *Caller) Call(ctx context.Context, prompt string) (string, error) {
-	// A fresh directory per call rather than one for the daemon's lifetime: the
-	// guarantee wanted here is "nothing above this path", and a long-lived
-	// directory is somewhere another process can drop a file.
-	cwd, err := os.MkdirTemp("", "agentm-neutral-cwd-")
+	cwd, err := neutralCwd()
 	if err != nil {
 		return "", fmt.Errorf("enrich: neutral working directory: %w", err)
 	}
-	defer os.RemoveAll(cwd)
 
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
