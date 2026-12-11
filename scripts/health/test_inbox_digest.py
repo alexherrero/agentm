@@ -17,7 +17,7 @@ if str(_HERE) not in sys.path:
 import inbox_digest as idg  # noqa: E402
 
 
-def _make_rollup(path: Path, *, window_rows=()) -> None:
+def _make_rollup(path: Path, *, window_rows=(), day_rows=None) -> None:
     conn = sqlite3.connect(str(path))
     try:
         conn.executescript(
@@ -28,6 +28,11 @@ def _make_rollup(path: Path, *, window_rows=()) -> None:
             CREATE TABLE by_window (window_start TEXT PRIMARY KEY, cost_usd REAL NOT NULL, event_count INTEGER NOT NULL);
             """
         )
+        if day_rows is not None:  # None: a rollup built before by_day existed
+            conn.execute("CREATE TABLE by_day (day TEXT NOT NULL, kind TEXT NOT NULL, cost_usd REAL NOT NULL, "
+                         "event_count INTEGER NOT NULL, PRIMARY KEY (day, kind))")
+            for day, kind, cost in day_rows:
+                conn.execute("INSERT INTO by_day VALUES (?, ?, ?, 1)", (day, kind, cost))
         for ws, cost, count in window_rows:
             conn.execute("INSERT INTO by_window VALUES (?, ?, ?)", (ws, cost, count))
         conn.commit()
@@ -57,6 +62,53 @@ class ComputeWindowSliceTests(unittest.TestCase):
     def test_empty_rows_yields_zero(self):
         s = idg.compute_window_slice([], now=_NOW, lookback_seconds=86400)
         self.assertEqual(s, {"cost_usd": 0.0, "event_count": 0, "window_count": 0})
+
+
+class SubagentShareTests(unittest.TestCase):
+    ROWS = [
+        {"day": "2026-07-06", "kind": "main", "cost_usd": 90.0},
+        {"day": "2026-07-06", "kind": "subagent", "cost_usd": 10.0},
+        {"day": "2026-06-01", "kind": "main", "cost_usd": 1000.0},  # outside a week
+    ]
+
+    def test_share_is_subagent_over_total_within_the_lookback(self):
+        s = idg.compute_subagent_share(self.ROWS, now=_NOW, lookback_seconds=7 * 86400)
+        self.assertAlmostEqual(s["share"], 0.10)
+        self.assertEqual((s["days"], s["first_day"]), (1, "2026-07-06"))
+
+    def test_no_captured_days_is_none_not_zero(self):
+        s = idg.compute_subagent_share([], now=_NOW, lookback_seconds=86400)
+        self.assertIsNone(s["share"])
+
+    def test_the_weekly_digest_shows_the_share_and_its_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            db, vault = Path(td) / "r.db", Path(td) / "vault"
+            vault.mkdir()
+            _make_rollup(db, window_rows=[("2026-07-07T10:00:00Z", 100.0, 4)],
+                         day_rows=[("2026-07-06", "main", 90.0), ("2026-07-06", "subagent", 10.0)])
+            target = idg.run_digest("weekly", db, vault, now=_NOW, history_path=Path(td) / "h.jsonl")
+            text = target.read_text(encoding="utf-8")
+        self.assertIn("Sub-agent share: 10.0% ($10.00 of $100.00 captured; 1 day(s) from 2026-07-06", text)
+
+    def test_a_rollup_without_by_day_says_not_captured_yet(self):
+        with tempfile.TemporaryDirectory() as td:
+            db, vault = Path(td) / "r.db", Path(td) / "vault"
+            vault.mkdir()
+            _make_rollup(db, window_rows=[("2026-07-07T10:00:00Z", 5.0, 1)])
+            target = idg.run_digest("weekly", db, vault, now=_NOW, history_path=Path(td) / "h.jsonl")
+            text = target.read_text(encoding="utf-8")
+        self.assertIn("Sub-agent share: not captured yet", text)
+
+    def test_the_monthly_digest_shows_the_share_too(self):
+        with tempfile.TemporaryDirectory() as td:
+            db, vault = Path(td) / "r.db", Path(td) / "vault"
+            vault.mkdir()
+            _make_rollup(db, window_rows=[("2026-07-07T10:00:00Z", 100.0, 4)],
+                         day_rows=[("2026-07-06", "main", 75.0), ("2026-07-06", "subagent", 25.0)])
+            target = idg.run_digest("monthly", db, vault, now=_NOW, history_path=Path(td) / "h.jsonl")
+            text = target.read_text(encoding="utf-8")
+        self.assertIn("Sub-agent share: 25.0%", text)
+        self.assertIn("Total spend, last 30 days: $100.0000", text)
 
 
 class DigestHistoryTests(unittest.TestCase):

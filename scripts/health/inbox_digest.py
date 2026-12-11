@@ -150,10 +150,65 @@ def _read_unpriced_models(db_path: "str | Path") -> list[dict]:
         conn.close()
 
 
+def _read_by_day(db_path: "str | Path") -> list[dict]:
+    """Read `by_day` (day, kind, cost_usd) from `rollup.db`; empty on a rollup
+    built before the table existed."""
+    p = Path(db_path)
+    if not p.is_file():
+        return []
+    conn = sqlite3.connect(str(p))
+    try:
+        rows = conn.execute("SELECT day, kind, cost_usd FROM by_day ORDER BY day").fetchall()
+        return [{"day": r[0], "kind": r[1], "cost_usd": r[2]} for r in rows]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+
+
+def compute_subagent_share(by_day_rows: list[dict], *, now: datetime, lookback_seconds: int) -> dict:
+    """Sub-agent share of the spend `by_day` captured in the lookback.
+
+    Only days whose events carried a per-day split are in `by_day`, so the
+    share is of captured spend, not of every `by_window` dollar; `days` and
+    `first_day` say how much of the lookback that is. `share` is None when
+    nothing was captured."""
+    cutoff = (now - timedelta(seconds=lookback_seconds)).strftime("%Y-%m-%d")
+    main = sub = 0.0
+    days = set()
+    for row in by_day_rows:
+        day = row.get("day") or ""
+        if day < cutoff:
+            continue
+        days.add(day)
+        if row.get("kind") == "subagent":
+            sub += row["cost_usd"]
+        else:
+            main += row["cost_usd"]
+    total = main + sub
+    return {
+        "main_usd": round(main, 6), "subagent_usd": round(sub, 6), "total_usd": round(total, 6),
+        "share": (sub / total) if total > 0 else None,
+        "days": len(days), "first_day": min(days) if days else None,
+    }
+
+
+def _share_line(share: "dict | None") -> "str | None":
+    if share is None:
+        return None
+    if share["share"] is None:
+        return ("- Sub-agent share: not captured yet (needs crickets `tokens` 0.11.0 or later "
+                "writing events)")
+    return (f"- Sub-agent share: {share['share'] * 100:.1f}% "
+            f"(${share['subagent_usd']:.2f} of ${share['total_usd']:.2f} captured; "
+            f"{share['days']} day(s) from {share['first_day']}, by each message's own day)")
+
+
 def render_digest_body(cadence: str, slice_data: "dict | None", *, now: datetime,
                         trend_rows: "list[dict] | None" = None,
                         total_slice: "dict | None" = None,
-                        unpriced_models: "list[dict] | None" = None) -> str:
+                        unpriced_models: "list[dict] | None" = None,
+                        subagent_share: "dict | None" = None) -> str:
     """Render the digest note's markdown body. Deterministic given its inputs."""
     label = _CADENCE_LABELS[cadence]
     lines = [f"# Observability digest — {cadence} ({label})", ""]
@@ -186,6 +241,10 @@ def render_digest_body(cadence: str, slice_data: "dict | None", *, now: datetime
         lines.append(f"- Spend: ${slice_data['cost_usd']:.4f} (list prices)")
         lines.append(f"- Events: {slice_data['event_count']}")
         lines.append(f"- 5h windows in range: {slice_data['window_count']}")
+
+    share_line = _share_line(subagent_share)
+    if share_line:
+        lines.append(share_line)
 
     if unpriced_models:
         summary = ", ".join(f"{m['model']} ({m['total_tokens']:,} tok / {m['event_count']} sess)" for m in unpriced_models)
@@ -332,6 +391,7 @@ def run_digest(cadence: str, db_path: "str | Path", vault_path: "str | Path", *,
         return None
 
     unpriced_models = _read_unpriced_models(db_path)
+    by_day_rows = _read_by_day(db_path)
 
     if cadence == "monthly":
         trend_rows = read_recent_history(history_path, now=now, lookback_seconds=30 * 86400)
@@ -341,6 +401,7 @@ def run_digest(cadence: str, db_path: "str | Path", vault_path: "str | Path", *,
         body = render_digest_body(
             cadence, None, now=now, trend_rows=trend_rows,
             total_slice=total_slice, unpriced_models=unpriced_models,
+            subagent_share=compute_subagent_share(by_day_rows, now=now, lookback_seconds=30 * 86400),
         )
     else:
         lookback = _CADENCE_LOOKBACK_SECONDS[cadence]
@@ -348,7 +409,10 @@ def run_digest(cadence: str, db_path: "str | Path", vault_path: "str | Path", *,
         if is_empty(slice_data):
             return None
         append_digest_history(cadence, slice_data, now=now, history_path=history_path)
-        body = render_digest_body(cadence, slice_data, now=now, unpriced_models=unpriced_models)
+        body = render_digest_body(
+            cadence, slice_data, now=now, unpriced_models=unpriced_models,
+            subagent_share=compute_subagent_share(by_day_rows, now=now, lookback_seconds=lookback),
+        )
 
     return write_digest_note(vault_path, cadence, body, now=now)
 

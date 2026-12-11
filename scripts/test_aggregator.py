@@ -310,6 +310,38 @@ class BuildRollupTests(unittest.TestCase):
             self.assertAlmostEqual(first_window[1], 2.0, places=6)
             self.assertEqual(first_window[2], 2)
 
+    def _by_day(self, events):
+        with TemporaryDirectory() as td:
+            db = Path(td) / "rollup.db"
+            aggregator.build_rollup(events, db, analyzer=_ANALYZER)
+            conn = sqlite3.connect(str(db))
+            try:
+                return conn.execute(
+                    "SELECT day, kind, cost_usd, event_count FROM by_day ORDER BY day, kind").fetchall()
+            finally:
+                conn.close()
+
+    def test_by_day_uses_the_latest_snapshot_per_session_not_the_sum(self):
+        first = {**_event("2026-12-11T10:00:00Z", "m", 1.0), "by_day": {"2026-12-10": 0.4, "2026-12-11": 0.6}}
+        later = {**_event("2026-12-11T12:00:00Z", "m", 3.0), "by_day": {"2026-12-10": 0.4, "2026-12-11": 2.6}}
+        self.assertEqual(self._by_day([first, later]), [
+            ("2026-12-10", "main", 0.4, 1), ("2026-12-11", "main", 2.6, 1)])
+
+    def test_by_day_splits_subagents_by_parent_id(self):
+        main = {**_event("2026-12-11T10:00:00Z", "m", 1.0, session_id="s1"), "by_day": {"2026-12-11": 1.0}}
+        sub = {**_event("2026-12-11T10:00:00Z", "m", 0.5, session_id="agent-a"),
+               "parent_id": "s1", "by_day": {"2026-12-11": 0.5}}
+        self.assertEqual(self._by_day([main, sub]), [
+            ("2026-12-11", "main", 1.0, 1), ("2026-12-11", "subagent", 0.5, 1)])
+
+    def test_an_event_without_by_day_is_left_out_not_booked_to_one_day(self):
+        old = _event("2026-12-11T10:00:00Z", "m", 50.0)
+        self.assertEqual(self._by_day([old]), [])
+
+    def test_by_day_ignores_malformed_entries(self):
+        bad = {**_event("2026-12-11T10:00:00Z", "m", 1.0), "by_day": {"2026-12-11": "x", 5: 1.0, "2026-12-12": 2.0}}
+        self.assertEqual(self._by_day([bad]), [("2026-12-12", "main", 2.0, 1)])
+
     def test_rebuild_twice_is_byte_identical(self):
         events = [
             _event("2026-07-07T10:00:00Z", "claude-sonnet-5", 1.23456, plan="p1", task="1"),

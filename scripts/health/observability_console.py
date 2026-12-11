@@ -171,7 +171,7 @@ def render_html(data: dict) -> str:
 <h1>AgentM Observability Console</h1>
 
 <div class="headline">
-  Total spend: <strong>${data['total_spend_usd']:.4f}</strong> across {data['plan_count']} plan(s)
+  Total spend, each session's lifetime (not a period): <strong>${data['total_spend_usd']:.4f}</strong> across {data['plan_count']} plan(s)
   — <strong>${data['cost_per_plan_usd']:.4f}</strong>/plan (this harness's one-plan-one-PR convention:
   the honest stand-in for cost-per-merged-PR — no direct spend↔merge join exists)
 </div>

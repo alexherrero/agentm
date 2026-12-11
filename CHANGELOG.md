@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The weekly, 3-day and monthly digests show the sub-agent share of spend.** The rollup gains a `by_day` table (day, main or sub-agent) built from each session's latest snapshot split by the day of each message's own timestamp. It needs crickets `tokens` 0.11.0, which writes sub-agent events (`parent_id` was null in all 22,466 old events, so sub-agent spend was missing) and the per-day split; until then the digests say "not captured yet". Events written earlier are read as before and are left out of `by_day`, since they cannot be split by day. The observability console now labels its total as each session's lifetime, not a period: the old "$6,740" summed those lifetime totals. Merge after the crickets PR or before it: the reader takes both shapes.
+
 - **`lesson_compile.py requeue-dropped --since DATE`** puts back every conversation a night dropped on or after DATE, rebuilt from its transcript, with its attempts reset, and keeps it waiting until it is digested. It replaces any newer waiting part of the same conversation and moves the conversation's bookmark to its end, so nothing is read twice. Running it again changes nothing, and a conversation whose transcript is gone is listed with the reason.
 - **Enrichment can say it cannot do the job.** Its answer may carry a `problem` field. Nothing is written to that card, it is not asked about again until it or the prompt changes, and the morning note lists what the model said.
 
