@@ -27,6 +27,8 @@ import (
 	"github.com/alexherrero/agentm/daemon/internal/note"
 	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 	"github.com/alexherrero/agentm/daemon/internal/rules"
+
+	"github.com/alexherrero/agentm/daemon/internal/style"
 )
 
 // protocolVersion is the MCP revision this surface implements.
@@ -537,6 +539,10 @@ func toolSpecs(r *rules.Rules) []map[string]any {
 				"Record what was learned, not what was said.",
 				"",
 				"Fill the fields a reader reads: title, type, summary, why, importance, tags, related. A capture that names its type and gives a why is a card you judged, and it lands \"active\". One that does not lands \"unfiled\" — a candidate the nightly pass judges later. Unfiled notes are fully searchable and simply rank lower until something promotes them. Status is not yours to set: it follows from what you said.",
+				"",
+				"Write the title, the summary and the text in plain English, as this says:",
+				"",
+				style.PlainEnglish(),
 			}, "\n"),
 			"inputSchema": map[string]any{
 				"type": "object",

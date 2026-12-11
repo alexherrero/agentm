@@ -1,9 +1,14 @@
 package enrich
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/alexherrero/agentm/daemon/internal/style"
 )
 
 // The enum reaches the model, so a retired type stops being *offered* as well as
@@ -176,6 +181,29 @@ func TestThePromptContainsTheNote(t *testing.T) {
 	}
 }
 
+// Every title and summary is written to the one plain-English definition, and
+// the definition is in the hash: an edit to it re-queues the corpus rather than
+// leaving cards written to two definitions.
+func TestThePromptCarriesThePlainEnglishDefinition(t *testing.T) {
+	got := BuildPrompt(Request{Raw: "---\ntitle: X\n---\n\nA card.\n", Depth: DepthDeep},
+		[]string{"fact"}, "")
+	if !strings.Contains(got, style.PlainEnglish()) {
+		t.Error("the prompt does not carry the plain-English definition")
+	}
+	for _, want := range []string{"title in plain English", "one or two plain sentences",
+		"A slug is not wrong because its"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the instructions never say %q", want)
+		}
+	}
+	h := sha256.New()
+	fmt.Fprint(h, instructions, voiceSpec, aliasRuleBatch)
+	if PromptHash() == hex.EncodeToString(h.Sum(nil))[:12] {
+		t.Error("the prompt hash does not cover the plain-English definition, so " +
+			"an edit to it would reach new cards only")
+	}
+}
+
 // Change a word of the prompt and every note's idempotency key changes, so the
 // corpus re-queues rather than splitting into notes written by two voices.
 func TestThePassVersionMovesWithThePrompt(t *testing.T) {
@@ -284,8 +312,14 @@ func TestTheCardTagIsDeterministicAndContentDerived(t *testing.T) {
 // now returns `people`, the people a card names, and a light pass may move it.
 // That is a new judgment, so every stamped card is owed the deep pass once —
 // which is also how the corpus gains the field, at the night's token line.
+//
+// Moved `d83411616cd8` -> `82ef9bdd456a` by task 216 (2026-12-10): titles and
+// summaries are now written in plain English, from the one definition in
+// internal/style, and the hash covers that definition. That changes what the
+// deep pass writes for every card's title and summary, so the operator ruled
+// on 2026-12-09 to accept the full re-run (about 750 cards, about $45).
 func TestThePassVersionIsPinnedSoARe_enrichmentIsDeliberate(t *testing.T) {
-	const want = "d83411616cd8"
+	const want = "82ef9bdd456a"
 	if got := PromptHash(); got != want {
 		t.Errorf("PromptHash() = %q, want %q.\n\n"+
 			"If you changed the RUBRIC — the fields, the type enum, the alias "+

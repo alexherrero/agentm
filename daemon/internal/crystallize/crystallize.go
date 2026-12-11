@@ -39,6 +39,8 @@ import (
 
 	"github.com/alexherrero/agentm/daemon/internal/cardshape"
 	"github.com/alexherrero/agentm/daemon/internal/fmlist"
+
+	"github.com/alexherrero/agentm/daemon/internal/style"
 )
 
 // The operator's recurrence bar, written here rather than configured.
@@ -468,6 +470,7 @@ func Prompt(c Cluster) string {
 	for i, s := range c.Sources {
 		b.WriteString(sourceBlock(i, s))
 	}
+	b.WriteString(plainEnglishSection())
 	b.WriteString(`Answer with one JSON object.
 
 If these sources genuinely taught one lesson — the same mechanism, failure or
@@ -491,6 +494,13 @@ worth keeping forever, answer:
 A lesson written here never decays and nothing ages it out, so skipping is the
 safe answer and it is the right one more often than not.`)
 	return b.String()
+}
+
+// plainEnglishSection asks for the title and the lesson in plain English, from
+// the one definition every card writer shares (internal/style).
+func plainEnglishSection() string {
+	return "Write the title and the lesson in plain English, as this says:\n\n" +
+		style.PlainEnglish() + "\n\n"
 }
 
 // sourceBlock is one source as the prompt shows it.

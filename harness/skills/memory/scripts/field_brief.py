@@ -71,6 +71,7 @@ if str(_HERE) not in sys.path:
 # these modules with none of this directory on sys.path.
 import claude_login  # noqa: E402
 import engine_state  # noqa: E402
+import plain_english  # noqa: E402
 import vault_layout  # noqa: E402
 from vault_lock import atomic_write  # noqa: E402
 
@@ -395,6 +396,7 @@ def build_prompt(*, question: str, today: date, prefs: Prefs, remains: str,
     seen_urls = sorted(seen, key=lambda u: seen[u], reverse=True)[:SEEN_IN_PROMPT]
     design_lines = "\n".join(f"- {d['title']} ({d['status']}): {d['objective']}" for d in designs) \
         or "(none open)"
+    plain = plain_english.section('each item\'s "title", "what" and "why_it_matters"')
     return f"""You are writing the weekly field brief for agentm, an agent-memory and harness project. Today is {today.isoformat()}.
 
 Question: {question}
@@ -408,6 +410,7 @@ Rules.
 - There is no one to answer questions. Do not ask any.
 - Reply with one JSON object and nothing else, in this shape: {OUTPUT_SHAPE}
 
+{plain}
 ## The operator's preferences
 
 {prefs.raw or "(none written; the defaults stand)"}

@@ -49,6 +49,8 @@ import (
 
 	"github.com/alexherrero/agentm/daemon/internal/cardshape"
 	"github.com/alexherrero/agentm/daemon/internal/dreaming"
+
+	"github.com/alexherrero/agentm/daemon/internal/style"
 )
 
 const (
@@ -478,6 +480,8 @@ func Prompt(r Remark, cards []Card) string {
 		}
 		b.WriteString(line + "\n")
 	}
+	b.WriteString("\nA title for a new idea is written in plain English, as this says:\n\n" +
+		style.PlainEnglish() + "\n")
 	b.WriteString("\nDecide: \"steering\" when the remark directs the work of this session, or restates a brief " +
 		"or a rule; \"repeat\" when it is an idea already on the list, dismissed or not (name its slug); \"new\" when it is an idea " +
 		"worth keeping that is not on the list. Reply with exactly one JSON object: " +

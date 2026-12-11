@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+
+	"github.com/alexherrero/agentm/daemon/internal/style"
 )
 
 // A note on the depth's words: `Depth.String()` is "deep" or "light", and the
@@ -36,7 +38,8 @@ const voiceSpec = `Write the body as plain, warm prose. Complete sentences with 
 predicates. Not telegraphic colon-led fragments ("The problem: X. The fix: Y."),
 not marketing register, not hedging. Prefer concrete nouns over abstractions:
 say what happened, not what "occurred". Keep the operator's own words for
-anything technical — a term they chose is a term they will search for.`
+anything technical that they type or search for — a command, a setting, a
+product name — and say everything else in everyday words.`
 
 // The prompt is one string with two shapes (agentm-vault § Dreaming). The deep
 // pass is owed once — no stamp, or a stamp from an older pass — and returns
@@ -86,12 +89,15 @@ prose worth adding below it.
 Return a single JSON object and nothing else. No preamble, no code fence, no
 commentary. These fields exactly, no others:
 
-  title                a short, specific title. Correct the existing one; do not
-                       invent a new subject.
+  title                a short, specific title in plain English, as the section
+                       on plain English below says. Keep the existing subject;
+                       rewrite the wording when it is not plain.
   slug                 OPTIONAL lower-case hyphenated filename stem, only if the
-                       current one is wrong.
+                       current one is wrong. A slug is not wrong because its
+                       words are not plain: the file keeps its name.
   type                 one of the values listed below, and nothing else.
-  summary              one sentence saying what the card is for.
+  summary              one or two plain sentences: what happens, and what to do
+                       about it.
   tags                 OPTIONAL, at most 8.
   aliases              OPTIONAL, at most 6. See the alias rule below.
   people               OPTIONAL, at most 12: the people the card names, each
@@ -180,6 +186,8 @@ func BuildPrompt(req Request, types []string, rubric string) string {
 	}
 	b.WriteString("\nVoice, for body:\n\n")
 	b.WriteString(voiceSpec)
+	b.WriteString("\n\n")
+	b.WriteString(style.PlainEnglish())
 
 	b.WriteString("\n\nThe importance rubric, from the filing contract:\n\n")
 	if strings.TrimSpace(rubric) == "" {
@@ -244,8 +252,11 @@ func oneLine(s string) string {
 
 // PromptHash identifies the prompt's wording, for the pass version.
 //
-// It covers the instructions, the voice and the alias rule — everything whose
-// change means a note enriched before it was enriched by a different pass. It
+// It covers the instructions, the voice, the alias rule and the plain-English
+// definition (internal/style) — everything whose change means a note enriched
+// before it was enriched by a different pass. An edit to plain-english.md
+// therefore re-owes every stamped card the deep pass, like any other wording
+// change here. It
 // deliberately does *not* cover the type enum: the contract changing is already
 // in the key separately as the rules hash, and folding it in twice would make
 // the two indistinguishable in a bug report.
@@ -256,6 +267,6 @@ func oneLine(s string) string {
 // pass under this one.
 func PromptHash() string {
 	h := sha256.New()
-	fmt.Fprint(h, instructions, voiceSpec, aliasRuleBatch)
+	fmt.Fprint(h, instructions, voiceSpec, aliasRuleBatch, style.PlainEnglish())
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }

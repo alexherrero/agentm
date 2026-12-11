@@ -73,6 +73,7 @@ if str(_HERE) not in sys.path:
 
 import engine_state  # noqa: E402
 import markup_gate  # noqa: E402
+import plain_english  # noqa: E402
 
 STATE_SUBDIR = "lesson-compile"
 GENERAL = "general"
@@ -1027,6 +1028,7 @@ Also name each session above, whether or not it taught a lesson, for its record 
 - `outcome` is what came of it, in two or three plain sentences: what changed, what was decided,
   what is still open. Not the steps taken.
 
+{plain_english}
 Answer with JSON only:
 {{"candidates": [{{"title": "...", "type": "...", "lesson": "...", "evidence": ["..."], "query": "...",
 "sessions": ["..."]}}],
@@ -1057,6 +1059,7 @@ For each candidate choose one action:
 Merge candidates that say the same thing into one action. At most {max_lessons} actions may be new or
 augment; drop the rest. Fewer is better than churn.
 
+{plain_english}
 Answer with JSON only:
 {{"actions": [{{"candidate": 1, "action": "new|augment|drop", "target": "N2|T1", "kind": "...",
 "title": "...", "type": "...", "body": "...", "evidence": ["..."], "added": "...", "why": "..."}}]}}
@@ -1374,7 +1377,9 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         return rep
     slices = _with_trace_titles(night, slices)
     inputs = _inputs_text(slices, automemory, history, traces)
-    draft = run_claude(DRAFT_PROMPT.format(project=project, max_candidates=MAX_CANDIDATES, inputs=inputs),
+    draft = run_claude(DRAFT_PROMPT.format(project=project, max_candidates=MAX_CANDIDATES, inputs=inputs,
+                                           plain_english=plain_english.section(
+                                               "every title, lesson and outcome")),
                        model=night.settings.model, budget=night.left(project_spent), runner=night.runner)
     night.spent += draft.cost_usd
     project_spent += draft.cost_usd
@@ -1423,7 +1428,9 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
     tonight = "\n".join(f"T{i} {w.rel} — {w.title}: {_cut(w.text, 300)}"
                         for i, w in enumerate(night.written, 1)) or "(none)"
     decide = run_claude(DECIDE_PROMPT.format(project=project, max_lessons=night.settings.max_lessons,
-                                             candidates=_render_candidates(cands, neighbours), tonight=tonight),
+                                             candidates=_render_candidates(cands, neighbours), tonight=tonight,
+                                             plain_english=plain_english.section(
+                                                 "every title, body and added text")),
                         model=night.settings.model, budget=night.left(project_spent), runner=night.runner)
     night.spent += decide.cost_usd
     rep["cost_usd"] += decide.cost_usd
