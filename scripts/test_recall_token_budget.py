@@ -714,6 +714,12 @@ class TestPromptSubmitOversizedEntries(unittest.TestCase):
     """The measured failure: a hit too large for the budget spent a top-k slot
     and injected nothing, so recall reported hits and handed over no content.
 
+    Since task 220 every hit arrives as a pointer (title, path, score, a
+    one-line summary) whatever its size, so Claude Code's 10,000-character
+    hook limit never turns the injection into a preview. These tests held the
+    excerpt contract before that; they now hold that an oversized hit still
+    reaches the model, as a pointer, and is never dropped or sent whole.
+
     `_daemon_search` is patched in every test here. Left alone it shells out to
     a real `agentmd` whose index covers the operator's vault, not the fixture —
     so on a daemon-backed machine the assertions would be about someone else's
@@ -758,30 +764,32 @@ class TestPromptSubmitOversizedEntries(unittest.TestCase):
             )
         return stdout.getvalue(), stderr.getvalue()
 
-    def test_every_oversized_hit_injects_an_excerpt(self):
+    def test_every_oversized_hit_arrives_as_a_pointer(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             vault = self._make_vault(Path(d), big=5, small=0, token="zorptackle")
             out, err = self._run(vault, "zorptackle")
             self.assertIn("Loaded 5 relevant entries", err)
-            self.assertEqual(out.count(recall._EXCERPT_MARKER), 5)
+            self.assertNotIn(recall._EXCERPT_MARKER, out)
             for i in range(5):
-                self.assertIn(f"big-{i:02d}", out)
+                self.assertIn(f"`personal/big-{i:02d}.md`", out)
 
-    def test_stderr_reports_excerpting_rather_than_omission(self):
+    def test_stderr_reports_neither_excerpting_nor_omission(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             vault = self._make_vault(Path(d), big=5, small=0, token="zorptackle")
             _, err = self._run(vault, "zorptackle")
-            self.assertIn("5 entries excerpted to fit", err)
+            self.assertIn("Loaded 5 relevant entries", err)
+            self.assertNotIn("excerpted", err)
             self.assertNotIn("entries omitted", err)
 
-    def test_stdout_preamble_says_how_many_are_partial(self):
+    def test_stdout_preamble_says_the_lines_are_pointers(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             vault = self._make_vault(Path(d), big=3, small=0, token="zorptackle")
             out, _ = self._run(vault, "zorptackle")
-            self.assertIn("3 too large to inject whole and shown as excerpts", out)
+            self.assertIn("3 notes match your prompt", out)
+            self.assertIn("Each line is a pointer, not the note", out)
 
     def test_excerpt_carries_content_not_just_a_marker(self):
         import tempfile
@@ -790,14 +798,15 @@ class TestPromptSubmitOversizedEntries(unittest.TestCase):
             out, _ = self._run(vault, "zorptackle")
             self.assertIn("OPENINGMARKER0", out)
 
-    def test_small_hits_stay_whole_alongside_excerpted_ones(self):
+    def test_small_and_large_hits_arrive_alike_as_pointers(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             vault = self._make_vault(Path(d), big=2, small=3, token="zorptackle")
             out, err = self._run(vault, "zorptackle")
-            self.assertIn("2 entries excerpted to fit", err)
+            self.assertIn("Loaded 5 relevant entries", err)
             for i in range(3):
-                self.assertIn(f"SMALLBODY{i}", out)
+                self.assertIn(f"SMALLBODY{i}", out)  # the summary opens the note
+            self.assertLess(out.count("brief"), 3 * 40, "no small note is sent whole")
 
     def test_injection_stays_within_the_token_budget(self):
         import tempfile
@@ -817,7 +826,7 @@ class TestPromptSubmitOversizedEntries(unittest.TestCase):
             cap = self.TOKEN_BUDGET * 4 + recall._ENTRY_READ_SLACK_CHARS
             self.assertLess(len(out), cap)
 
-    def test_daemon_snippet_reaches_the_excerpt(self):
+    def test_a_daemon_hit_is_a_pointer_to_its_note(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             vault = self._make_vault(Path(d), big=1, small=0, token="zorptackle")
@@ -830,8 +839,11 @@ class TestPromptSubmitOversizedEntries(unittest.TestCase):
                     "source": "daemon", "snippet": snippet,
                 }],
             )
-            self.assertIn(snippet, out)
-            self.assertIn(recall._EXCERPT_MARKER, out)
+            # The summary is the note's opening, not the daemon's match snippet
+            # (task 220); the pointer is what lets the model open the note.
+            self.assertIn("`personal/big-00.md`", out)
+            self.assertIn("score=9.00", out)
+            self.assertNotIn(recall._EXCERPT_MARKER, out)
 
     def test_no_hits_still_reports_an_empty_recall_plainly(self):
         """"Nothing matched" must stay distinguishable from "matched but partial"."""
@@ -843,8 +855,9 @@ class TestPromptSubmitOversizedEntries(unittest.TestCase):
             self.assertNotIn("excerpted", err)
             self.assertNotIn(recall._EXCERPT_MARKER, out)
 
-    def test_excerpted_hits_are_marked_in_the_recall_ledger(self):
-        """`memory-recall trace` should be able to say a hit surfaced only in part."""
+    def test_no_pointer_hit_is_marked_excerpted_in_the_recall_ledger(self):
+        """Every served hit is in the ledger; a pointer is not a partial hit,
+        so `memory-recall trace` marks none of them as excerpted (task 220)."""
         import tempfile
         recorded: dict = {}
 
@@ -865,9 +878,9 @@ class TestPromptSubmitOversizedEntries(unittest.TestCase):
                     vault=vault, prompt="zorptackle", budget_ms=10_000,
                     token_budget=self.TOKEN_BUDGET, stdout=stdout, stderr=stderr,
                 )
-        excerpted = [h for h in recorded["hits"] if h.get("excerpt")]
-        self.assertEqual(len(excerpted), 2)
-        self.assertTrue(all(h["slug"].startswith("big-") for h in excerpted))
+        self.assertEqual(sorted(h["slug"] for h in recorded["hits"]),
+                         ["big-00", "big-01", "small-00", "small-01"])
+        self.assertEqual([h for h in recorded["hits"] if h.get("excerpt")], [])
 
     def test_snippet_text_is_kept_out_of_the_recall_ledger(self):
         """The ledger records why a hit surfaced, never the entry's own text."""

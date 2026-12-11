@@ -373,9 +373,18 @@ class AgyChainTests(_AgyFixture):
         # carrying the same lastUserInput: the hook must say nothing the second time.
         for _ in range(2):
             self.assertEqual(self._answer(self._run(cmd, self._payload(prompt=_PROMPT))), {})
-        # A different message is a new turn and recalls again.
+        # A different message is a new turn and recalls again. Since task 220 a
+        # note this session already has is not sent twice, so the new turn
+        # brings the note it has not had and leaves out the one it has.
+        (self.vault / "memory" / "second-entry.md").write_text(
+            f"---\nname: second-entry\nkind: convention\ndescription: a fixture entry\n---\n\n"
+            f"SECOND_RECALL_SENTINEL the {_QUERY_TERM} protocol also governs widget alignment.\n",
+            encoding="utf-8")
         again = self._answer(self._run(cmd, self._payload(prompt=_PROMPT + " and then?")))
         self.assertIn("injectSteps", again)
+        (step,) = again["injectSteps"]
+        self.assertIn("SECOND_RECALL_SENTINEL", step["ephemeralMessage"])
+        self.assertNotIn("matching-entry", step["ephemeralMessage"])
 
     def test_a_prompt_nothing_matches_adds_nothing(self) -> None:
         self._seed_recallable()
