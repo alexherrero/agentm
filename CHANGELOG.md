@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`lesson_compile.py requeue-dropped --since DATE`** puts back every conversation a night dropped on or after DATE, rebuilt from its transcript, with its attempts reset, and keeps it waiting until it is digested. It replaces any newer waiting part of the same conversation and moves the conversation's bookmark to its end, so nothing is read twice. Running it again changes nothing, and a conversation whose transcript is gone is listed with the reason.
+- **Enrichment can say it cannot do the job.** Its answer may carry a `problem` field. Nothing is written to that card, it is not asked about again until it or the prompt changes, and the morning note lists what the model said.
+
 ### Changed
 
 - **One setup guide replaces eight install pages.** A new wiki page, "Setup guide", covers the one-command install, choosing where the vault lives, Google Drive, Git history, Obsidian, Dreaming, crickets, the memory service on Linux, updating, rolling back and uninstalling. It replaces the pages for installing from a clone, the first-install tutorial, refreshing a clone install, installing and rolling back a release, running without a vault, Google Drive, Obsidian, and the memory daemon on Linux. Every command it shows was run in a scratch home folder on macOS; the Linux service commands are carried over from the page they replace. The reference tables from the old pages (what moves on the first package install, `agentm-update`'s exit codes, what a clone re-run touches) are now in the Installer CLI reference, which also lists `--uninstall` and `--purge`. The page runs past the how-to length guide (about 1,250 words) because it is the one place a newcomer is sent for all of setup.
@@ -18,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The nightly lesson compile digests Antigravity conversations again.** It asked Antigravity for a Gemini Flash model that Antigravity no longer offers, so from early December every Antigravity digest failed, each failure counted against the conversation, and after three nights the conversation was dropped unread. The job still reported success. The compile now picks its model from the list `agy models` prints (the newest Hydrogen at medium effort, else the newest Flash). A model you set in `lesson_compile.flash_model` must be on that list. When no model fits, or Antigravity refuses the one chosen, the night digests nothing and counts nothing against any conversation. A failed digest keeps the start of Antigravity's error, where the reason is, instead of the end.
+- **A night whose Antigravity digests all fail is reported as a failure.** The compile still writes the night's lessons from Claude Code first, then exits non-zero, so the runner's health check counts it, and the morning note's Lessons line gives the reason after a warning sign.
+- **Temporary folders are no longer read as conversations.** Claude Code sessions run under a temporary folder are the harness's own background calls. The compile no longer reads them or keeps a bookmark for them, and drops the bookmarks it already kept.
 - **The prompt hook's search answers on a machine with no embedding model.** The installer fetches no model, so every fresh install is such a machine. There, the search the prompt hook runs before each message (`agentmd search -mode hybrid`) stopped with "an embedder URL was given but no model was named", and the hook fell back to its built-in search on every prompt. Nobody had given a URL: the search points itself at the memory service's embedder by default, and with no model that default was read as a mistake. The default now applies only when a model is named or installed. Without one the search answers from the words alone and says so, which is what the hook expects. An address someone does give, with no model to go with it, is still refused. A machine with a model installed behaves as before ([#1034](https://github.com/alexherrero/agentm/issues/1034)).
 
 ## [10.15.0] - 2026-12-09

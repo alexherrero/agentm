@@ -136,6 +136,9 @@ type enrichRun struct {
 	ElapsedSec float64                 `json:"elapsed_seconds"`
 	Verdicts   enrichVerdicts          `json:"verdicts"`
 	Errors     []string                `json:"errors,omitempty"`
+	// Problems are the cards whose model said it could not do the job
+	// (task 219), listed by the morning note.
+	Problems []string `json:"problems,omitempty"`
 	// Owed is what the night owed when it started, by cause (task 181 step 4),
 	// and JudgedBy what it judged, by the cause each note was owed for. The
 	// morning note reads both: a night that judged only "deep pass" while
@@ -155,7 +158,7 @@ func newEnrichRun(rep enrich.BatchReport, v enrichVerdicts, model string,
 		ByJob:      rep.ByJob,
 		TokenLines: b.TokenLines, CallGuard: b.MaxCalls, StoppedBy: rep.StoppedBy,
 		Cursor: rep.Cursor, ElapsedSec: rep.Elapsed.Seconds(), Verdicts: v,
-		Errors: rep.Errors,
+		Errors: rep.Errors, Problems: rep.Problems,
 	}
 }
 

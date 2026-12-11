@@ -3,6 +3,7 @@ package enrich
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -65,6 +66,29 @@ type Response struct {
 	// queue is a query over. Below the floor the card stays `unfiled`, listed
 	// for the operator; a second verdict below it sinks the card to `dormant`.
 	Confidence float64 `json:"confidence"`
+	// Problem is the model saying it cannot do the job as asked, and why
+	// (task 219). Empty on an ordinary answer. A response that carries one is
+	// refused like any other the schema rejects, so nothing is written and the
+	// card is not asked about again until it or the pass changes, and the run
+	// record lists it for the morning note.
+	Problem string `json:"problem,omitempty"`
+}
+
+// ErrModelProblem marks a refusal the model asked for itself, through the
+// `problem` field, as distinct from one a gate found.
+var ErrModelProblem = errors.New("the model reported a problem")
+
+// ProblemText is what the model said, from an error that wraps
+// ErrModelProblem; empty for any other error.
+func ProblemText(err error) string {
+	if !errors.Is(err, ErrModelProblem) {
+		return ""
+	}
+	s := err.Error()
+	if i := strings.Index(s, ErrModelProblem.Error()+": "); i >= 0 {
+		return s[i+len(ErrModelProblem.Error())+2:]
+	}
+	return s
 }
 
 // strippedFields are fields a model may return out of habit and the pass
@@ -161,6 +185,9 @@ func (g *Schema) Check(_ context.Context, _ Request, body string) error {
 // Validate checks one parsed response. Exported because the write path needs the
 // same answer the gate gives, and two copies of a validator is how they diverge.
 func (g *Schema) Validate(r Response) error {
+	if p := strings.TrimSpace(r.Problem); p != "" {
+		return fmt.Errorf("%w: %w: %s", ErrNotEligible, ErrModelProblem, p)
+	}
 	if strings.TrimSpace(r.Title) == "" {
 		return fmt.Errorf("%w: no title", ErrNotEligible)
 	}

@@ -34,8 +34,9 @@ enabled: true
 
 # Runs from `scripts/` as cwd, with MEMORY_ROOT exported by the runner. Sonnet
 # through `claude -p` from a scratch folder, hooks off, no tools; Antigravity
-# slices are digested by the newest Flash through `agy -p` and stay in a dry
-# report until `agentm_config.py --lesson-compile-agy-enabled true`. The last
+# slices are digested through `agy -p` by a model `agy models` serves (the
+# newest medium Hydrogen, else Flash; none is the night's `agy_error`) and
+# stay in a dry report until `agentm_config.py --lesson-compile-agy-enabled true`. The last
 # line printed is a JSON object carrying `total_cost_usd`. To see what it would
 # write without writing anything:
 #

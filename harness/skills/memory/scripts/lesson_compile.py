@@ -30,7 +30,10 @@ moves the work to the night (task 199):
     touched. Lessons written earlier in the night are shown to each later
     project, so two projects do not file the same lesson twice.
   * **Antigravity.** agy transcripts are read with their own bookmarks and
-    pre-digested by the newest Flash through `agy -p`. Until
+    pre-digested through `agy -p` by a model `agy models` serves (the newest
+    of the first family in AGY_DIGEST_FAMILIES, or `lesson_compile.flash_model`
+    when it is set and served); with none, the night digests nothing and its
+    record says why. Until
     `lesson_compile.agy_enabled` is true the digests go to a dry report and
     never reach the compile.
   * **Auto-memory.** A PostToolUse hook records each note written under
@@ -47,6 +50,7 @@ line printed is a JSON object carrying `total_cost_usd`, which the runner reads.
     lesson_compile.py compile [--dry-run] [--project P]
     lesson_compile.py note-automemory            # PostToolUse payload on stdin
     lesson_compile.py backfill-automemory [--dry-run] [--project P]
+    lesson_compile.py requeue-dropped --since YYYY-MM-DD [--dry-run]
 
 Every external call — `claude`, `agy`, `agentmd`, `git`, `gh` — goes through one
 injectable runner, so tests never reach a model or the network.
@@ -120,7 +124,16 @@ AGY_MAX_ATTEMPTS = 3
 AGY_MIN_SLICE_CHARS = 600
 
 DEFAULT_MODEL = "sonnet"
-FLASH_FALLBACK = "Gemini 3.8 Flash (Medium)"
+# The model families an agy digest may use, in order of preference, each at
+# medium effort and newest version first. Hydrogen is Gemini's light tier
+# (cross-review.sh uses it for its wording passes); Flash was the light tier
+# before it. A night whose `agy models` list holds none of them digests
+# nothing and says why: there is no hardcoded fallback, because a model agy
+# no longer serves fails every call (the 12-01 outage).
+AGY_DIGEST_FAMILIES = ("Hydrogen", "Flash")
+# How much of agy's stderr a failed digest keeps. The head, not the tail:
+# agy prints the reason first and then, for a bad model, its whole model list.
+AGY_ERROR_CHARS = 300
 CLAUDE_TIMEOUT_SEC = 600
 AGY_TIMEOUT_SEC = 180
 
@@ -253,15 +266,41 @@ def agy_roots() -> list:
     return [gemini / "antigravity-cli", gemini / "antigravity", gemini / "antigravity-ide"]
 
 
+# The system's temp roots. `$TMPDIR` is not added: on macOS it is under
+# /var/folders already, and a TMPDIR someone set to `/` or under their home
+# would make real folders look like temp ones, because the folder name cannot
+# tell `/` from `-` (`~/tmp` would swallow `~/tmp-notes`).
+TEMP_ROOTS = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
+
+
+def temp_folder(folder: str) -> bool:
+    """True for a Claude Code project folder whose sessions ran under a temp
+    root. Claude Code names the folder after the session's working directory
+    with every character but letters and digits turned into `-`. Those
+    sessions are the harness's own headless calls — a scratch-folder
+    `claude -p`, a recall expansion — not conversations, and before task 219
+    they were 2,818 of the night's 18,707 bookmarks."""
+    for root in TEMP_ROOTS:
+        enc = re.sub(r"[^A-Za-z0-9]", "-", root)
+        if folder == enc or folder.startswith(enc + "-"):
+            return True
+    return False
+
+
+def _temp_key(key: str) -> bool:
+    return key.startswith(f"{CLAUDE}:") and temp_folder(key[len(CLAUDE) + 1:].split("/", 1)[0])
+
+
 def discover(claude_root: Path, agy: "list | None" = None) -> list:
     """Every session transcript there is: Claude Code's top-level session files
     in every project folder — worktree and chip sessions file there too — and
     agy's `transcript_full.jsonl`, one per conversation. A sub-agent's file and
-    the daemon's own neutral-folder calls are not sessions."""
+    the daemon's own neutral-folder calls are not sessions, and nor is
+    anything run under a temp root."""
     out = []
     if claude_root.is_dir():
         for p in sorted(claude_root.glob("*/*.jsonl")):
-            if p.is_file() and "agentm-neutral-cwd" not in p.parent.name:
+            if p.is_file() and "agentm-neutral-cwd" not in p.parent.name and not temp_folder(p.parent.name):
                 out.append(Source(CLAUDE, claude_key(p), p.stem, p))
     for root in agy if agy is not None else agy_roots():
         for p in sorted(Path(root).glob("brain/*/.system_generated/logs/transcript_full.jsonl")):
@@ -676,6 +715,113 @@ def _bucket(project: "str | None") -> str:
     return project or GENERAL
 
 
+def stage_record(s: Source, rows: list, *, memory_root, vault_root, scripted, now: datetime) -> "dict | None":
+    """The pending slice for a transcript's rows, or None when the rows are
+    not a conversation worth a digest: a scripted exchange, the compile's own
+    digest call, an image run, a script's one-request agy call, or nothing
+    left after condensing."""
+    import session_binding
+    if s.host == CLAUDE:
+        text, messages = condense_claude(rows)
+        if not scripted_exchange_ok(text):
+            return None
+        hints = miner_hints(messages)
+        project = session_binding.for_transcript(s.path, memory_root=memory_root).project
+        cwd = session_binding.transcript_cwd(s.path)
+        relayed = False
+    else:
+        # A script's call, while nobody has carried it on by hand.
+        by_script = s.session in scripted and agy_requests(s.path) <= 1
+        if own_agy_digest(rows) or agy_image_run(s.path) or by_script:
+            return None
+        cwd = agy_cwd(rows)
+        project, relayed = project_for_agy(rows, vault_root)
+        text, hints = condense_agy(rows, relayed=relayed), []
+    if not text.strip():
+        return None
+    return {"host": s.host, "session": s.session, "project": _bucket(project), "cwd": cwd or "",
+            "collected": now.isoformat(timespec="seconds"), "text": text, "hints": hints,
+            "relayed": relayed}
+
+
+def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = False,
+                    now: "datetime | None" = None) -> dict:
+    """Queue again every slice a night dropped on or after `since` (a date,
+    `YYYY-MM-DD`), rebuilt from its transcript read from the top to its end,
+    with `collected` stamped now and `requeued` set, so it is not aged out
+    again. The rebuild replaces any slice of that session already pending (a
+    conversation carried on after its slice dropped has a newer one), and the
+    session's bookmark moves to the end it read, so the next collect does not
+    stage the same rows again. A session already rebuilt (`requeued` and
+    pending) is left alone, which makes a second run a no-op. Returns what was
+    queued and what could not be, and why (task 219: the 62 slices the 12-01
+    model outage dropped)."""
+    import session_binding
+    now = now or datetime.now(timezone.utc)
+    vault_root = session_binding._vault_root(memory_root) if memory_root else None
+    try:
+        date.fromisoformat(since)
+    except (TypeError, ValueError):
+        raise ValueError(f"--since must be a date, YYYY-MM-DD, not {since!r}")
+    marks = load_bookmarks() or {}
+    pending = {f.stem: _read_jsonl(f) for f in sorted(pending_dir().glob("*.jsonl"))}
+    rebuilt = {str(r.get("session")) for rs in pending.values() for r in rs if r.get("requeued")}
+    scripted = scripted_agy(now)
+    out = {"queued": [], "pending_already": [], "lost": []}
+    moved: dict = {}
+    seen = set()
+    for run in _read_jsonl(state_dir() / "runs.jsonl"):
+        if str(run.get("at") or "")[:10] < since:
+            continue
+        for d in run.get("dropped") or []:
+            host, sid = str(d.get("host") or ""), str(d.get("session") or "")
+            if not sid or (host, sid) in seen:
+                continue
+            seen.add((host, sid))
+            entry = {"host": host, "session": sid, "project": d.get("project") or ""}
+            if sid in rebuilt:
+                out["pending_already"].append(entry)
+                continue
+            if host == AGY:
+                keys = [f"{AGY}:{sid}"]
+            else:
+                keys = [k for k in marks if k.startswith(f"{CLAUDE}:") and k.endswith("/" + sid)
+                        and not _temp_key(k)]
+            paths = [Path(str((marks.get(k) or {}).get("path") or "")) for k in keys]
+            paths = [p for p in paths if str(p) not in ("", ".") and p.is_file()]
+            if not paths:
+                out["lost"].append(dict(entry, why="its transcript is gone"))
+                continue
+            key = next(k for k in keys if Path(str((marks.get(k) or {}).get("path") or "")) == paths[0])
+            src = Source(host, key, sid, paths[0])
+            try:
+                rows, new_mark = read_new(src, None)
+            except OSError as e:
+                out["lost"].append(dict(entry, why=f"its transcript could not be read ({type(e).__name__})"))
+                continue
+            rec = stage_record(src, rows, memory_root=memory_root, vault_root=vault_root,
+                               scripted=scripted, now=now)
+            if rec is None:
+                out["lost"].append(dict(entry, why="nothing in it is a conversation to digest"))
+                continue
+            rec["requeued"] = True
+            out["queued"].append(dict(entry, project=rec["project"]))
+            rebuilt.add(sid)
+            for proj in list(pending):
+                kept = [r for r in pending[proj] if str(r.get("session")) != sid]
+                if len(kept) != len(pending[proj]):
+                    pending[proj] = kept
+                    moved[proj] = True
+            pending.setdefault(rec["project"], []).append(rec)
+            moved[rec["project"]] = True
+            marks[key] = new_mark
+    if not dry_run and out["queued"]:
+        for proj in moved:
+            _write_lines(pending_dir() / f"{proj}.jsonl", pending[proj])
+        _write_json(bookmarks_path(), marks)
+    return out
+
+
 def collect(*, memory_root: "Path | None", claude_root: "Path | None" = None, agy: "list | None" = None,
             only: "Path | None" = None, dry_run: bool = False, now: "datetime | None" = None) -> dict:
     """Read every transcript past its mark, stage the condensed slices, and
@@ -698,41 +844,23 @@ def collect(*, memory_root: "Path | None", claude_root: "Path | None" = None, ag
         # Over every transcript, not only `only`'s: a session's other files
         # are placed at their ends in the same pass that retires its old key.
         marks = migrate_bookmarks(marks, everything)
+    # Marks for temp-rooted folders, left from before they were skipped.
+    marks = {k: v for k, v in marks.items() if not _temp_key(k)}
     report = {"sessions": 0, "staged": 0, "seeded": seeded, "by_project": {}}
     for s in sources:
         try:
             rows, new_mark = read_new(s, marks.get(s.key))
         except OSError:
             continue
+        marks[s.key] = new_mark
         if not rows:
-            marks[s.key] = new_mark
             continue
         report["sessions"] += 1
-        if s.host == CLAUDE:
-            text, messages = condense_claude(rows)
-            if not scripted_exchange_ok(text):
-                marks[s.key] = new_mark
-                continue
-            hints = miner_hints(messages)
-            project = session_binding.for_transcript(s.path, memory_root=memory_root).project
-            cwd = session_binding.transcript_cwd(s.path)
-            relayed = False
-        else:
-            # A script's call, while nobody has carried it on by hand.
-            by_script = s.session in scripted and agy_requests(s.path) <= 1
-            if own_agy_digest(rows) or agy_image_run(s.path) or by_script:
-                marks[s.key] = new_mark
-                continue
-            cwd = agy_cwd(rows)
-            project, relayed = project_for_agy(rows, vault_root)
-            text, hints = condense_agy(rows, relayed=relayed), []
-        marks[s.key] = new_mark
-        if not text.strip():
+        rec = stage_record(s, rows, memory_root=memory_root, vault_root=vault_root,
+                           scripted=scripted, now=now)
+        if rec is None:
             continue
-        bucket = _bucket(project)
-        rec = {"host": s.host, "session": s.session, "project": bucket, "cwd": cwd or "",
-               "collected": now.isoformat(timespec="seconds"), "text": text, "hints": hints,
-               "relayed": relayed}
+        bucket = rec["project"]
         report["staged"] += 1
         report["by_project"][bucket] = report["by_project"].get(bucket, 0) + 1
         if not dry_run:
@@ -909,24 +1037,51 @@ def run_claude(prompt: str, *, model: str, budget: float, runner) -> CallResult:
     return CallResult(text=str(res.get("result") or ""), cost_usd=cost)
 
 
-_FLASH = re.compile(r"^\S+\t(Gemini (\d+(?:\.\d+)*) Flash \(Medium\))\s*$")
+_AGY_MEDIUM = re.compile(r"^(\S+)\t(Gemini (\d+(?:\.\d+)*) (\w+) \(Medium\))\s*$")
+# What agy says first when it does not know the model it was given.
+_AGY_UNKNOWN_MODEL = ("invalid model selection", "not recognized as a known model")
 
 
-def newest_flash(runner) -> str:
-    """The newest Flash `agy models` serves, at medium effort; the fallback
-    when the list cannot be read."""
+def _head(text: str, n: int = AGY_ERROR_CHARS) -> str:
+    return (text or "").strip()[:n]
+
+
+def choose_agy_model(runner, configured: str = "") -> "tuple[str, str]":
+    """`(model, "")` for the model tonight's agy digests use, or `("", reason)`
+    when there is none. A configured model must be one `agy models` serves,
+    by its name or its id. Otherwise the newest medium-effort model of the
+    first family in AGY_DIGEST_FAMILIES that agy serves."""
     try:
-        code, out, _ = runner(["agy", "models"], timeout=60)
-    except Exception:
-        return FLASH_FALLBACK
-    best, best_v = FLASH_FALLBACK, ()
-    for line in out.splitlines() if code == 0 else []:
-        m = _FLASH.match(line.strip())
-        if m:
-            v = tuple(int(x) for x in m.group(2).split("."))
-            if v > best_v:
-                best, best_v = m.group(1), v
-    return best
+        code, out, err = runner(["agy", "models"], timeout=60)
+    except Exception as e:
+        return "", f"`agy models` failed ({type(e).__name__})"
+    if code != 0:
+        return "", f"`agy models` exited {code}: {_head(err) or 'no message'}"
+    rows = [line.strip().split("\t", 1) for line in out.splitlines() if "\t" in line]
+    if configured:
+        if any(configured in (r[0].strip(), r[1].strip()) for r in rows if len(r) == 2):
+            return configured, ""
+        return "", (f"lesson_compile.flash_model is {configured!r}, which agy does not serve: "
+                    "set it to a model `agy models` lists, or clear it")
+    for family in AGY_DIGEST_FAMILIES:
+        best, best_v = "", ()
+        for line in out.splitlines():
+            m = _AGY_MEDIUM.match(line.strip())
+            if m and m.group(4) == family:
+                v = tuple(int(x) for x in m.group(3).split("."))
+                if v > best_v:
+                    best, best_v = m.group(2), v
+        if best:
+            return best, ""
+    return "", ("agy serves no " + " or ".join(AGY_DIGEST_FAMILIES)
+                + " model at medium effort: set lesson_compile.flash_model to one `agy models` lists")
+
+
+def agy_model_unknown(error: str) -> bool:
+    """True when a digest failed because agy did not know the model: a fault
+    in the setup, not the session, so it does not count against the slice."""
+    low = (error or "").lower()
+    return any(k in low for k in _AGY_UNKNOWN_MODEL)
 
 
 AGY_DIGEST_PROMPT = """You are condensing one Antigravity session for a nightly memory compile.
@@ -948,7 +1103,7 @@ def digest_agy(text: str, *, model: str, runner) -> CallResult:
     except Exception as e:
         return CallResult(error=f"agy failed ({type(e).__name__})")
     if code != 0 or not out.strip():
-        return CallResult(error=(err or "").strip()[-300:] or f"agy exited {code}")
+        return CallResult(error=_head(err) or f"agy exited {code}")
     return CallResult(text=out.strip())
 
 
@@ -1624,6 +1779,12 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     if only_project:
         projects = [p for p in projects if p == only_project]
     flash = ""
+    # Why tonight's agy digests failed as a whole: no model to choose, agy
+    # refusing the chosen one, or every digest erroring. Empty on a good night.
+    agy_error = ""
+    agy_chosen = False
+    agy_failed = 0
+    agy_first_failure = ""
     agy_dry: list = []
     agy_digests = 0
     reports = []
@@ -1631,10 +1792,20 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     leftover: dict = {}
     dropped: list = []
     fresh_by: dict = {}
+    if any(s.get("host") == AGY and len(s.get("text") or "") >= AGY_MIN_SLICE_CHARS
+           for p in projects for s in pending.get(p, [])):
+        # Chosen before the age check: a night with no model to digest with
+        # is a fault in the setup, and an Antigravity slice is not dropped
+        # for waiting through it.
+        agy_chosen = True
+        flash, agy_error = choose_agy_model(runner, settings.flash_model)
     for project in projects:
         fresh_by[project] = []
         for s in pending.get(project, []):
-            if _age_days(s.get("collected"), now) <= PENDING_MAX_DAYS:
+            # A slice put back by `requeue-dropped` already lost its nights
+            # to a fault that was not its own; it waits until it is digested.
+            if (_age_days(s.get("collected"), now) <= PENDING_MAX_DAYS or s.get("requeued")
+                    or (agy_error and s.get("host") == AGY)):
                 fresh_by[project].append(s)
             else:
                 dropped.append(_dropped(project, s, f"waited over {PENDING_MAX_DAYS} days"))
@@ -1654,13 +1825,26 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                 continue
             if len(s.get("text") or "") < AGY_MIN_SLICE_CHARS:
                 continue
-            if id(s) not in tonight:
+            if id(s) not in tonight or agy_error:
+                leftover.setdefault(project, []).append(s)
+                continue
+            if not agy_chosen:
+                agy_chosen = True
+                flash, agy_error = choose_agy_model(runner, settings.flash_model)
+                if agy_error:
+                    leftover.setdefault(project, []).append(s)
+                    continue
+            d = digest_agy(s.get("text") or "", model=flash, runner=runner)
+            if d.error and agy_model_unknown(d.error):
+                # agy does not know the model: no slice is at fault, so none
+                # spends an attempt, and the rest of tonight's digests wait.
+                agy_error = f"agy does not serve {flash}: {d.error}"
                 leftover.setdefault(project, []).append(s)
                 continue
             agy_digests += 1
-            flash = flash or settings.flash_model or newest_flash(runner)
-            d = digest_agy(s.get("text") or "", model=flash, runner=runner)
             if d.error:
+                agy_failed += 1
+                agy_first_failure = agy_first_failure or d.error
                 # A digest that failed (agy's print timeout, a quota refusal) is
                 # not a verdict on the session: the slice waits for the next
                 # night, until it has failed AGY_MAX_ATTEMPTS times.
@@ -1697,6 +1881,9 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         reports.append(rep)
         if not rep["error"] or rep["error"].startswith("filing"):
             done_projects.add(project)
+    if not agy_error and agy_digests and agy_failed == agy_digests:
+        agy_error = (f"all {agy_digests} Antigravity digests failed; the first said: "
+                     f"{agy_first_failure}")
     waiting = {p: len(leftover.get(p, []) if p in done_projects else pending.get(p, [])) for p in projects}
     waiting = {p: n for p, n in waiting.items() if n}
     if not dry_run:
@@ -1709,7 +1896,8 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         _append_jsonl(state_dir() / "runs.jsonl", {"at": now.isoformat(timespec="seconds"),
                                                    "projects": reports, "spent": round(night.spent, 4),
                                                    "night_cap_usd": settings.night_cap_usd,
-                                                   "agy_digests": agy_digests, "pending": waiting,
+                                                   "agy_digests": agy_digests, "agy_model": flash,
+                                                   "agy_error": agy_error, "pending": waiting,
                                                    "dropped": dropped})
     if agy_dry:
         out = state_dir() / "agy-dry" / f"{day}.jsonl"
@@ -1717,6 +1905,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             _append_jsonl(out, rec)
     return {"pass": "compile", "day": day, "dry_run": dry_run, "projects": reports,
             "agy_digests": agy_digests, "agy_enabled": settings.agy_enabled,
+            "agy_model": flash, "agy_error": agy_error,
             "pending": waiting, "dropped": dropped,
             "total_cost_usd": round(sum(r["cost_usd"] for r in reports), 4)}
 
@@ -1814,7 +2003,8 @@ def sort_recall_misses(memory_root: Path) -> dict:
 def main(argv: "list | None" = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("night", "collect", "compile", "note-automemory",
-                                        "backfill-automemory"))
+                                        "backfill-automemory", "requeue-dropped"))
+    ap.add_argument("--since", help="requeue-dropped: slices dropped on or after this date (YYYY-MM-DD)")
     ap.add_argument("--vault-path", help="memory root (else $MEMORY_ROOT)")
     ap.add_argument("--transcript", help="collect: stage this one transcript now")
     ap.add_argument("--project", help="compile only this project")
@@ -1845,11 +2035,26 @@ def main(argv: "list | None" = None) -> int:
         out.update(compile_night(memory_root=memory_root, only_project=args.project, dry_run=args.dry_run))
         if not args.dry_run:
             out["recall_misses"] = sort_recall_misses(memory_root)
+    if args.command == "requeue-dropped":
+        if not args.since:
+            print("[lesson-compile] requeue-dropped needs --since YYYY-MM-DD", file=sys.stderr)
+            return 2
+        try:
+            out.update(requeue_dropped(memory_root=memory_root, since=args.since, dry_run=args.dry_run))
+        except ValueError as e:
+            print(f"[lesson-compile] {e}", file=sys.stderr)
+            return 2
     if args.command == "backfill-automemory":
         out.update(backfill_automemory(memory_root=memory_root, only_project=args.project,
                                        dry_run=args.dry_run))
     out.setdefault("total_cost_usd", 0.0)
     print(json.dumps(out, sort_keys=True))
+    if out.get("agy_error") and not args.dry_run:
+        # The Claude half has run and the record is written; a non-zero exit
+        # is what turns the runner's watchdog for this job, so a night whose
+        # Antigravity digests all failed is not reported as healthy.
+        print(f"[lesson-compile] Antigravity digests failed: {out['agy_error']}", file=sys.stderr)
+        return 1
     return 0
 
 

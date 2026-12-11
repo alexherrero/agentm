@@ -204,3 +204,41 @@ func TestDecodeFailureIsRetryableNotErrNotEligible(t *testing.T) {
 		t.Errorf("decode error should be retryable, got RefusedBy=%q", out.RefusedBy)
 	}
 }
+
+// Task 219: the model can say it cannot do the job. A response with a
+// `problem` is refused, so nothing is written, and the refusal says it was the
+// model's own and what it said.
+func TestAReportedProblemIsARefusalThatSaysWhy(t *testing.T) {
+	r := good()
+	r.Problem = "the card is two unrelated notes pasted together"
+	err := testSchema().Check(context.Background(), Request{}, encode(t, r))
+	if !errors.Is(err, ErrNotEligible) || !errors.Is(err, ErrModelProblem) {
+		t.Fatalf("a reported problem was not a model-problem refusal: %v", err)
+	}
+	if got := ProblemText(err); got != r.Problem {
+		t.Errorf("ProblemText = %q, want %q", got, r.Problem)
+	}
+}
+
+func TestAnAnswerWithoutAProblemIsUnchanged(t *testing.T) {
+	body := encode(t, good())
+	if strings.Contains(body, "problem") {
+		t.Errorf("an ordinary answer carries a problem key: %s", body)
+	}
+	if err := testSchema().Check(context.Background(), Request{}, body); err != nil {
+		t.Errorf("an ordinary answer was refused: %v", err)
+	}
+	if ProblemText(errors.New("enrich: something else")) != "" {
+		t.Error("ProblemText named a problem for an error that is not one")
+	}
+}
+
+func TestThePromptOffersTheProblemFieldOutsideTheHash(t *testing.T) {
+	if !strings.Contains(BuildPrompt(Request{}, nil, ""), "problem") {
+		t.Error("the prompt does not offer the problem field")
+	}
+	if strings.Contains(instructions+voiceSpec+aliasRuleBatch, "problem  ") {
+		t.Error("the problem field is inside PromptHash's strings; moving it there " +
+			"re-owes the deep pass to every card")
+	}
+}

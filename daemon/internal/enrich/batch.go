@@ -101,6 +101,9 @@ type BatchReport struct {
 	// because a run where everything failed should say so once rather than 8,407
 	// times.
 	Errors []string `json:"errors,omitempty"`
+	// Problems are the cards whose model said, through the `problem` field,
+	// that it could not do the job: "rel: what it said", capped like Errors.
+	Problems []string `json:"problems,omitempty"`
 
 	// Pairs is what the run actually rewrote — source and result per note, kept
 	// so the dispersion measurement runs over exactly what landed rather than
@@ -266,6 +269,9 @@ func (p *Pass) RunBatch(ctx context.Context, list Lister, write Writer,
 				rep.Failed++
 				if len(rep.Errors) < maxReportedErrors {
 					rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", cand.Rel, err))
+				}
+				if p := ProblemText(err); p != "" && len(rep.Problems) < maxReportedErrors {
+					rep.Problems = append(rep.Problems, cand.Rel+": "+p)
 				}
 			case out.Skipped:
 				rep.Skipped++

@@ -602,7 +602,17 @@ def _enrichment_line(runs: list) -> str:
     stopped = [r["stopped_by"] for r in runs if r.get("stopped_by")]
     if stopped:
         line += f". Stopped by {stopped[-1]}"
-    return line + "." + _cause_sentence(runs) + _refusal_sentence(runs)
+    return line + "." + _cause_sentence(runs) + _refusal_sentence(runs) + _problem_sentence(runs)
+
+
+def _problem_sentence(runs: list) -> str:
+    """The cards whose model said it could not do the job, and what it said
+    (task 219). Silence means no model reported one."""
+    problems = [p for r in runs for p in (r.get("problems") or []) if isinstance(p, str)]
+    if not problems:
+        return ""
+    return (f" ⚠ {len(problems)} card(s) the model could not do: "
+            + _first(problems, lambda p: p[:160]) + ".")
 
 
 # The causes a note can be owed for, in the order the night takes them (the
@@ -976,7 +986,8 @@ def size_line(night: Night) -> list:
 def lessons_line(night: Night) -> list:
     """One line for the lesson compile: new and augmented lessons per
     project, the night's spend against its cap, the slices still waiting, a
-    warning naming any slice the night dropped unread, and one naming any card
+    warning naming any slice the night dropped unread, one giving the reason
+    when the night's Antigravity digests failed, and one naming any card
     an addition corrected, whose title and main text still say the old thing."""
     r = night.lessons
     if r is None:
@@ -998,6 +1009,8 @@ def lessons_line(night: Night) -> list:
         parts.append(f"{sum(waiting.values())} slice(s) waiting ("
                      + ", ".join(f"{p} {n}" for p, n in sorted(waiting.items())) + ")")
     line = "- **Lessons:** " + " — ".join(parts)
+    if r.get("agy_error"):
+        line += f" — ⚠ Antigravity digests failed: {str(r['agy_error'])[:200]}"
     dropped = r.get("dropped") or []
     if dropped:
         line += " — ⚠ dropped " + _first(dropped, lambda d: (

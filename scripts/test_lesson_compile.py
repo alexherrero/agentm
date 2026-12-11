@@ -17,7 +17,9 @@ Run: python3 scripts/test_lesson_compile.py
 """
 from __future__ import annotations
 
+import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -203,6 +205,42 @@ class TestBookmarks(_Base):
         second = self.pending("alpha")[1]
         self.assertIn("Then the beta fact", second["text"])
         self.assertNotIn("First the alpha fact", second["text"])
+
+    def test_a_temp_rooted_folder_is_not_collected(self) -> None:
+        """Task 219: the harness's own headless calls run from temp folders."""
+        for folder in ("-private-tmp-claude-501--Users-x-scratchpad", "-private-var-folders-ab-cd-T-hyde-neutral-q",
+                       "-tmp", "-private-tmp"):
+            self.transcript(folder, f"s-{len(folder)}", [_user("A temp fact."),
+                                                        _assistant("ok", [("Bash", {"command": "ls"})])],
+                            cwd=self.repo)
+        self.collect()
+        self.assertEqual(self.pending("alpha"), [])
+        marks = lc.load_bookmarks() or {}
+        self.assertFalse([k for k in marks if "tmp" in k or "folders" in k], marks)
+
+    def test_an_odd_tmpdir_does_not_make_every_folder_temp(self) -> None:
+        for tmpdir in ("/", "//", str(Path.home() / "tmp")):
+            with mock.patch.dict(os.environ, {"TMPDIR": tmpdir}):
+                self.assertFalse(lc.temp_folder("-Users-x-code-alpha"), tmpdir)
+                self.assertFalse(lc.temp_folder(re.sub(r"[^A-Za-z0-9]", "-", str(Path.home() / "tmp-notes"))))
+        self.assertTrue(lc.temp_folder("-private-var-folders-ab-cd-T-x"))
+
+    def test_a_folder_that_only_mentions_tmp_is_still_collected(self) -> None:
+        self.transcript("-Users-x-code-tmp-notes", "s1", [_user("A real fact."),
+                                                          _assistant("ok", [("Bash", {"command": "ls"})])],
+                        cwd=self.repo)
+        self.collect()
+        self.assertEqual(len(self.pending("alpha")), 1)
+
+    def test_old_temp_marks_are_pruned_and_the_rest_kept(self) -> None:
+        mark = {"lines": 1, "size": 1, "host": lc.CLAUDE, "path": "/nowhere"}
+        lc._write_json(lc.bookmarks_path(), {
+            f"{lc.CLAUDE}:-private-tmp-claude-501--Users-x-scratchpad/s9": mark,
+            f"{lc.CLAUDE}:-private-var-folders-ab-cd-T-hyde-neutral-q/s8": mark,
+            f"{lc.CLAUDE}:-Users-x-code-alpha/s7": mark,
+            f"{lc.AGY}:a1": dict(mark, host=lc.AGY)})
+        self.collect()
+        self.assertEqual(sorted(lc.load_bookmarks()), [f"{lc.AGY}:a1", f"{lc.CLAUDE}:-Users-x-code-alpha/s7"])
 
     def test_nothing_new_stages_nothing(self) -> None:
         self.transcript("-x", "s1", [_user("Once."), _assistant("ok", [("Bash", {"command": "ls"})])], cwd=self.repo)
@@ -1276,6 +1314,239 @@ class TestAntigravity(_Base):
             return 0, "digest", ""
         lc.digest_agy("x", model="m", runner=runner)
         self.assertEqual(seen["env"]["AGENTM_AGY_RECALL"], "off")
+
+    # ── a dropped slice can be queued again (task 219) ──
+
+    def drop_run(self, at, *sessions) -> None:
+        lc._append_jsonl(lc.state_dir() / "runs.jsonl", {
+            "at": at.isoformat(timespec="seconds"), "projects": [],
+            "dropped": [{"project": "alpha", "host": lc.AGY, "session": sid, "collected": "",
+                         "why": "digest failed 3 times: error"} for sid in sessions]})
+
+    def test_requeue_rebuilds_a_dropped_slice_from_its_transcript(self) -> None:
+        self.agy_transcript("a1", self.rows(str(self.repo)))
+        self.collect()
+        (lc.pending_dir() / "alpha.jsonl").unlink()  # the night dropped it
+        self.drop_run(_NOW - timedelta(days=10), "old1")
+        self.drop_run(_NOW - timedelta(days=1), "a1", "gone")
+        since = (_NOW - timedelta(days=2)).date().isoformat()
+        out = lc.requeue_dropped(memory_root=self.vault, since=since, now=_NOW)
+        self.assertEqual([e["session"] for e in out["queued"]], ["a1"])
+        self.assertEqual([(e["session"], e["why"]) for e in out["lost"]], [("gone", "its transcript is gone")])
+        (rec,) = self.pending("alpha")
+        self.assertEqual((rec["session"], rec.get("attempts"), rec["requeued"]), ("a1", None, True))
+        self.assertEqual(rec["collected"], _NOW.isoformat(timespec="seconds"), "a full window from now")
+        again = lc.requeue_dropped(memory_root=self.vault, since=since, now=_NOW)
+        self.assertEqual((again["queued"], [e["session"] for e in again["pending_already"]]), ([], ["a1"]))
+        self.assertEqual(len(self.pending("alpha")), 1)
+
+    def test_requeue_moves_the_bookmark_so_collect_stages_nothing_twice(self) -> None:
+        path = self.agy_transcript("a1", self.rows(str(self.repo)))
+        self.collect()
+        (lc.pending_dir() / "alpha.jsonl").unlink()
+        with path.open("a", encoding="utf-8") as f:  # the conversation carries on
+            f.write(_lines(self.rows(str(self.repo))))
+        self.drop_run(_NOW - timedelta(days=1), "a1")
+        lc.requeue_dropped(memory_root=self.vault, since="2000-01-01", now=_NOW)
+        self.collect()
+        self.assertEqual([r["session"] for r in self.pending("alpha")], ["a1"], "one slice, not two")
+
+    def test_requeue_replaces_a_newer_pending_slice_of_the_same_session(self) -> None:
+        path = self.agy_transcript("a1", self.rows(str(self.repo)))
+        self.collect()
+        (lc.pending_dir() / "alpha.jsonl").unlink()  # the first slice dropped
+        with path.open("a", encoding="utf-8") as f:
+            f.write(_lines(self.rows(str(self.repo))))
+        self.collect()  # a newer slice of a1 is pending
+        newer = self.pending("alpha")[0]["text"]
+        self.drop_run(_NOW - timedelta(days=1), "a1")
+        out = lc.requeue_dropped(memory_root=self.vault, since="2000-01-01", now=_NOW)
+        self.assertEqual([e["session"] for e in out["queued"]], ["a1"])
+        (rec,) = self.pending("alpha")
+        self.assertTrue(rec["requeued"])
+        self.assertGreater(len(rec["text"]), len(newer), "the rebuild holds the dropped rows and the newer ones")
+
+    def test_requeue_needs_a_real_date(self) -> None:
+        with self.assertRaises(ValueError):
+            lc.requeue_dropped(memory_root=self.vault, since="12-01", now=_NOW)
+
+    def test_requeue_dry_run_writes_nothing(self) -> None:
+        self.agy_transcript("a1", self.rows(str(self.repo)))
+        self.collect()
+        (lc.pending_dir() / "alpha.jsonl").unlink()
+        self.drop_run(_NOW - timedelta(days=1), "a1")
+        out = lc.requeue_dropped(memory_root=self.vault, since="2000-01-01", now=_NOW, dry_run=True)
+        self.assertEqual([e["session"] for e in out["queued"]], ["a1"])
+        self.assertEqual(self.pending("alpha"), [])
+
+    # ── the digest model comes from what agy serves (task 219) ──
+
+    SERVED = ("gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+              "gemini-3-hydrogen-medium\tGemini 3 Hydrogen (Medium)\n"
+              "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+              "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n"
+              "gemini-3.9-flash-medium\tGemini 3.9 Flash (Medium)\n")
+
+    def models(self, listing: str, code: int = 0):
+        def runner(argv, input_text=None, cwd=None, timeout=60, env=None):
+            assert argv == ["agy", "models"], argv
+            return code, listing, "" if code == 0 else "agy: not signed in"
+        return runner
+
+    def test_the_digest_model_is_the_newest_hydrogen_at_medium(self) -> None:
+        self.assertEqual(lc.choose_agy_model(self.models(self.SERVED)), ("Gemini 4 Hydrogen (Medium)", ""))
+
+    def test_flash_is_the_second_choice(self) -> None:
+        listing = "gemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-3.9-flash-medium\tGemini 3.9 Flash (Medium)\n"
+        self.assertEqual(lc.choose_agy_model(self.models(listing)), ("Gemini 3.9 Flash (Medium)", ""))
+
+    def test_no_fitting_model_is_a_reason_not_a_fallback(self) -> None:
+        model, why = lc.choose_agy_model(self.models("gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"))
+        self.assertEqual(model, "")
+        self.assertIn("serves no Hydrogen or Flash model", why)
+        model, why = lc.choose_agy_model(self.models("", code=1))
+        self.assertEqual(model, "")
+        self.assertIn("not signed in", why)
+
+    def test_a_configured_model_must_be_served(self) -> None:
+        runner = self.models(self.SERVED)
+        self.assertEqual(lc.choose_agy_model(runner, "gemini-4-neon-medium"), ("gemini-4-neon-medium", ""))
+        self.assertEqual(lc.choose_agy_model(runner, "Gemini 4 Neon (Medium)"), ("Gemini 4 Neon (Medium)", ""))
+        model, why = lc.choose_agy_model(runner, "Gemini 3.8 Flash (Medium)")
+        self.assertEqual(model, "")
+        self.assertIn("which agy does not serve", why)
+
+    def test_a_failed_digest_keeps_the_head_of_agys_error(self) -> None:
+        def runner(argv, input_text=None, cwd=None, timeout=60, env=None):
+            return 1, "", "error: the reason comes first\n" + "  Gemini 4 Neon (Medium)\n" * 60
+        d = lc.digest_agy("x", model="m", runner=runner)
+        self.assertTrue(d.error.startswith("error: the reason comes first"), d.error)
+        self.assertLessEqual(len(d.error), lc.AGY_ERROR_CHARS)
+
+    def test_with_no_model_nothing_is_digested_and_no_attempt_is_spent(self) -> None:
+        self.stage("alpha", "t1", _NOW)
+
+        class NoLightModel(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "models"]:
+                    return 0, "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n", ""
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        runner = NoLightModel(candidates=[])
+        out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(out["agy_digests"], 0)
+        self.assertEqual([a for a, _ in runner.calls if a[:2] == ["agy", "-p"]], [])
+        self.assertIn("serves no Hydrogen or Flash model", out["agy_error"])
+        (left,) = self.pending("alpha")
+        self.assertEqual(int(left.get("attempts") or 0), 0, "a setup fault spends no attempt")
+        self.assertEqual(lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]["agy_error"], out["agy_error"])
+
+    def test_a_setup_outage_does_not_age_a_slice_out(self) -> None:
+        """Four nights with no model to digest with: the slice is still
+        waiting afterwards, with no attempt spent (reviewer's probe)."""
+        self.stage("alpha", "t1", _NOW)
+
+        class NoLightModel(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "models"]:
+                    return 0, "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n", ""
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        for night in range(lc.PENDING_MAX_DAYS + 2):
+            out = self.compile(NoLightModel(candidates=[]), settings=lc.Settings(agy_enabled=True),
+                               now=_NOW + timedelta(days=night))
+            self.assertEqual(out["dropped"], [], f"night {night}")
+        (left,) = self.pending("alpha")
+        self.assertEqual(int(left.get("attempts") or 0), 0)
+
+    def test_a_requeued_slice_is_not_aged_out(self) -> None:
+        self.stage("alpha", "t1", _NOW - timedelta(days=lc.PENDING_MAX_DAYS + 3))
+        rows = self.pending("alpha")
+        rows[0]["requeued"] = True
+        (lc.pending_dir() / "alpha.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        runner = FakeRunner(candidates=[])
+        out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(out["dropped"], [])
+        self.assertEqual(out["agy_digests"], 1)
+
+    def test_agy_refusing_the_model_spends_no_attempt_and_stops_the_night(self) -> None:
+        self.stage("alpha", "t1", _NOW - timedelta(hours=2))
+        self.stage("alpha", "t2", _NOW - timedelta(hours=1))
+
+        class Refusing(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "-p"]:
+                    self.calls.append((list(argv), input_text))
+                    return 1, "", ("error: invalid model selection (--model \"X\"): model X is not recognized "
+                                   "as a known model or custom model in settings\nAvailable models:\n  Y\n")
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        runner = Refusing(candidates=[])
+        out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(len([a for a, _ in runner.calls if a[:2] == ["agy", "-p"]]), 1)
+        self.assertTrue(out["agy_error"].startswith("agy does not serve "), out["agy_error"])
+        self.assertIn("invalid model selection", out["agy_error"])
+        self.assertEqual([int(r.get("attempts") or 0) for r in self.pending("alpha")], [0, 0])
+        self.assertEqual(out["dropped"], [])
+        self.assertEqual(out["agy_digests"], 0, "a refused call digested nothing")
+
+    def test_every_digest_failing_is_the_nights_error(self) -> None:
+        self.stage("alpha", "t1", _NOW)
+
+        class TimingOut(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "-p"]:
+                    return 0, "", "error: print timeout after 3m0s"
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        out = self.compile(TimingOut(candidates=[]), settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(out["agy_error"], "all 1 Antigravity digests failed; the first said: "
+                                           "error: print timeout after 3m0s")
+        self.assertEqual(self.pending("alpha")[0]["attempts"], 1, "an ordinary failure still counts")
+
+    def test_a_failed_agy_night_exits_non_zero_after_the_claude_half_writes(self) -> None:
+        """The forced failure: agy serves no fitting model. The Claude half
+        still compiles and the record is written, the exit is 1 so the
+        runner's watchdog counts a failure, and the reason reaches the
+        morning note's Lessons line."""
+        self.stage("alpha", "t1", _NOW)
+        lc._append_jsonl(lc.pending_dir() / "alpha.jsonl", {
+            "host": lc.CLAUDE, "session": "s-alpha", "project": "alpha", "cwd": "",
+            "collected": _NOW.isoformat(), "text": "OPERATOR: the widget failed cold.", "hints": [],
+            "relayed": False})
+
+        class NoLightModel(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "models"]:
+                    return 0, "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n", ""
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        runner = NoLightModel(candidates=[])
+        real = lc.compile_night
+        with mock.patch.object(lc, "compile_night",
+                               lambda **kw: real(runner=runner, settings=lc.Settings(agy_enabled=True),
+                                                 now=_NOW, **kw)), \
+                mock.patch.object(lc, "collect", lambda **kw: {}), \
+                mock.patch.object(lc, "sort_recall_misses", lambda root: {}), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            code = lc.main(["night", "--vault-path", str(self.vault)])
+        self.assertEqual(code, 1)
+        self.assertIn("serves no Hydrogen or Flash model", err.getvalue())
+        printed = json.loads(out.getvalue().strip().splitlines()[-1])
+        self.assertIn("total_cost_usd", printed, "the runner still reads the night's cost")
+        self.assertTrue(runner.prompts("Draft the durable lessons"), "the Claude half still compiled")
+        last = lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]
+        self.assertIn("serves no Hydrogen or Flash model", last["agy_error"])
+        import morning_note
+        line = morning_note.lessons_line(morning_note.Night(now=0.0, start=0.0, lessons=last))
+        self.assertIn("⚠ Antigravity digests failed: agy serves no Hydrogen or Flash model", line[0])
+
+    def test_a_good_night_has_no_agy_error(self) -> None:
+        self.stage("alpha", "t1", _NOW)
+        out = self.compile(FakeRunner(candidates=[]), settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(out["agy_error"], "")
+        self.assertEqual(out["agy_model"], "Gemini 3.9 Flash (Medium)")
 
 
 from engine_state_isolation import isolate_module  # noqa: E402
