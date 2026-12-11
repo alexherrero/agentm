@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -239,5 +240,29 @@ func TestBatchIsOffUnlessThePassIs(t *testing.T) {
 	}
 	if rep.Calls != 0 || rep.Considered != 0 || len(written()) != 0 {
 		t.Errorf("a disabled pass ran a batch: %+v", rep)
+	}
+}
+
+// Task 219: a card whose model reported a problem is listed in the run's
+// report, with what the model said, for the morning note.
+func TestAReportedProblemIsListedInTheReport(t *testing.T) {
+	r := good()
+	r.Problem = "the card is unreadable"
+	b, _ := json.Marshal(r)
+	p := NewPass(newStubCaller(t, stubOpts{stdout: string(b)}), 1)
+	p.SetEnabled(true)
+	p.AddPost(testSchema())
+	write, written := collector()
+	notes := fixture(2)
+	rep, err := p.RunBatch(context.Background(), queue(notes), write, "", Budget{MaxCalls: 10, PageSize: 10})
+	if err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+	if len(written()) != 0 {
+		t.Errorf("a card with a reported problem was written: %v", written())
+	}
+	want := notes[0].Rel + ": the card is unreadable"
+	if len(rep.Problems) != 2 || rep.Problems[0] != want {
+		t.Errorf("problems = %q, want two, the first %q", rep.Problems, want)
 	}
 }

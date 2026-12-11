@@ -995,6 +995,21 @@ class TheVolumeRefusals(_Night):
         self.assertNotIn("daily write cap", self._note(0))
 
 
+class TheEnrichmentProblems(unittest.TestCase):
+    """Task 219: a card whose model said it could not do the job is listed,
+    with what it said."""
+
+    def test_reported_problems_are_listed(self):
+        runs = [{"problems": ["agent/memory/a.md: the card is unreadable"]},
+                {"problems": ["agent/memory/b.md: two notes pasted together"]}]
+        self.assertEqual(mn._problem_sentence(runs),
+                         " ⚠ 2 card(s) the model could not do: agent/memory/a.md: the card is unreadable, "
+                         "agent/memory/b.md: two notes pasted together.")
+
+    def test_no_problem_says_nothing(self):
+        self.assertEqual(mn._problem_sentence([{"errors": ["x"]}, {}]), "")
+
+
 class TheLessonLine(_Night):
     """Task 199: the lesson compile gets one line beside the vault's size —
     lessons per project, the night's spend against its cap, what waits, and

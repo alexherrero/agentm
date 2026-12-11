@@ -602,7 +602,17 @@ def _enrichment_line(runs: list) -> str:
     stopped = [r["stopped_by"] for r in runs if r.get("stopped_by")]
     if stopped:
         line += f". Stopped by {stopped[-1]}"
-    return line + "." + _cause_sentence(runs) + _refusal_sentence(runs)
+    return line + "." + _cause_sentence(runs) + _refusal_sentence(runs) + _problem_sentence(runs)
+
+
+def _problem_sentence(runs: list) -> str:
+    """The cards whose model said it could not do the job, and what it said
+    (task 219). Silence means no model reported one."""
+    problems = [p for r in runs for p in (r.get("problems") or []) if isinstance(p, str)]
+    if not problems:
+        return ""
+    return (f" ⚠ {len(problems)} card(s) the model could not do: "
+            + _first(problems, lambda p: p[:160]) + ".")
 
 
 # The causes a note can be owed for, in the order the night takes them (the
