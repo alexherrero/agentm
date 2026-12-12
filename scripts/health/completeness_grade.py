@@ -97,6 +97,7 @@ def _call_claude_json(prompt: str, *, model: str = MODEL,
     """
     cmd = [
         "claude", "-p",
+        "--no-session-persistence",
         "--model", model,
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
         "--settings", '{"disableAllHooks":true}',

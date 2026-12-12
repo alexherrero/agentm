@@ -790,7 +790,7 @@ def check_payload_copies() -> list:
         # a folder every machine has, so a difference between the Gemini copy
         # and the tracked Antigravity rule is drift rather than configuration.
         template = pr.read_template()
-        body = pr.render(template)
+        body = pr.render_local(template)
     except Exception as exc:
         return [Check(
             name=f"{name_prefix}", status="FAIL",

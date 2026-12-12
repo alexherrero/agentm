@@ -1095,7 +1095,8 @@ acted on it, so say which claims were checked. If nothing durable happened, answ
 
 
 def digest_agy(text: str, *, model: str, runner) -> CallResult:
-    env = dict(os.environ, AGENTM_AGY_RECALL="off")
+    # CRICKETS_HOOKS=off: no crickets hook runs in the digest call either.
+    env = dict(os.environ, AGENTM_AGY_RECALL="off", CRICKETS_HOOKS="off")
     try:
         code, out, err = runner(["agy", "-p", AGY_DIGEST_PROMPT + text, "--model", model,
                                  "--print-timeout", f"{AGY_TIMEOUT_SEC}s"],

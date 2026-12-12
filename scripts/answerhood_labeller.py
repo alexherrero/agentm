@@ -228,6 +228,7 @@ def call_model(prompt: str, timeout: float = 120.0) -> tuple[str, float, str]:
     """
     cmd = [
         "claude", "-p",
+        "--no-session-persistence",
         "--model", MODEL,
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
         "--settings", '{"disableAllHooks":true}',

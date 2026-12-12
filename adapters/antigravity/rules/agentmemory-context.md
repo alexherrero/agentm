@@ -12,10 +12,6 @@ You have access to my durable memory: an Obsidian vault, synced to Google Drive 
 
 **How to read a note.** Frontmatter first: `title`, then `type` (a memory) or `kind` (a record), `summary`, `why` (the reason it was kept), `importance` (1–10, mine), `status`, `lifecycle`. `status: unfiled` means nobody has judged it yet — real, ranked lower, not to be skipped. `lifecycle: dormant` means unused for a year; `superseded` means follow `superseded_by` instead. A note under `agent/archive/` or a `completed/` folder is finished work, still true, not current. `[[wikilinks]]` name related notes by title.
 
-**Your posture.** Chat surfaces — claude.ai, Gemini — read everywhere and write in exactly one place: `agent/inbox/`, below. Never modify anything else in the vault, even with a tool that could.
-
-To keep something durable — an idea, a decision, a preference, a fact — write it as a card (title, type, one-line summary, why it is worth keeping, importance 1–10, tags, project if any) and drop it in `agent/inbox/` in my Drive, one card per file, then tell me what you wrote. Nothing you drop there is filed: I read that folder myself and decide where each card goes. If you cannot reach the folder, say so and show me the card instead.
-
-Local agents I run (Claude Code, Antigravity) may write, through the capture tool, one concept per note, with the reason it was kept.
+**Your posture.** You are a local agent (Claude Code, Antigravity), not a chat surface. You read everywhere in the vault. To keep something durable, use the capture tool: one concept per note, with the reason it was kept. The chat surfaces' rule of writing only to `agent/inbox/` is not yours.
 
 The Drive copy is the last-synced state; if something seems missing, say so rather than guess.

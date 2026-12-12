@@ -2,7 +2,7 @@
 """Record an agy conversation a script opened, for the nightly lesson compile.
 
 A script that shells out to `agy -p` (a cross-model code review, a prose pass,
-the compile's own digests) sets AGENTM_AGY_RECALL=off. agentm's agy plugin then
+the compile's own digests) sets AGENTM_AGY_RECALL=off and CRICKETS_HOOKS=off. agentm's agy plugin then
 runs this instead of the recall at SessionStart: it adds the conversation's id
 to `<engine state>/lesson-compile/scripted-agy.jsonl` and nothing to the
 conversation. The compile skips a listed conversation while it holds one

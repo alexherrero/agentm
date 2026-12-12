@@ -716,6 +716,7 @@ class TheAgyJudge(unittest.TestCase):
         finally:
             sc.subprocess.run = real
         self.assertEqual((seen["env"] or {}).get("AGENTM_AGY_RECALL"), "off")
+        self.assertEqual((seen["env"] or {}).get("CRICKETS_HOOKS"), "off")  # task 225, U31
 
 
 if __name__ == "__main__":
