@@ -1181,6 +1181,34 @@ def remove_claude_plugin(problems: List[str]) -> None:
     say("Claude Code: plugin agentm@agentm and its marketplace removed")
 
 
+def claude_copy() -> Optional[Path]:
+    """Claude Code's own copy of the plugin, once the plugin is gone from it.
+    Claude keeps the copy for the sessions still open, marks it, and clears it
+    in a later sweep. None while Claude still has an agentm plugin or
+    marketplace, whoever's: that copy is in use. The folder is the marketplace's,
+    so it holds every plugin installed from one named agentm. None when Claude
+    can't be asked, or would answer for another settings folder than this one."""
+    copy = claude_prefix() / "plugins" / "cache" / "agentm"
+    if not copy.is_dir() or not shutil.which("claude"):
+        return None
+    elsewhere = os.environ.get("CLAUDE_CONFIG_DIR")
+    if elsewhere and os.path.realpath(os.path.expanduser(elsewhere)) != os.path.realpath(claude_prefix()):
+        return None
+    r = run(["claude", "plugin", "marketplace", "list", "--json"])
+    try:
+        if r.returncode != 0 or any(m.get("name") == "agentm" for m in json.loads(r.stdout)):
+            return None
+    except (ValueError, AttributeError, TypeError):
+        return None
+    r = run(["claude", "plugin", "list", "--json"])
+    try:
+        if r.returncode != 0 or any(str(p.get("id", "")).endswith("@agentm") for p in json.loads(r.stdout)):
+            return None
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return copy
+
+
 def remove_agy_plugin(problems: List[str]) -> None:
     gemini = Path.home() / ".gemini"
     if agy_present():
@@ -1284,8 +1312,9 @@ def uninstall(purge: bool) -> List[str]:
         for stale in bin_dir().glob(".*.new-*") if bin_dir().is_dir() else []:
             stale.unlink(missing_ok=True)
         remove_path(share(), memory, problems)
+        copy = claude_copy()
         if purge:
-            for p in state_paths():
+            for p in (*state_paths(), *([copy] if copy else [])):
                 remove_path(p, memory, problems)
             try:
                 (Path.home() / ".agentm").rmdir()  # only once nothing is kept in it
@@ -1299,6 +1328,9 @@ def uninstall(purge: bool) -> List[str]:
         if left:
             say("kept agentm's settings and state (--uninstall --purge removes them): "
                 + ", ".join(str(p) for p in left))
+        if copy:
+            say(f"Claude Code keeps its own copy of the plugin for the sessions still open, and clears it "
+                f"later by itself (--uninstall --purge removes it now): {copy}")
     return problems
 
 

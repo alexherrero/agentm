@@ -14,8 +14,9 @@ Two artifacts, one in the engine state and one in the vault:
   <vault>/projects/agentm/desk/auto-orchestration-config.md
       (the project root while a vault has not had task 176's move)
       Operator-editable markdown carrying thresholds / cooldowns / chain toggles
-      inside a fenced ``` settings block. Auto-seeded with sensible defaults on
-      first use; re-seeding NEVER clobbers an existing file (operator edits win).
+      inside a fenced ``` settings block. Optional: with no file the defaults
+      apply. `seed-config` writes one with the defaults, and never over an
+      existing file (operator edits win). Nothing writes it unasked (GH #1045).
 
 This module is imported by the SessionStart briefing generator (task 3), the
 idle-chain (task 4), the phase-integration dispatch (task 5), and the nudges
@@ -283,13 +284,14 @@ def _default_config_md() -> str:
     lines = [
         "# Auto-orchestration config",
         "",
-        "Operator-editable settings for the Agent M memory **push surface** (V4 #23).",
-        "Edit the values in the `settings` block below; this file is only auto-seeded",
-        "once — your edits are never overwritten. Delete the file to re-seed defaults.",
+        "Settings for what AgentM brings up by itself: the briefing at the start of a",
+        "session, the reminders, and the work it starts when a session goes quiet.",
+        "Edit the values in the `settings` block below. Your edits are never",
+        "overwritten. Delete this file to go back to the defaults.",
         "",
-        "- **`enable_*`** toggles turn an emission off entirely.",
-        "- **thresholds** decide when a signal is worth surfacing.",
-        "- **`*_cooldown_hours`** set the minimum gap between fires of a chain.",
+        "- **`enable_*`** turns one of them off entirely.",
+        "- **thresholds** decide when something is worth bringing up.",
+        "- **`*_cooldown_hours`** set the shortest gap between two runs of the same one.",
         "",
         "```settings",
     ]
@@ -303,7 +305,8 @@ def _default_config_md() -> str:
 
 def seed_config(vault: Path) -> bool:
     """Create the config md with defaults iff it doesn't exist. Returns True if a
-    file was written, False if one already existed (idempotent; never clobbers)."""
+    file was written, False if one already existed (idempotent; never clobbers).
+    Only the `seed-config` command calls this: nothing seeds the note unasked."""
     p = config_path(vault)
     if p.exists():
         return False

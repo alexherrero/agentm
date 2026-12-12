@@ -256,13 +256,16 @@ class TestEmit(unittest.TestCase):
         self.assertIn("briefing", st["last_fire"])
         self.assertEqual(st["last_shown"], {"watchlist_high": 1})
 
-    def test_emit_seeds_operator_config_on_first_use(self) -> None:
-        # The operator-tunable config must materialize on first SessionStart so
-        # they can find + edit it (the push-surface works on defaults, but the
-        # tunability is invisible without the file).
+    def test_emit_writes_no_settings_note_into_the_vault(self) -> None:
+        # A briefing reads the vault; it puts no file of its own there. The
+        # settings work on their defaults with no note (GH #1045), and
+        # `seed-config` makes the note for whoever wants one.
         self.assertFalse(ao.config_path(self.vault).exists())
-        ob.emit_briefing(self.vault, _NOW)
-        self.assertTrue(ao.config_path(self.vault).exists())
+        before = sorted(str(f.relative_to(self.vault)) for f in self.vault.rglob("*"))
+        out = ob.emit_briefing(self.vault, _NOW)
+        self.assertIn("HIGH skill-watchlist", out)  # it ran, on the defaults
+        self.assertFalse(ao.config_path(self.vault).exists())
+        self.assertEqual(sorted(str(f.relative_to(self.vault)) for f in self.vault.rglob("*")), before)
 
     def test_second_call_unchanged_is_silent(self) -> None:
         first = ob.emit_briefing(self.vault, _NOW)

@@ -1417,6 +1417,96 @@ class TestUninstall(_Case):
         self.assertIn("not this install; left as it is", out)
         self.assertTrue((self.home / ".claude-plugins").exists())
 
+    def claudes_copy(self) -> Path:
+        """What Claude Code keeps of an uninstalled plugin: its own copy, marked
+        for its later sweep. The stand-in `claude` keeps none, so a test makes it."""
+        copy = self.home / ".claude" / "plugins" / "cache" / "agentm"
+        (copy / "agentm" / _V1).mkdir(parents=True)
+        (copy / "agentm" / _V1 / ".orphaned_at").write_text("0")
+        (copy / "agentm" / _V1 / "hooks.json").write_text("{}")
+        return copy
+
+    def test_uninstall_names_the_copy_claude_keeps(self) -> None:
+        self.ok()
+        copy = self.claudes_copy()
+        out = self.ok("--uninstall")
+        self.assertTrue(copy.is_dir())
+        line = next((l for l in out.splitlines() if str(copy) in l), "")
+        self.assertIn("Claude Code", line)
+        self.assertIn("--uninstall --purge removes it", line)
+
+    def test_purge_removes_the_copy_claude_keeps(self) -> None:
+        self.ok()
+        copy = self.claudes_copy()
+        out = self.ok("--uninstall", "--purge")
+        self.assertFalse(copy.exists())
+        self.assertIn(f"removed {copy}", out)
+        self.assertEqual(self.files(), [".gemini/GEMINI.md"])
+
+    def test_purge_after_a_plain_uninstall_removes_the_copy(self) -> None:
+        self.ok()
+        copy = self.claudes_copy()
+        self.ok("--uninstall")
+        self.ok("--uninstall", "--purge")
+        self.assertFalse(copy.exists())
+
+    def test_the_copy_of_a_plugin_from_another_place_stays(self) -> None:
+        self.ok()
+        copy = self.claudes_copy()
+        (self.home / ".claude-plugins.market").write_text(str(self.root / "clone" / "claude") + "\n")
+        out = self.ok("--uninstall", "--purge")
+        self.assertTrue((copy / "agentm" / _V1 / "hooks.json").is_file())
+        self.assertNotIn(str(copy), out)
+
+    def test_the_copy_stays_unmentioned_when_claude_cannot_be_asked(self) -> None:
+        self.ok()
+        copy = self.claudes_copy()
+        (self.bin / "claude").unlink()
+        out = self.ok("--uninstall", "--purge")
+        self.assertTrue(copy.is_dir())
+        self.assertNotIn(str(copy), out)
+
+    def test_the_copy_stays_while_claude_still_lists_the_plugin(self) -> None:
+        """The marketplace gone and the plugin still listed: the uninstall says
+        so and stops short, and the copy that plugin runs from is not touched."""
+        self.ok()
+        copy = self.claudes_copy()
+        (self.home / ".claude-plugins.market").unlink()
+        rc, out, err = self.run_it("--uninstall", "--purge")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no agentm marketplace", out + err)
+        self.assertTrue((copy / "agentm" / _V1 / "hooks.json").is_file())
+        self.assertNotIn(f"removed {copy}", out + err)
+
+    def test_what_claude_answers_decides_whether_the_copy_is_spare(self) -> None:
+        copy = self.claudes_copy()
+        _stub(self.bin / "claude", "exit 0\n")  # on PATH; its answers are given below
+
+        def claude(markets: str, plugins: str, rc: int = 0):
+            def run(argv, **_kw):
+                out = markets if "marketplace" in argv else plugins
+                return subprocess.CompletedProcess(argv, rc, out, "")
+            return mock.patch.object(au, "run", side_effect=run)
+
+        with claude("[]", "[]"):
+            self.assertEqual(au.claude_copy(), copy)
+        for markets, plugins, rc in (
+                ('[{"name":"agentm"}]', "[]", 0),               # a marketplace of that name
+                ("[]", '[{"id":"agentm@agentm","scope":"project"}]', 0),  # the plugin, in one project
+                ("[]", '[{"id":"other@agentm"}]', 0),           # another plugin from that marketplace
+                ("[]", "[]", 1),                                # Claude failed
+                ("not json", "[]", 0), ("[]", "not json", 0),
+                ('{"name":"x"}', "[]", 0)):                     # not a list
+            with self.subTest(markets=markets, plugins=plugins, rc=rc), claude(markets, plugins, rc):
+                self.assertIsNone(au.claude_copy())
+        with claude("[]", "[]"), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root / "work")}):
+            self.assertIsNone(au.claude_copy())  # Claude would answer for another settings folder
+        with claude("[]", "[]"), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.home / ".claude")}):
+            self.assertEqual(au.claude_copy(), copy)
+        shutil.rmtree(copy)
+        with claude("[]", "[]"):
+            self.assertIsNone(au.claude_copy())
+
     def test_a_second_uninstall_finds_nothing_to_do(self) -> None:
         self.ok()
         self.ok("--uninstall")
