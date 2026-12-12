@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.16.0] - 2026-12-11
+
+Memory reaches the model again on Claude Code: every hook's output now fits under its 10,000-character limit, recall sends one pointer per note, and always-load sends your preferences whole with a digest of the secret rules. The nightly lesson compile digests Antigravity conversations again and reports a failed night, enrichment calls stop paying for tools they never use, and the digests show the sub-agent share of spend. Pairs with [crickets v9.2.0](https://github.com/alexherrero/crickets/releases/tag/v9.2.0), whose Stop hook writes the sub-agent spend these digests read (tasks 219 to 224).
+
 ### Added
 
 - **The weekly, 3-day and monthly digests show the sub-agent share of spend.** The rollup gains a `by_day` table (day, main or sub-agent) built from each session's latest snapshot split by the day of each message's own timestamp. It needs crickets `tokens` 0.11.0, which writes sub-agent events (`parent_id` was null in all 22,466 old events, so sub-agent spend was missing) and the per-day split; until then the digests say "not captured yet". Events written earlier are read as before and are left out of `by_day`, since they cannot be split by day. The observability console now labels its total as each session's lifetime, not a period: the old "$6,740" summed those lifetime totals. Merge after the crickets PR or before it: the reader takes both shapes.
