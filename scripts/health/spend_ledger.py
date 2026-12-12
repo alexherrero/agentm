@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""One spend ledger for every Claude-driven check, and one cap a night.
+"""One spend ledger for every Claude-driven nightly call, and one cap a night.
 
 AgentM's scheduled checks (the recall judge, and the canary, card grading and
-dreaming check that follow it) call a model to grade what the memory did. They
-share one budget: 10 dollars a night at list price, the judge's own 2 dollars
-inside it. The memory's own work (enrichment, the lesson compile, crystallize,
-the field brief) is not a check and keeps its own caps.
+dreaming check that follow it), the lesson compile and the field brief call a
+model. They share one cap a night at list price. The cap is the night's share of
+the Claude subscription week (task 227): `dreaming.quota_week_pct` percent
+(default 10) of the week over any rolling seven days in total, less what the
+run used in the six nights before, turned into list dollars with the price of
+1% of the week that `dreaming_budget` works out from the status line's
+snapshots. Until that price exists the cap is the old fixed figure below, 10
+dollars unless `plugins.autonomy.check_spend_cap_usd` says otherwise, and
+`mode` says which applies. The judge's own 2 dollars stay inside it.
 
 # How a check spends
 
@@ -35,7 +40,8 @@ have spent before failing, but it doesn't stop the night.
 (`$AGENTM_RUNNER_HOME/state`, else `~/.agentm/runner/state`), beside a lock
 file. A night runs from noon to noon local time, so an evening's checks and the
 next morning's are one night. The cap comes from `plugins.autonomy.
-check_spend_cap_usd` in `.agentm-config.json`, else 10 dollars.
+check_spend_cap_usd` in `.agentm-config.json`, else 10 dollars: the fallback
+cap, used only while the Claude week has no price.
 
 `python3 -m health.spend_ledger` prints tonight's spending, the cap and each
 stop; `--json` prints the same as one JSON object.
@@ -71,15 +77,35 @@ LOCK_NAME = "spend-ledger.lock"
 KEEP_NIGHTS = 14
 
 CAP = "cap"
+BUDGET = "budget"  # the night's share of the Claude week is spent (quota mode)
 NO_PRICE = "no price"
 
 
 class Stopped(Exception):
-    """The ledger refused a hold. `why` is CAP or NO_PRICE."""
+    """The ledger refused a hold. `why` is CAP, BUDGET or NO_PRICE."""
 
     def __init__(self, why: str, message: str):
         super().__init__(message)
         self.why = why
+
+
+def _budget_module():
+    """`dreaming_budget`, which sits in the memory skill; None where it is not shipped."""
+    try:
+        import dreaming_budget
+        return dreaming_budget
+    except ImportError:
+        pass
+    skill = pathlib.Path(__file__).resolve().parents[2] / "harness" / "skills" / "memory" / "scripts"
+    if skill.is_dir():
+        if str(skill) not in sys.path:
+            sys.path.insert(0, str(skill))
+        try:
+            import dreaming_budget
+            return dreaming_budget
+        except ImportError:
+            pass
+    return None
 
 
 # ── where, and how much ──────────────────────────────────────────────────────
@@ -220,6 +246,8 @@ def _night(data: dict, key: str, cap: float) -> dict:
     n.setdefault("by_check", {})
     n.setdefault("stops", {})
     n.setdefault("unpriced", None)
+    n.setdefault("first_at", None)
+    n.setdefault("last_at", None)
     n["cap_usd"] = cap
     return n
 
@@ -241,8 +269,31 @@ class Ledger:
     def __init__(self, state_dir: Optional[pathlib.Path] = None, *,
                  cap: Optional[float] = None, clock: Callable[[], float] = time.time):
         self.dir = pathlib.Path(state_dir) if state_dir else default_state_dir()
-        self.cap = configured_cap() if cap is None else float(cap)
         self.clock = clock
+        # `mode` is "fixed" for a cap given or configured, "quota" for the night's
+        # share of the Claude week, "fallback" for the fixed cap standing in until
+        # the week has a price. `note` says why, for a report.
+        self.mode, self.note, self.allowance = "fixed", "", None
+        if cap is None:
+            cap = self._allowance_cap()
+        self.cap = float(cap)
+
+    def _allowance_cap(self) -> float:
+        bm = _budget_module()
+        if bm is None:
+            return configured_cap()
+        try:
+            st = bm.claude_status(self.clock(), nights=bm.read_ledger_nights(self.dir), write=True)
+        except Exception as exc:  # a budget that will not compute must not stop the checks
+            self.mode, self.note = "fallback", f"the quota budget could not be worked out ({type(exc).__name__})"
+            return configured_cap()
+        self.allowance = st
+        self.note = st.get("note", "")
+        if st.get("mode") == "quota":
+            self.mode = "quota"
+            return float(st["allowance_usd"])
+        self.mode = "fallback"
+        return configured_cap()
 
     @property
     def path(self) -> pathlib.Path:
@@ -266,10 +317,13 @@ class Ledger:
                     f"stopped: no price for a call tonight "
                     f"({n['unpriced'].get('check')}, {n['unpriced'].get('model') or 'model unknown'})")
             elif n["spent_usd"] + _held(n) + usd > self.cap + 1e-9:
-                why, msg = CAP, (
-                    f"stopped at cap: ${n['spent_usd']:.2f} spent and "
-                    f"${_held(n):.2f} held of ${self.cap:.2f} tonight")
+                why = BUDGET if self.mode == "quota" else CAP
+                msg = (f"stopped at the night's share of the Claude week: ${n['spent_usd']:.2f} spent and "
+                       f"${_held(n):.2f} held of ${self.cap:.2f}" if why == BUDGET else
+                       f"stopped at cap: ${n['spent_usd']:.2f} spent and "
+                       f"${_held(n):.2f} held of ${self.cap:.2f} tonight")
             else:
+                n["first_at"] = n["first_at"] or now
                 hold = {"id": uuid.uuid4().hex, "check": check, "usd": usd,
                         "model": model, "at": at, "night": night_of(now)}
                 n["holds"][hold["id"]] = {k: hold[k] for k in ("check", "usd", "model", "at")}
@@ -292,6 +346,8 @@ class Ledger:
             n = _night(data, hold["night"], data["nights"].get(
                 hold["night"], {}).get("cap_usd", self.cap))
             n["holds"].pop(hold["id"], None)
+            n["first_at"] = n["first_at"] or now
+            n["last_at"] = now
             usd = cost_of(envelope) if answered else None
             if usd is None:
                 usd = float(hold["usd"])
@@ -306,6 +362,26 @@ class Ledger:
             _write(self.path, data)
             return usd
 
+    def record(self, check: str, usd: float) -> float:
+        """Count spending that was bounded some other way, without asking.
+
+        The lesson compile's own dollar limits cap it while the Claude week has
+        no price; this books what it spent so the week's tally is whole when
+        the price arrives. It never refuses and never reads the cap.
+        """
+        usd = _number(usd) or 0.0
+        now = self.clock()
+        with _locked(self.dir / LOCK_NAME):
+            data = _read(self.path)
+            n = _night(data, night_of(now), self.cap)
+            n["first_at"] = n["first_at"] or now
+            n["last_at"] = now
+            n["spent_usd"] = round(n["spent_usd"] + usd, 6)
+            n["calls"] += 1
+            n["by_check"][check] = round(n["by_check"].get(check, 0.0) + usd, 6)
+            _write(self.path, data)
+        return usd
+
     def release(self, hold: dict) -> None:
         """Give back a hold whose call was never made."""
         with _locked(self.dir / LOCK_NAME):
@@ -313,6 +389,14 @@ class Ledger:
             n = data["nights"].get(hold["night"])
             if n and n.get("holds", {}).pop(hold["id"], None) is not None:
                 _write(self.path, data)
+
+    def left(self) -> float:
+        """Dollars of tonight's cap neither spent nor held; read without writing."""
+        now = self.clock()
+        with _locked(self.dir / LOCK_NAME):
+            data = _read(self.path)
+        n = data["nights"].get(night_of(now)) or {}
+        return max(0.0, self.cap - float(n.get("spent_usd", 0.0)) - (_held(n) if n.get("holds") else 0.0))
 
     def tonight(self) -> dict:
         """Tonight's record, for a report or the page; read without writing."""
@@ -323,6 +407,8 @@ class Ledger:
         return {
             "night": night_of(now),
             "cap_usd": self.cap,
+            "mode": self.mode,
+            "note": self.note,
             "spent_usd": round(float(n.get("spent_usd", 0.0)), 4),
             "held_usd": round(_held(n) if n.get("holds") else 0.0, 4),
             "calls": int(n.get("calls", 0)),
@@ -370,7 +456,9 @@ def main(argv=None) -> int:
         print(json.dumps(t, sort_keys=True))
         return 0
     print(f"spend ledger, night of {t['night']}: ${t['spent_usd']:.2f} spent, "
-          f"${t['held_usd']:.2f} held, cap ${t['cap_usd']:.2f}, {t['calls']} calls")
+          f"${t['held_usd']:.2f} held, cap ${t['cap_usd']:.2f} ({t['mode']}), {t['calls']} calls")
+    if t["note"]:
+        print(f"  {t['note']}")
     for check, usd in sorted(t["by_check"].items()):
         print(f"  {check}: ${usd:.2f}")
     for s in t["stops"]:

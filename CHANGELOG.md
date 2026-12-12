@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Dreaming is budgeted by share of the weekly quotas** (task 227). `dreaming.quota_week_pct` (default 10) bounds every nightly model call to that share of each weekly quota (Claude subscription, Antigravity Gemini, Antigravity "Claude and GPT") over any rolling seven days, in total, instead of a fixed 30 digests and fixed dollar caps. Antigravity use is measured from `agy usage --json` before and after each digest. Claude use is priced from crickets' status-line snapshots (`tokens` 0.12.0; the weekly price needs three pairs) and enforced through the spend ledger, which the lesson compile and the weekly field brief now ask; until a price exists the old dollar limits stand in and the night says so. `python3 harness/skills/memory/scripts/dreaming_budget.py status` prints the allowance without writing.
+- **Falling behind is visible** (task 227). Each night records its backlog (slices waiting, the oldest's age, those the budget deferred, the week's share per quota). The morning note's "what needs you" and headline say "Dreaming is falling behind" when a slice was deferred, the oldest waiting slice is over two days old, or the backlog grew three nights running; the spend section shows last night's and the seven-day share per quota against the budget, the Claude figure marked an estimate until observed; the machinery doctor gains a `dreaming-backlog` row (a WARN, never a FAIL, and the watchdog stays green).
+
 ### Changed
+
+- **A slice the budget defers waits up to 14 days, not three** (task 227). It is stamped `deferred` and dropped only after 14 days, with a warning naming it. `AGY_NIGHT_LIMIT` is replaced by `AGY_SANITY_CEILING` (300) when `agy usage` can be read and `AGY_FALLBACK_LIMIT` (30) when it cannot. `lesson_compile.project_cap_usd` and `night_cap_usd` are read only while the Claude week has no price. The spend ledger's cap is now the night's share of the Claude week in dollars once priced (its fixed 10 dollars, or `plugins.autonomy.check_spend_cap_usd`, is the fallback); a refusal then reads `budget`, not `cap`.
 
 - **Unattended model calls run with crickets hooks off and keep no transcript** (plan 225). The lesson-compile digest and the sufficient-context judge set `CRICKETS_HOOKS=off`, the switch every crickets hook now reads (crickets 2.6.2 and later). `alias_backfill.py` adds `--strict-mcp-config` with no servers; the answerhood labeller and the completeness grader add `--no-session-persistence`.
 - **Antigravity no longer reads the chat surfaces' write rule** (plan 225). The Antigravity rule and the `GEMINI.md` managed section carry a local agent's posture instead of "write only to `agent/inbox/`, never modify anything else". The pasted body for claude.ai and the Gem is unchanged. `check-payload-parity` and the machinery doctor compare the local copies against `render_local()`.

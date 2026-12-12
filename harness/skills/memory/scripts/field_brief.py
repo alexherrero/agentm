@@ -86,6 +86,9 @@ MODEL_DEEP = "opus"
 # Caps, not estimates: a Sonnet run measured $1.08 and an Opus run $2.34. A cap
 # keeps a runaway search from spending past it; it does not predict the spend.
 BUDGET_WEEKLY_USD = 4.0
+# A weekly brief is not started with less than this left of the night's share
+# of the Claude week: it would stop half-way and the money would buy nothing.
+FIELD_BRIEF_MIN_USD = 1.0
 BUDGET_DEEP_USD = 10.0
 CLAUDE_TIMEOUT_SEC = 900
 ENGINE_TIMEOUT_SEC = 120
@@ -936,7 +939,13 @@ def run_mail_pending(vault: Path, *, today: "date | None" = None, mailer=None,
 def run_brief(vault: Path, *, ask: "str | None" = None, deep: bool = False,
               today: "date | None" = None, runner=None, designs_dir: "Path | None" = None,
               state_path: "Path | None" = None, mail: bool = True, mailer=None,
-              mailed_state: "Path | None" = None) -> Outcome:
+              mailed_state: "Path | None" = None, ledger=None) -> Outcome:
+    """One brief. `ledger` (task 227, a `spend_ledger.Ledger`) puts a weekly run
+    inside the night's share of the Claude week: in quota mode the run holds up
+    to its cap from what the night has left and is deferred, not failed, when
+    less than FIELD_BRIEF_MIN_USD is left; otherwise the ledger only books what
+    the run spent. A manual `--ask` or `--deep` run is the operator's own and
+    never takes a ledger."""
     today = today or date.today()
     runner = runner or _subprocess_runner
     state_path = state_path or seen_path()
@@ -966,8 +975,31 @@ def run_brief(vault: Path, *, ask: "str | None" = None, deep: bool = False,
     prompt = build_prompt(question=question, today=today, prefs=prefs, remains=read_remains(vault),
                           designs=designs, seen=seen, engine=engine)
     model, budget = (MODEL_DEEP, BUDGET_DEEP_USD) if deep else (MODEL_WEEKLY, BUDGET_WEEKLY_USD)
+    ledger = ledger if weekly and not deep else None
+    hold = None
+    if ledger is not None and getattr(ledger, "mode", "") == "quota":
+        left = ledger.left()
+        try:
+            if left < FIELD_BRIEF_MIN_USD:
+                raise RuntimeError("not enough left")
+            budget = round(min(budget, left), 2)
+            hold = ledger.ask("field-brief", budget, model=model)
+        except Exception:  # spend_ledger.Stopped, or too little left to run a brief on
+            return Outcome(EXIT_OK, f"deferred by the budget: ${left:.2f} of tonight's share of the Claude "
+                                    f"week is left, and a brief needs ${FIELD_BRIEF_MIN_USD:.2f}",
+                           record={"job": "field-brief", "date": today.isoformat(), "total_cost_usd": 0.0,
+                                   "skipped": "budget", "left_usd": round(left, 2), "mail_pending": pending})
     t0 = time.time()
     run = run_claude(prompt, model=model, budget=budget, runner=runner)
+    if ledger is not None:
+        try:
+            if hold is not None:
+                ledger.settle(hold, {"total_cost_usd": run.cost_usd, "usage": {"calls": max(1, run.turns)}}
+                              if run.has_result else None, answered=run.has_result)
+            else:
+                ledger.record("field-brief", run.cost_usd)
+        except Exception:  # a ledger fault must not cost the brief its note
+            pass
     record = {"job": "field-brief", "date": today.isoformat(), "model": run.model or model,
               "total_cost_usd": round(run.cost_usd, 4),
               "seconds": round(time.time() - t0, 1), "turns": run.turns,
@@ -1131,7 +1163,8 @@ def main(argv: "list[str] | None" = None, *, runner=None, mailer=None) -> int:
             out = run_mail_pending(vault, mailer=mailer)
         else:
             out = run_brief(vault, ask=args.ask, deep=args.deep, runner=runner,
-                            mail=not args.no_mail, mailer=mailer)
+                            mail=not args.no_mail, mailer=mailer,
+                            ledger=None if (args.ask or args.deep) else _open_ledger())
     except Exception as e:
         # The runner reads the last stdout line for the cost; a crash must still
         # leave one, and say that the cost is not known.
@@ -1150,6 +1183,18 @@ def main(argv: "list[str] | None" = None, *, runner=None, mailer=None) -> int:
     # The runner reads the last stdout line as the job's cost report.
     print(json.dumps(out.record))
     return out.code
+
+
+def _open_ledger():
+    """The night's spend ledger, or None where it is not shipped or will not open."""
+    try:
+        health = _REPO / "scripts" / "health"
+        if health.is_dir() and str(health) not in sys.path:
+            sys.path.insert(0, str(health))
+        import spend_ledger
+        return spend_ledger.Ledger()
+    except Exception:  # the ledger is a guard rail; the brief runs without it
+        return None
 
 
 if __name__ == "__main__":

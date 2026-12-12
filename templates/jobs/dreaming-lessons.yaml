@@ -45,12 +45,19 @@ command: python3 ../harness/skills/memory/scripts/lesson_compile.py night
 
 tier: T3
 
-# Declared so the fleet's daily dollar ceiling gates it. The script holds its
-# own lines too: $0.60 per project per day and $4 a night
-# (`lesson_compile.project_cap_usd`, `lesson_compile.night_cap_usd`). A
-# measured compile of one project's day cost about $0.21. Re-audit the fleet
-# ceiling (cycle.py) if the night's real spend passes $4: it runs before the
-# enrichment batch, whose pre-flight check counts it.
+# Declared so the fleet's daily dollar ceiling gates it. The compile's own limit
+# is the night's share of the weekly quotas (task 227): `dreaming.quota_week_pct`
+# percent (default 10) of the Claude week and of the Antigravity weeks over any
+# rolling seven days, in total across every nightly job that calls a model. The
+# Claude half is enforced through the spend ledger in list dollars once crickets'
+# status-line snapshots price the week; until then $0.60 per project and $4 a
+# night (`lesson_compile.project_cap_usd`, `night_cap_usd`) stand in, and the
+# night's record says which applies. A slice the budget defers waits up to 14
+# days and is not a failure: the job exits 0, and the morning note and the
+# doctor's `dreaming-backlog` row say when the run is falling behind. A measured
+# compile of one project's day cost about $0.21. Re-audit the fleet ceiling
+# (cycle.py) if the night's real spend passes $4: it runs before the enrichment
+# batch, whose pre-flight check counts it.
 budget:
   tokens: 1000000
 

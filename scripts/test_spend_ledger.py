@@ -290,5 +290,79 @@ class TheReport(Base):
         self.assertEqual(got["cap_usd"], 0.01)
 
 
+class QuotaMode(unittest.TestCase):
+    """Task 227: the cap is the night's share of the Claude week once it has a price."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = pathlib.Path(self.tmp.name)
+        self.dir = root / "runner-state"
+        self.snaps = root / "rate-limits.jsonl"
+        (root / "prefix").mkdir()
+        env = mock.patch.dict(os.environ, {
+            "AGENTM_STATE_DIR": str(root / "engine"), "AGENTM_RATE_LIMITS_LOG": str(self.snaps),
+            "AGENTM_INSTALL_PREFIX": str(root / "prefix"), "AGENTM_RUNNER_HOME": str(root / "runner")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.now = at(2026, 12, 9, 23)
+
+    def price(self, per_pct):
+        """Four pairs of snapshots an hour before `now`, each percent costing `per_pct` dollars."""
+        rows = [{"t": self.now - 3600 + i * 60, "session_id": "s", "cost_usd": 1.0 + i * per_pct,
+                 "seven_day": {"pct": 10.0 + i, "resets_at": 1_800_000_000}} for i in range(5)]
+        self.snaps.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def ledger(self):
+        return sl.Ledger(self.dir, clock=lambda: self.now)
+
+    def test_without_a_price_the_fixed_cap_stands_in_and_says_so(self):
+        led = self.ledger()
+        self.assertEqual((led.mode, led.cap), ("fallback", sl.DEFAULT_CAP_USD))
+        self.assertIn("old dollar limits apply", led.tonight()["note"])
+
+    def test_with_a_price_the_cap_is_the_share_of_the_week_in_dollars(self):
+        self.price(2.0)
+        led = self.ledger()
+        self.assertEqual(led.mode, "quota")
+        self.assertAlmostEqual(led.cap, 20.0)   # 10 percent of the week at 2 dollars a percent
+
+    def test_what_the_run_used_in_the_six_nights_before_comes_off(self):
+        self.price(2.0)
+        self.dir.mkdir(parents=True)
+        (self.dir / sl.LEDGER_NAME).write_text(json.dumps({"nights": {
+            "2026-12-08": {"spent_usd": 6.0}, "2026-12-09": {"spent_usd": 99.0},
+            "2026-11-20": {"spent_usd": 50.0}}}), encoding="utf-8")
+        self.assertAlmostEqual(self.ledger().cap, 14.0)  # tonight (12-09) and old nights not subtracted
+
+    def test_a_week_already_spent_stops_every_call_as_budget_not_cap(self):
+        self.price(2.0)
+        self.dir.mkdir(parents=True)
+        (self.dir / sl.LEDGER_NAME).write_text(json.dumps({"nights": {
+            "2026-12-08": {"spent_usd": 40.0}}}), encoding="utf-8")
+        led = self.ledger()
+        self.assertEqual(led.cap, 0.0)
+        with self.assertRaises(sl.Stopped) as cm:
+            led.ask("lesson-compile", 0.10)
+        self.assertEqual(cm.exception.why, sl.BUDGET)
+        self.assertIn("share of the Claude week", str(cm.exception))
+
+    def test_the_night_notes_when_its_calls_began_and_ended(self):
+        led = sl.Ledger(self.dir, cap=5.0, clock=lambda: self.now)
+        hold = led.ask("c", 1.0)
+        self.now += 90
+        led.settle(hold, {"total_cost_usd": 0.2, "usage": {"input_tokens": 5}})
+        n = json.loads((self.dir / sl.LEDGER_NAME).read_text(encoding="utf-8"))["nights"]["2026-12-09"]
+        self.assertEqual(n["last_at"] - n["first_at"], 90)
+
+    def test_record_books_spending_without_asking_and_left_reads_the_rest(self):
+        led = sl.Ledger(self.dir, cap=1.0, clock=lambda: self.now)
+        led.record("lesson-compile", 1.5)
+        self.assertEqual(led.left(), 0.0)
+        t = led.tonight()
+        self.assertEqual((t["spent_usd"], t["by_check"]), (1.5, {"lesson-compile": 1.5}))
+        self.assertEqual(sl.Ledger(self.dir, cap=4.0, clock=lambda: self.now).left(), 2.5)
+
+
 if __name__ == "__main__":
     unittest.main()

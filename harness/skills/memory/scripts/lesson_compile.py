@@ -75,6 +75,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+import dreaming_budget  # noqa: E402
 import engine_state  # noqa: E402
 import markup_gate  # noqa: E402
 
@@ -89,8 +90,16 @@ AGY = "antigravity"
 MAX_LESSONS = 5
 # What the drafting call may propose before the dedupe narrows it.
 MAX_CANDIDATES = 8
+# The dollar limits the compile keeps only as a fallback (task 227): while the
+# Claude week has no price in dollars yet, or no budget is wired in, a project
+# and a night may spend this much. Once crickets' status-line snapshots price the
+# week, the night's share of the weekly quota (`dreaming.quota_week_pct`) is
+# the only limit and these are not read.
 PROJECT_CAP_USD = 0.60
 NIGHT_CAP_USD = 4.00
+# The most a single call may hold from the night's share of the Claude week.
+PER_CALL_HOLD_USD = 0.75
+CHECK = "lesson-compile"
 # A call is not started with less than this left: it would stop half-way and
 # the money spent on it would buy nothing.
 MIN_CALL_USD = 0.05
@@ -110,12 +119,19 @@ HINTS_PER_SLICE = 10
 # On the first run every transcript untouched this long is marked as read: the
 # compile starts from today, not from the history.
 SEED_QUIET_HOURS = 24
-# A slice that has waited this long in the pending queue is dropped.
+# A slice that has waited this long in the pending queue is dropped, unless
+# the budget is what kept it waiting: that one is dropped only after
+# DEFERRED_MAX_DAYS, with a warning naming it (task 227).
 PENDING_MAX_DAYS = 3
-# At most this many agy digests a night, dry or not; the rest wait in the
-# pending queue for the next night. Many agy conversations are another agent's
-# `agy -p` calls, and a night should not spend its quota on a backlog.
-AGY_NIGHT_LIMIT = 30
+DEFERRED_MAX_DAYS = dreaming_budget.DEFERRED_MAX_DAYS
+# Digests a night make no model call of their own to count: the night's share
+# of the Antigravity week (`dreaming.quota_week_pct`, measured from `agy usage`)
+# is the limit. This many a night is only the sanity ceiling, far above a normal
+# night; the rest wait in the pending queue for the next night.
+AGY_SANITY_CEILING = 300
+# Where `agy usage` cannot be read the week cannot be measured, so the old
+# limit of 30 digests a night stands in, and the night's record says so.
+AGY_FALLBACK_LIMIT = 30
 # A digest that fails this many nights running is dropped and reported, not
 # retried again.
 AGY_MAX_ATTEMPTS = 3
@@ -1002,6 +1018,8 @@ class CallResult:
     text: str = ""
     cost_usd: float = 0.0
     error: str = ""
+    envelope: "dict | None" = None
+    stopped: bool = False  # the night's budget refused the call: nothing was asked
 
 
 def claude_argv(model: str, budget: float) -> list:
@@ -1031,10 +1049,11 @@ def run_claude(prompt: str, *, model: str, budget: float, runner) -> CallResult:
     except ValueError:
         res = {}
     cost = float(res.get("total_cost_usd") or 0.0) if isinstance(res, dict) else 0.0
+    env_ = res if isinstance(res, dict) and res else None
     if not isinstance(res, dict) or res.get("is_error") or "result" not in res:
         tail = (err or "").strip()[-300:] or (str(res.get("result")) if isinstance(res, dict) else "")
-        return CallResult(cost_usd=cost, error=tail or f"claude exited {code} with no result")
-    return CallResult(text=str(res.get("result") or ""), cost_usd=cost)
+        return CallResult(cost_usd=cost, error=tail or f"claude exited {code} with no result", envelope=env_)
+    return CallResult(text=str(res.get("result") or ""), cost_usd=cost, envelope=env_)
 
 
 _AGY_MEDIUM = re.compile(r"^(\S+)\t(Gemini (\d+(?:\.\d+)*) (\w+) \(Medium\))\s*$")
@@ -1447,10 +1466,54 @@ class Night:
     spent: float = 0.0
     written: list = field(default_factory=list)
     report: dict = field(default_factory=dict)
+    # Task 227: the night's budget and the spend ledger. Neither is set when
+    # the compile is run without them (the tests, a backfill): the dollar
+    # limits of `settings` are then the whole of it.
+    budget: "dreaming_budget.NightBudget | None" = None
+    ledger: object = None
+
+    @property
+    def quota_mode(self) -> bool:
+        return self.ledger is not None and getattr(self.ledger, "mode", "") == "quota"
 
     def left(self, project_spent: float) -> float:
+        if self.quota_mode:
+            return self.ledger.left()
         return max(0.0, min(self.settings.project_cap_usd - project_spent,
                             self.settings.night_cap_usd - self.spent))
+
+    def stop_reason(self) -> str:
+        return "budget reached" if self.quota_mode else "cost cap reached"
+
+    def claude(self, prompt: str, project_spent: float) -> CallResult:
+        """One Claude call within what the night may still spend.
+
+        In quota mode the spend ledger holds the call's most, settles it with
+        what the call reported, and refuses it once the night's share of the
+        Claude week is gone (`stopped` is then set and nothing was asked). In
+        fallback the old dollar limits bound the call and the ledger, if wired,
+        books what it cost, so the week's tally is whole once the price arrives.
+        """
+        if not self.quota_mode:
+            res = run_claude(prompt, model=self.settings.model, budget=self.left(project_spent),
+                             runner=self.runner)
+            if self.ledger is not None:
+                try:
+                    self.ledger.record(CHECK, res.cost_usd)
+                except Exception:  # a ledger fault must not cost the night its lessons
+                    pass
+            return res
+        hold_usd = min(self.left(project_spent), PER_CALL_HOLD_USD)
+        try:
+            hold = self.ledger.ask(CHECK, hold_usd, model=self.settings.model)
+        except Exception as exc:  # spend_ledger.Stopped, or a ledger that will not read
+            return CallResult(error=f"{self.stop_reason()}: {exc}", stopped=True)
+        res = run_claude(prompt, model=self.settings.model, budget=hold_usd, runner=self.runner)
+        try:
+            self.ledger.settle(hold, res.envelope, answered=bool(res.envelope))
+        except Exception:
+            pass
+        return res
 
 
 def spend_path() -> Path:
@@ -1526,15 +1589,18 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
     rep = {"project": project, "slices": len(slices), "candidates": 0, "new": [], "augmented": [],
            "corrected": [], "dropped": 0, "cost_usd": 0.0, "error": "", "actions": []}
     if night.left(project_spent) < MIN_CALL_USD:
-        rep["error"] = "cost cap reached"
+        rep["error"] = night.stop_reason()
         return rep
     slices = _with_trace_titles(night, slices)
     inputs = _inputs_text(slices, automemory, history, traces)
-    draft = run_claude(DRAFT_PROMPT.format(project=project, max_candidates=MAX_CANDIDATES, inputs=inputs),
-                       model=night.settings.model, budget=night.left(project_spent), runner=night.runner)
+    draft = night.claude(DRAFT_PROMPT.format(project=project, max_candidates=MAX_CANDIDATES, inputs=inputs),
+                         project_spent)
     night.spent += draft.cost_usd
     project_spent += draft.cost_usd
     rep["cost_usd"] += draft.cost_usd
+    if draft.stopped:
+        rep["error"] = night.stop_reason()
+        return rep
     if draft.error:
         rep["error"] = f"draft: {draft.error}"
         return rep
@@ -1574,15 +1640,18 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
     rep["searched"] = [{"title": _cut(str(c.get("title") or ""), 120), "query": _cut(str(c.get("query") or ""), 200),
                         "neighbours": [n.rel for n in ns]} for c, ns in zip(cands, neighbours)]
     if night.left(project_spent) < MIN_CALL_USD:
-        rep["error"] = "cost cap reached before the decision"
+        rep["error"] = f"{night.stop_reason()} before the decision"
         return rep
     tonight = "\n".join(f"T{i} {w.rel} — {w.title}: {_cut(w.text, 300)}"
                         for i, w in enumerate(night.written, 1)) or "(none)"
-    decide = run_claude(DECIDE_PROMPT.format(project=project, max_lessons=night.settings.max_lessons,
-                                             candidates=_render_candidates(cands, neighbours), tonight=tonight),
-                        model=night.settings.model, budget=night.left(project_spent), runner=night.runner)
+    decide = night.claude(DECIDE_PROMPT.format(project=project, max_lessons=night.settings.max_lessons,
+                                               candidates=_render_candidates(cands, neighbours), tonight=tonight),
+                          project_spent)
     night.spent += decide.cost_usd
     rep["cost_usd"] += decide.cost_usd
+    if decide.stopped:
+        rep["error"] = f"{night.stop_reason()} before the decision"
+        return rep
     if decide.error:
         rep["error"] = f"decide: {decide.error}"
         return rep
@@ -1753,15 +1822,25 @@ def _note_text(path: str) -> str:
 
 def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Settings | None" = None,
                   only_project: "str | None" = None, dry_run: bool = False,
-                  now: "datetime | None" = None) -> dict:
+                  now: "datetime | None" = None, budget: "dreaming_budget.NightBudget | None" = None,
+                  ledger: object = None) -> dict:
     """Compile every project with something new. A project whose compile fails
-    keeps its pending slices for the next night."""
+    keeps its pending slices for the next night.
+
+    `budget` and `ledger` (task 227) bound the night by its share of the
+    weekly quotas: Claude through the spend ledger, Antigravity by measured
+    use. A slice the budget (or the digest ceiling) leaves undone is stamped
+    `deferred`; it waits up to DEFERRED_MAX_DAYS instead of PENDING_MAX_DAYS,
+    and the night records the backlog either way. Without them the night is
+    bounded by `settings`' dollar limits and AGY_FALLBACK_LIMIT, as before.
+    """
     import session_binding
     now = now or datetime.now(timezone.utc)
     settings = settings or Settings.from_config(load_config())
     vault_root = session_binding._vault_root(memory_root) or Path(memory_root)
     day = now.astimezone().date().isoformat()
-    night = Night(settings, runner, Path(memory_root), Path(vault_root), day, dry_run)
+    night = Night(settings, runner, Path(memory_root), Path(vault_root), day, dry_run,
+                  budget=budget, ledger=ledger)
     spend = _read_json(spend_path(), {})
     spend = spend if isinstance(spend, dict) and spend.get("day") == day else {"day": day, "projects": {}}
     night.spent = sum(float(v) for v in spend["projects"].values())
@@ -1790,9 +1869,15 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     agy_digests = 0
     reports = []
     done_projects = set()
+    budget_stamped = set()
     leftover: dict = {}
     dropped: list = []
     fresh_by: dict = {}
+    deferred_agy = 0
+    deferred_claude = 0
+    deferred_limit = 0
+    agy_metered = bool(budget is not None and budget.metered)
+    stamp_day = now.isoformat(timespec="seconds")
     if any(s.get("host") == AGY and len(s.get("text") or "") >= AGY_MIN_SLICE_CHARS
            for p in projects for s in pending.get(p, [])):
         # Chosen before the age check: a night with no model to digest with
@@ -1805,19 +1890,26 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         for s in pending.get(project, []):
             # A slice put back by `requeue-dropped` already lost its nights
             # to a fault that was not its own; it waits until it is digested.
-            if (_age_days(s.get("collected"), now) <= PENDING_MAX_DAYS or s.get("requeued")
+            # A slice the budget kept waiting is not stale: it has the longer wait.
+            deferred = bool(s.get("deferred"))
+            limit = DEFERRED_MAX_DAYS if deferred else PENDING_MAX_DAYS
+            if (_age_days(s.get("collected"), now) <= limit or s.get("requeued")
                     or (agy_error and s.get("host") == AGY)):
                 fresh_by[project].append(s)
             else:
-                dropped.append(_dropped(project, s, f"waited over {PENDING_MAX_DAYS} days"))
+                dropped.append(_dropped(project, s, f"waited over {limit} days"
+                                        + (", deferred by the budget" if deferred else "")))
     # Tonight's digests go to operator conversations first (oldest first), and
-    # relayed unattended runs take any remaining slots under AGY_NIGHT_LIMIT.
+    # relayed unattended runs take any remaining slots under the ceiling. The
+    # ceiling is only a sanity limit when `agy usage` can be measured; the
+    # night's share of the week is what stops the digests then.
     # Across projects, oldest-first prevents one busy project from starving the
     # rest of the alphabet.
     agy_queue = sorted((s for p in projects for s in fresh_by[p]
                         if s.get("host") == AGY and len(s.get("text") or "") >= AGY_MIN_SLICE_CHARS),
                        key=lambda s: (bool(s.get("relayed")), str(s.get("collected") or "")))
-    tonight = {id(s) for s in agy_queue[:AGY_NIGHT_LIMIT]}
+    digest_limit = AGY_SANITY_CEILING if agy_metered else AGY_FALLBACK_LIMIT
+    tonight = {id(s) for s in agy_queue[:digest_limit]}
     for project in projects:
         slices = []
         for s in fresh_by[project]:
@@ -1827,6 +1919,9 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             if len(s.get("text") or "") < AGY_MIN_SLICE_CHARS:
                 continue
             if id(s) not in tonight or agy_error:
+                if id(s) not in tonight:
+                    deferred_limit += 1
+                    s = _defer(s, "limit", stamp_day)
                 leftover.setdefault(project, []).append(s)
                 continue
             if not agy_chosen:
@@ -1835,7 +1930,15 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                 if agy_error:
                     leftover.setdefault(project, []).append(s)
                     continue
+            if agy_metered and not budget.agy_room(flash):
+                # The night's share of the Antigravity week is spent: the slice
+                # waits, and that is not a failure.
+                deferred_agy += 1
+                leftover.setdefault(project, []).append(_defer(s, "budget", stamp_day))
+                continue
             d = digest_agy(s.get("text") or "", model=flash, runner=runner)
+            if agy_metered:
+                budget.meter.measure(flash, "digest")
             if d.error and agy_model_unknown(d.error):
                 # agy does not know the model: no slice is at fault, so none
                 # spends an attempt, and the rest of tonight's digests wait.
@@ -1882,21 +1985,46 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         reports.append(rep)
         if not rep["error"] or rep["error"].startswith("filing"):
             done_projects.add(project)
+        elif rep["error"].startswith(night.stop_reason()):
+            # Not a failure: the budget ran out before this project's turn.
+            # Its slices stay as they are, stamped so they outlast three days.
+            rep["deferred"] = len(slices)
+            deferred_claude += len(slices)
+            for s in fresh_by[project]:
+                s.update(_defer(s, "budget", stamp_day))
+            budget_stamped.add(project)
     if not agy_error and agy_digests and agy_failed == agy_digests:
         agy_error = (f"all {agy_digests} Antigravity digests failed; the first said: "
                      f"{agy_first_failure}")
     waiting = {p: len(leftover.get(p, []) if p in done_projects else pending.get(p, [])) for p in projects}
     waiting = {p: n for p, n in waiting.items() if n}
+    still = [s for p in projects for s in (leftover.get(p, []) if p in done_projects else fresh_by[p])]
+    backlog = {"day": day, "at": stamp_day, "waiting": len(still),
+               "oldest_days": round(max((_age_days(s.get("collected"), now) for s in still), default=0.0), 2),
+               "deferred": deferred_claude + deferred_agy + deferred_limit,
+               "deferred_claude": deferred_claude, "deferred_agy": deferred_agy,
+               "deferred_limit": deferred_limit, "claude_mode": night.ledger.mode if night.ledger else "fixed",
+               "agy_metered": agy_metered, "budget_pct": budget.pct if budget else None}
+    if budget is not None:
+        try:
+            backlog["week"] = dreaming_budget.report(now.timestamp())["week"]
+        except Exception as e:  # a report that will not read costs the record its shares
+            backlog["week_error"] = f"{type(e).__name__}: {e}"[:200]
     if not dry_run:
         for project in done_projects:
             _write_lines(pending_dir() / f"{project}.jsonl", leftover.get(project, []))
+        for project in budget_stamped:
+            _write_lines(pending_dir() / f"{project}.jsonl", pending.get(project, []))
+        dreaming_budget.record_backlog(backlog)
         keep = [e for proj, es in auto_by.items() if proj not in done_projects for e in es]
         _write_lines(automemory_queue(), keep)
         _write_json(spend_path(), spend)
         _write_json(state_dir() / "last-run.json", {"at": now.isoformat(timespec="seconds")})
         _append_jsonl(state_dir() / "runs.jsonl", {"at": now.isoformat(timespec="seconds"),
                                                    "projects": reports, "spent": round(night.spent, 4),
-                                                   "night_cap_usd": settings.night_cap_usd,
+                                                   "night_cap_usd": None if night.quota_mode else settings.night_cap_usd,
+                                                   "ledger_cap_usd": night.ledger.cap if night.ledger else None,
+                                                   "claude_mode": backlog["claude_mode"], "backlog": backlog,
                                                    "agy_digests": agy_digests, "agy_model": flash,
                                                    "agy_error": agy_error, "pending": waiting,
                                                    "dropped": dropped})
@@ -1906,9 +2034,14 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             _append_jsonl(out, rec)
     return {"pass": "compile", "day": day, "dry_run": dry_run, "projects": reports,
             "agy_digests": agy_digests, "agy_enabled": settings.agy_enabled,
-            "agy_model": flash, "agy_error": agy_error,
+            "agy_model": flash, "agy_error": agy_error, "backlog": backlog,
             "pending": waiting, "dropped": dropped,
             "total_cost_usd": round(sum(r["cost_usd"] for r in reports), 4)}
+
+
+def _defer(s: dict, why: str, at: str) -> dict:
+    """The slice stamped as deferred; the first stamp keeps its day."""
+    return dict(s, deferred=why, deferred_at=s.get("deferred_at") or at)
 
 
 def _dropped(project: str, s: dict, why: str) -> dict:
@@ -2001,6 +2134,22 @@ def sort_recall_misses(memory_root: Path) -> dict:
         return {"error": f"{type(e).__name__}: {e}"[:300]}
 
 
+def open_budget(runner=subprocess_runner) -> tuple:
+    """`(budget, ledger)` for a real night: the share of each weekly quota and the
+    spend ledger that enforces the Claude part. `(None, None)` where either
+    cannot be built, which leaves the night on its dollar limits."""
+    try:
+        health = Path(__file__).resolve().parents[4] / "scripts" / "health"
+        if health.is_dir() and str(health) not in sys.path:
+            sys.path.insert(0, str(health))
+        import spend_ledger
+        return dreaming_budget.NightBudget.open(runner=runner), spend_ledger.Ledger()
+    except Exception as e:  # the budget is a guard rail; its fault must not cost the night
+        print(f"[lesson-compile] no quota budget tonight, dollar limits apply: {type(e).__name__}: {e}",
+              file=sys.stderr)
+        return None, None
+
+
 def main(argv: "list | None" = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("night", "collect", "compile", "note-automemory",
@@ -2033,7 +2182,9 @@ def main(argv: "list | None" = None) -> int:
         out["collect"] = collect(memory_root=memory_root, dry_run=args.dry_run,
                                  only=Path(args.transcript) if args.transcript else None)
     if args.command in ("compile", "night"):
-        out.update(compile_night(memory_root=memory_root, only_project=args.project, dry_run=args.dry_run))
+        budget, ledger = open_budget()
+        out.update(compile_night(memory_root=memory_root, only_project=args.project, dry_run=args.dry_run,
+                                 budget=budget, ledger=ledger))
         if not args.dry_run:
             out["recall_misses"] = sort_recall_misses(memory_root)
     if args.command == "requeue-dropped":

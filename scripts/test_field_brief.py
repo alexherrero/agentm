@@ -35,6 +35,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1121,6 +1122,50 @@ class CommandLineTests(Base):
         err = io.StringIO()
         with mock.patch.dict("os.environ", {"MEMORY_ROOT": "", "MEMORY_VAULT_PATH": ""}), redirect_stderr(err):
             self.assertEqual(fb.main([]), fb.EXIT_USAGE)
+
+
+class LedgerTests(Base):
+    """Task 227: a weekly brief runs inside the night's share of the Claude week."""
+
+    def ledger(self, cap, mode="quota"):
+        sys.path.insert(0, str(_SCRIPTS.parent.parent.parent.parent / "scripts" / "health"))
+        import spend_ledger  # noqa: PLC0415
+        led = spend_ledger.Ledger(Path(tempfile.mkdtemp(prefix="fb-ledger-")), cap=cap)
+        self.addCleanup(shutil.rmtree, led.dir, ignore_errors=True)
+        led.mode = mode
+        return led
+
+    def test_the_brief_holds_what_is_left_up_to_its_cap_and_settles_what_it_cost(self):
+        led = self.ledger(2.5)
+        r = FakeRunner(stream(reply=json.dumps({"items": []}), cost=0.8))
+        self.run_brief(r, ledger=led)
+        argv = r.claude[0]["argv"]
+        self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "2.5")
+        self.assertEqual(led.tonight()["by_check"], {"field-brief": 0.8})
+
+    def test_with_too_little_left_the_week_is_deferred_not_failed(self):
+        led = self.ledger(0.5)
+        r = FakeRunner(stream(reply="{}"))
+        out = self.run_brief(r, ledger=led)
+        self.assertEqual(out.code, fb.EXIT_OK)
+        self.assertEqual(r.claude, [], "no model call was made")
+        self.assertEqual(out.record["skipped"], "budget")
+        self.assertIn("deferred by the budget", out.message)
+        self.assertFalse(self.note().exists())
+
+    def test_in_fallback_the_run_keeps_its_own_cap_and_the_ledger_books_the_spend(self):
+        led = self.ledger(0.5, mode="fallback")
+        r = FakeRunner(stream(reply=json.dumps({"items": []}), cost=0.8))
+        self.run_brief(r, ledger=led)
+        argv = r.claude[0]["argv"]
+        self.assertEqual(argv[argv.index("--max-budget-usd") + 1], str(fb.BUDGET_WEEKLY_USD))
+        self.assertEqual(led.tonight()["by_check"], {"field-brief": 0.8})
+
+    def test_a_manual_ask_never_takes_the_ledger(self):
+        led = self.ledger(0.5)
+        r = FakeRunner(stream(reply=json.dumps({"items": []}), cost=0.8))
+        self.run_brief(r, ledger=led, ask="what is new in widgets?")
+        self.assertEqual(led.tonight()["calls"], 0)
 
 
 if __name__ == "__main__":
