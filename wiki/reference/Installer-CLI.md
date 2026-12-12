@@ -50,7 +50,7 @@ Then it downloads the release and its checksum file, checks one against the othe
 | `agentm-update --from FILE` | Installs a downloaded `agentm-X.tar.gz`, with `SHA256SUMS.txt` and the service's archive beside it |
 | `agentm-update --memory-folder DIR` | As the installer's flag |
 | `agentm-update --uninstall` | Removes the plugins, the memory tools' registration, the memory service's login service, the background jobs' trigger, the release and the three programs in `~/.local/bin`. Settings and state stay |
-| `agentm-update --uninstall --purge` | The same, and also `~/.claude/.agentm-config.json`, the background jobs' folder, the search index, logs and caches. The vault and `~/.agentm/vault-git` are never removed |
+| `agentm-update --uninstall --purge` | The same, and also `~/.claude/.agentm-config.json`, the background jobs' folder, the search index, logs and caches, and the copy of the plugin Claude Code keeps after an uninstall. The vault and `~/.agentm/vault-git` are never removed |
 
 Nothing is switched until the release has been checked: the checksums match, it unpacks, and its own health check passes.
 

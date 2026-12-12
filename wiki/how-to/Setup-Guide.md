@@ -156,7 +156,7 @@ Each run also adds the plugin to a harness you have installed since, and restart
 agentm-update --uninstall
 ```
 
-This removes the plugin from Claude Code and Antigravity, the memory service, and the release itself. It keeps your settings, so a later install carries on where this one left off. If you scheduled the background jobs with cron, it names the crontab line for you to take out. To remove the settings, the search index and the logs too, use this command instead:
+This removes the plugin from Claude Code and Antigravity, the memory service, and the release itself. It keeps your settings, so a later install carries on where this one left off. If you scheduled the background jobs with cron, it names the crontab line for you to take out. Claude Code keeps its own copy of the plugin for a while after an uninstall, and clears it by itself. To remove that copy, the settings, the search index and the logs too, use this command instead:
 
 ```bash
 agentm-update --uninstall --purge
