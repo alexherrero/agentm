@@ -1307,6 +1307,40 @@ def check_harness_dirs(*, projects_dir: Optional[Path] = None, backend=None) -> 
 
 
 # ── a git worktree in the vault (task 189) ─────────────────────────────────
+def check_dreaming_backlog(*, engine_dir: Optional[Path] = None) -> Check:
+    """Is the dreaming run keeping up with what it has to read (task 227)?
+
+    The lesson compile spends only its share of each weekly quota
+    (`dreaming.quota_week_pct`) and records its backlog every night. This row
+    reads the latest record and says WARN, in the morning note's own words,
+    when any slice was deferred by the budget, the oldest waiting slice is over
+    two days old, or the backlog grew three nights running. It is a WARN and
+    never a FAIL: the budget deferring work is the budget working, and the
+    runner's watchdog is not touched. Reported, never repaired.
+    """
+    name = "dreaming-backlog"
+    try:
+        _skill_dir()
+        import dreaming_budget  # noqa: PLC0415
+        if engine_dir is None:
+            import engine_state  # noqa: PLC0415
+            engine_dir = engine_state.engine_state_dir()
+        history = dreaming_budget.read_backlog(
+            Path(engine_dir) / dreaming_budget.STATE_SUBDIR / dreaming_budget.BACKLOG)
+    except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
+        return Check(name, "UNVERIFIED", f"the backlog did not read: {exc}")
+    if not history:
+        return Check(name, "UNVERIFIED", "the compile has recorded no backlog yet (it records one each night)")
+    last = history[-1]
+    sentence = dreaming_budget.behind_sentence(history)
+    if sentence:
+        why = "; ".join(dreaming_budget.falling_behind(history))
+        return Check(name, "WARN", f"{sentence} ({why}); as of {last.get('day')}. "
+                                   f"Raise `{dreaming_budget.CONFIG_KEY}` to catch up faster")
+    return Check(name, "OK", f"{int(last.get('waiting') or 0)} slice(s) waiting, none deferred by the budget "
+                             f"(as of {last.get('day')})")
+
+
 def check_vault_worktrees(*, vault: Optional[Path] = None) -> Check:
     """Whether a git worktree has got into the vault.
 
@@ -1679,6 +1713,7 @@ def run_inventory(
         checks.append(check_project_json_pointers(config_path, label))
     checks.append(check_harness_dirs())
     checks.append(check_vault_worktrees())
+    checks.append(check_dreaming_backlog())
     crickets_check = check_crickets_sibling()
     checks.append(crickets_check)
     crickets_root = find_crickets_root()

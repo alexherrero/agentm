@@ -57,6 +57,7 @@ if str(_HERE) not in sys.path:
 
 import claude_login  # noqa: E402  (same skill dir)
 import corpus_scorecard  # noqa: E402
+import dreaming_budget  # noqa: E402
 import engine_state  # noqa: E402
 import lesson_compile  # noqa: E402
 import lifecycle_transitions  # noqa: E402
@@ -358,6 +359,8 @@ class Night:
     size_missing: str = ""
     lessons: Optional[dict] = None  # the lesson compile's run tonight (task 199)
     lessons_last: Optional[float] = None  # when it last ran, tonight or not
+    backlog: list = field(default_factory=list)  # the compile's nightly backlog records (task 227)
+    quota: Optional[dict] = None    # the dreaming run's share of each weekly quota
 
 
 # The reasons a cycle gives whatever the hour, because it reads the switch and
@@ -517,6 +520,16 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
     tonight = [r for r in lessons if r["_at"] >= start]
     night.lessons = tonight[-1] if tonight else None
     night.lessons_last = lessons[-1]["_at"] if lessons else None
+    # The dreaming run's backlog and its share of the weekly quotas (task 227).
+    # A reader that will not run costs the note these lines, never the note.
+    try:
+        budget_dir = Path(engine_dir) / dreaming_budget.STATE_SUBDIR
+        night.backlog = dreaming_budget.read_backlog(budget_dir / dreaming_budget.BACKLOG)
+        night.quota = dreaming_budget.report(
+            now, nights=dreaming_budget.read_ledger_nights(runner_dir), state=budget_dir,
+            night_at=start)
+    except Exception:
+        night.backlog, night.quota = [], None
     try:
         status = ask(["status"]) or {}
         night.queue = (status.get("health") or {}).get("queue") or {}
@@ -784,6 +797,25 @@ def what_ran(night: Night) -> list:
     return lines
 
 
+def dreaming_behind(night: Night) -> Optional[tuple]:
+    """`("Dreaming is falling behind", the rest)` when the compile's backlog says so.
+
+    Task 227. The run is behind when the budget deferred any slice last night,
+    the oldest waiting slice is over two days old, or the backlog grew three
+    nights running. It is not a failure: the watchdog stays as it is, and the
+    note says what to turn to catch up.
+    """
+    sentence = dreaming_budget.behind_sentence(night.backlog)
+    if not sentence:
+        return None
+    title, _, rest = sentence.partition(": ")
+    why = "; ".join(dreaming_budget.falling_behind(night.backlog))
+    budget = night.backlog[-1].get("budget_pct") or dreaming_budget.DEFAULT_PCT
+    return title, (f"{rest} ({why}). Nothing is lost: a deferred slice waits up to "
+                   f"{dreaming_budget.DEFERRED_MAX_DAYS} days. To catch up faster, raise "
+                   f"`{dreaming_budget.CONFIG_KEY}` (now {budget:g}).")
+
+
 def needs_you(night: Night) -> list:
     lines = []
     lapsed = sum(claude_login.lapsed(r.get("errors") or []) for r in night.tonight_runs)
@@ -792,6 +824,9 @@ def needs_you(night: Night) -> list:
         lines.append(f"- **{advice[0].upper() + advice[1:]}.** Enrichment failed {lapsed} call(s) "
                      "on it last night, and every job that calls the model fails the same way "
                      "until then.")
+    behind = dreaming_behind(night)
+    if behind:
+        lines.append(f"- **{behind[0]}:** {behind[1]}")
     if night.pulse is not None and night.pulse.level in ("WARN", "FAIL"):
         lines.append(f"- **The runner {'has stopped' if night.pulse.level == 'FAIL' else 'is late'}:** "
                      f"{night.pulse.detail}. The doctor's `runner-cycle` row has the detail.")
@@ -1003,7 +1038,11 @@ def lessons_line(night: Night) -> list:
         per.append(f"{p.get('project')} " + (", ".join(bits) or "nothing kept"))
     parts = [" · ".join(per) or "nothing new to compile"]
     cap = r.get("night_cap_usd")
-    parts.append(f"${float(r.get('spent') or 0):,.2f}" + (f" of the ${float(cap):,.2f} cap" if cap else ""))
+    share = r.get("ledger_cap_usd")
+    if r.get("claude_mode") == "quota" and share is not None:
+        parts.append(f"${float(r.get('spent') or 0):,.2f} of tonight's ${float(share):,.2f} share of the Claude week")
+    else:
+        parts.append(f"${float(r.get('spent') or 0):,.2f}" + (f" of the ${float(cap):,.2f} cap" if cap else ""))
     waiting = r.get("pending") or {}
     if waiting:
         parts.append(f"{sum(waiting.values())} slice(s) waiting ("
@@ -1090,6 +1129,38 @@ def per_job(night: Night) -> list:
     return lines
 
 
+def quota_lines(night: Night) -> list:
+    """The dreaming run's share of each weekly quota, last night and over seven
+    days, against the budget (task 227). The Claude figure is an estimate until
+    the status line has seen the week move across a night; a quota the run has
+    not used this week is left out (the Claude week is shown once it is priced,
+    even at zero)."""
+    q = night.quota
+    if not q:
+        return []
+    budget = float(q.get("budget_pct") or dreaming_budget.DEFAULT_PCT)
+    out = []
+    for quota in dreaming_budget.QUOTAS:
+        w = (q.get("week") or {}).get(quota) or {}
+        label = dreaming_budget.LABELS[quota]
+        week, last = w.get("pct"), w.get("night_pct")
+        if quota == dreaming_budget.CLAUDE:
+            if q.get("mode") != "quota":
+                spent = float(q.get("night_spent_usd") or 0)
+                if not spent:
+                    continue
+                out.append(f"- Dreaming's Claude share: not priced yet (the status line has not recorded "
+                           f"enough weekly snapshots), so the dollar limits apply; ${spent:,.2f} last night")
+                continue
+            mark = " (estimate until the status line sees it)" if w.get("estimated") else ""
+            out.append(f"- Dreaming's {label} share: {last or 0:.1f}% last night · "
+                       f"{week or 0:.1f}% of the {budget:g}% budget over 7 days{mark}")
+        elif (week or 0) > 0 or (last or 0) > 0:
+            out.append(f"- Dreaming's {label} share: {last or 0:.2f}% last night · "
+                       f"{week or 0:.2f}% of the {budget:g}% budget over 7 days")
+    return out
+
+
 def spend(night: Night) -> list:
     lines = []
     runs = night.tonight_runs
@@ -1118,6 +1189,7 @@ def spend(night: Night) -> list:
         lines.append(f"- Seven days: {sum(_tier_added(week).values()):,} tokens against "
                      f"the line · {_sum(night.week_runs, 'tokens'):,} processed across "
                      f"{len(week)} run(s) · ${cost:,.2f}")
+    lines += quota_lines(night)
     if night.sessions and (night.sessions[0] > 0 or night.sessions[1] > 0):
         lines.append(f"- Sessions, the last day: ${night.sessions[0]:,.2f} across "
                      f"{night.sessions[1]} event(s)")
@@ -1148,6 +1220,10 @@ def headline(night: Night, needs: list) -> str:
             parts.append("filing is halted")
         else:
             parts.append(f"{night.python.get('possible_twins', 0)} possible twin(s)")
+    behind = dreaming_behind(night)
+    if behind:
+        waiting = int(night.backlog[-1].get("waiting") or 0)
+        parts.append(f"dreaming is falling behind ({waiting} waiting)")
     n = sum(1 for line in needs if not line.startswith("- The full lists"))
     parts.append(f"{n} list(s) need you" if n else "nothing needs you")
     return " · ".join(parts)

@@ -35,8 +35,12 @@ _SKILL_SCRIPTS = _REPO / "harness" / "skills" / "memory" / "scripts"
 if str(_SKILL_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SKILL_SCRIPTS))
 
+import dreaming_budget as db  # noqa: E402
 import lesson_compile as lc  # noqa: E402
 import session_binding  # noqa: E402
+
+sys.path.insert(0, str(_REPO / "scripts" / "health"))
+import spend_ledger as sl  # noqa: E402
 
 _NOW = datetime(2026, 11, 7, 10, 0, 0, tzinfo=timezone.utc)
 _HOOK = _REPO / "harness" / "hooks" / "memory-automemory-note" / "memory-automemory-note.sh"
@@ -1216,7 +1220,7 @@ class TestAntigravity(_Base):
         for i in range(3):
             self.agy_transcript(f"n{i}", self.rows(str(self.repo)))
         self.collect()
-        with mock.patch.object(lc, "AGY_NIGHT_LIMIT", 2):
+        with mock.patch.object(lc, "AGY_FALLBACK_LIMIT", 2):
             self.compile(FakeRunner(candidates=[]), settings=lc.Settings(agy_enabled=True))
         self.assertEqual(len(self.pending("alpha")), 1, "the third waits for the next night")
 
@@ -1250,7 +1254,7 @@ class TestAntigravity(_Base):
         self.stage("general", "relayed-old", _NOW - timedelta(days=2), relayed=True)
         self.stage("agentm", "operator-new", _NOW - timedelta(hours=1), relayed=False)
         runner = FakeRunner(candidates=[])
-        with mock.patch.object(lc, "AGY_NIGHT_LIMIT", 1):
+        with mock.patch.object(lc, "AGY_FALLBACK_LIMIT", 1):
             out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
         (digest_call,) = [a for a, _ in runner.calls if a[:2] == ["agy", "-p"]]
         self.assertIn("work in operator-new.", digest_call[2])
@@ -1264,7 +1268,7 @@ class TestAntigravity(_Base):
         self.stage("aardvark", "busy2", _NOW - timedelta(hours=1))
         self.stage("zeta", "quiet", _NOW - timedelta(days=1))
         runner = FakeRunner(candidates=[])
-        with mock.patch.object(lc, "AGY_NIGHT_LIMIT", 1):
+        with mock.patch.object(lc, "AGY_FALLBACK_LIMIT", 1):
             out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
         (digest_call,) = [a for a, _ in runner.calls if a[:2] == ["agy", "-p"]]
         self.assertIn("work in quiet.", digest_call[2])
@@ -1527,6 +1531,7 @@ class TestAntigravity(_Base):
                                lambda **kw: real(runner=runner, settings=lc.Settings(agy_enabled=True),
                                                  now=_NOW, **kw)), \
                 mock.patch.object(lc, "collect", lambda **kw: {}), \
+                mock.patch.object(lc, "open_budget", lambda *a, **kw: (None, None)), \
                 mock.patch.object(lc, "sort_recall_misses", lambda root: {}), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
                 mock.patch("sys.stderr", new_callable=io.StringIO) as err:
@@ -1552,6 +1557,211 @@ class TestAntigravity(_Base):
 from engine_state_isolation import isolate_module  # noqa: E402
 
 isolate_module(globals())
+
+
+# ── the night's share of the weekly quotas (task 227) ─────────────────────────
+
+def _usage(gemini: float) -> str:
+    return json.dumps({"command": {"data": {"groups": [
+        {"name": "Gemini Models", "buckets": [{"id": "gemini-weekly", "window": "weekly",
+                                               "remaining_fraction": gemini, "reset_time": "2026-12-12T00:00:00Z"}]}]}}})
+
+
+class MeteredRunner(FakeRunner):
+    """FakeRunner that also answers `agy usage --json`: each digest takes `per_digest`
+    of the Gemini week from `start`, or the reading fails when `start` is None."""
+
+    def __init__(self, *, start=0.80, per_digest=0.006, **kw):
+        super().__init__(**kw)
+        self.remaining = start
+        self.per_digest = per_digest
+
+    def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+        if argv[:3] == ["agy", "usage", "--json"]:
+            self.calls.append((list(argv), input_text))
+            return (1, "", "no") if self.remaining is None else (0, _usage(self.remaining), "")
+        if argv[:2] == ["agy", "-p"] and self.remaining is not None:
+            self.remaining -= self.per_digest
+        return super().__call__(argv, input_text, cwd, timeout, env)
+
+
+class TestQuotaBudget(_Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.quota_env = mock.patch.dict(os.environ, {
+            "AGENTM_STATE_DIR": str(self.root / "engine"),
+            "AGENTM_RUNNER_HOME": str(self.root / "runner"),
+            "AGENTM_RATE_LIMITS_LOG": str(self.root / "rate-limits.jsonl")})
+        self.quota_env.start()
+        self.addCleanup(self.quota_env.stop)
+
+    def ledger(self, cap: float, mode: str = "quota") -> "sl.Ledger":
+        led = sl.Ledger(self.root / "runner" / "state", cap=cap, clock=lambda: _NOW.timestamp())
+        led.mode = mode
+        return led
+
+    def budget(self, runner, *, pct=10.0, agy=True) -> "db.NightBudget":
+        meter = db.AgyMeter(runner, clock=lambda: _NOW.timestamp())
+        return db.NightBudget(now=_NOW.timestamp(), pct=pct, claude={"mode": "quota"}, meter=meter,
+                              metered=meter.start() if agy else False)
+
+    def stage_claude(self, project="alpha", collected=_NOW, **extra) -> None:
+        rec = {"host": lc.CLAUDE, "project": project, "session": "c1", "cwd": "", "hints": [],
+               "collected": collected.isoformat(timespec="seconds"),
+               "text": "OPERATOR: the widget failed cold.\n  > Bash: make widget", **extra}
+        lc._append_jsonl(lc.pending_dir() / f"{project}.jsonl", rec)
+
+    def stage_agy(self, session: str, hours: int) -> None:
+        rec = {"host": lc.AGY, "project": "alpha", "session": session, "cwd": "", "hints": [], "relayed": False,
+               "collected": (_NOW - timedelta(hours=hours)).isoformat(timespec="seconds"),
+               "text": f"REQUESTER: work in {session}." + " It fails on the widget step." * 30}
+        lc._append_jsonl(lc.pending_dir() / "alpha.jsonl", rec)
+
+    def run_night(self, runner, led, budget, **kw):
+        return self.compile(runner, budget=budget, ledger=led, settings=lc.Settings(agy_enabled=True), **kw)
+
+    # Claude, through the spend ledger
+
+    def test_each_call_holds_what_the_night_has_left_and_settles_what_it_cost(self) -> None:
+        self.stage_claude()
+        led = self.ledger(0.40)
+        runner = MeteredRunner(candidates=[_cand()], cost=0.25)
+        self.run_night(runner, led, self.budget(runner, agy=False))
+        budgets = [float(a[a.index("--max-budget-usd") + 1]) for a, _ in runner.calls if a[0] == "claude"]
+        self.assertEqual(budgets, [0.40, 0.15])
+        self.assertEqual(led.tonight()["by_check"], {"lesson-compile": 0.5})
+
+    def test_a_hold_is_never_more_than_the_per_call_ceiling(self) -> None:
+        self.stage_claude()
+        runner = MeteredRunner(candidates=[_cand()], cost=0.10)
+        self.run_night(runner, self.ledger(50.0), self.budget(runner, agy=False))
+        budgets = [float(a[a.index("--max-budget-usd") + 1]) for a, _ in runner.calls if a[0] == "claude"]
+        self.assertEqual(budgets, [lc.PER_CALL_HOLD_USD] * 2)
+
+    def test_the_project_cap_is_not_read_in_quota_mode(self) -> None:
+        self.stage_claude()
+        runner = MeteredRunner(candidates=[_cand()], cost=0.30)
+        out = self.compile(runner, budget=self.budget(runner, agy=False), ledger=self.ledger(20.0),
+                           settings=lc.Settings(project_cap_usd=0.01, night_cap_usd=0.01))
+        self.assertEqual(out["projects"][0]["error"], "")
+        self.assertEqual(len([a for a, _ in runner.calls if a[0] == "claude"]), 2)
+
+    def test_a_spent_budget_defers_the_slices_and_it_is_not_a_failure(self) -> None:
+        self.stage_claude()
+        led = self.ledger(0.01)
+        runner = MeteredRunner(candidates=[_cand()])
+        out = self.run_night(runner, led, self.budget(runner, agy=False))
+        self.assertEqual([a for a, _ in runner.calls if a[0] == "claude"], [])
+        self.assertEqual(out["projects"][0]["error"], "budget reached")
+        self.assertEqual(out["projects"][0]["deferred"], 1)
+        (kept,) = self.pending("alpha")
+        self.assertEqual(kept["deferred"], "budget")
+        self.assertEqual(out["backlog"]["deferred_claude"], 1)
+        self.assertEqual(out["agy_error"], "", "a deferral does not turn the job's exit non-zero")
+
+    def test_in_fallback_the_dollar_limits_apply_and_the_ledger_books_the_spend(self) -> None:
+        self.stage_claude()
+        led = self.ledger(10.0, mode="fallback")
+        runner = MeteredRunner(candidates=[_cand()], cost=0.25)
+        self.compile(runner, budget=self.budget(runner, agy=False), ledger=led,
+                     settings=lc.Settings(project_cap_usd=0.60))
+        budgets = [float(a[a.index("--max-budget-usd") + 1]) for a, _ in runner.calls if a[0] == "claude"]
+        self.assertEqual(budgets, [0.60, 0.35])
+        self.assertEqual(led.tonight()["by_check"], {"lesson-compile": 0.5})
+
+    # a slice the budget deferred keeps waiting
+
+    def test_a_deferred_slice_outlives_three_days_but_not_fourteen(self) -> None:
+        led = self.ledger(0.01)
+        self.stage_claude(collected=_NOW - timedelta(days=lc.PENDING_MAX_DAYS + 2),
+                          deferred="budget", deferred_at=(_NOW - timedelta(days=4)).isoformat())
+        runner = MeteredRunner(candidates=[_cand()])
+        out = self.run_night(runner, led, self.budget(runner, agy=False))
+        self.assertEqual(out["dropped"], [])
+        self.assertEqual(len(self.pending("alpha")), 1)
+        self.pending("alpha")[0]
+        lc._write_lines(lc.pending_dir() / "alpha.jsonl", [])
+        self.stage_claude(collected=_NOW - timedelta(days=lc.DEFERRED_MAX_DAYS + 1), deferred="budget")
+        out = self.run_night(runner, led, self.budget(runner, agy=False))
+        (drop,) = out["dropped"]
+        self.assertEqual(drop["why"], f"waited over {lc.DEFERRED_MAX_DAYS} days, deferred by the budget")
+        self.assertEqual(self.pending("alpha"), [])
+
+    def test_a_slice_that_was_never_deferred_still_drops_at_three_days(self) -> None:
+        self.stage_claude(collected=_NOW - timedelta(days=lc.PENDING_MAX_DAYS + 1))
+        runner = MeteredRunner(candidates=[])
+        out = self.run_night(runner, self.ledger(5.0), self.budget(runner, agy=False))
+        self.assertEqual([d["why"] for d in out["dropped"]], [f"waited over {lc.PENDING_MAX_DAYS} days"])
+
+    # Antigravity, measured
+
+    def test_digests_stop_when_the_week_share_is_used_and_the_rest_wait_stamped(self) -> None:
+        for i in range(4):
+            self.stage_agy(f"g{i}", 10 - i)
+        runner = MeteredRunner(candidates=[], start=0.80, per_digest=0.006)   # 0.6% of the week each
+        budget = self.budget(runner, pct=1.0)
+        out = self.run_night(runner, self.ledger(5.0), budget)
+        digests = [a for a, _ in runner.calls if a[:2] == ["agy", "-p"]]
+        self.assertEqual(len(digests), 2, "the second takes the share past 1%")
+        self.assertEqual(out["agy_digests"], 2)
+        self.assertEqual(out["agy_error"], "")
+        left = self.pending("alpha")
+        self.assertEqual([r["session"] for r in left], ["g2", "g3"])
+        self.assertTrue(all(r["deferred"] == "budget" for r in left))
+        self.assertEqual((out["backlog"]["waiting"], out["backlog"]["deferred_agy"]), (2, 2))
+        booked = [json.loads(l)["used_pct"] for l in
+                  db.agy_ledger_path().read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([round(b, 3) for b in booked], [0.6, 0.6])
+
+    def test_use_in_the_last_seven_days_counts_against_tonight(self) -> None:
+        self.stage_agy("g0", 5)
+        db.agy_ledger_path().parent.mkdir(parents=True, exist_ok=True)
+        db.agy_ledger_path().write_text(json.dumps(
+            {"t": _NOW.timestamp() - 86400, "bucket": db.GEMINI, "used_pct": 10.0}) + "\n", encoding="utf-8")
+        runner = MeteredRunner(candidates=[])
+        out = self.run_night(runner, self.ledger(5.0), self.budget(runner))
+        self.assertEqual([a for a, _ in runner.calls if a[:2] == ["agy", "-p"]], [])
+        self.assertEqual(out["backlog"]["deferred_agy"], 1)
+
+    def test_with_usage_unreadable_the_old_digest_limit_stands_and_the_record_says_so(self) -> None:
+        for i in range(3):
+            self.stage_agy(f"u{i}", 10 - i)
+        runner = MeteredRunner(start=None, candidates=[])
+        budget = self.budget(runner)
+        self.assertFalse(budget.metered)
+        with mock.patch.object(lc, "AGY_FALLBACK_LIMIT", 1):
+            out = self.run_night(runner, self.ledger(5.0), budget)
+        self.assertEqual(out["agy_digests"], 1)
+        self.assertFalse(out["backlog"]["agy_metered"])
+        self.assertEqual(out["backlog"]["deferred_limit"], 2)
+        self.assertEqual({r["deferred"] for r in self.pending("alpha")}, {"limit"})
+
+    # the backlog, recorded every night
+
+    def test_the_night_records_its_backlog_and_week_shares(self) -> None:
+        self.stage_agy("old", 60)
+        runner = MeteredRunner(candidates=[])
+        out = self.run_night(runner, self.ledger(5.0), self.budget(runner))
+        history = db.read_backlog()
+        self.assertEqual([r["day"] for r in history], [out["day"]])
+        rec = history[-1]
+        self.assertEqual((rec["waiting"], rec["deferred"]), (0, 0))
+        self.assertEqual(rec["budget_pct"], 10.0)
+        self.assertIn(db.GEMINI, rec["week"])
+        self.assertAlmostEqual(rec["week"][db.GEMINI]["pct"], 0.6, places=3)
+
+    def test_a_dry_run_records_nothing_about_the_backlog(self) -> None:
+        self.stage_claude()
+        runner = MeteredRunner(candidates=[])
+        self.run_night(runner, self.ledger(5.0), self.budget(runner, agy=False), dry_run=True)
+        self.assertEqual(db.read_backlog(), [])
+
+    def test_the_oldest_waiting_slice_sets_the_backlog_age(self) -> None:
+        self.stage_claude(collected=_NOW - timedelta(days=2, hours=12), deferred="budget")
+        runner = MeteredRunner(candidates=[])
+        out = self.run_night(runner, self.ledger(0.01), self.budget(runner, agy=False))
+        self.assertAlmostEqual(out["backlog"]["oldest_days"], 2.5, places=1)
+        self.assertTrue(db.falling_behind([out["backlog"]]))
 
 
 if __name__ == "__main__":

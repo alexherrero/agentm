@@ -1191,5 +1191,41 @@ class CrossReviewLoginsTests(unittest.TestCase):
         self.assertIn("cross-review-logins", rows)
 
 
+class DreamingBacklogRow(unittest.TestCase):
+    """Task 227: the doctor says when the dreaming run is behind, as a WARN and never a FAIL."""
+
+    def engine(self, *recs):
+        d = Path(tempfile.mkdtemp(prefix="doctor-backlog-"))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        if recs:
+            (d / "dreaming-budget").mkdir()
+            (d / "dreaming-budget" / "backlog.jsonl").write_text(
+                "".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+        return d
+
+    def rec(self, day, waiting=0, oldest=0.0, deferred=0):
+        return {"day": day, "waiting": waiting, "oldest_days": oldest, "deferred": deferred,
+                "budget_pct": 10.0, "week": {"gemini-weekly": {"pct": 9.6}}}
+
+    def test_no_record_yet_is_unverified(self):
+        self.assertEqual(md.check_dreaming_backlog(engine_dir=self.engine()).status, "UNVERIFIED")
+
+    def test_keeping_up_is_ok(self):
+        row = md.check_dreaming_backlog(engine_dir=self.engine(self.rec("2026-12-10", 3, 1.0)))
+        self.assertEqual(row.status, "OK")
+        self.assertIn("3 slice(s) waiting", row.detail)
+
+    def test_behind_is_a_warn_with_the_morning_notes_words_never_a_fail(self):
+        row = md.check_dreaming_backlog(engine_dir=self.engine(self.rec("2026-12-10", 86, 4.0, deferred=12)))
+        self.assertEqual(row.status, "WARN")
+        self.assertIn("Dreaming is falling behind: 86 slices waiting, the oldest 4 days; "
+                      "this week used 9.6% of the 10% budget", row.detail)
+        self.assertIn("dreaming.quota_week_pct", row.detail)
+
+    def test_the_row_is_in_the_inventory(self):
+        names = [c.name for c in md.run_inventory()]
+        self.assertIn("dreaming-backlog", names)
+
+
 if __name__ == "__main__":
     unittest.main()

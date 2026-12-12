@@ -146,6 +146,12 @@ class _Night(unittest.TestCase):
         self.runner = self.root / "runner"
         self.runner.mkdir()
         self.rollup = self.root / "rollup.db"
+        # The quota report reads crickets' snapshots from a fixed path: keep it scratch.
+        self.snaps = self.root / "rate-limits.jsonl"
+        env = mock.patch.dict(os.environ, {"AGENTM_RATE_LIMITS_LOG": str(self.snaps),
+                                           "AGENTM_INSTALL_PREFIX": str(self.root / "prefix")})
+        env.start()
+        self.addCleanup(env.stop)
 
     # ── the night's records ──
     def runs(self, *runs):
@@ -1127,6 +1133,84 @@ class TheVaultOffenders(_Night):
     def test_a_sweep_that_breaks_costs_the_note_one_list(self):
         with mock.patch.object(mn, "vault_offenders", side_effect=RuntimeError("boom")):
             self.assertNotIn("vault gates fail", self._note())
+
+
+class TheDreamingBudget(_Night):
+    """Task 227: the note says when dreaming is behind and what share of each quota it used."""
+
+    def backlog(self, *recs):
+        d = self.engine / "dreaming-budget"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "backlog.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+
+    def rec(self, day, waiting=0, oldest=0.0, deferred=0, **kw):
+        return {"day": day, "waiting": waiting, "oldest_days": oldest, "deferred": deferred,
+                "budget_pct": 10.0, "week": {"gemini-weekly": {"pct": 9.6}}, **kw}
+
+    def price_the_week(self, spent_last_night=3.0):
+        rows = [{"t": NOW - 20 * 3600 + i * 60, "session_id": "s", "cost_usd": 1.0 + i * 3.0,
+                 "seven_day": {"pct": 10.0 + i, "resets_at": 1_800_000_000}} for i in range(5)]
+        self.snaps.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        (self.runner / "spend-ledger.json").write_text(json.dumps({"nights": {
+            "2026-09-11": {"spent_usd": spent_last_night}}}), encoding="utf-8")
+
+    def test_a_run_that_deferred_slices_says_so_in_what_needs_you_and_the_headline(self):
+        self.backlog(self.rec("2026-09-11", waiting=86, oldest=4.0, deferred=12))
+        text, _page, _hist, head = self.build()
+        self.assertIn("- **Dreaming is falling behind:** 86 slices waiting, the oldest 4 days; "
+                      "this week used 9.6% of the 10% budget", text)
+        self.assertIn("raise `dreaming.quota_week_pct`", text)
+        self.assertIn("dreaming is falling behind (86 waiting)", head)
+        self.assertIn("1 list(s) need you", head)
+
+    def test_a_run_that_is_keeping_up_says_nothing(self):
+        self.backlog(self.rec("2026-09-11", waiting=4, oldest=1.0))
+        text, _page, _hist, head = self.build()
+        self.assertNotIn("falling behind", text)
+        self.assertNotIn("falling behind", head)
+
+    def test_no_backlog_record_yet_says_nothing(self):
+        text, *_ = self.build()
+        self.assertNotIn("falling behind", text)
+
+    def test_a_backlog_that_grew_three_nights_running_is_behind(self):
+        self.backlog(*(self.rec(f"2026-09-{d:02d}", waiting=n) for d, n in ((8, 2), (9, 5), (10, 9), (11, 14))))
+        text, *_ = self.build()
+        self.assertIn("grew 3 nights running (2 to 5 to 9 to 14)", text)
+
+    def test_being_behind_leaves_the_watchdog_markers_alone(self):
+        # The budget deferring work is not the job failing: nothing the note
+        # reads from the runner changes, and the job's exit code is the compile's.
+        self.marker("dreaming-lessons")
+        before = (self.runner / "dreaming-lessons.json").read_text(encoding="utf-8")
+        self.backlog(self.rec("2026-09-11", waiting=86, oldest=4.0, deferred=12))
+        self.build()
+        self.assertEqual((self.runner / "dreaming-lessons.json").read_text(encoding="utf-8"), before)
+
+    def test_the_spend_section_shows_the_share_per_quota_and_marks_claude_an_estimate(self):
+        self.price_the_week(3.0)   # 3 dollars at 3 dollars a percent: 1% last night
+        ledger = self.engine / "dreaming-budget" / "agy-ledger.jsonl"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text(json.dumps({"t": TONIGHT, "bucket": "gemini-weekly", "used_pct": 0.75}) + "\n",
+                          encoding="utf-8")
+        text, *_ = self.build()
+        self.assertIn("- Dreaming's Claude share: 1.0% last night · 1.0% of the 10% budget over 7 days "
+                      "(estimate until the status line sees it)", text)
+        self.assertIn("- Dreaming's Gemini share: 0.75% last night · 0.75% of the 10% budget over 7 days", text)
+        self.assertNotIn("Claude and GPT on Antigravity", text, "a quota the run did not use is left out")
+
+    def test_an_unpriced_claude_week_says_so_and_names_the_dollars(self):
+        (self.runner / "spend-ledger.json").write_text(json.dumps({"nights": {
+            "2026-09-11": {"spent_usd": 2.5}}}), encoding="utf-8")
+        text, *_ = self.build()
+        self.assertIn("Dreaming's Claude share: not priced yet", text)
+        self.assertIn("$2.50 last night", text)
+
+    def test_the_lesson_line_names_the_nights_share_of_the_claude_week(self):
+        night = mn.Night(now=0.0, start=0.0, lessons={"projects": [], "spent": 1.2, "night_cap_usd": None,
+                                                      "ledger_cap_usd": 14.0, "claude_mode": "quota"})
+        (line,) = mn.lessons_line(night)
+        self.assertIn("$1.20 of tonight's $14.00 share of the Claude week", line)
 
 
 if __name__ == "__main__":
