@@ -68,6 +68,22 @@ class TestHarnessContextHookPwsh(unittest.TestCase):
             input=payload, env=env, capture_output=True, text=True,
         )
 
+    def test_a_registered_brief_means_no_plan_lookup_at_all(self) -> None:
+        # U36: the brief check runs before the slow plan lookup (bash twin has the same test).
+        stub = self.root / "stub"
+        (stub / "scripts").mkdir(parents=True)
+        marker = self.root / "resolver-ran"
+        (stub / "scripts" / "harness_memory.py").write_text(
+            "import pathlib\npathlib.Path(%r).write_text('ran', encoding='utf-8')\n" % str(marker),
+            encoding="utf-8")
+        (self.fake_home / ".claude" / "settings.json").write_text(
+            json.dumps({"hooks": {"SessionStart": [{"hooks": [{"command": "bash x/project-brief-session-start.sh"}]}]}}),
+            encoding="utf-8")
+        r = self._run_hook(str(self.proj), self._env(AGENTM_HOME=str(stub)))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(marker.exists(), "the plan lookup ran although the brief owns the block")
+        self.assertIn("plan block left to project-brief-session-start", r.stderr)
+
     def test_injects_block_when_both_state_files_exist(self) -> None:
         hdir = self.proj / ".harness"
         plan = str(hdir / "PLAN.md")

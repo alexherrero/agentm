@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -239,6 +241,72 @@ class TestHarnessContextHook(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertNotIn("[agentm] New project", r.stdout)
         self.assertIn("skipped", r.stderr)
+
+
+@unittest.skipIf(os.name == "nt", "bash hook — POSIX only")
+class TestBriefCheckAndTimeBudget(unittest.TestCase):
+    """U36: the brief check runs before the slow plan lookup, and the 0.5 s guard
+    works on a machine with no `timeout` or `gtimeout` (macOS has neither)."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.proj = self.root / "proj"
+        self.proj.mkdir()
+        self.home = self.root / "home"
+        (self.home / ".claude").mkdir(parents=True)
+        # A stand-in agentm tree whose resolver records that it ran, then stalls.
+        self.stub = self.root / "stub"
+        (self.stub / "scripts").mkdir(parents=True)
+        self.marker = self.root / "resolver-ran"
+        (self.stub / "scripts" / "harness_memory.py").write_text(
+            "import pathlib, sys, time\n"
+            "pathlib.Path(%r).write_text('ran', encoding='utf-8')\n"
+            "time.sleep(6)\n" % str(self.marker), encoding="utf-8")
+
+    def _bin_without_timeout(self) -> str:
+        """A PATH that carries what the hook needs and no timeout or gtimeout."""
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        for name in ("bash", "sh", "env", "cat", "dirname", "basename", "grep", "mktemp", "sleep", "rm",
+                     "head", "sed", "tr", "date", "python3"):
+            real = shutil.which(name)
+            if real:
+                (bindir / name).symlink_to(real)
+        self.assertIsNone(shutil.which("timeout", path=str(bindir)))
+        self.assertIsNone(shutil.which("gtimeout", path=str(bindir)))
+        return str(bindir)
+
+    def _run(self, path: str):
+        env = {**os.environ, "HOME": str(self.home), "PATH": path, "AGENTM_HOME": str(self.stub)}
+        env.pop("AGENTM_PLAN_BLOCK_ONLY", None)
+        payload = json.dumps({"session_id": "s", "cwd": str(self.proj)})
+        started = time.monotonic()
+        r = subprocess.run(["bash", str(_HOOK)], input=payload, env=env, capture_output=True, text=True, timeout=60)
+        return r, time.monotonic() - started
+
+    def test_a_registered_brief_means_no_plan_lookup_at_all(self) -> None:
+        (self.home / ".claude" / "settings.json").write_text(
+            json.dumps({"hooks": {"SessionStart": [{"hooks": [{"command": "bash x/project-brief-session-start.sh"}]}]}}),
+            encoding="utf-8")
+        r, _ = self._run(os.environ["PATH"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.marker.exists(), "the plan lookup ran although the brief owns the block")
+        self.assertIn("plan block left to project-brief-session-start", r.stderr)
+
+    def test_without_a_registered_brief_the_lookup_still_runs(self) -> None:
+        r, _ = self._run(self._bin_without_timeout())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.marker.exists())
+
+    def test_the_half_second_guard_works_without_a_timeout_command(self) -> None:
+        r, elapsed = self._run(self._bin_without_timeout())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.marker.exists())
+        # The stub resolver sleeps 6 s. Bare, the hook waited for it; guarded, it is cut off.
+        self.assertLess(elapsed, 4.0, "the resolver was not cut off after about 0.5 s")
+        self.assertEqual(r.stdout.strip(), "")
 
 
 if __name__ == "__main__":

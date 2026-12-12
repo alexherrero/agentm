@@ -41,11 +41,26 @@ if ($LASTEXITCODE -eq 2) { exit 1 }
 if (-not $agentmRoot) { Write-Skip "harness_memory.py resolver unavailable" }
 $resolver = Join-Path $agentmRoot 'scripts/harness_memory.py'
 
+# ── The opening brief owns the plan block once it is registered ──
+# Checked BEFORE the plan lookup below: when the brief owns the block, the
+# lookup's output is never used, and it is the slowest thing this hook does.
+# The opening brief (project-brief-session-start, agentm-vault plan 09) owns the
+# plan block once it is registered; see the bash twin.
+$briefRegistered = $false
+if ($env:AGENTM_PLAN_BLOCK_ONLY -ne '1') {
+    foreach ($settings in @((Join-Path $HomeDir '.claude/settings.json'), (Join-Path $eventCwd '.claude/settings.json'), (Join-Path $eventCwd '.claude/settings.local.json'), (Join-Path (Split-Path -Parent $PSScriptRoot) 'hooks.json'))) {
+        if ((Test-Path -LiteralPath $settings) -and (Select-String -LiteralPath $settings -SimpleMatch 'project-brief-session-start' -Quiet)) {
+            $briefRegistered = $true
+            break
+        }
+    }
+}
+
 # ── V5-5: route plan discovery through the bridge (harness_memory.py list-plans) ──
 # Output: plan paths (one per line) + "active-binding=<slug>" when binding set.
 # Routes through state_dir for V5-6 state_mode compat.
 $plansOut = ""
-try {
+if (-not $briefRegistered) { try {
     Push-Location -LiteralPath $eventCwd
     $rawPlansOut = & $py $resolver list-plans --project-root $eventCwd 2>$null
     # `&` returns a scalar string for single-line output but an array for
@@ -55,7 +70,7 @@ try {
     # parsing below splits on. @(...) -join "`n" handles both shapes
     # uniformly and preserves line boundaries.
     $plansOut = ((@($rawPlansOut) -join "`n")).Trim()
-} catch { $plansOut = "" } finally { Pop-Location -ErrorAction SilentlyContinue }
+} catch { $plansOut = "" } finally { Pop-Location -ErrorAction SilentlyContinue } }
 
 $namedPlans = @()
 $planPath = ""
@@ -83,18 +98,6 @@ if ($planPath) {
 }
 
 # ── Inject: named-plan mode → singleton (DC-7, locked) → nudge/skip ──
-# The opening brief (project-brief-session-start, agentm-vault plan 09) owns the
-# plan block once it is registered; see the bash twin.
-$briefRegistered = $false
-if ($env:AGENTM_PLAN_BLOCK_ONLY -ne '1') {
-    foreach ($settings in @((Join-Path $HomeDir '.claude/settings.json'), (Join-Path $eventCwd '.claude/settings.json'), (Join-Path $eventCwd '.claude/settings.local.json'), (Join-Path (Split-Path -Parent $PSScriptRoot) 'hooks.json'))) {
-        if ((Test-Path -LiteralPath $settings) -and (Select-String -LiteralPath $settings -SimpleMatch 'project-brief-session-start' -Quiet)) {
-            $briefRegistered = $true
-            break
-        }
-    }
-}
-
 if ($briefRegistered) {
     [Console]::Error.WriteLine("[harness-context] plan block left to project-brief-session-start")
 } elseif ($namedPlans.Count -gt 0) {

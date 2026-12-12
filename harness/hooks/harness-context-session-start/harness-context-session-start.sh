@@ -45,18 +45,53 @@ AGENTM_ROOT="$(bash "$_lib/locate-agentm.sh")" || {
 }
 RESOLVER="$AGENTM_ROOT/scripts/harness_memory.py"
 
-# ── 500ms budget wrapper (gtimeout/timeout if present; bare otherwise) ─────────
-TIMEOUT_CMD=""
-if command -v gtimeout >/dev/null 2>&1; then
-    TIMEOUT_CMD="gtimeout 0.5"
-elif command -v timeout >/dev/null 2>&1; then
-    TIMEOUT_CMD="timeout 0.5"
+# ── The opening brief owns the plan block once it is registered ─────────────────
+# The opening brief (project-brief-session-start, agentm-vault plan 09) prints a
+# tracker brief, or this block by running this hook with AGENTM_PLAN_BLOCK_ONLY=1.
+# While it is registered this hook leaves the block to it, so the block never
+# prints twice. It is registered in a settings file, or in the hooks.json of the
+# plugin this hook is part of. Checked BEFORE the plan lookup below: when the
+# brief owns the block, the lookup's output is never used, and it is the slowest
+# thing this hook does (a Python start on every session).
+BRIEF_REGISTERED=""
+_hooks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
+if [[ "${AGENTM_PLAN_BLOCK_ONLY:-}" != "1" ]]; then
+    for _settings in "$HOME/.claude/settings.json" "$EVENT_CWD/.claude/settings.json" "$EVENT_CWD/.claude/settings.local.json" "$_hooks_dir/hooks.json"; do
+        if [[ -f "$_settings" ]] && grep -q 'project-brief-session-start' "$_settings" 2>/dev/null; then
+            BRIEF_REGISTERED=1
+            break
+        fi
+    done
 fi
+
+# ── Time budget: _bounded SECONDS COMMAND... ───────────────────────────────────
+# Run COMMAND and print its stdout, but stop it after SECONDS. gtimeout/timeout
+# when installed; macOS has neither by default, so otherwise a background
+# watchdog kills it. The exit status is the command's (143 when the watchdog
+# killed it). The command's stdin is closed and its stderr dropped.
+_bounded() {
+    local secs="$1"; shift
+    if command -v gtimeout >/dev/null 2>&1; then gtimeout "$secs" "$@" </dev/null 2>/dev/null; return; fi
+    if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@" </dev/null 2>/dev/null; return; fi
+    local out pid wd rc
+    out="$(mktemp 2>/dev/null)" || { "$@" </dev/null 2>/dev/null; return; }
+    "$@" >"$out" 2>/dev/null </dev/null &
+    pid=$!
+    ( sleep "$secs"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+    wd=$!
+    wait "$pid" 2>/dev/null; rc=$?
+    kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
+    cat "$out" 2>/dev/null; rm -f "$out"
+    return $rc
+}
 
 # ── V5-5: route plan discovery through the bridge (harness_memory.py list-plans) ──
 # Outputs plan file paths (one per line) + "active-binding=<slug>" when binding set.
 # Routes through state_dir for V5-6 state_mode compat (no inline .harness/).
-PLANS_OUT="$($TIMEOUT_CMD python3 "$RESOLVER" list-plans --project-root "$EVENT_CWD" 2>/dev/null || true)"
+PLANS_OUT=""
+if [[ -z "$BRIEF_REGISTERED" ]]; then
+    PLANS_OUT="$(_bounded 0.5 python3 "$RESOLVER" list-plans --project-root "$EVENT_CWD" || true)"
+fi
 NAMED_PLANS=()
 PLAN_PATH=""
 ACTIVE_BINDING=""
@@ -90,22 +125,6 @@ _plan_label() {
         *) basename "$1" ;;
     esac
 }
-
-# The opening brief (project-brief-session-start, agentm-vault plan 09) owns the
-# plan block once it is registered: it prints a tracker brief, or this block by
-# running this hook with AGENTM_PLAN_BLOCK_ONLY=1. While it is registered this
-# hook leaves the block to it, so the block never prints twice. It is registered
-# in a settings file, or in the hooks.json of the plugin this hook is part of.
-BRIEF_REGISTERED=""
-_hooks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
-if [[ "${AGENTM_PLAN_BLOCK_ONLY:-}" != "1" ]]; then
-    for _settings in "$HOME/.claude/settings.json" "$EVENT_CWD/.claude/settings.json" "$EVENT_CWD/.claude/settings.local.json" "$_hooks_dir/hooks.json"; do
-        if [[ -f "$_settings" ]] && grep -q 'project-brief-session-start' "$_settings" 2>/dev/null; then
-            BRIEF_REGISTERED=1
-            break
-        fi
-    done
-fi
 
 if [[ -n "$BRIEF_REGISTERED" ]]; then
     echo "[harness-context] plan block left to project-brief-session-start" >&2
@@ -168,7 +187,7 @@ else
     # registered AND no .agentm-no-register marker AND not a harness-source
     # bypass. All nudge logic lives in testable Python; the hook only emits.
     PC="$(dirname "$RESOLVER")/project_config.py"
-    if [[ -f "$PC" ]] && ( cd "$EVENT_CWD" 2>/dev/null && $TIMEOUT_CMD python3 "$PC" should-nudge . >/dev/null 2>&1 ); then
+    if [[ -f "$PC" ]] && ( cd "$EVENT_CWD" 2>/dev/null && _bounded 0.5 python3 "$PC" should-nudge . >/dev/null ); then
         echo "[agentm] New project — I haven't configured this repo. Say 'configure this project' or run /setup --detect."
         echo "[harness-context] configure-nudge emitted for $EVENT_CWD" >&2
     else
@@ -193,13 +212,7 @@ fi
 
 SESSION_BRIEF="$(dirname "$RESOLVER")/health/session_brief.py"
 if [[ -f "$SESSION_BRIEF" ]]; then
-    BRIEF_TIMEOUT=""
-    if command -v gtimeout >/dev/null 2>&1; then
-        BRIEF_TIMEOUT="gtimeout 2"
-    elif command -v timeout >/dev/null 2>&1; then
-        BRIEF_TIMEOUT="timeout 2"
-    fi
-    $BRIEF_TIMEOUT python3 "$SESSION_BRIEF" 2>/dev/null || true
+    _bounded 2 python3 "$SESSION_BRIEF" || true
 fi
 
 exit 0
