@@ -187,8 +187,10 @@ def _call_agy(prompt: str, *, model: str = None, timeout: int = AGY_TIMEOUT_SEC,
     # The agentm plugin in agy would otherwise run its recall hooks for this call:
     # the judge would be handed the always-load set and a recall for its own prompt,
     # which is not what it is being asked to grade, and the recalls would write
-    # recall state. AGENTM_AGY_RECALL=off silences the plugin for this run.
-    env = {**os.environ, "AGENTM_AGY_RECALL": "off"}
+    # recall state. AGENTM_AGY_RECALL=off silences the plugin for this run, and
+    # CRICKETS_HOOKS=off does the same for every crickets hook (agy has no flag
+    # that turns hooks off).
+    env = {**os.environ, "AGENTM_AGY_RECALL": "off", "CRICKETS_HOOKS": "off"}
     try:
         proc = subprocess.run(cmd, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, env=env,

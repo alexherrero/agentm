@@ -4,9 +4,9 @@
 `templates/agentmemory-context.md` is the source. Three things are derived from
 it and must be byte-equal to what this module produces, or they are drift:
 
-  1. the body of `adapters/antigravity/rules/agentmemory-context.md`
-  2. the managed section of `~/.gemini/GEMINI.md`
-  3. what `/memory payload` prints for the operator to paste
+  1. the body of `adapters/antigravity/rules/agentmemory-context.md` (local posture)
+  2. the managed section of `~/.gemini/GEMINI.md` (local posture)
+  3. what `/memory payload` prints for the operator to paste (chat posture)
 
 Having one function produce all three is what makes a hash comparison mean
 anything; the alternative — three hand-kept variants — is the state this
@@ -55,11 +55,34 @@ def read_template(path: Optional[Path] = None) -> str:
     return (path or TEMPLATE_PATH).read_text(encoding="utf-8")
 
 
-def render(template_text: str) -> str:
-    """The pasteable body: the operator-only header stripped, nothing else."""
+# The paragraphs only a chat surface should read: its posture (read everywhere,
+# write only to agent/inbox/) and the card guide. A local agent is not a chat
+# surface; the Antigravity copies swap the block for LOCAL_POSTURE.
+_CHAT_BLOCK = re.compile(r"<!-- surface:chat-only -->\n(.*?)\n?<!-- /surface:chat-only -->\n*", re.DOTALL)
+
+LOCAL_POSTURE = (
+    "**Your posture.** You are a local agent (Claude Code, Antigravity), not a chat surface. "
+    "You read everywhere in the vault. To keep something durable, use the capture tool: "
+    "one concept per note, with the reason it was kept. The chat surfaces' rule of writing "
+    "only to `agent/inbox/` is not yours.\n\n"
+)
+
+
+def render(template_text: str, surface: str = "chat") -> str:
+    """The body for a surface: the operator-only header stripped, and the chat-only
+    paragraphs kept (`chat`, the pasted body) or swapped for a local agent's posture
+    (`local`, the Antigravity rule and GEMINI.md)."""
+    if surface not in ("chat", "local"):
+        raise ValueError(f"unknown surface {surface!r} (chat or local)")
     out = _LEADING_COMMENT.sub("", template_text, count=1)
+    out = _CHAT_BLOCK.sub(
+        (lambda m: m.group(1) + "\n\n") if surface == "chat" else (lambda m: LOCAL_POSTURE), out)
     out = re.sub(r"\n{3,}", "\n\n", out).strip("\n")
     return out + "\n"
+
+
+def render_local(template_text: str) -> str:
+    return render(template_text, "local")
 
 
 def antigravity_rule(body: str) -> str:
@@ -99,7 +122,7 @@ def short(text: str) -> str:
 def write_antigravity_rule(path: Optional[Path] = None) -> str:
     """Regenerate the tracked Antigravity rule. Returns 'written' or 'kept'."""
     path = path or ANTIGRAVITY_RULE_PATH
-    wanted = antigravity_rule(render(read_template()))
+    wanted = antigravity_rule(render_local(read_template()))
     if path.is_file() and path.read_text(encoding="utf-8") == wanted:
         return "kept"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -122,7 +145,7 @@ def write_gemini_section(path: Optional[Path] = None) -> str:
     path = path or GEMINI_RULES_PATH
     if not path.parent.is_dir():
         return "absent"
-    body = render(read_template())
+    body = render_local(read_template())
     with tempfile.NamedTemporaryFile(
         "w", suffix=".md", delete=False, encoding="utf-8"
     ) as fh:

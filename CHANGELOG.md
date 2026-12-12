@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Unattended model calls run with crickets hooks off and keep no transcript** (plan 225). The lesson-compile digest and the sufficient-context judge set `CRICKETS_HOOKS=off`, the switch every crickets hook now reads (crickets 2.6.2 and later). `alias_backfill.py` adds `--strict-mcp-config` with no servers; the answerhood labeller and the completeness grader add `--no-session-persistence`.
+- **Antigravity no longer reads the chat surfaces' write rule** (plan 225). The Antigravity rule and the `GEMINI.md` managed section carry a local agent's posture instead of "write only to `agent/inbox/`, never modify anything else". The pasted body for claude.ai and the Gem is unchanged. `check-payload-parity` and the machinery doctor compare the local copies against `render_local()`.
+
 ## [10.16.0] - 2026-12-11
 
 Memory reaches the model again on Claude Code: every hook's output now fits under its 10,000-character limit, recall sends one pointer per note, and always-load sends your preferences whole with a digest of the secret rules. The nightly lesson compile digests Antigravity conversations again and reports a failed night, enrichment calls stop paying for tools they never use, and the digests show the sub-agent share of spend. Pairs with [crickets v9.2.0](https://github.com/alexherrero/crickets/releases/tag/v9.2.0), whose Stop hook writes the sub-agent spend these digests read (tasks 219 to 224).

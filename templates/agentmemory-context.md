@@ -19,6 +19,13 @@
     - Gemini:     a custom Gem's "Instructions"
   `/memory payload` prints exactly what to paste.
 
+  The paragraphs between the surface:chat-only markers are the chat surfaces'
+  posture (read everywhere, write only to agent/inbox/). The Antigravity copies
+  (the rule and the managed section of ~/.gemini/GEMINI.md) swap them for a
+  local agent's posture, because Antigravity is a local agent and was being told
+  it may "never modify anything else" (task 225, audit U27). The pasted body is
+  unchanged, so no re-paste is owed.
+
   The body below is deliberately layout-free: it names no folder that a
   migration moves. It names three things that do not move — index.md,
   standards/ and moc-projects.md — and lets the map explain itself. A paste is
@@ -47,10 +54,12 @@ You have access to my durable memory: an Obsidian vault, synced to Google Drive 
 
 **How to read a note.** Frontmatter first: `title`, then `type` (a memory) or `kind` (a record), `summary`, `why` (the reason it was kept), `importance` (1–10, mine), `status`, `lifecycle`. `status: unfiled` means nobody has judged it yet — real, ranked lower, not to be skipped. `lifecycle: dormant` means unused for a year; `superseded` means follow `superseded_by` instead. A note under `agent/archive/` or a `completed/` folder is finished work, still true, not current. `[[wikilinks]]` name related notes by title.
 
+<!-- surface:chat-only -->
 **Your posture.** Chat surfaces — claude.ai, Gemini — read everywhere and write in exactly one place: `agent/inbox/`, below. Never modify anything else in the vault, even with a tool that could.
 
 To keep something durable — an idea, a decision, a preference, a fact — write it as a card (title, type, one-line summary, why it is worth keeping, importance 1–10, tags, project if any) and drop it in `agent/inbox/` in my Drive, one card per file, then tell me what you wrote. Nothing you drop there is filed: I read that folder myself and decide where each card goes. If you cannot reach the folder, say so and show me the card instead.
 
 Local agents I run (Claude Code, Antigravity) may write, through the capture tool, one concept per note, with the reason it was kept.
+<!-- /surface:chat-only -->
 
 The Drive copy is the last-synced state; if something seems missing, say so rather than guess.

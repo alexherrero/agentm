@@ -42,7 +42,7 @@ def check() -> list:
     # rule are now the same bytes and a difference between them is drift rather
     # than configuration.
     template = pr.read_template()
-    body = pr.render(template)
+    body = pr.render_local(template)
 
     results = []
 

@@ -112,8 +112,21 @@ class Renderer(unittest.TestCase):
 
 
 class ParityGate(unittest.TestCase):
+    def test_a_local_agent_is_not_told_it_is_a_chat_surface(self):
+        # Contract changed on purpose (task 225, audit U27, D3): the Antigravity
+        # copies used to carry the chat surfaces' "write only to agent/inbox/,
+        # never modify anything else" posture. The pasted body keeps it.
+        template = TEMPLATE.read_text(encoding="utf-8")
+        local, chat = pr.render_local(template), pr.render(template)
+        self.assertNotIn("odify anything else", local)
+        self.assertNotIn("agent/inbox/", local.split("**Your posture.**")[1].split("\n\n")[0].replace(
+            "writing only to `agent/inbox/` is not yours", ""))
+        self.assertIn("You are a local agent", local)
+        self.assertIn("odify anything else", chat)
+        self.assertNotIn("surface:chat-only", local + chat)
+
     def test_the_tracked_antigravity_rule_is_the_one_render(self):
-        expected = pr.antigravity_rule(pr.render(TEMPLATE.read_text(encoding="utf-8")))
+        expected = pr.antigravity_rule(pr.render_local(TEMPLATE.read_text(encoding="utf-8")))
         self.assertEqual(pr.ANTIGRAVITY_RULE_PATH.read_text(encoding="utf-8"), expected)
 
     def test_the_tracked_rule_carries_no_address(self):
@@ -145,7 +158,7 @@ class ParityGate(unittest.TestCase):
             text = gemini.read_text(encoding="utf-8")
             self.assertIn("keep me", text)  # everything outside the markers survives
             self.assertEqual(pr.managed_section(text),
-                             pr.render(TEMPLATE.read_text(encoding="utf-8")))
+                             pr.render_local(TEMPLATE.read_text(encoding="utf-8")))
             # Drift is injected by editing a phrase the body actually carries,
             # and the edit is asserted to have changed something. Without that
             # assertion this test quietly became a no-op when the posture line
@@ -155,10 +168,10 @@ class ParityGate(unittest.TestCase):
             self.assertNotEqual(drifted, text, "the drift injection matched nothing")
             gemini.write_text(drifted, encoding="utf-8")
             self.assertNotEqual(pr.managed_section(gemini.read_text(encoding="utf-8")),
-                                pr.render(TEMPLATE.read_text(encoding="utf-8")))
+                                pr.render_local(TEMPLATE.read_text(encoding="utf-8")))
             pr.write_gemini_section(gemini)
             self.assertEqual(pr.managed_section(gemini.read_text(encoding="utf-8")),
-                             pr.render(TEMPLATE.read_text(encoding="utf-8")))
+                             pr.render_local(TEMPLATE.read_text(encoding="utf-8")))
 
 
 import machinery_doctor as DOCTOR  # noqa: E402
