@@ -1713,6 +1713,20 @@ class TestQuotaBudget(_Base):
                   db.agy_ledger_path().read_text(encoding="utf-8").splitlines()]
         self.assertEqual([round(b, 3) for b in booked], [0.6, 0.6])
 
+    def test_digests_stop_at_the_floor_and_the_night_names_it(self) -> None:
+        # Task 228: 11% of the Gemini week left; one 1.5% digest takes it under the 10% floor.
+        for i in range(3):
+            self.stage_agy(f"g{i}", 10 - i)
+        runner = MeteredRunner(candidates=[], start=0.11, per_digest=0.015)
+        budget = self.budget(runner, pct=10.0)
+        out = self.run_night(runner, self.ledger(5.0), budget)
+        digests = [a for a, _ in runner.calls if a[:2] == ["agy", "-p"]]
+        self.assertEqual(len(digests), 1, "the floor stops the second digest, though the budget has room")
+        self.assertEqual(out["agy_error"], "")
+        self.assertTrue(all(r["deferred"] == "budget" for r in self.pending("alpha")))
+        self.assertEqual(out["backlog"]["deferred_agy"], 2)
+        self.assertEqual(out["backlog"]["floor"], [db.GEMINI])
+
     def test_use_in_the_last_seven_days_counts_against_tonight(self) -> None:
         self.stage_agy("g0", 5)
         db.agy_ledger_path().parent.mkdir(parents=True, exist_ok=True)

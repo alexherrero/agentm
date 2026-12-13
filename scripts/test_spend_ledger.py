@@ -327,6 +327,14 @@ class QuotaMode(unittest.TestCase):
         self.assertEqual(led.mode, "quota")
         self.assertAlmostEqual(led.cap, 20.0)   # 10 percent of the week at 2 dollars a percent
 
+    def test_a_claude_week_at_the_floor_caps_the_night_at_nothing_even_unpriced(self):
+        row = {"t": self.now - 600, "session_id": "s", "cost_usd": 1.0,
+               "seven_day": {"pct": 91.0, "resets_at": 1_800_000_000}}
+        self.snaps.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        led = self.ledger()
+        self.assertEqual((led.mode, led.cap), ("quota", 0.0))
+        self.assertIn("floor", led.tonight()["note"])
+
     def test_what_the_run_used_in_the_six_nights_before_comes_off(self):
         self.price(2.0)
         self.dir.mkdir(parents=True)

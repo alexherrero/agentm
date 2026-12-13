@@ -63,6 +63,10 @@ import engine_state  # noqa: E402
 
 CONFIG_KEY = "dreaming.quota_week_pct"
 DEFAULT_PCT = 10.0
+# The floor: dreaming stops on a quota whose week has less than this share left,
+# whatever its budget still allows, so the operator's own use keeps the rest.
+FLOOR_KEY = "dreaming.quota_floor_pct"
+DEFAULT_FLOOR = 10.0
 WEEK = 7 * 86400
 STATE_SUBDIR = "dreaming-budget"
 
@@ -124,19 +128,29 @@ def rate_limits_path() -> Path:
     return root / "crickets" / "rate-limits.jsonl"
 
 
-def budget_pct(prefix: Optional[Path] = None) -> float:
-    """The weekly share, from config, else 10. A value that is not a finite
-    number from 0 to 100 is ignored: a typo must not lift the budget."""
+def _config_pct(key: str, default: float, prefix: Optional[Path]) -> float:
     p = (prefix or install_prefix()) / ".agentm-config.json"
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return DEFAULT_PCT
-    v = data.get(CONFIG_KEY) if isinstance(data, dict) else None
+        return default
+    v = data.get(key) if isinstance(data, dict) else None
     if isinstance(v, bool) or not isinstance(v, (int, float)):
-        return DEFAULT_PCT
+        return default
     v = float(v)
-    return v if math.isfinite(v) and 0 <= v <= 100 else DEFAULT_PCT
+    return v if math.isfinite(v) and 0 <= v <= 100 else default
+
+
+def budget_pct(prefix: Optional[Path] = None) -> float:
+    """The weekly share, from config, else 10. A value that is not a finite
+    number from 0 to 100 is ignored: a typo must not lift the budget."""
+    return _config_pct(CONFIG_KEY, DEFAULT_PCT, prefix)
+
+
+def floor_pct(prefix: Optional[Path] = None) -> float:
+    """The share of a week that dreaming leaves untouched, from config, else 10.
+    A value that is not a finite number from 0 to 100 is ignored."""
+    return _config_pct(FLOOR_KEY, DEFAULT_FLOOR, prefix)
 
 
 def night_of(now: float) -> str:
@@ -322,6 +336,18 @@ def _seven(rec: dict) -> Optional[tuple]:
     return (pct, resets) if pct is not None and resets is not None else None
 
 
+def claude_remaining(snaps: list, now: float) -> Optional[float]:
+    """The percent of the Claude week left at the newest snapshot, or None when
+    no snapshot carries the week or the week has reset since it was taken."""
+    for r in reversed(snaps):
+        w = _seven(r)
+        if w is None:
+            continue
+        pct, resets = w
+        return max(0.0, 100.0 - pct) if resets > now else None
+    return None
+
+
 def calibrate(snaps: list, now: float) -> tuple:
     """`(list dollars per 1% of the Claude week, pairs used)`; the price is None
     until `MIN_PAIRS` pairs exist.
@@ -448,8 +474,17 @@ def claude_status(now: Optional[float] = None, *, nights: Optional[dict] = None,
             _write_json(path, seen)
         except OSError:
             pass
+    floor = floor_pct(prefix)
+    remaining = claude_remaining(snaps, now)
     st = {"quota": CLAUDE, "budget_pct": pct, "dollars_per_pct": dpp, "pairs": pairs,
-          "snapshots": len(snaps), "mode": "quota" if dpp else "fallback"}
+          "snapshots": len(snaps), "mode": "quota" if dpp else "fallback",
+          "floor_pct": floor, "remaining_pct": remaining,
+          "floor_hit": remaining is not None and remaining <= floor}
+    if st["floor_hit"]:
+        st.update(allowance_usd=0.0 if dpp else None, allowance_pct=0.0, used_pct=None, estimated=True,
+                  note=(f"the Claude week has {remaining:.1f}% left, at or under the {floor:g}% floor: "
+                        "dreaming spends nothing on Claude tonight"))
+        return st
     if not dpp:
         st.update(allowance_usd=None, allowance_pct=None, used_pct=None, estimated=True,
                   note=(f"the Claude week is not priced yet ({pairs} of {MIN_PAIRS} snapshot pairs): "
@@ -457,6 +492,9 @@ def claude_status(now: Optional[float] = None, *, nights: Optional[dict] = None,
         return st
     before = claude_week(nights, now, dpp, seen, exclude_tonight=True)
     left = max(0.0, pct - (before["pct"] or 0.0))
+    if remaining is not None:
+        # Never plan past the floor: the week's last share stays the operator's.
+        left = min(left, max(0.0, remaining - floor))
     st.update(allowance_pct=round(left, 4), allowance_usd=round(left * dpp, 4),
               used_pct=round(before["pct"] or 0.0, 4), estimated=before["estimated"],
               note=f"{left:.2f}% of the Claude week left tonight, about ${left * dpp:.2f}")
@@ -470,9 +508,10 @@ class NightBudget:
     by measured use. Built once at the start of the night."""
 
     def __init__(self, *, now: float, pct: float, claude: dict, meter: AgyMeter, metered: bool,
-                 agy_path: Optional[Path] = None):
+                 agy_path: Optional[Path] = None, floor: float = DEFAULT_FLOOR):
         self.now = now
         self.pct = pct
+        self.floor = floor
         self.claude = claude
         self.meter = meter
         self.metered = metered
@@ -486,14 +525,22 @@ class NightBudget:
         meter = AgyMeter(runner, clock=clock)
         metered = meter.start() if agy else False
         return cls(now=now, pct=budget_pct(), claude=claude_status(now, write=True), meter=meter,
-                   metered=metered)
+                   metered=metered, floor=floor_pct())
 
     def agy_used(self, model: str) -> float:
         return agy_week_pct(quota_for_model(model), self.meter.clock(), path=self.agy_path)
 
     def agy_room(self, model: str) -> bool:
-        """True while the model's weekly bucket has budget left, counting what this run has booked."""
-        return self.agy_used(model) < self.pct - 1e-9
+        """True while the model's weekly bucket has budget left, counting what this run has
+        booked, and the week, at the latest reading, has more than the floor left."""
+        if self.agy_used(model) >= self.pct - 1e-9:
+            return False
+        reading = (self.meter.last or {}).get(quota_for_model(model))
+        return reading is None or reading["remaining"] * 100.0 > self.floor + 1e-9
+
+    def agy_floor_hit(self, model: str) -> bool:
+        reading = (self.meter.last or {}).get(quota_for_model(model))
+        return reading is not None and reading["remaining"] * 100.0 <= self.floor + 1e-9
 
     @property
     def claude_mode(self) -> str:
@@ -556,7 +603,13 @@ def behind_sentence(history: list) -> str:
     head = f"Dreaming is falling behind: {waiting} slice{'' if waiting == 1 else 's'} waiting"
     if oldest is not None and waiting:
         head += f", the oldest {oldest:.0f} day{'' if round(oldest) == 1 else 's'}"
-    return head + "; " + budget_phrase(last.get("week") or {}, _num(last.get("budget_pct")) or DEFAULT_PCT)
+    tail = budget_phrase(last.get("week") or {}, _num(last.get("budget_pct")) or DEFAULT_PCT)
+    floor = [LABELS.get(q, q) for q in (last.get("floor") or []) if isinstance(q, str)]
+    if floor:
+        fl = _num(last.get("floor_pct")) or DEFAULT_FLOOR
+        tail += (f"; the {' and '.join(floor)} week {'is' if len(floor) == 1 else 'are'} at the "
+                 f"{fl:g}% floor, so dreaming waits for the reset")
+    return head + "; " + tail
 
 
 def budget_phrase(week: dict, budget: float) -> str:
@@ -631,7 +684,7 @@ def main(argv: Optional[list] = None) -> int:
     claude = claude_status(now)
     usage = read_agy_usage()
     gem = {q: agy_week_pct(q, now) for q in (GEMINI, THIRD_PARTY)}
-    out = {"budget_pct": claude["budget_pct"], "claude": claude, "agy_readable": usage is not None,
+    out = {"budget_pct": claude["budget_pct"], "floor_pct": floor_pct(), "claude": claude, "agy_readable": usage is not None,
            "agy_used_week_pct": gem,
            "agy_remaining": {k: v["remaining"] for k, v in (usage or {}).items() if v["window"] == "weekly"},
            "report": report(now), "backlog": read_backlog()[-1:] }
@@ -639,11 +692,14 @@ def main(argv: Optional[list] = None) -> int:
         print(json.dumps(out, sort_keys=True))
         return 0
     b = out["budget_pct"]
-    print(f"budget: {b:g}% of each weekly quota over any rolling 7 days")
+    fl = floor_pct()
+    print(f"budget: {b:g}% of each weekly quota over any rolling 7 days; nothing once a week has {fl:g}% or less left")
     print(f"claude: mode {claude['mode']}; {claude['note']}")
     for q in (GEMINI, THIRD_PARTY):
         rem = out["agy_remaining"].get(q)
         left = max(0.0, b - gem[q])
+        if rem is not None:
+            left = min(left, max(0.0, rem * 100 - fl))
         print(f"{q}: dreaming used {gem[q]:.3f}% of the week; allowance {left:.3f}% tonight"
               + (f"; the week has {rem * 100:.1f}% remaining" if rem is not None else "; agy usage unreadable"))
     return 0
