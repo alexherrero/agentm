@@ -61,6 +61,7 @@ import dreaming_budget  # noqa: E402
 import engine_state  # noqa: E402
 import lesson_compile  # noqa: E402
 import lifecycle_transitions  # noqa: E402
+import model_release_watch  # noqa: E402
 import needs_review  # noqa: E402
 import report_history  # noqa: E402
 import runner_pulse  # noqa: E402
@@ -362,6 +363,7 @@ class Night:
     backlog: list = field(default_factory=list)  # the compile's nightly backlog records (task 227)
     quota: Optional[dict] = None    # the dreaming run's share of each weekly quota
     ledger_night: Optional[dict] = None  # the spend ledger's record of the night (task 229)
+    model_releases: list = field(default_factory=list)  # new models whose re-audit task is still queued (task 230)
 
 
 # The reasons a cycle gives whatever the hour, because it reads the switch and
@@ -531,6 +533,15 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
         night.ledger_night = nights.get(dreaming_budget.night_of(start))
     except Exception:
         night.backlog, night.quota, night.ledger_night = [], None, None
+    # A new Claude or Gemini model whose re-audit task has not been started
+    # (task 230). A reader that will not run costs the note this line only.
+    try:
+        night.model_releases = model_release_watch.open_reminders(
+            Path(engine_dir) / model_release_watch.STATE_SUBDIR,
+            model_release_watch.default_tasks_dir(vault),
+            datetime.fromtimestamp(now).date())
+    except Exception:
+        night.model_releases = []
     try:
         status = ask(["status"]) or {}
         night.queue = (status.get("health") or {}).get("queue") or {}
@@ -817,6 +828,21 @@ def dreaming_behind(night: Night) -> Optional[tuple]:
                    f"`{dreaming_budget.CONFIG_KEY}` (now {budget:g}).")
 
 
+def model_release_lines(night: Night) -> list:
+    """One line per new model whose re-audit task is still `queued` (task 230).
+
+    A reminder, never a failure: the audit is a large multi-agent review the
+    operator starts, so the line says when it is due and where the staged task
+    is, and it stops the day that task's tracker leaves `queued`."""
+    lines = []
+    for r in night.model_releases:
+        task = (r.get("release") or {}).get("task_dir")
+        where = (f" The task is staged at [[projects/agentm/tasks/{task}/spec|{task}]]; its spec ends with "
+                 "the prompt to paste." if task else " No task could be staged; the method is task 218's.")
+        lines.append(f"- **{r['line']}.**{where}")
+    return lines
+
+
 def needs_you(night: Night) -> list:
     lines = []
     lapsed = sum(claude_login.lapsed(r.get("errors") or []) for r in night.tonight_runs)
@@ -828,6 +854,7 @@ def needs_you(night: Night) -> list:
     behind = dreaming_behind(night)
     if behind:
         lines.append(f"- **{behind[0]}:** {behind[1]}")
+    lines.extend(model_release_lines(night))
     if night.pulse is not None and night.pulse.level in ("WARN", "FAIL"):
         lines.append(f"- **The runner {'has stopped' if night.pulse.level == 'FAIL' else 'is late'}:** "
                      f"{night.pulse.detail}. The doctor's `runner-cycle` row has the detail.")
@@ -1264,6 +1291,11 @@ def headline(night: Night, needs: list) -> str:
     if behind:
         waiting = int(night.backlog[-1].get("waiting") or 0)
         parts.append(f"dreaming is falling behind ({waiting} waiting)")
+    # A model's audit moves up here from day 5, and says overdue after day 7.
+    for r in night.model_releases:
+        if r["headline"]:
+            rel = r["release"]
+            parts.append(f"{rel['name']} re-audit {'overdue' if r['overdue'] else 'due ' + rel['due']}")
     n = sum(1 for line in needs if not line.startswith("- The full lists"))
     parts.append(f"{n} list(s) need you" if n else "nothing needs you")
     return " · ".join(parts)
