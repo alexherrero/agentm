@@ -219,6 +219,14 @@ type Config struct {
 	// comparison has ever been possible.
 	CheapModel string
 
+	// JudgeShadowModel, with JudgeShadowUntil, switches on the faithfulness
+	// judge's shadow (task 232): each judge call is also put to this model and
+	// both verdicts logged, the real verdict alone deciding. Empty is off.
+	JudgeShadowModel string
+	// JudgeShadowUntil is the last day the shadow runs, inclusive. Zero (absent
+	// or unparseable) keeps the shadow off: it has no way to run without an end.
+	JudgeShadowUntil time.Time
+
 	// EnrichConcurrency bounds simultaneous runs. Unbounded, a pass over many
 	// notes starts one subprocess per note, and the type-collapse migration
 	// rewrote 9,899 notes in an afternoon.
@@ -767,6 +775,10 @@ func Load(opts Options) (*Config, error) {
 	}
 	if s := strVal(raw, "daemon.cheap_model"); s != "" {
 		c.CheapModel = s
+	}
+	c.JudgeShadowModel = strings.TrimSpace(strVal(raw, "enrich.judge_shadow_model"))
+	if d, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(strVal(raw, "enrich.judge_shadow_until")), time.Local); err == nil {
+		c.JudgeShadowUntil = d
 	}
 	if f, ok := raw["daemon.enrich_concurrency"].(float64); ok && f >= 1 {
 		c.EnrichConcurrency = int(f)

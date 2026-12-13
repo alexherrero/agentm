@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -165,5 +167,33 @@ func TestDefaultEmbedScopeNormalizesRoot(t *testing.T) {
 	}
 	if got[0] != "agent/memory" {
 		t.Fatalf("got %v, want agent/memory first", got)
+	}
+}
+
+// The judge shadow's two keys (task 232): a model and an end date, both needed.
+func TestJudgeShadowKeys(t *testing.T) {
+	load := func(body string) *Config {
+		t.Helper()
+		dir := t.TempDir()
+		p := filepath.Join(dir, "kernel.json")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(Options{ConfigPath: p, VaultPath: dir, IndexPath: filepath.Join(t.TempDir(), "i.db")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := load(`{"enrich.judge_shadow_model":" claude-haiku-5-5 ","enrich.judge_shadow_until":"2026-12-20"}`)
+	if c.JudgeShadowModel != "claude-haiku-5-5" || c.JudgeShadowUntil.Format("2006-01-02") != "2026-12-20" {
+		t.Fatalf("got %q %v", c.JudgeShadowModel, c.JudgeShadowUntil)
+	}
+	off := load(`{}`)
+	if off.JudgeShadowModel != "" || !off.JudgeShadowUntil.IsZero() {
+		t.Fatalf("absent keys are not off: %q %v", off.JudgeShadowModel, off.JudgeShadowUntil)
+	}
+	if bad := load(`{"enrich.judge_shadow_model":"m","enrich.judge_shadow_until":"next week"}`); !bad.JudgeShadowUntil.IsZero() {
+		t.Fatalf("an unparseable end date was accepted: %v", bad.JudgeShadowUntil)
 	}
 }

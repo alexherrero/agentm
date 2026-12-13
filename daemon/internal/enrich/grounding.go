@@ -55,21 +55,28 @@ type callerJudge struct{ c *Caller }
 func NewJudge(c *Caller) Judge { return &callerJudge{c: c} }
 
 func (j *callerJudge) Judge(ctx context.Context, prompt string) (Verdict, error) {
+	v, _, err := j.JudgeCost(ctx, prompt)
+	return v, err
+}
+
+// JudgeCost is Judge that also returns what the call spent (task 232's shadow
+// records it beside the verdict).
+func (j *callerJudge) JudgeCost(ctx context.Context, prompt string) (Verdict, Usage, error) {
 	var v Verdict
-	raw, err := j.c.Call(ctx, prompt)
+	raw, u, err := j.c.CallUsage(ctx, prompt)
 	if err != nil {
-		return v, err
+		return v, u, err
 	}
 	obj, err := extractJSON(raw)
 	if err != nil {
-		return v, err
+		return v, u, err
 	}
 	dec := json.NewDecoder(strings.NewReader(obj))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&v); err != nil {
-		return v, fmt.Errorf("enrich: judge returned an unexpected shape: %w", err)
+		return v, u, fmt.Errorf("enrich: judge returned an unexpected shape: %w", err)
 	}
-	return v, nil
+	return v, u, nil
 }
 
 const faithfulnessPrompt = `You are checking what a pass proposes to write onto one card of a
