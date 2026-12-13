@@ -144,6 +144,9 @@ if ($oldItem) {
         if ($oldBody -and $oldBody.Contains('name: adapt-evaluator') -and $oldBody.Contains('adapt_skills.py')) { Remove-Item -LiteralPath $oldAgent -Force }
     }
 }
+# A hook that retired is no longer copied, but an earlier run's copy would be
+# registered again below, and its settings.json entry would keep firing.
+& $pythonCmd.Source (Join-Path $HarnessRoot 'scripts/retire_hooks.py') $UserInstallPrefix
 # adapters/claude-code already nests commands/, skills/, agents/ as its own
 # immediate children, so it copies straight into the prefix.
 $adaptersPath = Join-Path $HarnessRoot 'adapters/claude-code'

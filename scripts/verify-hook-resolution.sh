@@ -15,7 +15,7 @@
 # `AGENTM_INSTALL_PREFIX`) with a `.agentm-config.json` carrying ONLY the
 # plugin-namespaced key (the hooks find this tree's scripts through
 # `AGENTM_HOME`, without a real install) and a scratch vault seeded with an
-# always-load entry + a memory/reference entry. Runs all four hook scripts
+# always-load entry + a memory/reference entry. Runs the three hook scripts
 # against it (env -u MEMORY_ROOT -u MEMORY_ROOT — the config-read path must be what
 # resolves the vault, not a leaked env var) and asserts each one actually used
 # the vault:
@@ -23,7 +23,8 @@
 #   - recall prompt-submit:  a matching query surfaces the reference entry
 #   - reflect-stop:          the session's episodic trace lands in the vault
 #     (the hook mines nothing since task 199; the trace is what it writes)
-#   - reflect-idle:          every retired session marker is cleared
+# (Check D, the idle hook clearing retired session markers, left with that
+# hook on 2026-12-12.)
 #
 # It also covers transcript-path resolution on both branches: the hooks read
 # `transcript_path` off the payload (checks F + G), and fall back to the
@@ -100,8 +101,8 @@ mkdir -p "$AGENTM_STATE_DIR"
 
 SV="$(mktemp -d)"
 PROJ="$(mktemp -d)"
-# Best-effort, quiet, retried once: kept from when reflect-idle backgrounded a
-# detached job (the idle chain, retired 2026-12-12, GH #840).
+# Best-effort, quiet, retried once: kept from when a hook here backgrounded a
+# detached job that could still be writing as the run ended.
 cleanup() { rm -rf "$SCRATCH_HOME" "$SV" "$PROJ" 2>/dev/null; rm -rf "$SCRATCH_HOME" "$SV" "$PROJ" 2>/dev/null || true; }
 trap cleanup EXIT
 echo "verify-hook-resolution: scratch HOME=$SCRATCH_HOME vault=$SV project=$PROJ"
@@ -194,22 +195,6 @@ TRACE_C="$(grep -rl "$SESSION_ID" "$SV/memory/episodic" 2>/dev/null | head -1)"
 if [ -n "$TRACE_C" ]; then TRACE_C_BODY="$(cat "$TRACE_C")"; else TRACE_C_BODY=""; fi
 assert_contains "reflect-stop: the session's trace lands in the vault (computed fallback)" \
   "$TRACE_C_BODY" "HOOK-RESOLUTION-CANARY"
-
-# ── D. reflect-idle: every retired session marker is cleared ───────────────
-# Nothing writes or reads a `.harness/session-id-*` marker since task 199; the
-# idle hook deletes whatever an earlier version left, resolvable or dead.
-rm -rf "$PROJ/.harness"; mkdir -p "$PROJ/.harness"
-MARKER="$PROJ/.harness/session-id-$SESSION_ID.start"
-printf 'session_id: %s\ntranscript: %s\n' "$SESSION_ID" "$TRANSCRIPT" > "$MARKER"
-DEAD_GONE="$PROJ/.harness/session-id-dead-transcript.start"
-printf 'session_id: dead-transcript\ntranscript: %s/definitely-not-here.jsonl\n' "$PROJ" > "$DEAD_GONE"
-OLD_REFLECTED="$PROJ/.harness/session-id-old.reflected"
-printf 'session_id: old\n' > "$OLD_REFLECTED"
-( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
-    bash "$HOOKS/memory-reflect-idle/memory-reflect-idle.sh" >/dev/null 2>&1 )
-assert_absent "reflect-idle: a resolvable retired marker is cleared, not mined" "$MARKER"
-assert_absent "reflect-idle: a dead retired marker is cleared" "$DEAD_GONE"
-assert_absent "reflect-idle: a .reflected marker is cleared" "$OLD_REFLECTED"
 
 # ── F. reflect-stop: the payload's transcript_path wins over the formula ────
 # The fixture lives outside $SCRATCH_HOME/.claude/projects/ entirely, so a hook

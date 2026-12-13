@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **The `memory-reflect-idle` session-start hook.** After skill discovery left, its only job was deleting the `.harness/session-id-*` markers that nothing has written since task 199. That cleanup is dropped rather than moved: a marker is a few inert bytes, and every session start was paying for a search that finds nothing. The plugin and both installers no longer register the hook. An update takes an older install's copy and its `settings.json` entry out (`agentm-update` moves them into the backup; `install.sh` and `install.ps1` remove them through the new `scripts/retire_hooks.py`).
+
 ## [10.18.0] - 2026-12-13
 
 The memory daemon's model calls now count in the dreaming budget, so the 10% weekly share covers the whole nightly run, and a spent share or a week at the floor stops the daemon's jobs until a later night. A new Claude or Gemini model puts a reminder to re-run the hobbling audit in the morning note, with a staged task to do it. Two new doctor rows show whether memory reaches the model and how often cross-review falls back to a self-review. Skill discovery is retired. The night's record now counts every digest of the run in the week's share.

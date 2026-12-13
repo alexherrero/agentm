@@ -15,14 +15,12 @@ only stand-ins are the two memory scripts the marker proofs need to observe
 (reflect.py, orchestration_briefing.py), and they are planted in the *workspace*,
 which the hooks resolve first, so the rest of the chain stays the shipped code.
 
-The proof that matters is the marker one. memory-recall-session-start writes
-`.harness/session-id-<sid>.start` naming the host's transcript, and memory-reflect-idle
-later reflects on that file in Claude Code's format with --route aimed at the real
-vault. An agy transcript is a different format. TestMarkerProof shows an agy session
-creates no such marker, shows the idle job then has nothing to hand reflect.py, and
--- so the test can fail -- shows the same payload with both guards removed does leave
-a marker that the idle job hands to reflect.py. Without that control a green result
-could mean only that the hook never ran.
+The proof that matters is the marker one. memory-recall-session-start once wrote
+`.harness/session-id-<sid>.start` naming the host's transcript, and an idle hook
+later reflected on that file in Claude Code's format with --route aimed at the real
+vault. An agy transcript is a different format. The markers retired in task 199 and
+the idle hook on 2026-12-12; TestMarkerProof now shows that no session, agy's or
+Claude Code's, writes a marker, even with both agy guards removed.
 
 Hermetic: a fake HOME whose `.claude/.agentm-config.json` resolves the memory scripts
 to THIS repo, a fixture vault, and a private TMPDIR (the adapter keeps its
@@ -47,7 +45,6 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 _REPO = _HERE.parent
 _HOOKS = _REPO / "harness" / "hooks"
-_IDLE_HOOK = _HOOKS / "memory-reflect-idle" / "memory-reflect-idle.sh"
 _ADAPTER = _REPO / "adapters" / "antigravity" / "hooks" / "_agy_hook_adapter.py"
 
 _spec = importlib.util.spec_from_file_location("emit_agy_hooks", _HERE / "emit_agy_hooks.py")
@@ -66,7 +63,7 @@ _REGISTERED = {
 # Claude Code's alone: bound to Claude's transcript, compaction events, or reached
 # only as a sibling of a registered hook.
 _CLAUDE_ONLY = (
-    "memory-reflect-stop", "memory-reflect-idle", "harness-context-session-start",
+    "memory-reflect-stop", "harness-context-session-start",
     "compaction-marker", "compaction-reanchor", "memory-automemory-note",
 )
 
@@ -457,7 +454,7 @@ class AgyChainTests(_AgyFixture):
 
 @unittest.skipIf(os.name == "nt", "bash hooks run through `sh -c` — POSIX only")
 class TestMarkerProof(_AgyFixture):
-    """An agy session cannot create a marker the idle job will mis-read."""
+    """No session writes a marker an old idle job could mis-read."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -480,12 +477,6 @@ class TestMarkerProof(_AgyFixture):
     def _env(self, **over) -> dict:
         return super()._env(**{"AGENTM_HOME": str(self.tree), **over})
 
-    def _idle_sweep(self) -> subprocess.CompletedProcess:
-        # Threshold 0: every .start marker counts as past the idle threshold.
-        return subprocess.run(["bash", str(_IDLE_HOOK)], input="", cwd=str(self.ws),
-                              env=self._env(MEMORY_IDLE_THRESHOLD_SEC="0"),
-                              capture_output=True, text=True)
-
     def _reflected(self) -> list[str]:
         return self.reflect_log.read_text(encoding="utf-8").split() if self.reflect_log.exists() else []
 
@@ -495,14 +486,12 @@ class TestMarkerProof(_AgyFixture):
 
     # ── the proof ────────────────────────────────────────────────────────────
 
-    def test_an_agy_session_start_leaves_no_marker_and_the_idle_job_has_nothing_to_reflect(self) -> None:
+    def test_an_agy_session_start_leaves_no_marker_and_mines_nothing(self) -> None:
         self._seed_always_load()
         for hook in ("memory-recall-session-start", "project-brief-session-start"):
             self._answer(self._run(self._command(hook), self._payload()))
         self.assertEqual(self._markers(), [])
-        r = self._idle_sweep()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self._reflected(), [], "the idle job handed reflect.py something")
+        self.assertEqual(self._reflected(), [], "a session-start hook handed reflect.py something")
 
     def test_the_transcript_location_alone_blocks_the_marker(self) -> None:
         # A registration that lost AGENTM_HOST (an old generated plugin, a hand edit)
@@ -522,24 +511,18 @@ class TestMarkerProof(_AgyFixture):
                                self._payload(transcript=elsewhere)))
         self.assertEqual(self._markers(), [])
 
-    def test_without_either_guard_no_marker_is_written_and_the_idle_job_mines_nothing(self) -> None:
+    def test_without_either_guard_no_marker_is_written_and_nothing_is_mined(self) -> None:
         # Until task 199 this was the control: the same agy payload with both
-        # guards removed wrote a marker, and the idle job handed the agy file to
-        # reflect.py. The markers retired with Stop-hook mining, so the guards no
-        # longer stand between an agy file and the miner: nothing writes a
-        # marker, and a stale one planted by hand is cleared, not mined.
+        # guards removed wrote a marker, and the idle hook handed the agy file to
+        # reflect.py. The markers retired with Stop-hook mining, and the idle
+        # hook with them (2026-12-12), so the guards no longer stand between an
+        # agy file and the miner: nothing writes a marker at all.
         elsewhere = self.root / "conversations" / "conv-1" / "log.jsonl"
         elsewhere.parent.mkdir(parents=True)
         elsewhere.write_text("{}\n", encoding="utf-8")
         cmd = self._without(self._command("memory-recall-session-start"), "AGENTM_HOST=antigravity ")
         self._answer(self._run(cmd, self._payload(transcript=elsewhere)))
         self.assertEqual(self._markers(), [])
-        stale = self.ws / ".harness" / "session-id-old.start"
-        stale.parent.mkdir(parents=True, exist_ok=True)
-        stale.write_text(f"session_id: old\ntranscript: {elsewhere}\n", encoding="utf-8")
-        r = self._idle_sweep()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertFalse(stale.exists())
         self.assertEqual(self._reflected(), [])
 
     def test_claude_code_writes_no_marker_either(self) -> None:

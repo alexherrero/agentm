@@ -33,7 +33,6 @@ _HOOKS = [
     _REPO / "harness/hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh",
     _REPO / "harness/hooks/memory-reflect-stop/memory-reflect-stop.sh",
 ]
-# memory-reflect-idle reads no vault since the idle chain retired (GH #840).
 
 _FUNC_RE = re.compile(r"_resolve_vault_path\(\)\s*\{.*?\n\}\n", re.DOTALL)
 

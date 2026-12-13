@@ -61,7 +61,6 @@ expected=(
   hooks/harness-context-session-start/harness-context-session-start.sh
   hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh
   hooks/memory-recall-session-start/memory-recall-session-start.sh
-  hooks/memory-reflect-idle/memory-reflect-idle.sh
   hooks/memory-reflect-stop/memory-reflect-stop.sh
   hooks/verify-dispatch/verify-dispatch.sh
   hooks/compaction-marker/compaction-marker.sh
@@ -179,7 +178,6 @@ user_hooks=(
   harness-context-session-start
   memory-recall-prompt-submit
   memory-recall-session-start
-  memory-reflect-idle
   memory-reflect-stop
   verify-dispatch
   compaction-marker

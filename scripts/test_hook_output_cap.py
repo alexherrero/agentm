@@ -53,7 +53,6 @@ MEASURED = {
 SILENT = {
     "compaction-marker",        # appends to a progress file
     "memory-automemory-note",   # stdout to /dev/null
-    "memory-reflect-idle",      # stderr only
     "memory-reflect-stop",      # stderr only
     "vault-worktree-guard",     # a block reason goes to stderr
 }

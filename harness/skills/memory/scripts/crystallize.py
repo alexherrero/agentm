@@ -6,7 +6,7 @@ At the close of a completed exploration, distil it into a structured
 five-field digest — **question · investigation · findings · lessons · open
 threads** — instead of leaving raw transcript fragments behind. Distinct
 from per-session reflection (`reflect.py`, fired by the `memory-reflect-
-stop` / `memory-reflect-idle` hooks on every session regardless of whether
+stop` hook on every session regardless of whether
 an exploration closed) — this is the phase-close counterpart, one digest
 per closed exploration, not one per session.
 

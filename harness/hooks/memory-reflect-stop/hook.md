@@ -44,6 +44,5 @@ Not registered on `agy`. The trace writer reads Claude Code's transcript format.
 
 - [`lesson_compile.py`](../../skills/memory/scripts/lesson_compile.py) — the night's per-project lesson compile, which replaced mining here.
 - [`episodic_trace.py`](../../skills/memory/scripts/episodic_trace.py) — the trace writer this hook calls.
-- [`memory-reflect-idle`](../memory-reflect-idle/hook.md) — clears the retired session markers and fires the idle chain.
 - [`memory` skill — `/memory reflect`](../../skills/memory/SKILL.md) — the operator's own run of the regex miner, still available by hand.
 - [MemoryVault reflection-and-recovery part](../../wiki/explanation/designs/memoryvault/parts/reflection-and-recovery.md) — full architectural context.
