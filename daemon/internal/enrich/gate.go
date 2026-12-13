@@ -49,6 +49,8 @@ type SpendCall struct {
 type SpendHold struct {
 	Token string
 	Mode  string
+	// Check is the name the call was asked under, for the booking.
+	Check string
 }
 
 // ErrDeferred is what every DeferredError matches.

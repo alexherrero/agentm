@@ -1074,3 +1074,28 @@ func TestAPagesPathKeepsItsCase(t *testing.T) {
 		t.Errorf("two queries read as one: %q", a)
 	}
 }
+
+type budgetRefusal struct{}
+
+func (budgetRefusal) Error() string     { return "enrich: the dreaming budget ($0.02 left)" }
+func (budgetRefusal) StoppedBy() string { return "the dreaming budget ($0.02 left)" }
+
+// A refusal by the dreaming budget stops the run where it is (task 229): no
+// error is reported, no later cluster is asked, and the report says why.
+func TestTheDreamingBudgetStopsTheRun(t *testing.T) {
+	f := newFixture(t)
+	for i, term := range []string{"git worktree", "drive mirror"} {
+		f.outcome(t, "agentm", fmt.Sprintf("1%d1-one", i), "2026-08-01", term)
+		f.outcome(t, "agentm", fmt.Sprintf("1%d2-two", i), "2026-08-20", term)
+		f.outcome(t, "agentm", fmt.Sprintf("1%d3-three", i), "2026-09-10", term)
+	}
+	f.answer = func(string) (string, error) { return "", fmt.Errorf("wrapped: %w", budgetRefusal{}) }
+	rep := f.run(t, Options{})
+	if rep.StoppedBy != "the dreaming budget ($0.02 left)" {
+		t.Errorf("StoppedBy = %q", rep.StoppedBy)
+	}
+	if len(f.prompts) != 1 || len(rep.Errors) != 0 || len(rep.Lessons) != 0 || rep.Considered != 0 {
+		t.Errorf("prompts %d errors %v lessons %d considered %d; want one refused call and nothing else",
+			len(f.prompts), rep.Errors, len(rep.Lessons), rep.Considered)
+	}
+}

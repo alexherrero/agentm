@@ -27,6 +27,7 @@ package crystallize
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -448,6 +449,9 @@ type Report struct {
 	Linked []Linked `json:"linked,omitempty"`
 	Errors []string `json:"errors,omitempty"`
 	DryRun bool     `json:"dry_run,omitempty"`
+	// StoppedBy is set when the dreaming budget refused a call (task 229):
+	// the run stopped there, and the clusters after it wait for the next.
+	StoppedBy string `json:"stopped_by,omitempty"`
 }
 
 // --- the prompt -------------------------------------------------------------
@@ -851,6 +855,11 @@ func Run(opt Options, call Caller) (Report, error) {
 			prompt = arcPrompt(c, opt.Now)
 		}
 		out, err := call(prompt)
+		if why, stop := budgetStop(err); stop {
+			rep.Considered--
+			rep.StoppedBy = why
+			break
+		}
 		if err != nil {
 			rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", c.Subject, err))
 			continue
@@ -1022,4 +1031,15 @@ func nearMisses(sources []Source) []Skipped {
 		}
 	}
 	return out
+}
+
+// budgetStop is the dreaming budget's reason when it refused a call (task
+// 229): the caller's error carries a StoppedBy phrase. Matched by method
+// rather than by type, so this package needs nothing from the caller's.
+func budgetStop(err error) (string, bool) {
+	var d interface{ StoppedBy() string }
+	if errors.As(err, &d) {
+		return d.StoppedBy(), true
+	}
+	return "", false
 }

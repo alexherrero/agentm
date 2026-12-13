@@ -83,6 +83,9 @@ type restatedRun struct {
 	Errors       []string                `json:"errors,omitempty"`
 	RunID        string                  `json:"run_id,omitempty"`
 	DryRun       bool                    `json:"dry_run,omitempty"`
+	// StoppedBy is set when the dreaming budget refused a call (task 229):
+	// the pairs after it stay unjudged and wait for the next run.
+	StoppedBy string `json:"stopped_by,omitempty"`
 }
 
 func restatedStateDir(cfg *config.Config) string {
@@ -201,6 +204,10 @@ func cmdRestated(args []string) error {
 	caller.Label = string(tiers.FuzzyMerge)
 	caller.Job = string(tiers.FuzzyMerge)
 	caller.SystemPrompt = restated.SystemPrompt
+	if !*dryRun {
+		// The dreaming budget (task 229): every call asks the spend ledger.
+		attachSpend(os.Stderr, caller)
+	}
 
 	verdictsPath := filepath.Join(restatedStateDir(cfg), RestatedVerdictsFile)
 	verdicts := map[string]restatedVerdict{}
@@ -216,12 +223,16 @@ func cmdRestated(args []string) error {
 			Similarity: p.Similarity, Verdict: "unjudged"}
 		if v, ok := verdicts[p.Key()]; ok {
 			row.Verdict, row.Reason, row.Cached = v.Verdict, v.Reason, true
-		} else if !*dryRun && judged < *cap {
+		} else if !*dryRun && judged < *cap && run.StoppedBy == "" {
 			judged++
 			ctx, cancel := context.WithTimeout(context.Background(), caller.Timeout)
 			out, err := caller.Call(ctx, restated.Prompt(p))
 			cancel()
-			if err == nil {
+			if d, deferred := enrich.Deferral(err); deferred {
+				judged--
+				run.StoppedBy = d.StoppedBy()
+				err = nil
+			} else if err == nil {
 				var v restated.Verdict
 				if v, err = restated.ParseVerdict(out); err == nil {
 					row.Verdict, row.Reason = v.Verdict, v.Reason
@@ -285,6 +296,9 @@ func cmdRestated(args []string) error {
 	fmt.Printf("restated: %d rule note(s), %d pair(s) at or above %.2f, %d judged this run, %d the same, %d merged\n",
 		run.Notes, run.Shortlisted, run.Line, run.Judged, run.Same, run.Merged)
 	fmt.Printf("  judge: %s on %s — %s\n", route.Tier, route.Model, route.Why)
+	if run.StoppedBy != "" {
+		fmt.Printf("  stopped by %s — the pairs after it wait for the next run\n", run.StoppedBy)
+	}
 	for _, r := range run.Pairs {
 		mark := r.Verdict
 		if r.Merged {

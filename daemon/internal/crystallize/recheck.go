@@ -277,6 +277,11 @@ func PlanRecheckOnly(root string, call Caller, cap int, only []string) ([]Rechec
 		}
 		body = strings.SplitN(body, "\n## What taught it", 2)[0]
 		out, err := call(RecheckPrompt(fm["title"], body, cards))
+		if _, stop := budgetStop(err); stop {
+			// The dreaming budget refused (task 229): this lesson and the ones
+			// after it wait, and nothing is released on a call never made.
+			break
+		}
 		if err != nil {
 			r.Error = err.Error()
 			found = append(found, r)

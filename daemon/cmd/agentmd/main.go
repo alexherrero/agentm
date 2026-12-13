@@ -1661,6 +1661,10 @@ func cmdEnrich(args []string) error {
 	judge := enrich.NewJudge(judgeCaller)
 	attachPostGates(pass, cfg, judge)
 
+	// The dreaming budget (task 229): both callers ask the spend ledger before
+	// every call and book what it cost. A refusal stops the batch, deferred.
+	attachSpend(os.Stderr, caller, judgeCaller)
+
 	// Writes go through the Applier, so class membership, the while-unlinked
 	// slug rule and the journal all engage. Writing bytes directly here would
 	// have been shorter and would have bypassed all three.

@@ -61,7 +61,9 @@ type ideaJudgeRun struct {
 	ByJob        map[string]enrich.Usage `json:"by_job,omitempty"`
 	Rows         []ideajudge.Row         `json:"rows"`
 	Errors       []string                `json:"errors,omitempty"`
-	RunID        string                  `json:"run_id,omitempty"`
+	// StoppedBy is set when the dreaming budget refused a call (task 229).
+	StoppedBy string `json:"stopped_by,omitempty"`
+	RunID     string `json:"run_id,omitempty"`
 }
 
 func cmdJudgeIdeas(args []string) error {
@@ -128,6 +130,8 @@ func cmdJudgeIdeas(args []string) error {
 	now := time.Now().UTC()
 	opt := ideajudge.Options{Vault: cfg.VaultPath, MemoryRoot: cfg.MemoryRoot, Cap: *cap, Now: now, Ledger: ledger}
 	if !*dryRun {
+		// The dreaming budget (task 229): every call asks the spend ledger.
+		attachSpend(os.Stderr, caller)
 		opt.Call = func(prompt string) (string, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), caller.Timeout)
 			defer cancel()
@@ -141,7 +145,7 @@ func cmdJudgeIdeas(args []string) error {
 
 	run := ideaJudgeRun{At: now, Job: ideajudge.Job, Mode: mode, Model: route.Model, Tier: string(route.Tier),
 		Cap: *cap, Remarks: plan.Remarks, Judged: plan.Calls, Cached: plan.Cached, Removed: plan.Removed,
-		Deferred: plan.Deferred, Errors: plan.Errors}
+		Deferred: plan.Deferred, Errors: plan.Errors, StoppedBy: plan.StoppedBy}
 	if writing && len(plan.Intents) > 0 {
 		outcome := fmt.Sprintf("judge-ideas: %d repeat(s) added to their cards, %d new idea(s) carded in the inbox",
 			plan.Count(ideajudge.Repeat), plan.Count(ideajudge.New))
@@ -192,6 +196,9 @@ func cmdJudgeIdeas(args []string) error {
 		"%d new, %d removed (no call), %d past the cap of %d\n", mode, run.Remarks, run.Judged, run.Cached,
 		run.Steering, run.Repeats, run.New, run.Removed, run.Deferred, *cap)
 	fmt.Printf("  judge: %s on %s — %s\n", route.Tier, route.Model, route.Why)
+	if plan.StoppedBy != "" {
+		fmt.Printf("  stopped by %s — the remarks after it wait for the next run\n", plan.StoppedBy)
+	}
 	for _, r := range plan.Rows {
 		mark := r.Verdict
 		switch {

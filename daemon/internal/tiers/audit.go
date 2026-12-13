@@ -3,6 +3,7 @@ package tiers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -296,6 +297,10 @@ func Audit(ctx context.Context, job Job, cheapModel, strongModel, passVersion st
 			break
 		}
 		cheap, cerr := ask(ctx, cheapModel, s.Prompt)
+		if why, stop := budgetStop(cerr); stop {
+			rep.StoppedBy = why
+			break
+		}
 		rep.Calls++
 		if cerr != nil {
 			rep.Failed++
@@ -305,6 +310,10 @@ func Audit(ctx context.Context, job Job, cheapModel, strongModel, passVersion st
 			continue
 		}
 		strong, serr := ask(ctx, strongModel, s.Prompt)
+		if why, stop := budgetStop(serr); stop {
+			rep.StoppedBy = why
+			break
+		}
 		rep.Calls++
 		if serr != nil {
 			rep.Failed++
@@ -314,6 +323,10 @@ func Audit(ctx context.Context, job Job, cheapModel, strongModel, passVersion st
 			continue
 		}
 		v, jerr := agrees(ctx, s, cheap, strong)
+		if why, stop := budgetStop(jerr); stop {
+			rep.StoppedBy = why
+			break
+		}
 		rep.Calls++
 		if jerr != nil {
 			rep.Unjudged++
@@ -386,4 +399,15 @@ func Audit(ctx context.Context, job Job, cheapModel, strongModel, passVersion st
 		return rep, Qualification{}, nil
 	}
 	return rep, q, nil
+}
+
+// budgetStop is the dreaming budget's reason when it refused a call (task
+// 229): the caller's error carries a StoppedBy phrase. Matched by method
+// rather than by type, so this package needs nothing from the caller's.
+func budgetStop(err error) (string, bool) {
+	var d interface{ StoppedBy() string }
+	if errors.As(err, &d) {
+		return d.StoppedBy(), true
+	}
+	return "", false
 }
