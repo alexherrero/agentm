@@ -353,7 +353,7 @@ none
 
 ## Opening prompt
 
-Paste this into a fresh Claude Code session in `~/Antigravity/agentm`:
+Paste this into a fresh Claude Code session in the agentm repo:
 
 ```text
 {prompt}
