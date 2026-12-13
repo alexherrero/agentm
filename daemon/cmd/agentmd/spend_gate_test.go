@@ -59,6 +59,10 @@ func main() {
 	switch args[0] {
 	case "ask":
 		a := os.Getenv("LEDGER_STUB_ASK")
+		// One check refused, the rest answered as usual (task 232).
+		if d := os.Getenv("LEDGER_STUB_DENY"); d != "" && strings.Contains(strings.Join(args, " "), d) {
+			a = ` + "`" + `{"go": false, "why": "budget", "message": "the night is spent"}` + "`" + `
+		}
 		if a == "" {
 			a = ` + "`" + `{"go": true, "mode": "quota", "hold": {"id": "h1", "night": "2026-12-12", "usd": 0.75}}` + "`" + `
 		}
@@ -92,6 +96,7 @@ func ledgerStub(t *testing.T) string {
 	t.Setenv("LEDGER_STUB_LOG", log)
 	t.Setenv("LEDGER_STUB_ASK", "")
 	t.Setenv("LEDGER_STUB_EXIT", "")
+	t.Setenv("LEDGER_STUB_DENY", "")
 	return log
 }
 
