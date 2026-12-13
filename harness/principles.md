@@ -63,6 +63,8 @@ Scaffolding that was essential for one model generation is often just overhead o
 
 **Rule:** every time you adopt a new default model, spend 30 minutes running a "what's still load-bearing?" pass. Delete anything that isn't.
 
+The reminder is automatic: a daily check (`model_release_watch.py`) notices a new Claude or Gemini model, stages the re-audit as a queued task and puts the due date in the morning note. The audit itself stays the operator's to start.
+
 ## 7. Simplicity first
 
 From the same article: *"Find the simplest solution possible, and only increase complexity when needed."* This harness exists to encode the minimum structure that consistently produces good work. When tempted to add a seventh phase, a third sub-agent, a new template — ask: "what specific failure am I trying to prevent, and have I seen it happen?" If the answer is hypothetical, don't add it.

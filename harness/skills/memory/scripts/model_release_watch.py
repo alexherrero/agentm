@@ -313,7 +313,7 @@ OPENING_PROMPT = """\
 Re-run the unhobbling audit for {name}, which shipped on {first_seen}. This is the re-audit decision D14 asked for after every Claude or Gemini model release.
 
 Method: vault task 218, in ~/Vault/projects/agentm/tasks/218-audit-the-harness-for-hobbling/. Read recommendations.md (Plan 5, item 5), final-review-prompt.md and antigravity-cross-check-brief.md first, then:
-1. Prompt audit: run `/claude-api prompt-audit` over each surface (agentm, crickets, dev-setup, ~/.agents/skills, the user-level config), split into read-only subagents, plus adversarial subagents that try to refute each finding.
+1. Prompt audit: run `/claude-api prompt-audit` over each surface that carries instructions (the repos, the personal skills, the user-level config), split into read-only subagents, plus adversarial subagents that try to refute each finding.
 2. Harness-code pass: hooks, scripts, nightly jobs and telemetry, as in harness-code-audit.md. Start from the two health rows `memory-reached-model` and `cross-review-fallback-rate` in `python3 scripts/machinery_doctor.py`.
 3. For every rule, gate, hook and prompt ask one question: is it still load-bearing on {name}, or does it now hobble it? Say what you checked and how; a finding with no file:line is not a finding.
 4. Have Antigravity write its own record from the brief, then reconcile both (final-review-prompt.md).
