@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.17.0] - 2026-12-12
+
+The nightly dreaming run now spends a share of your weekly quotas instead of fixed dollar and digest caps: at most 10% of each week over any seven days, measured exactly on Antigravity and estimated, then corrected, on Claude. It leaves the last 10% of every week alone. When the share runs out, work waits instead of being dropped, and the morning note says plainly when dreaming is falling behind. Unattended model calls run with crickets hooks off, Antigravity no longer reads the chat surfaces' write rule, and a full uninstall removes Claude Code's copy of the plugin. Pairs with [crickets v9.3.0](https://github.com/alexherrero/crickets/releases/tag/v9.3.0), whose status line records the Claude quota this budget reads (tasks 225 and 227).
+
 ### Added
 
 - **Dreaming leaves the last 10% of each week alone** (task 227, the floor). `dreaming.quota_floor_pct` (default 10) stops the dreaming run on any quota whose week has that share or less left, whatever the 10% budget still allows. Antigravity reads the floor from the `agy usage` reading taken after each digest. Claude reads it from the newest status-line snapshot: tonight's allowance never plans past the floor, and a week at the floor caps the night at nothing, even before the week is priced. A slice the floor leaves undone waits like any budget deferral, and the morning note's falling-behind line names the week that is at the floor.
