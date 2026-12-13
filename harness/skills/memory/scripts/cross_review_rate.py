@@ -14,8 +14,14 @@ step. They live in a registered repo's `.harness/` (`loops/*.json` or
 (`projects/<slug>/tasks/<task>/loop-*.json`, and under `completed/tasks/`). The
 newest `WINDOW_RECORDS` records modified in the last `WINDOW_DAYS` days count.
 
-A record carries the marker only when the run wrote it down: crickets'
-`loop_record.py` has no field for it, so the count is a floor and the row says so.
+A record says how its review ran in a structured field, `cross_review`:
+`{"ran": "cross-model" | "self-review" | "none", "reason": "..."}` (crickets'
+`loop_record.py cross-review`, task 231). That field is read first: `self-review` is a
+fallback, `cross-model` is not, and `none` is a fallback unless the record has no
+review pass at all (a small step), in which case it is not a review and is left out of
+the count. A record without the field (written before it existed) falls back to the
+text marker. A run that wrote neither is not seen, so the count is a floor and the row
+says so.
 
 WARN at or above the pre-fix baseline, 21 of 38 (task 225, plan step 9), with at
 least `MIN_RECORDS` records; fewer is too few to judge. Stdlib only.
@@ -85,17 +91,38 @@ def newest(files: Iterable, *, now: Optional[float] = None) -> list:
     return [Path(f) for _m, f in dated[:WINDOW_RECORDS]]
 
 
+def classify(path) -> Optional[bool]:
+    """True when the record's review fell back, False when it ran cross-model, None when the
+    file is unreadable or the record ran no review at all (so it says nothing about the rate).
+    The structured `cross_review` field first, the text marker second."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    cr = data.get("cross_review") if isinstance(data, dict) else None
+    ran = cr.get("ran") if isinstance(cr, dict) else None
+    if ran == "cross-model":
+        return False
+    if ran == "self-review":
+        return True
+    if ran == "none":
+        return True if data.get("passes") else None
+    return MARKER in text
+
+
 def count(files: Iterable) -> tuple:
-    """`(degraded, total)` over `files`; an unreadable file is not counted."""
+    """`(degraded, total)` over `files`; an unreadable file, or a record that ran no review, is not counted."""
     degraded = total = 0
     for f in files:
-        try:
-            text = Path(f).read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        verdict = classify(f)
+        if verdict is None:
             continue
         total += 1
-        if MARKER in text:
-            degraded += 1
+        degraded += bool(verdict)
     return degraded, total
 
 
@@ -114,7 +141,8 @@ def grade(degraded: int, total: int, *, repos: int = 0) -> tuple:
                               f"{MARKER}); {MIN_RECORDS} are needed to judge. WARN is at {threshold}")
     rate = degraded / total
     facts = (f"{degraded} of the newest {total} loop records (last {WINDOW_DAYS} days, {repos} registered "
-             f"repo(s)) carry {MARKER}: {rate:.0%}. A record carries it only when its run wrote it down, "
+             f"repo(s)) fell back to a same-model review ({MARKER}): {rate:.0%}. A record counts through its "
+             "`cross_review` field, or the marker for an older one; a run that wrote neither is not seen, "
              "so this is a floor")
     if at_or_above_baseline(degraded, total):
         return ("WARN", f"{facts}. That is at or above the pre-fix baseline of {threshold}, task 225's "
@@ -127,6 +155,7 @@ def measure(*, repos: Optional[list] = None, projects_dir: Optional[Path] = None
             now: Optional[float] = None) -> tuple:
     """`(status, detail)` over the registered repos' newest loop records."""
     repos = registry_repos() if repos is None else repos
-    files = newest(loop_record_files(repos, projects_dir), now=now)
+    reviewed = [f for f in loop_record_files(repos, projects_dir) if classify(f) is not None]
+    files = newest(reviewed, now=now)
     degraded, total = count(files)
     return grade(degraded, total, repos=len(repos))
