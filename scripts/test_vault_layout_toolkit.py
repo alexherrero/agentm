@@ -102,23 +102,23 @@ class FeatureStateTests(unittest.TestCase):
     def test_feature_state_is_the_project_even_where_the_retired_memory_spelling_exists(self):
         with tempfile.TemporaryDirectory() as td:
             root = _nested(Path(td))
-            old = root / "memory" / "_skill-watchlist"
-            new = root.parent / "projects" / "agentm" / "_skill-watchlist"
-            self.assertEqual(vl.feature_state_path(root, "_skill-watchlist"), new)  # nothing exists: the home
+            old = root / "memory" / "_feature-dir"
+            new = root.parent / "projects" / "agentm" / "_feature-dir"
+            self.assertEqual(vl.feature_state_path(root, "_feature-dir"), new)  # nothing exists: the home
             old.mkdir(parents=True)
-            self.assertEqual(vl.feature_state_path(root, "_skill-watchlist"), new)
+            self.assertEqual(vl.feature_state_path(root, "_feature-dir"), new)
             new.mkdir(parents=True)
-            self.assertEqual(vl.feature_state_path(root, "_skill-watchlist"), new)
+            self.assertEqual(vl.feature_state_path(root, "_feature-dir"), new)
 
     def test_a_retired_settings_file_is_not_read(self):
         with tempfile.TemporaryDirectory() as td:
             root = _nested(Path(td))
             (root / "memory").mkdir()
-            (root / "memory" / "trusted-sources.md").write_text("x", encoding="utf-8")
+            (root / "memory" / "field-brief.md").write_text("x", encoding="utf-8")
             # Nothing but the retired copy exists, so the answer is the newest
             # home — `desk/` since the AgentKV layout rulings — never memory/.
-            self.assertEqual(vl.feature_state_path(root, "trusted-sources.md"),
-                             root.parent / "projects" / "agentm" / "desk" / "trusted-sources.md")
+            self.assertEqual(vl.feature_state_path(root, "field-brief.md"),
+                             root.parent / "projects" / "agentm" / "desk" / "field-brief.md")
 
     def test_a_config_list_lives_in_desk_and_a_root_copy_is_not_read(self):
         """The project root holds five files (task 176, step 4 retired the
@@ -135,11 +135,11 @@ class FeatureStateTests(unittest.TestCase):
                 (project / "desk" / name).write_text("desk", encoding="utf-8")
                 self.assertEqual(vl.feature_state_path(root, name), project / "desk" / name)
 
-    def test_the_skill_watchlist_stays_in_the_project(self):
+    def test_a_feature_directory_stays_in_the_project(self):
         with tempfile.TemporaryDirectory() as td:
             root = _nested(Path(td))
-            self.assertEqual(vl.feature_state_path(root, "_skill-watchlist"),
-                             root.parent / "projects" / "agentm" / "_skill-watchlist")
+            self.assertEqual(vl.feature_state_path(root, "_feature-dir"),
+                             root.parent / "projects" / "agentm" / "_feature-dir")
 
     def test_flat_vault_keeps_the_project_inside_the_root(self):
         with tempfile.TemporaryDirectory() as td:

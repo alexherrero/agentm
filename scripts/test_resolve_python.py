@@ -165,8 +165,7 @@ class ResolverIsWiredIntoHooksTests(unittest.TestCase):
         "memory-recall-session-start",
         "memory-recall-prompt-submit",
         "memory-reflect-stop",
-        "memory-reflect-idle",
-    ]
+    ]  # memory-reflect-idle runs no python since the idle chain retired (GH #840)
 
     def _source(self, name: str, ext: str) -> str:
         return (_REPO / "harness" / "hooks" / name / f"{name}.{ext}").read_text(encoding="utf-8")

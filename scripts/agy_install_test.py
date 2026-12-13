@@ -134,8 +134,10 @@ class AgyRun(Run):
                 "skills": sorted(p.parent.name for p in self.plugin.glob("skills/*/SKILL.md")),
                 "agents": sorted(p.stem for p in self.plugin.glob("agents/*.md"))}
         for kind, names in want.items():
+            # The plugin ships no agent since adapt-evaluator retired (GH #840);
+            # an empty folder must then show as none loaded, not as a pass.
             self.check(f"agy loads every one of its {kind}",
-                       bool(names) and sorted(entry.get(kind) or []) == names,
+                       (bool(names) or kind == "agents") and sorted(entry.get(kind) or []) == names,
                        f"folder: {names}\nagy:    {sorted(entry.get(kind) or [])}")
 
     def validated(self) -> None:

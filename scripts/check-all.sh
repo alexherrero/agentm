@@ -167,7 +167,6 @@ gate "check-slop (--strict)"                    "$PY" scripts/check-slop.py --st
 gate_count "check-insider-words (no internal vocabulary on user-facing pages)" "$PY" scripts/check-insider-words.py --strict
 gate "verify-v4 (push-surface integration)"    bash scripts/verify-v4.sh
 gate "verify-orchestration-briefing (PM-half · briefing + nudge signals)" bash scripts/verify-orchestration-briefing.sh
-gate "verify-idle-chain (non-dry-run chain + post-release dispatch, real mutations)" bash scripts/verify-idle-chain.sh
 gate "verify-hook-resolution (dual-key vault_path read, 4 hooks)" bash scripts/verify-hook-resolution.sh
 gate "verify-state-routing (backend x project-mode matrix, never-demote)" bash scripts/verify-state-routing.sh
 gate "verify-reflection (tri-lane routing, machine-source filter)" bash scripts/verify-reflection.sh

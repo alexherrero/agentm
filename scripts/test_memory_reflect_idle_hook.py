@@ -44,20 +44,12 @@ _GC = 2592000      # default MEMORY_REFLECTED_GC_SEC (30d)
 class TestMemoryReflectIdleHook(unittest.TestCase):
 
     def setUp(self) -> None:
-        # mkdtemp (not TemporaryDirectory) + ignore_errors rmtree: the hook fires
-        # the DETACHED idle-orchestration chain, which we disable below but whose
-        # spawn could still race a strict cleanup. We test the orphan/GC logic
-        # that runs BEFORE the chain; the chain itself is covered by verify-v4.sh.
+        # mkdtemp + ignore_errors rmtree, kept from when the hook launched a
+        # detached idle chain (retired 2026-12-12, GH #840).
         self.root = Path(tempfile.mkdtemp(prefix="agentm-idle-hook-test-"))
         self.vault = self.root / "vault"
         (self.vault / "memory").mkdir(parents=True)
         (self.vault / "_inbox").mkdir(parents=True)
-        # Neutralize the detached idle chain (enable_idle_chain=false) so it exits
-        # fast without corpus-mining writes that would race tearDown.
-        (self.vault / "projects" / "agentm" / "desk").mkdir(parents=True, exist_ok=True)
-        (self.vault / "projects" / "agentm" / "desk" / "auto-orchestration-config.md").write_text(
-            "```settings\nenable_idle_chain = false\n```\n", encoding="utf-8",
-        )
         self.proj = self.root / "proj"
         self.hdir = self.proj / ".harness"
         self.hdir.mkdir(parents=True)
@@ -181,6 +173,24 @@ class TestMemoryReflectIdleHook(unittest.TestCase):
         # disturbed the hook's own exit path.
         r = self._run_hook(self._env())
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+    # ── the idle chain, retired (GH #840) ───────────────────────────────────
+
+    def test_hook_launches_no_idle_chain(self) -> None:
+        """Skill discovery ran from here until 2026-12-12: the hook launched
+        `orchestration_idle.py`, which fetched web pages and wrote two source
+        lists into a new vault. It is gone; this pins its absence."""
+        source = _HOOK.read_text(encoding="utf-8")
+        for name in ("orchestration_idle", "discover_skills", "adapt_skills", "MEMORY_ROOT"):
+            self.assertNotIn(name, source)
+
+    def test_hook_leaves_the_vault_as_it_was(self) -> None:
+        before = sorted(str(p.relative_to(self.vault)) for p in self.vault.rglob("*"))
+        r = self._run_hook(self._env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(1)  # anything launched detached would have had its chance
+        self.assertEqual(sorted(str(p.relative_to(self.vault)) for p in self.vault.rglob("*")), before)
 
 
 if __name__ == "__main__":

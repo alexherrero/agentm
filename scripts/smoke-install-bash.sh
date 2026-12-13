@@ -54,7 +54,6 @@ fi
 expected=(
   .agentm-config.json
   settings.json
-  agents/adapt-evaluator.md
   skills/doctor/SKILL.md
   skills/memory/SKILL.md
   skills/console/SKILL.md
@@ -451,8 +450,7 @@ assert (plugin / "hooks" / "_agy_hook_adapter.py").is_file()
 for s in ("console", "doctor", "memory"):
     assert (plugin / "skills" / s / "SKILL.md").is_file(), s
 assert (plugin / "skills" / "memory" / "references" / "SKILL.full.md").is_file()
-agent_text = (plugin / "agents" / "adapt-evaluator.md").read_text()
-assert "\ntools:" not in agent_text, agent_text
+assert not (plugin / "agents").exists(), "the plugin carries no agent since GH #840"
 PY
 echo "    recall hooks: the agentm plugin is installed once per install, from the installed hook scripts"
 

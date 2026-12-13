@@ -81,9 +81,6 @@ _AGENTM_SKILLS = frozenset(
     {p.name for p in (REPO_ROOT / "harness" / "skills").iterdir() if p.is_dir()}
     | {p.name for p in (REPO_ROOT / "adapters" / "claude-code" / "skills").iterdir() if p.is_dir()}
 )
-_AGENTM_AGENTS = frozenset(
-    p.name for p in (REPO_ROOT / "harness" / "agents").glob("*.md") if p.is_file()
-)
 
 # Estimated tokens (the engine counts characters / 4) one agy injection may carry:
 # about 40 KB, under the 49,309-character cut agy makes. See the module docstring.
@@ -240,22 +237,6 @@ def _join_frontmatter(fm: str, rest: str) -> str:
     return "---\n" + fm + "\n---" + rest
 
 
-def _drop_keys(fm: str, keys: set[str]) -> str:
-    out: list[str] = []
-    skipping = False
-    for line in fm.split("\n"):
-        m = re.match(r"([A-Za-z_][\w-]*):", line)
-        if m:
-            skipping = m.group(1) in keys
-        elif skipping and (not line.strip() or line[0] in " \t-"):
-            continue
-        else:
-            skipping = False
-        if not skipping:
-            out.append(line)
-    return "\n".join(out)
-
-
 def _split_long_skill(skill_dir: Path) -> None:
     manifest = skill_dir / "SKILL.md"
     if not manifest.is_file():
@@ -295,25 +276,6 @@ def emit_skills(prefix: Path, out_dir: Path) -> None:
         _split_long_skill(dest)
 
 
-def emit_agents(prefix: Path, out_dir: Path) -> None:
-    agents_dir = prefix / "agents"
-    if not agents_dir.is_dir():
-        return
-    dest_root = out_dir / "agents"
-    for src in sorted(agents_dir.glob("*.md")):
-        if not src.is_file() or src.name not in _AGENTM_AGENTS:
-            continue
-        hosts = supported_hosts(src)
-        if hosts and HOST not in hosts:
-            continue
-        text = src.read_text(encoding="utf-8")
-        fm, rest = _split_frontmatter(text)
-        if fm is not None:
-            text = _join_frontmatter(_drop_keys(fm, {"tools", "model"}), rest)
-        dest_root.mkdir(parents=True, exist_ok=True)
-        (dest_root / src.name).write_text(text, encoding="utf-8")
-
-
 def emit(prefix: Path, out_dir: Path, version: str) -> int:
     hooks = build_hooks(prefix)
     if not hooks:
@@ -327,7 +289,7 @@ def emit(prefix: Path, out_dir: Path, version: str) -> int:
         "name": PLUGIN_NAME,
         "version": version,
         "description": ("agentm for Antigravity: recall hooks, worktree/verify guards, "
-                        "memory/console/doctor skills, and adapt-evaluator sub-agent."),
+                        "and memory/console/doctor skills."),
         "author": {"name": "alexherrero", "url": "https://github.com/alexherrero/agentm"},
     }
     (out_dir / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -335,7 +297,6 @@ def emit(prefix: Path, out_dir: Path, version: str) -> int:
     shutil.copyfile(ADAPTER_SRC, out_dir / ADAPTER_REL)
     shutil.copyfile(SCRIPTED_SRC, out_dir / SCRIPTED_REL)
     emit_skills(prefix, out_dir)
-    emit_agents(prefix, out_dir)
     return 0
 
 

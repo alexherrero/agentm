@@ -100,9 +100,8 @@ mkdir -p "$AGENTM_STATE_DIR"
 
 SV="$(mktemp -d)"
 PROJ="$(mktemp -d)"
-# reflect-idle backgrounds a detached (reparented) orchestration_idle.py job
-# when MEMORY_ROOT resolves — fire-and-forget by design, so cleanup can
-# race it mid-write. Best-effort, quiet, retried once.
+# Best-effort, quiet, retried once: kept from when reflect-idle backgrounded a
+# detached job (the idle chain, retired 2026-12-12, GH #840).
 cleanup() { rm -rf "$SCRATCH_HOME" "$SV" "$PROJ" 2>/dev/null; rm -rf "$SCRATCH_HOME" "$SV" "$PROJ" 2>/dev/null || true; }
 trap cleanup EXIT
 echo "verify-hook-resolution: scratch HOME=$SCRATCH_HOME vault=$SV project=$PROJ"

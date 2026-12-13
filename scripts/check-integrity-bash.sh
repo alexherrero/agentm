@@ -111,10 +111,9 @@ echo "    $sh_count installed .sh files parse"
 # The phase-gated dev loop (plan/work/review/release/bugfix) + the review
 # sub-agents were slimmed out in the V5 unbundling (now provided by the crickets
 # development-lifecycle / code-review plugins), so they no longer install. The
-# surviving harness-vendored surface is the memory-engine sub-agents plus the
-# shared skills.
+# surviving harness-vendored surface is the shared skills; the last sub-agent,
+# adapt-evaluator, retired with skill discovery (GH #840).
 required_non_empty=(
-  agents/adapt-evaluator.md
   skills/doctor/SKILL.md
   skills/memory/SKILL.md
 )

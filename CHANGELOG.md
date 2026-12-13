@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Skill discovery** ([#840](https://github.com/alexherrero/agentm/issues/840)). The scan that fetched a list of web pages for new skills, the step that staged candidates, the `adapt-evaluator` agent that filed them in a watchlist, and the idle chain that ran them are gone, with `/memory discover-skills` and `/memory adapt-skills`. Nothing had been filed since forward learning retired, and on a fresh install the first session start fetched four web pages and wrote two notes into the new vault. The weekly field brief covers new skills. The session-start briefing now reports only the memories waiting for review; a release no longer runs a discovery step; the plugin ships no agent; and five settings that only skill discovery read are dropped (a settings note that still has them loads as before). The `memory-reflect-idle` hook stays and only clears old session markers. An update from an older install still moves its link to the agent into the backup.
+
 ## [10.17.0] - 2026-12-12
 
 The nightly dreaming run now spends a share of your weekly quotas instead of fixed dollar and digest caps: at most 10% of each week over any seven days, measured exactly on Antigravity and estimated, then corrected, on Claude. It leaves the last 10% of every week alone. When the share runs out, work waits instead of being dropped, and the morning note says plainly when dreaming is falling behind. Unattended model calls run with crickets hooks off, Antigravity no longer reads the chat surfaces' write rule, and a full uninstall removes Claude Code's copy of the plugin. Pairs with [crickets v9.3.0](https://github.com/alexherrero/crickets/releases/tag/v9.3.0), whose status line records the Claude quota this budget reads (tasks 225 and 227).

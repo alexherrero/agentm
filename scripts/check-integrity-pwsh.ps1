@@ -114,10 +114,9 @@ Write-Host "    $ps1Count installed .ps1 files parse"
 # ── 4. Required agent / skill files non-empty ────────────────────────────
 # The phase-gated dev loop + review sub-agents were slimmed out in the V5
 # unbundling (now the crickets development-lifecycle / code-review plugins).
-# The surviving harness-vendored surface is the memory-engine sub-agents plus
-# the shared skills.
+# The surviving harness-vendored surface is the shared skills; the last
+# sub-agent, adapt-evaluator, retired with skill discovery (GH #840).
 $requiredNonEmpty = @(
-    'agents/adapt-evaluator.md'
     'skills/doctor/SKILL.md'
     'skills/memory/SKILL.md'
 )

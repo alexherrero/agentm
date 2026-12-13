@@ -8,7 +8,6 @@ Writes a directory marketplace named `agentm` holding one plugin, `agentm`:
     <out>/agentm/hooks/hooks.json        from each hook's settings fragment
     <out>/agentm/hooks/<name>/, hooks/lib/
     <out>/agentm/skills/<name>/SKILL.md
-    <out>/agentm/agents/*.md
 
 The release package carries it as `claude/`, and an installed machine adds
 `~/.local/share/agentm/current/claude` as the marketplace, so pointing `current`
@@ -16,7 +15,7 @@ at another release moves hooks, skills and engine together.
 
 The plugin holds no engine code: its hooks and skills find the engine with
 hooks/lib/locate-agentm.sh. `<out>/agentm` has the layout of an install prefix
-(hooks/, skills/, agents/), which is what emit_agy_hooks.py reads to build the
+(hooks/, skills/), which is what emit_agy_hooks.py reads to build the
 Antigravity plugin.
 
 Usage:
@@ -35,8 +34,7 @@ from typing import Optional
 
 REPO = Path(__file__).resolve().parent.parent
 NAME = "agentm"
-DESCRIPTION = ("agentm: memory recall and capture hooks, the memory, console and doctor skills, "
-               "and the adapt-evaluator agent.")
+DESCRIPTION = "agentm: memory recall and capture hooks, and the memory, console and doctor skills."
 OWNER = {"name": "alexherrero", "url": "https://github.com/alexherrero/agentm"}
 # Directories whose children are skills (a directory with a SKILL.md).
 SKILL_ROOTS = ("harness/skills", "adapters/claude-code/skills")
@@ -105,7 +103,6 @@ def build(repo: Path, out: Path, version: str, only: Optional[frozenset] = None)
         for src in sorted((repo / root).iterdir()):
             if (src / "SKILL.md").is_file():
                 _copy_tree(repo, src, plugin / "skills" / src.name, only, skip=("scripts",))
-    _copy_tree(repo, repo / "harness" / "agents", plugin / "agents", only)
 
 
 def main(argv: list[str] | None = None) -> int:

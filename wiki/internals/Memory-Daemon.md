@@ -694,9 +694,9 @@ derived classes it never owns — today `memory/semantic` and
 `memory/procedural` — read from the contract rather than listed in the
 binary (`enrichQueueDirs`, `daemon/cmd/agentmd/enrich_run.go:166-199`).
 `memory/episodic` is never walked: no memory type routes there, and its
-notes are session traces, not cards. Nor is the skill watchlist offered: it lives
+notes are session traces, not cards. Nor is the skill watchlist offered: it lived
 in the project space, `projects/agentm/_skill-watchlist/`, outside
-every class directory, and its entries are the skill-discovery
+every class directory, and its entries were the retired skill-discovery
 pipeline's pending-review records. The
 eligibility pre-gate adds a second refusal beside this: a note whose
 `kind` is one of the contract's `record_kinds` — a session trace, a

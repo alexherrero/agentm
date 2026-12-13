@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for harness/skills/memory/scripts/orchestration_briefing.py (V4 #23 task 3).
 
-Covers the four pending-state signal counters (each defensive), the threshold
-+ render logic, and the `emit_briefing` gating (enable toggle + cooldown +
+Covers the pending-state signal (the needs-review count, defensive), the
+retired signals staying retired, the threshold + render logic, and the `emit_briefing` gating (enable toggle + cooldown +
 shifted-since-last-shown + never-raises).
 
 Run: python3 scripts/test_orchestration_briefing.py
@@ -27,30 +27,17 @@ import orchestration_briefing as ob  # noqa: E402
 _NOW = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 
-def _watchlist_entry(vault: Path, source: str, slug: str, classification: str, status: str) -> None:
-    d = vault / "projects" / "agentm" / "_skill-watchlist" / source
-    d.mkdir(parents=True, exist_ok=True)
-    (d / f"{slug}.md").write_text(
-        f"---\nkind: skill-watchlist\nstatus: {status}\n"
-        f"evaluator_classification: {classification}\n---\nbody\n",
-        encoding="utf-8",
-    )
-
-
-def _promoted_entry(vault: Path, source: str, slug: str, promoted_at: str) -> None:
-    d = vault / "projects" / "agentm" / "_skill-watchlist" / source
-    d.mkdir(parents=True, exist_ok=True)
-    (d / f"{slug}.md").write_text(
-        f"---\nkind: skill-watchlist\nstatus: promoted\npromoted_at: {promoted_at}\n---\nbody\n",
-        encoding="utf-8",
-    )
-
-
 def _waiting(vault: Path, cls: str, name: str, line: str) -> None:
     """A memory in its class folder, carrying whatever makes it wait."""
     d = vault / "memory" / cls
     d.mkdir(parents=True, exist_ok=True)
     (d / name).write_text(f"---\nkind: reference\n{line}\n---\n\nbody\n", encoding="utf-8")
+
+
+def _pile(vault: Path, n: int, start: int = 0) -> None:
+    """`n` memories waiting for a judgment: the briefing's one signal."""
+    for i in range(start, start + n):
+        _waiting(vault, "semantic", f"w{i}.md", "status: unfiled")
 
 
 def _inbox_entry(vault: Path, name: str) -> None:
@@ -97,16 +84,26 @@ class TestCounters(unittest.TestCase):
         spec.loader.exec_module(console)
         self.assertEqual(ob.count_inbox(self.vault), console.count_inbox(self.vault))
 
-    def test_watchlist_high_pending_only(self) -> None:
-        _watchlist_entry(self.vault, "src", "p1", "HIGH", "pending-review")    # counts
-        _watchlist_entry(self.vault, "src", "p2", "HIGH", "promoted")          # not pending
-        _watchlist_entry(self.vault, "src", "p3", "MEDIUM", "pending-review")  # not HIGH
-        _watchlist_entry(self.vault, "src2", "p4", "high", "pending-review")   # case-insensitive → counts
-        self.assertEqual(ob.count_watchlist_high_pending(self.vault), 2)
-
-    def test_watchlist_ignores_archive(self) -> None:
-        _watchlist_entry(self.vault, "_archive", "p1", "HIGH", "pending-review")
-        self.assertEqual(ob.count_watchlist_high_pending(self.vault), 0)
+    def test_no_signal_counts_skill_discovery_leftovers(self) -> None:
+        # Skill discovery retired on 2026-12-12 (GH #840). Watchlist entries
+        # and staged candidates of every shape the three signals counted raise
+        # nothing, the counters are gone, and so are their settings.
+        wl = self.vault / "projects" / "agentm" / "_skill-watchlist" / "src"
+        wl.mkdir(parents=True)
+        (wl / "high.md").write_text("---\nstatus: pending-review\nevaluator_classification: HIGH\n---\nb\n", encoding="utf-8")
+        (wl / "old.md").write_text("---\nstatus: promoted\npromoted_at: 2020-01-01T00:00:00Z\n---\nb\n", encoding="utf-8")
+        import engine_state
+        staged = engine_state.engine_state_dir() / "skill-discovery-cache" / "adapt-state" / "src"
+        staged.mkdir(parents=True)
+        (staged / "p1.json").write_text("{}", encoding="utf-8")
+        sig = ob.gather_signals(self.vault, dict(ao.DEFAULT_CONFIG), _NOW)
+        self.assertEqual(sig, {"inbox": 0})
+        for gone in ("count_watchlist_high_pending", "count_staged_adapt", "count_stale_promoted"):
+            self.assertFalse(hasattr(ob, gone), gone)
+        for key in ("watchlist_high_threshold", "enable_idle_chain", "idle_chain_cooldown_hours",
+                    "enable_stale_promotion_nudge", "stale_promotion_days"):
+            self.assertNotIn(key, ao.DEFAULT_CONFIG)
+        self.assertEqual(ob.build_briefing(sig, dict(ao.DEFAULT_CONFIG)), "")
 
     def test_no_signal_counts_a_leftover_incubator(self) -> None:
         # The incubator retired on 2026-11-03 (ideas are cards in
@@ -140,58 +137,6 @@ class TestCounters(unittest.TestCase):
         self.assertFalse(hasattr(ob, "count_idea_ledger_stale"))
         self.assertFalse(hasattr(ob, "count_promote_suggest"))
 
-    def test_staged_adapt_counts_only_unevaluated(self) -> None:
-        # v4.13.1: staged Pass-1 candidates WITHOUT a watchlist entry = awaiting
-        # Pass-2; ones with an entry (Pass-2 done) clear from the count.
-        cache = ob.engine_state.engine_state_dir() / "skill-discovery-cache" / "adapt-state"
-        (cache / "src").mkdir(parents=True)
-        (cache / "src" / "p1.json").write_text("{}", encoding="utf-8")   # no entry → counts
-        (cache / "src" / "p2.json").write_text("{}", encoding="utf-8")   # entry exists → not
-        (cache / "evaluated.json").write_text("{}", encoding="utf-8")    # root file → skipped
-        wl = self.vault / "projects" / "agentm" / "_skill-watchlist" / "src"
-        wl.mkdir(parents=True)
-        (wl / "p2.md").write_text("---\nstatus: pending-review\n---\nb\n", encoding="utf-8")
-        self.assertEqual(ob.count_staged_adapt(self.vault), 1)
-
-    def test_staged_adapt_absent_is_zero(self) -> None:
-        self.assertEqual(ob.count_staged_adapt(self.vault), 0)
-
-    def test_stale_promoted_counts_only_old_promoted(self) -> None:
-        _promoted_entry(self.vault, "src", "p1", (_NOW - timedelta(days=45)).isoformat())  # stale → counts
-        _promoted_entry(self.vault, "src", "p2", (_NOW - timedelta(days=5)).isoformat())   # recent → not
-        _watchlist_entry(self.vault, "src", "p3", "HIGH", "pending-review")                # not promoted
-        _promoted_entry(self.vault, "_archive", "p4", (_NOW - timedelta(days=99)).isoformat())  # archived → excluded
-        self.assertEqual(ob.count_stale_promoted(self.vault, 30, _NOW), 1)
-
-    def test_stale_promoted_offset_timestamp_as_produced(self) -> None:
-        # The exact format the watchlist's promote action wrote: +00:00 offset.
-        _promoted_entry(self.vault, "src", "p1", "2026-01-01T00:00:00+00:00")  # ~5mo before _NOW
-        self.assertEqual(ob.count_stale_promoted(self.vault, 30, _NOW), 1)
-
-    def test_stale_promoted_z_suffix_timestamp(self) -> None:
-        # A trailing-Z variant (other tools / hand-edits) must also parse.
-        _promoted_entry(self.vault, "src", "p1", "2026-01-01T00:00:00Z")  # ~5mo before _NOW
-        self.assertEqual(ob.count_stale_promoted(self.vault, 30, _NOW), 1)
-
-    def test_stale_promoted_future_date_not_stale(self) -> None:
-        # A future promoted_at (clock skew) must NOT count as stale (negative age).
-        _promoted_entry(self.vault, "src", "p1", (_NOW + timedelta(days=10)).isoformat())
-        self.assertEqual(ob.count_stale_promoted(self.vault, 30, _NOW), 0)
-
-    def test_stale_promoted_missing_date_does_not_count(self) -> None:
-        d = self.vault / "projects" / "agentm" / "_skill-watchlist" / "src"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "p1.md").write_text("---\nstatus: promoted\n---\nbody\n", encoding="utf-8")  # no promoted_at
-        self.assertEqual(ob.count_stale_promoted(self.vault, 30, _NOW), 0)
-
-    def test_counters_never_raise_on_garbage(self) -> None:
-        # malformed watchlist frontmatter must not raise
-        d = self.vault / "projects" / "agentm" / "_skill-watchlist" / "src"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "bad.md").write_bytes(b"\xe9\xe9 not utf-8 \xff")
-        self.assertEqual(ob.count_watchlist_high_pending(self.vault), 0)
-
-
 class TestRender(unittest.TestCase):
     def _cfg(self, **over):
         c = dict(ao.DEFAULT_CONFIG)
@@ -199,44 +144,19 @@ class TestRender(unittest.TestCase):
         return c
 
     def test_nothing_over_threshold_is_empty(self) -> None:
-        signals = {"inbox": 0, "watchlist_high": 0}
-        self.assertEqual(ob.build_briefing(signals, self._cfg()), "")
+        self.assertEqual(ob.build_briefing({"inbox": 0}, self._cfg()), "")
 
     def test_renders_active_signals(self) -> None:
-        signals = {"inbox": 12, "watchlist_high": 3}
-        out = ob.build_briefing(signals, self._cfg())
+        out = ob.build_briefing({"inbox": 12}, self._cfg())
         self.assertIn("MemoryVault — pending", out)
         self.assertIn("12 inbox entries", out)
-        self.assertIn("3 HIGH skill-watchlist patterns", out)
-        self.assertIn("projects/agentm/_skill-watchlist/", out)
-
-    def test_renders_nudges(self) -> None:
-        signals = {"inbox": 0, "watchlist_high": 0, "stale_promoted": 1}
-        out = ob.build_briefing(signals, self._cfg())
-        self.assertIn("1 skill-watchlist pattern promoted >30d ago", out)
-        self.assertIn("author or dismiss", out)
-
-    def test_nudge_singular(self) -> None:
-        signals = {"inbox": 0, "watchlist_high": 0, "stale_promoted": 1}
-        out = ob.build_briefing(signals, self._cfg())
-        self.assertIn("1 skill-watchlist pattern promoted", out)
-
-    def test_renders_staged_adapt(self) -> None:
-        signals = {"inbox": 0, "watchlist_high": 0,
-                   "staged_adapt": 3}
-        out = ob.build_briefing(signals, self._cfg())
-        self.assertIn("3 skill candidates staged for adapt-evaluation", out)
-        self.assertIn("/memory adapt-skills", out)
 
     def test_inbox_below_threshold_suppressed(self) -> None:
-        signals = {"inbox": 5, "watchlist_high": 0}
-        self.assertEqual(ob.build_briefing(signals, self._cfg(inbox_threshold=10)), "")
+        self.assertEqual(ob.build_briefing({"inbox": 5}, self._cfg(inbox_threshold=10)), "")
 
     def test_singular_plural(self) -> None:
-        signals = {"inbox": 1, "watchlist_high": 1}
-        out = ob.build_briefing(signals, self._cfg(inbox_threshold=1))
+        out = ob.build_briefing({"inbox": 1}, self._cfg(inbox_threshold=1))
         self.assertIn("1 inbox entry to sort", out)
-        self.assertIn("1 HIGH skill-watchlist pattern ", out)
 
 
 class TestEmit(unittest.TestCase):
@@ -244,17 +164,17 @@ class TestEmit(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.vault = Path(self.tmp.name)
         # one over-threshold signal so a briefing is warranted
-        _watchlist_entry(self.vault, "src", "p1", "HIGH", "pending-review")
+        _pile(self.vault, 10)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def test_emits_when_warranted_and_records_state(self) -> None:
         out = ob.emit_briefing(self.vault, _NOW)
-        self.assertIn("HIGH skill-watchlist", out)
+        self.assertIn("10 inbox entries", out)
         st = ao.load_state(self.vault)
         self.assertIn("briefing", st["last_fire"])
-        self.assertEqual(st["last_shown"], {"watchlist_high": 1})
+        self.assertEqual(st["last_shown"], {"inbox": 10})
 
     def test_emit_writes_no_settings_note_into_the_vault(self) -> None:
         # A briefing reads the vault; it puts no file of its own there. The
@@ -263,7 +183,7 @@ class TestEmit(unittest.TestCase):
         self.assertFalse(ao.config_path(self.vault).exists())
         before = sorted(str(f.relative_to(self.vault)) for f in self.vault.rglob("*"))
         out = ob.emit_briefing(self.vault, _NOW)
-        self.assertIn("HIGH skill-watchlist", out)  # it ran, on the defaults
+        self.assertIn("10 inbox entries", out)  # it ran, on the defaults
         self.assertFalse(ao.config_path(self.vault).exists())
         self.assertEqual(sorted(str(f.relative_to(self.vault)) for f in self.vault.rglob("*")), before)
 
@@ -276,27 +196,28 @@ class TestEmit(unittest.TestCase):
 
     def test_resurfaces_when_state_shifts(self) -> None:
         ob.emit_briefing(self.vault, _NOW)
-        _watchlist_entry(self.vault, "src", "p2", "HIGH", "pending-review")  # now 2
+        _pile(self.vault, 1, start=10)  # now 11
         later = _NOW + timedelta(hours=24)  # past cooldown
         out = ob.emit_briefing(self.vault, later)
-        self.assertIn("2 HIGH skill-watchlist", out)
+        self.assertIn("11 inbox entries", out)
 
     def test_clear_then_refill_resurfaces(self) -> None:
         # Adversarial #1 (clear-refill suppression): after a pile fully clears,
         # the cleared snapshot must be recorded so a later *equal-count* pile
         # reads as a genuine shift instead of being suppressed forever.
         first = ob.emit_briefing(self.vault, _NOW)
-        self.assertIn("HIGH skill-watchlist", first)
-        # operator clears the only pending entry; the clearing session fires even
-        # within the cooldown window (recording the clear is cooldown-independent)
-        (self.vault / "projects" / "agentm" / "_skill-watchlist" / "src" / "p1.md").unlink()
+        self.assertIn("10 inbox entries", first)
+        # operator clears the pile; the clearing session fires even within the
+        # cooldown window (recording the clear is cooldown-independent)
+        for p in (self.vault / "memory" / "semantic").glob("w*.md"):
+            p.unlink()
         cleared = ob.emit_briefing(self.vault, _NOW + timedelta(hours=1))
         self.assertEqual(cleared, "")
         self.assertEqual(ao.load_state(self.vault)["last_shown"], {})  # snapshot reset
         # a fresh, unrelated equal-count pile builds up → must resurface
-        _watchlist_entry(self.vault, "src", "p9", "HIGH", "pending-review")  # back to 1
+        _pile(self.vault, 10, start=20)  # back to 10
         out = ob.emit_briefing(self.vault, _NOW + timedelta(hours=24))  # past cooldown
-        self.assertIn("1 HIGH skill-watchlist", out)
+        self.assertIn("10 inbox entries", out)
 
     def test_clear_snapshot_not_rewritten_when_already_empty(self) -> None:
         # The clear-recording must not churn the state file every boot: with an
@@ -309,32 +230,29 @@ class TestEmit(unittest.TestCase):
             import shutil
             shutil.rmtree(empty, ignore_errors=True)
 
+    def test_a_retired_signal_in_an_old_snapshot_does_not_reshow(self) -> None:
+        # A snapshot written before skill discovery retired (GH #840) still
+        # names its signals. With the inbox unchanged, the retired key alone is
+        # not a change: the briefing stays quiet past the cooldown.
+        ao.save_state(self.vault, {"last_fire": {"briefing": (_NOW - timedelta(hours=24)).isoformat()},
+                                   "last_shown": {"inbox": 10, "watchlist_high": 1, "staged_adapt": 187}})
+        self.assertEqual(ob.emit_briefing(self.vault, _NOW), "")
+
+    def test_a_snapshot_of_only_retired_signals_is_cleared(self) -> None:
+        empty = Path(tempfile.mkdtemp())
+        try:
+            ao.save_state(empty, {"last_shown": {"staged_adapt": 187}})
+            self.assertEqual(ob.emit_briefing(empty, _NOW), "")
+            self.assertEqual(ao.load_state(empty)["last_shown"], {})
+        finally:
+            import shutil
+            shutil.rmtree(empty, ignore_errors=True)
+
     def test_cooldown_blocks_within_window(self) -> None:
         ob.emit_briefing(self.vault, _NOW)
-        _watchlist_entry(self.vault, "src", "p2", "HIGH", "pending-review")  # changed
+        _pile(self.vault, 1, start=10)  # changed
         soon = _NOW + timedelta(hours=2)  # within 8h cooldown
         self.assertEqual(ob.emit_briefing(self.vault, soon), "")
-
-    def test_stale_promoted_nudge_rides_briefing(self) -> None:
-        # setUp seeds a HIGH pending entry; add a stale promoted one → both ride
-        # the same briefing block + shifted-state guard.
-        _promoted_entry(self.vault, "src", "old", (_NOW - timedelta(days=60)).isoformat())
-        out = ob.emit_briefing(self.vault, _NOW)
-        self.assertIn("promoted >30d ago", out)
-        self.assertIn("HIGH skill-watchlist", out)  # consolidated, one block
-        st = ao.load_state(self.vault)
-        self.assertEqual(st["last_shown"], {"watchlist_high": 1, "stale_promoted": 1})
-
-    def test_staged_adapt_rides_briefing(self) -> None:
-        # The idle chain stages a Pass-1 candidate; the briefing must surface it
-        # so the operator runs Pass-2 (closes the discover→adapt→evaluate loop).
-        cache = ob.engine_state.engine_state_dir() / "skill-discovery-cache" / "adapt-state" / "src"
-        cache.mkdir(parents=True)
-        (cache / "newpat.json").write_text("{}", encoding="utf-8")
-        out = ob.emit_briefing(self.vault, _NOW)
-        self.assertIn("staged for adapt-evaluation", out)
-        self.assertEqual(ao.load_state(self.vault)["last_shown"],
-                         {"watchlist_high": 1, "staged_adapt": 1})
 
     def test_a_config_still_carrying_the_retired_keys_loads(self) -> None:
         # An operator's config seeded before agentm-vault part 13 carries the
@@ -348,6 +266,22 @@ class TestEmit(unittest.TestCase):
         cfg = ao.load_config(self.vault)
         self.assertEqual(cfg["inbox_threshold"], 7)
         for retired in ("enable_promote_suggest", "idea_ledger_stale_months", "promote_mention_threshold"):
+            self.assertNotIn(retired, cfg)
+
+    def test_a_config_still_carrying_the_skill_discovery_keys_loads(self) -> None:
+        # A settings note seeded before 2026-12-12 carries the skill-discovery
+        # keys (GH #840). They are ignored, and everything else still reads.
+        ao.seed_config(self.vault)
+        p = ao.config_path(self.vault)
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "inbox_threshold = 10",
+            "inbox_threshold = 7\nenable_idle_chain = true\nidle_chain_cooldown_hours = 24\n"
+            "watchlist_high_threshold = 1\nenable_stale_promotion_nudge = true\nstale_promotion_days = 30"),
+            encoding="utf-8")
+        cfg = ao.load_config(self.vault)
+        self.assertEqual(cfg["inbox_threshold"], 7)
+        for retired in ("enable_idle_chain", "idle_chain_cooldown_hours", "watchlist_high_threshold",
+                        "enable_stale_promotion_nudge", "stale_promotion_days"):
             self.assertNotIn(retired, cfg)
 
     def test_disabled_is_silent(self) -> None:

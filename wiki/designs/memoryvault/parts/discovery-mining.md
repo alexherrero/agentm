@@ -20,6 +20,9 @@ project:
 
 **Parent design:** [MemoryVault](../../memoryvault.md) — see Detailed Design §8 (Discovery + mining) for full architectural context. **This is the single part for plan #7b** — ships after #7a has been dogfooded for 1-2 weeks of real use, so designs can absorb lessons from #7a before adding the discovery layer.
 
+> [!NOTE]
+> **Sub-component 3, the internet skill-discovery scan, retired on 2026-12-12** with its adapt step, its evaluator agent and its watchlist (GH #840). The weekly field brief covers new skills. The scope below is kept as it was designed; see the amendment log.
+
 ## Scope
 
 Three sub-components, all in plan #7b:
@@ -87,3 +90,7 @@ All five #7a parts:
 - The adapt-don't-import principle is the architectural commitment that protects against agent-driven skill bloat in `crickets/`. The agent should NEVER author `crickets/skills/<x>/SKILL.md` files autonomously — only the user does that, after reviewing a watchlist entry. Bake this hard rule into the implementing skill body.
 - Transcript-mining for historical sessions will likely produce thousands of candidates. The tri-modal routing means most will land in `_inbox/` for batch review — plan for inbox-management UX before kicking off the historical pass.
 - Plan #7b ships after #7a is dogfooded — so by the time this part is implemented, the user has 1-2 weeks of real recall-quality feedback. Use that data to tune any defaults in this part (cadence, confidence thresholds, source whitelist).
+
+## Amendment log
+
+**2026-12-12 — the internet skill-discovery scan retired (agentm task 228, GH #840).** Sub-component 3 shipped as `discover_skills.py`, the adapt-don't-import pass `adapt_skills.py`, the `adapt-evaluator` agent and the `_skill-watchlist/` folder, run by the idle hook's chain and after each release. All of it is removed, along with the source whitelist and trusted-sources lists it seeded into the vault. The review step lost its command when forward learning retired on 2026-10-03, so nothing was filed after that. *Why not keep the scan and add a reviewer:* the weekly field brief ranks what is new in skills against the work in flight, which is what the watchlist was for. *Re-audit trigger:* the field brief stops covering skills.

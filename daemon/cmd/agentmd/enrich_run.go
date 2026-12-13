@@ -282,7 +282,7 @@ func appendEnrichRun(cfg *config.Config, r enrichRun) error {
 // not cards, whose `session`, `day` and `touched` a rewrite would drop. Nor is
 // the skill watchlist offered: it lives in the project space
 // (`Projects/agentm/_skill-watchlist/`), outside every class directory, and its
-// `pending-review` entries are the skill-discovery pipeline's records. Neither
+// `pending-review` entries were the retired skill-discovery pipeline's records. Neither
 // may spend the night's budget.
 func enrichQueueDirs(cfg *config.Config) ([]string, error) {
 	loaded, err := cfg.Rules.Get()

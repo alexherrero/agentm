@@ -511,7 +511,7 @@ class TestHosts(_Case):
         os.environ["CALLS"] = str(self.calls)
         _stub(self.bin / "claude", _CLAUDE)
         self.clone = self.root / "clone"
-        for d in ("harness/hooks", "harness/skills", "harness/agents", "adapters/claude-code/skills"):
+        for d in ("harness/hooks", "harness/skills", "adapters/claude-code/skills"):
             shutil.copytree(_REPO / d, self.clone / d, ignore=shutil.ignore_patterns("scripts", "__pycache__"))
         self.prefix = self.home / ".claude"
         self.hooks = sorted(p.name for p in (_REPO / "harness" / "hooks").iterdir() if p.is_dir())
@@ -524,6 +524,8 @@ class TestHosts(_Case):
             (self.prefix / "hooks" / h).symlink_to(self.clone / "harness" / "hooks" / h)
         for s, root in (("memory", "harness/skills"), ("console", "harness/skills"), ("doctor", "adapters/claude-code/skills")):
             (self.prefix / "skills" / s).symlink_to(self.clone / root / s)
+        # The old install's link to the agent that retired with skill discovery
+        # (GH #840); the file it pointed at is gone from the release.
         (self.prefix / "agents" / "adapt-evaluator.md").symlink_to(self.clone / "harness/agents/adapt-evaluator.md")
         (self.prefix / "scripts" / "telemetry.sh").symlink_to(_REPO / "templates" / "scripts" / "telemetry.sh")
         (self.prefix / "hooks" / "mine").mkdir()
@@ -546,6 +548,27 @@ class TestHosts(_Case):
         data = json.loads((self.prefix / "settings.json").read_text())
         return [h["command"] for gs in data.get("hooks", {}).values() for g in gs for h in g["hooks"]]
 
+    def test_a_copied_retired_agent_moves_and_the_operators_own_stays(self) -> None:
+        # A copy install left a plain file of the retired agent (GH #840). It
+        # names its pipeline, so it is agentm's and moves to the backup.
+        self.old_install()
+        agent = self.prefix / "agents" / "adapt-evaluator.md"
+        agent.unlink()
+        agent.write_text("---\nname: adapt-evaluator\n---\nJudges what `adapt_skills.py` staged for agentm.\n")
+        self.ok()
+        self.assertFalse(os.path.lexists(agent))
+        backup = next((self.home / ".agentm" / "backups").iterdir())
+        self.assertIn("adapt_skills.py", (backup / "agents" / "adapt-evaluator.md").read_text())
+
+    def test_an_agent_the_operator_wrote_with_the_retired_name_stays(self) -> None:
+        self.old_install()
+        agent = self.prefix / "agents" / "adapt-evaluator.md"
+        agent.unlink()
+        mine = "---\nname: adapt-evaluator\ndescription: my own judge for ideas I keep in agentm\n---\nmine\n"
+        agent.write_text(mine)
+        self.ok()
+        self.assertEqual(agent.read_text(), mine)
+
     def test_the_plugin_replaces_the_old_install(self) -> None:
         self.old_install()
         self.ok()
@@ -562,6 +585,8 @@ class TestHosts(_Case):
         self.assertTrue((self.clone / "harness" / "hooks" / "lib" / "locate-agentm.sh").is_file())
         backup = next((self.home / ".agentm" / "backups").iterdir())
         self.assertEqual(len(list((backup / "hooks").iterdir())), len(self.hooks))
+        # The old link to the retired agent went to the backup too (GH #840).
+        self.assertTrue(os.path.lexists(backup / "agents" / "adapt-evaluator.md"))
         self.assertIn("recall", (backup / "settings.json").read_text())
 
     def test_each_hook_is_registered_once_afterwards(self) -> None:

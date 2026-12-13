@@ -18,16 +18,16 @@ Two artifacts, one in the engine state and one in the vault:
       apply. `seed-config` writes one with the defaults, and never over an
       existing file (operator edits win). Nothing writes it unasked (GH #1045).
 
-This module is imported by the SessionStart briefing generator (task 3), the
-idle-chain (task 4), the phase-integration dispatch (task 5), and the nudges
-(task 6). It is stdlib-only (no pyyaml) so it can run from any hook environment.
+This module is imported by the SessionStart briefing generator (task 3) and
+the phase-integration dispatch (task 5); the idle chain and the nudges retired
+with skill discovery on 2026-12-12 (GH #840). It is stdlib-only (no pyyaml) so it can run from any hook environment.
 
 The functions are pure-ish (state is passed in / returned); only `save_state`,
 `seed_config`, and the `_resolve_vault_path` env read touch the outside world.
 
 **Single-writer invariant (V5-5 [LC-2]):** this module is the **sole writer** of
 ``<vault>/_meta/auto-orchestration-state.json``.  Every caller (orchestration_phase,
-orchestration_idle, orchestration_briefing) routes its state write through
+orchestration_briefing) routes its state write through
 ``save_state()`` defined here; none of them write the state file directly.  The
 V5-5 orchestration bridge (harness_memory.phase_dispatch) enforces this by
 delegating to orchestration_phase.py, which in turn calls ``ao.save_state()``.
@@ -57,21 +57,18 @@ import vault_layout  # noqa: E402
 DEFAULT_CONFIG: dict[str, object] = {
     # chain toggles — turn an emission off entirely
     "enable_briefing": True,
-    "enable_idle_chain": True,
     "enable_phase_integration": True,
-    "enable_stale_promotion_nudge": True,
     # briefing thresholds — a signal is "worth surfacing" at/above its threshold
     # (the idea-ledger and promote-suggest keys retired with the hand-kept
     # Ideas.md, agentm-vault part 13, and incubator_pending_threshold with
-    # the incubator on 2026-11-03; a config file still carrying them is read
-    # as before, since unknown keys are ignored)
+    # the incubator on 2026-11-03, and the skill-discovery keys
+    # (enable_idle_chain, idle_chain_cooldown_hours, watchlist_high_threshold,
+    # enable_stale_promotion_nudge, stale_promotion_days) with skill discovery
+    # on 2026-12-12; a config file still carrying them is read as before,
+    # since unknown keys are ignored)
     "inbox_threshold": 10,
-    "watchlist_high_threshold": 1,
-    # nudge thresholds
-    "stale_promotion_days": 30,
     # cooldowns (hours) — minimum gap between fires of a chain
     "briefing_cooldown_hours": 8,
-    "idle_chain_cooldown_hours": 24,
     "phase_reflect_cooldown_hours": 1,
 }
 
@@ -133,7 +130,7 @@ def load_state(vault: Path) -> dict:
 def save_state(vault: Path, state: dict) -> None:
     """Persist state atomically — the single-writer entry point ([LC-2]).
 
-    All callers (orchestration_phase, orchestration_idle, orchestration_briefing)
+    All callers (orchestration_phase, orchestration_briefing)
     must route state writes through this function; never write the state file
     directly.  The state file lives in the SHARED vault (``<vault>/_meta/``), so
     concurrent agents across the operator's repos can write it at the same time —
@@ -285,7 +282,7 @@ def _default_config_md() -> str:
         "# Auto-orchestration config",
         "",
         "Settings for what AgentM brings up by itself: the briefing at the start of a",
-        "session, the reminders, and the work it starts when a session goes quiet.",
+        "session, and the work it does after a development phase finishes.",
         "Edit the values in the `settings` block below. Your edits are never",
         "overwritten. Delete this file to go back to the defaults.",
         "",

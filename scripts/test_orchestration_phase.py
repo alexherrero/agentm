@@ -179,22 +179,21 @@ class TestPostRelease(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_runs_discover_and_records(self) -> None:
+    def test_runs_no_step_and_records_no_fire(self) -> None:
+        """The skill refresh that ran here retired with skill discovery
+        (GH #840): a release runs nothing of its own and keeps no cooldown."""
         runner = _FakeRunner()
         out = op.post_release_refresh(self.vault, _cfg(), _NOW, runner=runner)
         self.assertEqual(out["status"], "ran")
-        self.assertEqual(runner.order, ["discover-skills"])
-        # discover is cadence-checked so a release never blocks on a full fetch
-        self.assertIn("--cadence-check", runner.calls[0][1])
-        self.assertIn("phase_release", ao.load_state(self.vault)["last_fire"])
+        self.assertEqual(out["steps"], [])
+        self.assertEqual(runner.calls, [])
+        self.assertNotIn("phase_release", ao.load_state(self.vault).get("last_fire", {}))
 
-    def test_index_skills_is_not_in_the_release_chain(self) -> None:
-        # index_skills.py writes <memory root>/personal-skills/, which the
-        # memory-root shape gate flags and recall never reads (2026-11-24).
-        runner = _FakeRunner()
-        out = op.post_release_refresh(self.vault, _cfg(), _NOW, dry_run=True, runner=runner)
-        argvs = [" ".join(map(str, s["argv"])) for s in out["steps"]]
-        self.assertFalse(any("index_skills.py" in a for a in argvs), argvs)
+    def test_no_skill_script_is_in_the_release_chain(self) -> None:
+        # index_skills.py left on 2026-11-24, discover_skills.py on 2026-12-12.
+        out = op.post_release_refresh(self.vault, _cfg(), _NOW, dry_run=True, runner=_FakeRunner())
+        self.assertEqual(out["steps"], [])
+        self.assertNotIn("discover-skills", op._STEP_TIMEOUT_SEC)
 
     def test_disabled_is_skip(self) -> None:
         runner = _FakeRunner()
@@ -202,27 +201,26 @@ class TestPostRelease(unittest.TestCase):
         self.assertEqual(out["status"], "disabled")
         self.assertEqual(runner.calls, [])
 
-    def test_cooldown_blocks(self) -> None:
+    def test_releases_close_together_both_run(self) -> None:
+        # No cooldown any more: nothing here touches the network.
         op.post_release_refresh(self.vault, _cfg(), _NOW, runner=_FakeRunner())
         out = op.post_release_refresh(self.vault, _cfg(), _NOW + timedelta(minutes=30), runner=_FakeRunner())
-        self.assertEqual(out["status"], "cooldown")
+        self.assertEqual(out["status"], "ran")
 
     def test_dry_run_no_side_effects(self) -> None:
         runner = _FakeRunner()
         out = op.post_release_refresh(self.vault, _cfg(), _NOW, dry_run=True, runner=runner)
         self.assertEqual(out["status"], "dry-run")
-        self.assertEqual([s["name"] for s in out["steps"]], ["discover-skills"])
+        self.assertEqual(out["steps"], [])
         self.assertEqual(runner.calls, [])
         self.assertFalse(ao.state_path(self.vault).exists())
 
-    def test_reflect_and_release_chains_are_independent(self) -> None:
-        # A phase_reflect fire must NOT block a post-release refresh (separate
-        # chains, same cooldown value).
+    def test_a_reflect_fire_does_not_stop_a_release(self) -> None:
         root = self.vault / "proj"
         root.mkdir(parents=True)
         op.post_work_reflect(self.vault, root, _cfg(), _NOW, transcript="/tmp/t.jsonl",
                              runner=_FakeRunner())   # phase_reflect fires
-        out = op.post_release_refresh(self.vault, _cfg(), _NOW, runner=_FakeRunner())  # phase_release independent
+        out = op.post_release_refresh(self.vault, _cfg(), _NOW, runner=_FakeRunner())
         self.assertEqual(out["status"], "ran")
 
 

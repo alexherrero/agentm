@@ -2,16 +2,14 @@
 """Hook-firing tests for harness/hooks/memory-reflect-idle/memory-reflect-idle.ps1 (GH #72).
 
 pwsh twin of test_memory_reflect_idle_hook.py. Same relative-path resolution
-divergence as the other three pwsh hooks tested this plan: orchestration_idle.py
-is resolved relative to cwd
-(.claude/skills/memory/scripts/...), not the source_clones.agentm bridge the
-bash hook's own fixture uses — so this fixture copies the real memory
-scripts tree into place instead of faking HOME's .agentm-config.json.
+divergence as the other three pwsh hooks tested this plan: the hook found its
+scripts relative to cwd, not the source_clones.agentm bridge the bash hook's
+own fixture uses — so this fixture copies the real memory scripts tree into
+place instead of faking HOME's .agentm-config.json.
 
 Since task 199 the hook mines nothing and deletes every retired
 `.harness/session-id-*.start` / `.reflected` marker, whatever its age. The
-vault's auto-orchestration-config.md disables the detached idle chain so it
-can't race test teardown, matching the bash fixture's own neutralization.
+detached idle chain it also launched retired on 2026-12-12 (GH #840).
 
 Skipped when pwsh isn't on PATH (runs on macOS CI too, not Windows-only).
 
@@ -64,17 +62,12 @@ class TestMemoryReflectIdleHookPwsh(unittest.TestCase):
         cls._cls_tmp.cleanup()
 
     def setUp(self) -> None:
-        # rmtree(ignore_errors=True), not TemporaryDirectory: the hook launches
-        # detached vec-index/orchestration processes (neutralized below, but a
-        # strict cleanup could still race a slow spawn on a loaded CI box).
+        # rmtree(ignore_errors=True), kept from when the hook launched detached
+        # processes (the idle chain retired 2026-12-12, GH #840).
         self.root = Path(tempfile.mkdtemp(prefix="agentm-idle-hook-pwsh-test-"))
         self.vault = self.root / "vault"
         (self.vault / "memory").mkdir(parents=True)
         (self.vault / "_inbox").mkdir(parents=True)
-        (self.vault / "projects" / "agentm" / "desk").mkdir(parents=True, exist_ok=True)
-        (self.vault / "projects" / "agentm" / "desk" / "auto-orchestration-config.md").write_text(
-            "```settings\nenable_idle_chain = false\n```\n", encoding="utf-8",
-        )
         self.proj = self.root / "proj"
         self.hdir = self.proj / ".harness"
         self.hdir.mkdir(parents=True)
@@ -176,6 +169,14 @@ class TestMemoryReflectIdleHookPwsh(unittest.TestCase):
     def test_hook_still_exits_clean_without_the_drain(self) -> None:
         r = self._run_hook(self._env())
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+    def test_hook_launches_no_idle_chain(self) -> None:
+        """Mirrors the bash twin: skill discovery ran from here until
+        2026-12-12 (GH #840); this pins its absence."""
+        source = _HOOK.read_text(encoding="utf-8")
+        for name in ("orchestration_idle", "discover_skills", "adapt_skills", "Start-Process"):
+            self.assertNotIn(name, source)
 
 
 if __name__ == "__main__":

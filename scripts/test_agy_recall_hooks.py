@@ -213,7 +213,7 @@ class GeneratorTests(unittest.TestCase):
         for name in _CLAUDE_ONLY:
             self.assertNotIn("antigravity", emit.supported_hosts(_HOOKS / name / "hook.md"), name)
 
-    def test_emits_agentm_skills_and_agent_while_ignoring_third_party_skills(self) -> None:
+    def test_emits_agentm_skills_while_ignoring_third_party_skills_and_agents(self) -> None:
         skills_dir = self.prefix / "skills"
         skills_dir.mkdir()
         (skills_dir / "console").symlink_to(_REPO / "harness" / "skills" / "console")
@@ -223,9 +223,13 @@ class GeneratorTests(unittest.TestCase):
         unrelated.mkdir()
         (unrelated / "SKILL.md").write_text("---\nname: my-personal-skill\n---\n", encoding="utf-8")
 
+        # An older install's copy of the retired adapt-evaluator (GH #840), and
+        # an agent of the operator's own: agentm ships no agent, so neither is
+        # carried into the Antigravity plugin.
         agents_dir = self.prefix / "agents"
         agents_dir.mkdir()
-        (agents_dir / "adapt-evaluator.md").symlink_to(_REPO / "harness" / "agents" / "adapt-evaluator.md")
+        (agents_dir / "adapt-evaluator.md").write_text("---\nname: adapt-evaluator\ntools: Read\n---\nold\n", encoding="utf-8")
+        (agents_dir / "my-agent.md").write_text("---\nname: my-agent\n---\nmine\n", encoding="utf-8")
 
         self._emit()
         for name in ("console", "doctor", "memory"):
@@ -237,9 +241,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertLessEqual(len(mem_body.encode("utf-8")), emit._SKILL_BODY_LIMIT_BYTES)
         self.assertTrue((self.out / "skills" / "memory" / "references" / "SKILL.full.md").is_file())
 
-        agent_text = (self.out / "agents" / "adapt-evaluator.md").read_text(encoding="utf-8")
-        self.assertNotIn("\ntools:", agent_text)
-        self.assertNotIn("\nmodel:", agent_text)
+        self.assertFalse((self.out / "agents").exists())
 
 
 @unittest.skipIf(os.name == "nt", "bash hooks run through `sh -c` — POSIX only")
@@ -247,15 +249,11 @@ class _AgyFixture(unittest.TestCase):
     """The fake machine both chain test classes run on (it defines no tests itself)."""
 
     def setUp(self) -> None:
-        # mkdtemp + ignore_errors: the idle hook launches a detached chain.
+        # mkdtemp + ignore_errors, kept from when the idle hook launched a
+        # detached chain (retired 2026-12-12, GH #840).
         self.root = Path(tempfile.mkdtemp(prefix="agentm-agy-hooks-test-"))
         self.vault = self.root / "vault"
         (self.vault / "memory").mkdir(parents=True)
-        # Neutralize the detached idle chain, as the idle hook's own tests do.
-        desk = self.vault / "projects" / "agentm" / "desk"
-        desk.mkdir(parents=True)
-        (desk / "auto-orchestration-config.md").write_text(
-            "```settings\nenable_idle_chain = false\n```\n", encoding="utf-8")
         self.ws = self.root / "workspace"
         self.ws.mkdir()
         self.fake_home = self.root / "home"

@@ -2,7 +2,7 @@
 # resolve-python.sh — print the Python interpreter the memory hooks should run.
 #
 # THE CANONICAL RESOLVER. One implementation, sourced by nothing and executed
-# by everything: the four memory hooks call it through their own
+# by everything: the three memory hooks that run Python call it through their own
 # `_resolve_agentm_python()` bootstrap, and `scripts/machinery_doctor.py`'s
 # `memory-hook-interpreter` check delegates to this same script rather than
 # re-deriving the probe. A doctor that re-implemented the candidate list could

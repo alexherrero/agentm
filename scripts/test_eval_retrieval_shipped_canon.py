@@ -241,6 +241,26 @@ class MigratedPaths(unittest.TestCase):
             self.assertEqual(folded, "projects/agentm/trusted-sources.md")
             self.assertEqual(ev._remap_convergence(folded, vault), "projects/agentm/desk/trusted-sources.md")
 
+    def test_a_trims_path_follows_the_file_on_to_its_archive(self):
+        """Skill discovery retired on 2026-12-12 and its two source lists left
+        `desk/` for a dated folder in `completed/`. With only the archive on
+        disk, the gold set's path reaches it through every fold the score
+        loop runs; with nothing on disk it stays the gold set's path, casing folded."""
+        with tempfile.TemporaryDirectory() as td:
+            vault = Path(td)
+            for name in ("trusted-sources.md", "skill-discovery-sources.md"):
+                gold = f"Agent/memory/{name}"  # root-casing: the gold set's spelling
+                with mock.patch.object(ev, "_VAULT_ROOT", vault), \
+                        mock.patch.object(ev, "_ROOT_SPELLINGS", None):
+                    self.assertEqual(ev.resolve_expected({ev.EXPECTED_FIELD: [gold]})[0], [f"agent/memory/{name}"], name)
+                archive = vault / "projects" / "agentm" / "completed" / "skill-discovery-2026-12"
+                archive.mkdir(parents=True, exist_ok=True)
+                (archive / name).write_text("x", encoding="utf-8")
+                with mock.patch.object(ev, "_VAULT_ROOT", vault), \
+                        mock.patch.object(ev, "_ROOT_SPELLINGS", None):
+                    self.assertEqual(ev.resolve_expected({ev.EXPECTED_FIELD: [gold]}),
+                                     ([f"projects/agentm/completed/skill-discovery-2026-12/{name}"], []), name)
+
     def test_purged_and_held_rows_do_not_enter_the_table(self):
         with tempfile.TemporaryDirectory() as td:
             root = self._root(Path(td))
