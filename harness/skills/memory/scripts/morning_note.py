@@ -361,6 +361,7 @@ class Night:
     lessons_last: Optional[float] = None  # when it last ran, tonight or not
     backlog: list = field(default_factory=list)  # the compile's nightly backlog records (task 227)
     quota: Optional[dict] = None    # the dreaming run's share of each weekly quota
+    ledger_night: Optional[dict] = None  # the spend ledger's record of the night (task 229)
 
 
 # The reasons a cycle gives whatever the hour, because it reads the switch and
@@ -525,11 +526,11 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
     try:
         budget_dir = Path(engine_dir) / dreaming_budget.STATE_SUBDIR
         night.backlog = dreaming_budget.read_backlog(budget_dir / dreaming_budget.BACKLOG)
-        night.quota = dreaming_budget.report(
-            now, nights=dreaming_budget.read_ledger_nights(runner_dir), state=budget_dir,
-            night_at=start)
+        nights = dreaming_budget.read_ledger_nights(runner_dir)
+        night.quota = dreaming_budget.report(now, nights=nights, state=budget_dir, night_at=start)
+        night.ledger_night = nights.get(dreaming_budget.night_of(start))
     except Exception:
-        night.backlog, night.quota = [], None
+        night.backlog, night.quota, night.ledger_night = [], None, None
     try:
         status = ask(["status"]) or {}
         night.queue = (status.get("health") or {}).get("queue") or {}
@@ -1161,6 +1162,44 @@ def quota_lines(night: Night) -> list:
     return out
 
 
+# The spend ledger's name for a memory-daemon call: `agentmd <job>` (task 229).
+DAEMON_CHECK = "agentmd "
+
+
+def ledger_line(night: Night) -> list:
+    """The spend ledger's night in one line, the daemon's share split out (task 229).
+
+    Everything the nightly run spent on Claude is booked in the ledger: the
+    checks, the lesson compile, the field brief, and since task 229 the memory
+    daemon's jobs, each under `agentmd <job>`. In quota mode the night's cap is
+    its share of the Claude week, and the line names it.
+    """
+    n = night.ledger_night
+    if not isinstance(n, dict):
+        return []
+    by = n.get("by_check") or {}
+    spent = float(n.get("spent_usd") or 0)
+    if not spent and not by:
+        return []
+    daemon = {k[len(DAEMON_CHECK):]: float(v or 0) for k, v in by.items() if k.startswith(DAEMON_CHECK)}
+    line = f"- The spend ledger, last night: ${spent:,.2f}"
+    if (night.quota or {}).get("mode") == "quota" and n.get("cap_usd") is not None:
+        line += f" of the night's ${float(n['cap_usd']):,.2f} share of the Claude week"
+    if daemon:
+        share = sum(daemon.values())
+        jobs = " · ".join(f"{JOB_NAMES.get(j, j)} ${u:,.2f}" for j, u in sorted(daemon.items()))
+        line += (f" · the memory daemon ${share:,.2f} ({jobs}) · everything else "
+                 f"${max(0.0, spent - share):,.2f}")
+    else:
+        line += " · none of it the memory daemon's"
+    stops = [s for s in (n.get("stops") or {}).values()
+             if isinstance(s, dict) and str(s.get("check", "")).startswith(DAEMON_CHECK)]
+    if stops:
+        times = sum(int(s.get("times") or 0) for s in stops)
+        line += f" · the budget deferred the daemon {times} time(s)"
+    return [line]
+
+
 def spend(night: Night) -> list:
     lines = []
     runs = night.tonight_runs
@@ -1189,6 +1228,7 @@ def spend(night: Night) -> list:
         lines.append(f"- Seven days: {sum(_tier_added(week).values()):,} tokens against "
                      f"the line · {_sum(night.week_runs, 'tokens'):,} processed across "
                      f"{len(week)} run(s) · ${cost:,.2f}")
+    lines += ledger_line(night)
     lines += quota_lines(night)
     if night.sessions and (night.sessions[0] > 0 or night.sessions[1] > 0):
         lines.append(f"- Sessions, the last day: ${night.sessions[0]:,.2f} across "

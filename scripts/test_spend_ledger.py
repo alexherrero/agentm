@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from unittest import mock
 
@@ -370,6 +371,103 @@ class QuotaMode(unittest.TestCase):
         t = led.tonight()
         self.assertEqual((t["spent_usd"], t["by_check"]), (1.5, {"lesson-compile": 1.5}))
         self.assertEqual(sl.Ledger(self.dir, cap=4.0, clock=lambda: self.now).left(), 2.5)
+
+
+class TheDaemonsCalls(unittest.TestCase):
+    """Task 229: the Go daemon's calls ask, settle and release through the CLI."""
+
+    # QuotaMode's scratch homes and pricing, without re-running its tests.
+    setUp = QuotaMode.setUp
+    price = QuotaMode.price
+    ledger = QuotaMode.ledger
+
+    def night(self):
+        return json.loads((self.dir / sl.LEDGER_NAME).read_text(encoding="utf-8"))["nights"]["2026-12-09"]
+
+    def test_in_quota_mode_a_call_holds_and_settles_its_cost_under_its_job(self):
+        self.price(2.0)
+        led = self.ledger()
+        ans = sl.daemon_ask(led, "agentmd classify-unfiled", model="opus")
+        self.assertTrue(ans["go"])
+        self.assertEqual((ans["mode"], ans["hold"]["usd"]), ("quota", sl.DAEMON_HOLD_USD))
+        self.now += 30
+        sl.daemon_settle(led, "agentmd classify-unfiled", ans["hold"], PRICED)
+        n = self.night()
+        self.assertEqual((n["spent_usd"], n["calls"], n["holds"]), (0.2, 1, {}))
+        self.assertEqual(n["by_check"], {"agentmd classify-unfiled": 0.2})
+        self.assertEqual(n["last_at"] - n["first_at"], 30)
+
+    def test_in_fallback_a_call_runs_unheld_and_is_recorded(self):
+        led = self.ledger()
+        ans = sl.daemon_ask(led, "agentmd crystallize")
+        self.assertEqual((ans["go"], ans["mode"], ans["hold"]), (True, "fallback", None))
+        sl.daemon_settle(led, "agentmd crystallize", None, PRICED)
+        self.assertEqual(self.night()["by_check"], {"agentmd crystallize": 0.2})
+
+    def test_a_spent_night_refuses_and_the_stop_is_recorded(self):
+        self.price(2.0)
+        self.dir.mkdir(parents=True)
+        (self.dir / sl.LEDGER_NAME).write_text(json.dumps({"nights": {
+            "2026-12-09": {"spent_usd": 19.98}}}), encoding="utf-8")
+        ans = sl.daemon_ask(self.ledger(), "agentmd judge-ideas")
+        self.assertFalse(ans["go"])
+        self.assertEqual((ans["why"], ans["floor"]), (sl.BUDGET, False))
+        self.assertIn("share of the Claude week", ans["message"])
+        self.assertIn("agentmd judge-ideas: budget", self.night()["stops"])
+
+    def test_a_week_at_the_floor_refuses_and_says_floor(self):
+        row = {"t": self.now - 600, "session_id": "s", "cost_usd": 1.0,
+               "seven_day": {"pct": 92.0, "resets_at": 1_800_000_000}}
+        self.snaps.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        ans = sl.daemon_ask(self.ledger(), "agentmd classify-unfiled")
+        self.assertFalse(ans["go"])
+        self.assertTrue(ans["floor"])
+        self.assertIn("floor", ans["message"])
+
+    def test_an_unreadable_ledger_refuses_in_quota_mode(self):
+        self.price(2.0)
+        led = self.ledger()
+        self.assertEqual(led.mode, "quota")
+        (self.dir).mkdir(parents=True, exist_ok=True)
+        (self.dir / sl.LEDGER_NAME).write_text("not json", encoding="utf-8")
+        ans = sl.daemon_ask(led, "agentmd x")
+        self.assertEqual((ans["go"], ans["why"]), (False, sl.NO_PRICE))
+
+    def test_a_failed_call_counts_its_hold(self):
+        self.price(2.0)
+        led = self.ledger()
+        hold = sl.daemon_ask(led, "agentmd classify-unfiled")["hold"]
+        self.assertEqual(sl.daemon_settle(led, "agentmd classify-unfiled", hold, None, failed=True),
+                         sl.DAEMON_HOLD_USD)
+        self.assertIsNone(self.night()["unpriced"])
+
+    def cli(self, *args, stdin=""):
+        return subprocess.run([sys.executable, str(_HEALTH / "spend_ledger.py"), *args],
+                              input=stdin, capture_output=True, text=True, encoding="utf-8")
+
+    def test_the_cli_round_trip_asks_settles_and_releases(self):
+        # The CLI runs on the real clock: price the week then, and read tonight's key.
+        self.now = time.time()
+        self.price(2.0)
+        state = pathlib.Path(os.environ["AGENTM_RUNNER_HOME"]) / "state"
+        p = self.cli("ask", "--check", "agentmd classify-unfiled", "--model", "opus")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        ans = json.loads(p.stdout)
+        self.assertTrue(ans["go"], ans)
+        p = self.cli("settle", "--check", "agentmd classify-unfiled", "--hold", json.dumps(ans["hold"]),
+                     stdin=json.dumps(PRICED))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout), {"counted_usd": 0.2})
+        ans2 = json.loads(self.cli("ask", "--check", "agentmd classify-unfiled").stdout)
+        p = self.cli("release", "--hold", json.dumps(ans2["hold"]))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        n = json.loads((state / sl.LEDGER_NAME).read_text(encoding="utf-8"))["nights"][sl.night_of(self.now)]
+        self.assertEqual((n["spent_usd"], n["holds"]), (0.2, {}))
+
+    def test_the_cli_exits_non_zero_on_a_malformed_hold(self):
+        p = self.cli("release", "--hold", "{not json")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("spend ledger:", p.stderr)
 
 
 if __name__ == "__main__":

@@ -68,6 +68,13 @@ type Caller struct {
 	Job string
 	// Meter, when set, is told what every call spent.
 	Meter *Meter
+	// Spend, when set, is the dreaming budget (gate.go): asked before every
+	// call, told what it cost after. A refused call is not made and returns a
+	// *DeferredError. Copied by With, so the judge and every route a night
+	// takes spend from the same budget.
+	Spend SpendGate
+	// SpendErr, when set, hears about a booking that failed after the call ran.
+	SpendErr func(error)
 }
 
 // Route is where one call runs: the model the tier table chose and the tier
@@ -301,6 +308,12 @@ func (c *Caller) Call(ctx context.Context, prompt string) (string, error) {
 		return "", fmt.Errorf("enrich: neutral working directory: %w", err)
 	}
 
+	// The dreaming budget first: a refused call is never started.
+	hold, gated, err := c.ask(ctx)
+	if err != nil {
+		return "", err
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 
@@ -310,7 +323,16 @@ func (c *Caller) Call(ctx context.Context, prompt string) (string, error) {
 	cmd.Stderr = &stderr
 
 	runErr := cmd.Run()
+	if gated && cmd.ProcessState == nil {
+		// The process never started (no binary, a cancelled context): nothing
+		// was spent, so the hold goes back rather than counting in full.
+		c.release(ctx, hold)
+		gated = false
+	}
 	if runErr != nil && ctx.Err() != nil {
+		if gated {
+			c.settle(ctx, hold, Usage{Calls: 1}, false)
+		}
 		c.record(Usage{Calls: 1}, runErr)
 		return "", fmt.Errorf("enrich: call timed out after %s: %w", c.Timeout, ctx.Err())
 	}
@@ -319,6 +341,11 @@ func (c *Caller) Call(ctx context.Context, prompt string) (string, error) {
 	// or a usage limit comes back as an envelope with `is_error` set, and its
 	// `result` is the only place the reason is written.
 	text, usage, perr := parseEnvelope(stdout.String())
+	if gated {
+		// An envelope with usage in it is an answered call, whatever its exit:
+		// the ledger books its cost. Without one the hold counts in full.
+		c.settle(ctx, hold, usage, usage.Calls > 0)
+	}
 	if runErr != nil {
 		// A non-zero exit with an empty stderr is common enough here — usage
 		// limits come back that way — that reporting only stderr produced 132

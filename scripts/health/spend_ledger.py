@@ -2,8 +2,9 @@
 """One spend ledger for every Claude-driven nightly call, and one cap a night.
 
 AgentM's scheduled checks (the recall judge, and the canary, card grading and
-dreaming check that follow it), the lesson compile and the field brief call a
-model. They share one cap a night at list price. The cap is the night's share of
+dreaming check that follow it), the lesson compile, the field brief and the
+memory daemon's jobs (task 229) call a model. They share one cap a night at
+list price. The cap is the night's share of
 the Claude subscription week (task 227): `dreaming.quota_week_pct` percent
 (default 10) of the week over any rolling seven days in total, less what the
 run used in the six nights before, turned into list dollars with the price of
@@ -44,7 +45,8 @@ check_spend_cap_usd` in `.agentm-config.json`, else 10 dollars: the fallback
 cap, used only while the Claude week has no price.
 
 `python3 -m health.spend_ledger` prints tonight's spending, the cap and each
-stop; `--json` prints the same as one JSON object.
+stop; `--json` prints the same as one JSON object. `ask`, `settle` and
+`release` are the memory daemon's way in (see "the memory daemon's calls").
 """
 from __future__ import annotations
 
@@ -447,7 +449,90 @@ def guarded(caller: Callable, ledger: Ledger, check: str, *, hold_usd: float) ->
     return call
 
 
+# ── the memory daemon's calls ────────────────────────────────────────────────
+#
+# The Go daemon's jobs (enrichment and its judge, crystallize, judge-ideas,
+# restated, the tiers audit) call `claude -p` too, and since task 229 they spend
+# from this ledger like everything else at night. They reach it through the
+# `ask`, `settle` and `release` commands below, one process per step, so this
+# module stays the only code that reads or writes the ledger and works out the
+# cap. The policy is the compile's: in quota mode a call holds its most and
+# settles what it cost; in fallback the daemon's own token lines bound it and
+# the ledger books what it spent.
+
+DAEMON_HOLD_USD = 0.75   # the compile's per-call hold
+DAEMON_MIN_USD = 0.05    # less than this left tonight, and no daemon call starts
+
+
+def daemon_ask(ledger: Ledger, check: str, *, model: str = "", usd: float = DAEMON_HOLD_USD) -> dict:
+    """May one daemon call run? `{"go": True, "hold": ...}` or `{"go": False, ...}`.
+
+    `hold` is None outside quota mode: the call runs under the daemon's own
+    limits and `daemon_settle` books it with `record()`. A refusal is recorded
+    in the night's stops and says whether the floor caused it.
+    """
+    floor = bool((ledger.allowance or {}).get("floor_hit"))
+    if ledger.mode != "quota":
+        return {"go": True, "mode": ledger.mode, "hold": None, "note": ledger.note}
+    try:
+        left = ledger.left()
+        want = min(float(usd), left)
+        # Too little left for a call: ask for the minimum anyway, so the
+        # refusal lands in the night's stops like every other.
+        hold = ledger.ask(check, want if want >= DAEMON_MIN_USD else DAEMON_MIN_USD, model=model)
+    except Stopped as exc:
+        message = ledger.note if floor and ledger.note else str(exc)
+        return {"go": False, "mode": ledger.mode, "why": exc.why, "floor": floor, "message": message}
+    return {"go": True, "mode": ledger.mode, "hold": hold, "left_usd": round(left, 4)}
+
+
+def daemon_settle(ledger: Ledger, check: str, hold: Optional[dict], envelope, *, failed: bool = False) -> float:
+    """Book one daemon call: settle its hold, or with none record what it cost."""
+    if hold:
+        return ledger.settle(hold, envelope, answered=not failed and bool(envelope))
+    return ledger.record(check, (cost_of(envelope) if not failed else None) or 0.0)
+
+
+def _daemon_main(argv) -> int:
+    ap = argparse.ArgumentParser(prog="spend_ledger.py",
+                                 description="The memory daemon's side of the ledger: one JSON answer on stdout.")
+    sub = ap.add_subparsers(dest="command", required=True)
+    a = sub.add_parser("ask", help="may one call run, and its hold")
+    a.add_argument("--check", required=True)
+    a.add_argument("--model", default="")
+    a.add_argument("--usd", type=float, default=DAEMON_HOLD_USD)
+    s = sub.add_parser("settle", help="book one call; its envelope JSON on stdin")
+    s.add_argument("--check", required=True)
+    s.add_argument("--hold", default="")
+    s.add_argument("--failed", action="store_true")
+    r = sub.add_parser("release", help="give back a hold whose call never ran")
+    r.add_argument("--hold", required=True)
+    args = ap.parse_args(argv)
+    try:
+        if args.command == "ask":
+            out = daemon_ask(Ledger(), args.check, model=args.model, usd=args.usd)
+        elif args.command == "settle":
+            hold = json.loads(args.hold) if args.hold else None
+            text = sys.stdin.read().strip()
+            envelope = json.loads(text) if text else None
+            # A hold settles against its own night's cap, so it needs no
+            # allowance worked out; a record writes tonight's cap and does.
+            led = Ledger(cap=0.0) if hold else Ledger()
+            out = {"counted_usd": daemon_settle(led, args.check, hold, envelope, failed=args.failed)}
+        else:
+            Ledger(cap=0.0).release(json.loads(args.hold))
+            out = {"released": True}
+    except (Stopped, ValueError, OSError, KeyError, TypeError) as exc:
+        print(f"spend ledger: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in ("ask", "settle", "release"):
+        return _daemon_main(argv)
     ap = argparse.ArgumentParser(description="Tonight's spending by AgentM's checks.")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)

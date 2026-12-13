@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The memory daemon spends from the dreaming budget** (task 229). Enrichment and its faithfulness judge, crystallize and its recheck, judge-ideas, restated and the tier audit now ask the spend ledger before every model call and book what it cost after, under `agentmd <job>`, so the 10% weekly share counts the whole nightly run. When the night's share is spent or the Claude week is at its floor, the call is not made: the job stops, says `stopped by the dreaming budget (…)` or `…the dreaming budget's floor (…)`, and exits 0, and the work waits for a later night. A ledger that cannot answer refuses the call too. `spend_ledger.py` gains `ask`, `settle` and `release` for the daemon; `AGENTM_SPEND_LEDGER` names the ledger, and `off` runs unbooked and says so. The morning note's spend section adds a line for the ledger's night with the daemon's share split out by job.
+
 ### Removed
 
 - **Skill discovery** ([#840](https://github.com/alexherrero/agentm/issues/840)). The scan that fetched a list of web pages for new skills, the step that staged candidates, the `adapt-evaluator` agent that filed them in a watchlist, and the idle chain that ran them are gone, with `/memory discover-skills` and `/memory adapt-skills`. Nothing had been filed since forward learning retired, and on a fresh install the first session start fetched four web pages and wrote two notes into the new vault. The weekly field brief covers new skills. The session-start briefing now reports only the memories waiting for review; a release no longer runs a discovery step; the plugin ships no agent; and five settings that only skill discovery read are dropped (a settings note that still has them loads as before). The `memory-reflect-idle` hook stays and only clears old session markers. An update from an older install still moves its link to the agent into the backup.

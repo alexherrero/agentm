@@ -792,6 +792,9 @@ type Plan struct {
 	Deferred int      `json:"deferred"`
 	Rows     []Row    `json:"rows"`
 	Errors   []string `json:"errors,omitempty"`
+	// StoppedBy is set when the dreaming budget refused a call (task 229);
+	// every remark from there on is deferred like those past the cap.
+	StoppedBy string `json:"stopped_by,omitempty"`
 	// Intents are the writes, memory-root-relative, for dreaming.ApplyIntents.
 	Intents []dreaming.Intent `json:"-"`
 	// Writes names, per intent, the remark keys it carries.
@@ -917,11 +920,17 @@ func Decide(opt Options, st *State) (Plan, error) {
 			st.Verdicts[key] = j
 			plan.Removed++
 		case opt.Call == nil:
-		case plan.Calls >= cap:
+		case plan.Calls >= cap || plan.StoppedBy != "":
 			plan.Deferred++
 		default:
 			plan.Calls++
 			out, err := opt.Call(Prompt(r, cards))
+			if why, stop := budgetStop(err); stop {
+				plan.Calls--
+				plan.Deferred++
+				plan.StoppedBy = why
+				break
+			}
 			if err == nil {
 				var v Verdict
 				if v, err = ParseVerdict(out); err == nil {
@@ -1105,4 +1114,15 @@ func MarkApplied(plan *Plan, st *State, appliedRels []string, now time.Time) []s
 		}
 	}
 	return written
+}
+
+// budgetStop is the dreaming budget's reason when it refused a call (task
+// 229): the caller's error carries a StoppedBy phrase. Matched by method
+// rather than by type, so this package needs nothing from the caller's.
+func budgetStop(err error) (string, bool) {
+	var d interface{ StoppedBy() string }
+	if errors.As(err, &d) {
+		return d.StoppedBy(), true
+	}
+	return "", false
 }

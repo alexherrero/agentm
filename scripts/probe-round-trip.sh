@@ -99,6 +99,10 @@ AGENTMD="$WORK/agentmd"
 # out to `claude`, which reads its credentials from the real home directory, and
 # an isolation that hides those turns the model call into "Not logged in".
 export AGENTMD AGENTM_STATE_DIR="$WORK"
+# The enrichment half is a real model call, so it spends from the dreaming
+# budget like any other (task 229): through this checkout's spend ledger, not
+# whichever release is installed.
+export AGENTM_SPEND_LEDGER="$REPO/scripts/health/spend_ledger.py"
 export WITH_ENRICH EMBEDDER_URL EMBED_MODEL
 mkdir -p "$WORK/vault/standards"
 

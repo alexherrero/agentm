@@ -344,6 +344,9 @@ func newAuditCalls(strong, judge string, lines io.Writer) *auditCalls {
 	judged.Meter = meter
 	judged.SystemPrompt = auditJudgeSystemPrompt
 	judged.Tier = auditMeterJudge
+	// The dreaming budget (task 229): the audit's calls spend from the same
+	// share of the week, and a refusal stops it early like its fuse does.
+	attachSpend(os.Stderr, tier, judged)
 	return &auditCalls{
 		ask: func(ctx context.Context, r enrich.Route, label, prompt string) (string, error) {
 			return tier.With(r, label).Call(ctx, prompt)

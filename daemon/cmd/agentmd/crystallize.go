@@ -47,6 +47,8 @@ type crystallizeRun struct {
 	Errors       []string                `json:"errors,omitempty"`
 	ElapsedSec   float64                 `json:"elapsed_seconds"`
 	DryRun       bool                    `json:"dry_run,omitempty"`
+	// StoppedBy is set when the dreaming budget refused a call (task 229).
+	StoppedBy string `json:"stopped_by,omitempty"`
 	// Recheck is a `-recheck` run's findings: per lesson, the stamped cards it
 	// is true of and the ones it releases (#749).
 	Recheck []crystallize.RecheckLesson `json:"recheck,omitempty"`
@@ -158,6 +160,10 @@ func cmdCrystallize(args []string) error {
 	caller.Label = string(tiers.Crystallize)
 	caller.Job = string(tiers.Crystallize)
 	caller.SystemPrompt = crystallize.SystemPrompt
+	if !*dryRun {
+		// The dreaming budget (task 229): every call asks the spend ledger.
+		attachSpend(os.Stderr, caller)
+	}
 
 	started := time.Now()
 	now := started
@@ -187,7 +193,7 @@ func cmdCrystallize(args []string) error {
 		Usage: meter.ByTier(), ByJob: meter.ByJob(),
 		Lessons: rep.Lessons, Skipped: rep.Skipped, NearMisses: rep.NearMisses,
 		Linked: rep.Linked, Errors: rep.Errors, ElapsedSec: time.Since(started).Seconds(),
-		DryRun: rep.DryRun,
+		DryRun: rep.DryRun, StoppedBy: rep.StoppedBy,
 	}
 	// A dry run leaves no record: the file is the night's spend ledger, and a
 	// zero-cost line in it would dilute the seven-day total with runs that were
@@ -225,6 +231,9 @@ func cmdCrystallize(args []string) error {
 	for _, e := range rep.Errors {
 		fmt.Printf("  error: %s\n", e)
 	}
+	if rep.StoppedBy != "" {
+		fmt.Printf("  stopped by %s — the recurrences after it wait for the next run\n", rep.StoppedBy)
+	}
 	// The runner reads a job's cost from the last line of stdout.
 	blob, err := json.Marshal(map[string]any{
 		"total_cost_usd": rec.TotalCostUSD,
@@ -245,13 +254,18 @@ func cmdCrystallize(args []string) error {
 func runRecheck(cfg *config.Config, caller *enrich.Caller, meter *enrich.Meter, route tiers.Routing,
 	dryRun bool, cap int, only []string, asJSON bool, now time.Time) error {
 	root := crystallizeMemoryRoot(cfg)
+	stoppedBy := ""
 	call := func(prompt string) (string, error) {
 		if dryRun {
 			return "", fmt.Errorf("dry run: no call made")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), caller.Timeout)
 		defer cancel()
-		return caller.Call(ctx, prompt)
+		out, err := caller.Call(ctx, prompt)
+		if d, ok := enrich.Deferral(err); ok && stoppedBy == "" {
+			stoppedBy = d.StoppedBy()
+		}
+		return out, err
 	}
 	caller.SystemPrompt = "You check which notes a written lesson is actually true of. Answer with one JSON object and nothing else."
 	found, acts, err := crystallize.PlanRecheckOnly(root, call, cap, only)
@@ -261,7 +275,8 @@ func runRecheck(cfg *config.Config, caller *enrich.Caller, meter *enrich.Meter, 
 	total := meter.Total()
 	rec := crystallizeRun{At: now.UTC(), Job: string(tiers.Crystallize), Model: route.Model,
 		Tier: string(route.Tier), Why: route.Why, ModelCalls: total.Calls, Tokens: total.Added(),
-		TotalCostUSD: total.CostUSD, Usage: meter.ByTier(), ByJob: meter.ByJob(), Recheck: found, DryRun: dryRun}
+		TotalCostUSD: total.CostUSD, Usage: meter.ByTier(), ByJob: meter.ByJob(), Recheck: found, DryRun: dryRun,
+		StoppedBy: stoppedBy}
 	manifest := ""
 	if !dryRun {
 		if err := appendCrystallizeRun(cfg, rec); err != nil {
@@ -307,6 +322,9 @@ func runRecheck(cfg *config.Config, caller *enrich.Caller, meter *enrich.Meter, 
 		}
 	}
 	fmt.Printf("crystallize -recheck: %d lesson(s) asked, %d card(s) to release, %d act(s)\n", len(found), released, len(acts))
+	if stoppedBy != "" {
+		fmt.Printf("  stopped by %s — the lessons after it wait for the next run\n", stoppedBy)
+	}
 	if manifest != "" {
 		fmt.Printf("  manifest %s\n  check it: agentmdream apply -manifest %s\n", manifest, manifest)
 	}

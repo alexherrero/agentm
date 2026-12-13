@@ -1213,5 +1213,41 @@ class TheDreamingBudget(_Night):
         self.assertIn("$1.20 of tonight's $14.00 share of the Claude week", line)
 
 
+class TheDaemonsShareOfTheLedger(_Night):
+    """Task 229: the spend section splits the memory daemon's share of the ledger out."""
+
+    price_the_week = TheDreamingBudget.price_the_week
+
+    def ledger(self, night):
+        (self.runner / "spend-ledger.json").write_text(json.dumps({"nights": {"2026-09-11": night}}),
+                                                     encoding="utf-8")
+
+    def test_the_spend_section_splits_the_daemon_from_the_rest(self):
+        self.ledger({"spent_usd": 3.4, "cap_usd": 10.0, "by_check": {
+            "agentmd classify-unfiled": 1.5, "agentmd enrich": 0.4, "lesson-compile": 1.5},
+            "stops": {"agentmd classify-unfiled: budget": {"check": "agentmd classify-unfiled",
+                                                          "why": "budget", "times": 1}}})
+        text, *_ = self.build()
+        self.assertIn("- The spend ledger, last night: $3.40 · the memory daemon $1.90 "
+                      "(enrichment deep $1.50 · enrich $0.40) · everything else $1.50 · "
+                      "the budget deferred the daemon 1 time(s)", text)
+
+    def test_in_quota_mode_the_line_names_the_nights_share(self):
+        self.price_the_week(3.0)
+        self.ledger({"spent_usd": 3.0, "cap_usd": 6.0, "by_check": {"agentmd crystallize": 3.0}})
+        text, *_ = self.build()
+        self.assertIn("- The spend ledger, last night: $3.00 of the night's $6.00 share of the Claude week "
+                      "· the memory daemon $3.00 (crystallize $3.00) · everything else $0.00", text)
+
+    def test_a_night_without_the_daemon_says_so(self):
+        self.ledger({"spent_usd": 1.0, "by_check": {"lesson-compile": 1.0}})
+        text, *_ = self.build()
+        self.assertIn("- The spend ledger, last night: $1.00 · none of it the memory daemon's", text)
+
+    def test_no_ledger_no_line(self):
+        text, *_ = self.build()
+        self.assertNotIn("The spend ledger, last night", text)
+
+
 if __name__ == "__main__":
     unittest.main()
