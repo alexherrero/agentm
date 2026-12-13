@@ -341,6 +341,13 @@ func (p *Pass) run(ctx context.Context, req Request) (Outcome, error) {
 	out.Neighbours = req.Neighbours
 
 	body, err := p.call(ctx, req)
+	if _, deferred := Deferral(err); deferred {
+		// The dreaming budget refused the call before it started: no call, no
+		// failure. The batch stops on it and the note waits for a later night.
+		out.Elapsed = time.Since(started)
+		out.Reason = err.Error()
+		return out, err
+	}
 	out.Calls = 1
 	p.calls.Add(1)
 	if err != nil {

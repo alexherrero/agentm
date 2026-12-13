@@ -248,6 +248,16 @@ func (p *Pass) RunBatch(ctx context.Context, list Lister, write Writer,
 				Rel: cand.Rel, Raw: cand.Raw, Trigger: TriggerBatch,
 			})
 			rep.Calls += out.Calls
+			// The dreaming budget refused a call for this note (task 229). A
+			// deferral, not a failure: the run stops, the cursor stays before
+			// the note so the next run takes it first, and nothing counts
+			// towards the fuse.
+			if d, deferred := Deferral(err); deferred {
+				rep.Considered--
+				rep.StoppedBy = d.StoppedBy()
+				rep.Deferred = true
+				break
+			}
 			// The cursor advances past every note this run *finished*, whatever
 			// the outcome. Advancing only past successes would make a note that
 			// reliably fails the permanent head of the queue, and every later run
