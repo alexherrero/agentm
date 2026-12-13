@@ -126,6 +126,79 @@ class TheDiscovery(Scratch):
         self.assertEqual(crr.newest(files, now=NOW), [f])
 
 
+def structured(ran: str, reason: str = "", passes: bool = True) -> str:
+    """A record as crickets' loop_record.py writes it since task 231: no marker text, a structured field."""
+    return json.dumps({"version": 1, "passes": [{"name": "correctness", "reviewer": "cross-review",
+                                                 "rounds": []}] if passes else [],
+                       "cross_review": {"ran": ran, "reason": reason}})
+
+
+class TheStructuredField(Scratch):
+    def test_a_self_review_record_counts_as_degraded_with_no_marker_text(self):
+        f = self.record(self.projects / "repo" / "tasks" / "012-x", structured("self-review", "agy timed out"))
+        self.assertNotIn(crr.MARKER, f.read_text(encoding="utf-8"))
+        self.assertEqual(crr.count([f]), (1, 1))
+
+    def test_a_cross_model_record_is_clean(self):
+        f = self.record(self.repo / ".harness", structured("cross-model"))
+        self.assertEqual(crr.count([f]), (0, 1))
+
+    def test_none_with_review_passes_is_degraded_and_none_without_any_is_not_a_review(self):
+        a = self.record(self.repo / ".harness", structured("none", "no review ran"))
+        b = self.record(self.repo / ".harness", structured("none", "no review at this size", passes=False))
+        self.assertEqual(crr.count([a, b]), (1, 1))
+
+    def test_the_field_wins_over_the_marker_text(self):
+        clean_with_marker = json.dumps({"passes": [{"name": "c"}], "note": crr.MARKER,
+                                        "cross_review": {"ran": "cross-model", "reason": ""}})
+        f = self.record(self.repo / ".harness", clean_with_marker)
+        self.assertEqual(crr.count([f]), (0, 1))
+
+    def test_an_old_record_falls_back_to_the_marker(self):
+        a = self.record(self.repo / ".harness", DEGRADED_TEXT)
+        b = self.record(self.repo / ".harness", CLEAN_TEXT)
+        c = self.record(self.repo / ".harness", "not json " + crr.MARKER)
+        self.assertEqual(crr.count([a, b, c]), (2, 3))
+
+    def test_a_malformed_field_falls_back_to_the_marker(self):
+        f = self.record(self.repo / ".harness", json.dumps({"cross_review": {"ran": "maybe"}, "passes": []}))
+        self.assertEqual(crr.count([f]), (0, 1))
+
+    def test_records_with_no_review_do_not_crowd_the_window(self):
+        for _ in range(12):
+            self.record(self.repo / ".harness", structured("none", "no review at this size", passes=False))
+        self.many(0, 3)
+        status, detail = self.measure()
+        self.assertEqual(status, "OK")
+        self.assertIn("0 of the newest 3", detail)
+
+    def test_degraded_vault_task_records_are_counted_in_the_row(self):
+        for i in range(4):
+            self.record(self.projects / "repo" / "tasks" / ("%03d-x" % i), structured("self-review", "agy missing"))
+        self.record(self.projects / "repo" / "completed" / "tasks" / "009-y", structured("cross-model"))
+        status, detail = self.measure()
+        self.assertEqual(status, "WARN")
+        self.assertIn("4 of the newest 5", detail)
+
+
+class TheDoctorRow(Scratch):
+    """The doctor row reads the vault's task folders when it is given the projects dir."""
+
+    def test_the_row_counts_a_degraded_record_found_in_a_vault_task_folder(self):
+        import machinery_doctor as md  # noqa: PLC0415
+        for i in range(3):
+            self.record(self.projects / "repo" / "tasks" / ("%03d-x" % i), structured("self-review", "agy missing"))
+        c = md.check_cross_review_fallback_rate(repos=[("repo", self.repo)], projects_dir=self.projects, now=NOW)
+        self.assertEqual(c.status, "WARN")
+        self.assertIn("3 of the newest 3", c.detail)
+
+    def test_without_the_projects_dir_the_same_records_are_not_found(self):
+        import machinery_doctor as md  # noqa: PLC0415
+        self.record(self.projects / "repo" / "tasks" / "001-x", structured("self-review", "agy missing"))
+        self.assertEqual(crr.measure(repos=[("repo", self.repo)], projects_dir=None, now=NOW)[0], "UNVERIFIED")
+        self.assertTrue(callable(md.check_cross_review_fallback_rate))
+
+
 isolate_module(globals())
 
 if __name__ == "__main__":
