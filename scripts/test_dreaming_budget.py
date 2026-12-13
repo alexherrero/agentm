@@ -403,3 +403,67 @@ class TestReport(Scratch):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFloor(Scratch):
+    """Task 228: dreaming stops on a quota whose week has 10% or less left."""
+
+    HYDROGEN = "Gemini 4 Hydrogen (Medium)"
+
+    def priced(self, last_pct, price=2.0, n=4):
+        rows = [snap(NOW - 10 * HOUR + i * 600, last_pct - n + i, 1.0 + i * price) for i in range(n + 1)]
+        return rows
+
+    def test_default_floor_is_ten_and_a_typo_keeps_it(self):
+        self.assertEqual(db.floor_pct(), 10.0)
+        self.config(**{db.FLOOR_KEY: "five"})
+        self.assertEqual(db.floor_pct(), 10.0)
+        self.config(**{db.FLOOR_KEY: 5})
+        self.assertEqual(db.floor_pct(), 5.0)
+
+    def test_an_antigravity_week_at_the_floor_has_no_room(self):
+        meter = db.AgyMeter(Usage(usage_json(gemini=0.10, third=0.50)), clock=lambda: NOW)
+        b = db.NightBudget(now=NOW, pct=10.0, claude={}, meter=meter, metered=True)
+        meter.start()
+        self.assertFalse(b.agy_room(self.HYDROGEN), "10% left is at the floor")
+        self.assertTrue(b.agy_floor_hit(self.HYDROGEN))
+        self.assertTrue(b.agy_room("Claude Sonnet 5.5"), "the other week is counted on its own")
+
+    def test_an_antigravity_week_above_the_floor_keeps_its_room(self):
+        meter = db.AgyMeter(Usage(usage_json(gemini=0.11)), clock=lambda: NOW)
+        b = db.NightBudget(now=NOW, pct=10.0, claude={}, meter=meter, metered=True)
+        meter.start()
+        self.assertTrue(b.agy_room(self.HYDROGEN))
+        self.assertFalse(b.agy_floor_hit(self.HYDROGEN))
+
+    def test_the_floor_is_read_again_after_each_digest(self):
+        meter = db.AgyMeter(Usage(usage_json(gemini=0.12), usage_json(gemini=0.095)), clock=lambda: NOW)
+        b = db.NightBudget(now=NOW, pct=10.0, claude={}, meter=meter, metered=True)
+        meter.start()
+        self.assertTrue(b.agy_room(self.HYDROGEN))
+        meter.measure(self.HYDROGEN, "digest")
+        self.assertFalse(b.agy_room(self.HYDROGEN))
+
+    def test_claude_allowance_never_plans_past_the_floor(self):
+        st = db.claude_status(NOW, nights={}, snaps=self.priced(86.0))  # 14% of the week left
+        self.assertEqual(st["mode"], "quota")
+        self.assertAlmostEqual(st["remaining_pct"], 14.0)
+        self.assertAlmostEqual(st["allowance_pct"], 4.0)
+        self.assertAlmostEqual(st["allowance_usd"], 8.0)
+        self.assertFalse(st["floor_hit"])
+
+    def test_claude_at_the_floor_gets_nothing_even_in_fallback(self):
+        st = db.claude_status(NOW, nights={}, snaps=[snap(NOW - HOUR, 92.0, 1.0)])
+        self.assertEqual(st["mode"], "fallback")
+        self.assertTrue(st["floor_hit"])
+        self.assertIn("floor", st["note"])
+
+    def test_a_week_that_reset_since_the_snapshot_has_no_floor(self):
+        st = db.claude_status(NOW, nights={}, snaps=[snap(NOW - HOUR, 95.0, 1.0, resets=NOW - 60)])
+        self.assertIsNone(st["remaining_pct"])
+        self.assertFalse(st["floor_hit"])
+
+    def test_the_morning_line_names_a_week_at_the_floor(self):
+        line = db.behind_sentence([{"waiting": 12, "oldest_days": 1.0, "deferred": 12, "budget_pct": 10,
+                                    "week": {db.GEMINI: {"pct": 1.2}}, "floor": [db.GEMINI], "floor_pct": 10}])
+        self.assertIn("the Gemini week is at the 10% floor", line)

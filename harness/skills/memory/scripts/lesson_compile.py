@@ -1874,6 +1874,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     dropped: list = []
     fresh_by: dict = {}
     deferred_agy = 0
+    floor_quotas = set()  # quotas whose week reached the floor tonight (task 227, the floor)
     deferred_claude = 0
     deferred_limit = 0
     agy_metered = bool(budget is not None and budget.metered)
@@ -1934,6 +1935,8 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                 # The night's share of the Antigravity week is spent: the slice
                 # waits, and that is not a failure.
                 deferred_agy += 1
+                if budget.agy_floor_hit(flash):
+                    floor_quotas.add(dreaming_budget.quota_for_model(flash))
                 leftover.setdefault(project, []).append(_defer(s, "budget", stamp_day))
                 continue
             d = digest_agy(s.get("text") or "", model=flash, runner=runner)
@@ -2005,6 +2008,11 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                "deferred_claude": deferred_claude, "deferred_agy": deferred_agy,
                "deferred_limit": deferred_limit, "claude_mode": night.ledger.mode if night.ledger else "fixed",
                "agy_metered": agy_metered, "budget_pct": budget.pct if budget else None}
+    if night.ledger and (night.ledger.allowance or {}).get("floor_hit"):
+        floor_quotas.add(dreaming_budget.CLAUDE)
+    if floor_quotas:
+        backlog["floor"] = sorted(floor_quotas)
+        backlog["floor_pct"] = budget.floor if budget else dreaming_budget.DEFAULT_FLOOR
     if budget is not None:
         try:
             backlog["week"] = dreaming_budget.report(now.timestamp())["week"]

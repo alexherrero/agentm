@@ -289,6 +289,10 @@ class Ledger:
             return configured_cap()
         self.allowance = st
         self.note = st.get("note", "")
+        if st.get("floor_hit"):
+            # The Claude week is at its floor: nothing tonight, in either mode.
+            self.mode = "quota"
+            return 0.0
         if st.get("mode") == "quota":
             self.mode = "quota"
             return float(st["allowance_usd"])
