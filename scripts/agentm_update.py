@@ -579,6 +579,14 @@ def claude_plugin(problems: List[str]) -> Optional[str]:
     return "on" if on else "off"
 
 
+# Hooks agentm shipped and no longer does. The plugin has no copy to name them,
+# so an older install's copy and settings.json entry would otherwise stay:
+# memory-reflect-idle's last job, clearing session markers nothing has written
+# since task 199, ended with it on 2026-12-12. A folder of one of these names is
+# agentm's by the same test as any hook's (its hook.md and script).
+_RETIRED_HOOKS = ("memory-reflect-idle",)
+
+
 def hook_names(root: Path) -> List[str]:
     hooks = root / "claude" / "agentm" / "hooks"
     return sorted(p.name for p in hooks.iterdir() if p.is_dir() and p.name != "lib")
@@ -656,7 +664,7 @@ def retire_old_install(root: Path, claude: Optional[str], agy_ok: bool, problems
     """Take an older install's entries out of ~/.claude, into ~/.agentm/backups,
     once what replaces each of them runs."""
     prefix = claude_prefix()
-    names = hook_names(root)
+    names = hook_names(root) + list(_RETIRED_HOOKS)
     plugin = root / "claude" / "agentm"
     backup = Path.home() / ".agentm" / "backups" / time.strftime("package-install-%Y%m%dT%H%M%S")
     settings = prefix / "settings.json"

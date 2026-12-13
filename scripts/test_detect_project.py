@@ -137,7 +137,7 @@ class TestSingleRules(unittest.TestCase):
             p = dp.detect(root)
             self.assertIn("R-vault-content", p.matched_rules)
             self.assertTrue(p.skills["memory"].auto_detected)
-            for h in ("memory-recall-session-start", "memory-reflect-idle"):
+            for h in ("memory-recall-session-start", "memory-reflect-stop"):
                 self.assertTrue(p.hooks[h].auto_detected)
 
     def test_vault_content_conventions_in_docs(self):

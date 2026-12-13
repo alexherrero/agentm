@@ -195,8 +195,6 @@ mode_hook_config() {
     "harness/hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh"
     "harness/hooks/memory-reflect-stop/memory-reflect-stop.sh"
   )
-  # memory-reflect-idle left this list on 2026-12-12 (GH #840): with the idle
-  # chain retired it only clears old markers and reads no vault or python.
 
   # Each of these is replicated verbatim across all three hooks rather than
   # sourced, because a hook is copied into an install as a standalone file.

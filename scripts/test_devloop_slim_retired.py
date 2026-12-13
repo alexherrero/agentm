@@ -107,7 +107,6 @@ KEPT_PATHS = (
     "harness/hooks/harness-context-session-start",
     "harness/hooks/memory-recall-prompt-submit",
     "harness/hooks/memory-recall-session-start",
-    "harness/hooks/memory-reflect-idle",
     "harness/hooks/memory-reflect-stop",
     "scripts/harness_memory.py",
 )

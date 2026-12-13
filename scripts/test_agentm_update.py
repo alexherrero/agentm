@@ -569,6 +569,24 @@ class TestHosts(_Case):
         self.ok()
         self.assertEqual(agent.read_text(), mine)
 
+    def test_a_retired_hooks_copy_and_entry_go_too(self) -> None:
+        # memory-reflect-idle retired on 2026-12-12: the release has no copy to
+        # name it, so the update has to know it by name.
+        self.old_install()
+        old = self.prefix / "hooks" / "memory-reflect-idle"
+        old.mkdir()
+        (old / "hook.md").write_text("---\nname: memory-reflect-idle\n---\n")
+        (old / "memory-reflect-idle.sh").write_text("exit 0\n")
+        data = json.loads((self.prefix / "settings.json").read_text())
+        data["hooks"]["SessionStart"].append({"matcher": ".*", "hooks": [
+            {"type": "command", "command": f"bash {old}/memory-reflect-idle.sh"}]})
+        (self.prefix / "settings.json").write_text(json.dumps(data))
+        self.ok()
+        self.assertFalse(os.path.lexists(old))
+        self.assertFalse(any("memory-reflect-idle" in c for c in self.commands()), self.commands())
+        backup = next((self.home / ".agentm" / "backups").iterdir())
+        self.assertTrue((backup / "hooks" / "memory-reflect-idle" / "hook.md").is_file())
+
     def test_the_plugin_replaces_the_old_install(self) -> None:
         self.old_install()
         self.ok()

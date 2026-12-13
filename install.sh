@@ -526,6 +526,9 @@ if [[ -L "$old_agent" ]]; then
 elif [[ -f "$old_agent" ]] && grep -q "name: adapt-evaluator" "$old_agent" && grep -q "adapt_skills.py" "$old_agent"; then
   rm -f "$old_agent"
 fi
+# A hook that retired is no longer copied, but an earlier run's copy would be
+# registered again below, and its settings.json entry would keep firing.
+python3 "$HARNESS_ROOT/scripts/retire_hooks.py" "$USER_INSTALL_PREFIX" || true
 # adapters/claude-code already nests commands/, skills/, agents/ as its own
 # immediate children, so it copies straight into the prefix.
 if [[ -d "$HARNESS_ROOT/adapters/claude-code" ]]; then

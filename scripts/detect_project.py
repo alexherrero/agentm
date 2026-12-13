@@ -77,7 +77,6 @@ ENABLEABLE_HOOKS: tuple[str, ...] = (
     "commit-on-stop",
     "memory-recall-session-start",
     "memory-recall-prompt-submit",
-    "memory-reflect-idle",
     "memory-reflect-stop",
 )
 
@@ -94,7 +93,6 @@ _GENERIC_DEFAULT = "enabled by default"
 _MEMORY_HOOKS: tuple[str, ...] = (
     "memory-recall-session-start",
     "memory-recall-prompt-submit",
-    "memory-reflect-idle",
     "memory-reflect-stop",
 )
 

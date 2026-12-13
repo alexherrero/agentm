@@ -155,9 +155,8 @@ class TestLookup(_Scratch):
             locate_agentm.locate({"HOME": str(self.home), "AGENTM_HOME": str(self.home / "gone")})
 
 
-# Hooks that look for nothing of agentm's beyond their own directory. The idle
-# hook joined when the idle chain retired (GH #840): it only clears old markers.
-_NO_LOOKUP = {"verify-dispatch", "memory-reflect-idle"}
+# Hooks that look for nothing of agentm's beyond their own directory.
+_NO_LOOKUP = {"verify-dispatch"}
 
 
 class TestEveryHookUsesIt(unittest.TestCase):

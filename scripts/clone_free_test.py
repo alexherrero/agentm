@@ -151,7 +151,6 @@ class Run:
         (harness / ".project-mode").write_text("local\n", encoding="utf-8")
         (harness / "PLAN.md").write_text("# Plan: fixture\n", encoding="utf-8")
         (harness / "progress.md").write_text("2026-01-01 started\n", encoding="utf-8")
-        (harness / "session-id-old.start").write_text("session_id: old\n", encoding="utf-8")
         # The vault as it is kept: a git repository, which the worktree guard asks about.
         self.sh(["git", "init", "-q", self.vault])
         pinned = self.vault / "standards"
@@ -209,14 +208,13 @@ class Run:
                         for p in (self.home / ".local" / "state" / "agentm").rglob("*.jsonl")),
                     "memory-recall-prompt-submit": lambda: CANARY in r.stdout,
                     "memory-recall-session-start": lambda: PINNED in r.stdout,
-                    "memory-reflect-idle": lambda: not (self.project / ".harness" / "session-id-old.start").exists(),
                     "memory-reflect-stop": lambda: any((self.memory / "memory" / "episodic").glob("**/*.md")),
                     "project-brief-session-start": lambda: "PLAN.md" in r.stdout,
                     "vault-worktree-guard": lambda: "vault" in r.stderr.lower(),
                     "verify-dispatch": lambda: "verified" in r.stdout,
                 }[name]
                 self.check(f"  it did its work", did(), said)
-        self.check("every registered hook was run", n == 11, f"{n} hooks")
+        self.check("every registered hook was run", n == 10, f"{n} hooks")
 
     # ── the runner ───────────────────────────────────────────────────────────
 
