@@ -56,6 +56,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+import hook_delivery  # noqa: E402
 import hook_output_cap  # noqa: E402
 import recall_exclusion  # noqa: E402
 import recall_session  # noqa: E402
@@ -1354,6 +1355,7 @@ def session_start(
             "(no standards/ files and no legacy _always-load/ entries)",
             file=stderr,
         )
+        hook_delivery.record("session-start", session_id, chars=0, injected=0, cut=False)
         return 0
 
     if exclusion.problem:
@@ -1435,6 +1437,10 @@ def session_start(
 
     if text:
         print(text, file=stdout)
+    # What reached the host, for the `memory-reached-model` health row: the
+    # characters printed, the entries in them, and whether the clamp cut them.
+    hook_delivery.record("session-start", session_id, chars=len(text) + 1 if text else 0,
+                         injected=len(loaded_slugs), cut=hook_delivery.was_cut(text))
 
     # Transparency line on stderr (shown in hook logs, not agent context).
     slug_list = ", ".join(loaded_slugs) if loaded_slugs else "(none)"
@@ -3565,6 +3571,9 @@ def prompt_submit(
         except ImportError:
             pass
 
+    # What this prompt's output came to, for the `memory-reached-model` health row.
+    printed_chars, delivered, was_cut = 0, 0, False
+
     # Output assembly: only print stdout when we have hits or a truncation notice.
     if blocks or token_budget_omitted > 0:
         out: list[str] = ["# MemoryVault — recall hits for your prompt", ""]
@@ -3601,10 +3610,11 @@ def prompt_submit(
         print(text, file=stdout)
         # What this session has now been sent, so the next prompt leaves it
         # out: only the hits whose pointer survived the clamp and the print.
-        recall_session.remember(
-            session_id,
-            [hit.get("path") for hit in kept_hits
-             if hit.get("path") and f"`{hit['path']}`" in text])
+        reached = [hit.get("path") for hit in kept_hits
+                   if hit.get("path") and f"`{hit['path']}`" in text]
+        recall_session.remember(session_id, reached)
+        printed_chars, delivered, was_cut = len(text) + 1, len(reached), hook_delivery.was_cut(text)
+    hook_delivery.record("prompt-submit", session_id, chars=printed_chars, injected=delivered, cut=was_cut)
 
     overrun = (budget_ms <= 0) or (time.monotonic() >= deadline)
     slug_list = ", ".join(loaded_slugs) if loaded_slugs else "(none)"
