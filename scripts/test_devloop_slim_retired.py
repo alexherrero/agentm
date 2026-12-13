@@ -34,10 +34,10 @@ local copy or a dangling path dependency on one:
      explanatory comments are also legal — only the exact vanished FILE paths
      are forbidden, which is what a dangling link/dependency would contain.
   3. Both doctor surfaces categorize the six phase commands + three review
-     sub-agents as crickets-provided (graceful-skip, never FAIL), with the
-     memory-engine sub-agent (`adapt-evaluator`; its sibling
-     `memory-idea-researcher` retired with the idea incubator, 2026-11-03) as
-     the harness-required sub-agent set.
+     sub-agents as crickets-provided (graceful-skip, never FAIL). The
+     harness-required sub-agent set is empty: the last memory-engine
+     sub-agent, `adapt-evaluator`, retired with skill discovery on 2026-12-12
+     (its sibling `memory-idea-researcher` with the idea incubator, 2026-11-03).
   4. KEEP boundary — the memory engine stays in agentm, byte-untouched by the
      slim. The kept sub-agents, the memory hooks, the memory skill, and
      `harness_memory.py` must still exist.
@@ -97,7 +97,6 @@ RETIRED_PATHS = tuple(
 
 # ── memory-engine KEEP boundary (must survive the slim, byte-untouched) ──────
 KEPT_PATHS = (
-    "harness/agents/adapt-evaluator.md",
     "harness/skills/memory",
     "harness/skills/doctor.md",
     # NB: `harness/hooks/conflict-merger-session-start` was a KEEP path until
@@ -248,10 +247,10 @@ class TestDevloopSlimRetired(unittest.TestCase):
         """Both doctor surfaces categorize the dev loop as crickets-provided.
 
         The six phase commands + the three review sub-agents are crickets-
-        provided (graceful-skip, never FAIL); the memory-engine sub-agent is the
-        harness-required sub-agent set.
+        provided (graceful-skip, never FAIL); agentm requires no sub-agent of
+        its own since adapt-evaluator retired with skill discovery (GH #840).
         """
-        required_subagents = "adapt-evaluator"
+        required_subagents = "none required (agentm ships none)"
         # Changed on purpose (agentm task 224, U17): /review retired; the doctor
         # now names the nine real crickets development-lifecycle commands.
         phase_commands = "bugfix, build-it, create-it, open, plan, release, setup, spec, work"
@@ -264,8 +263,8 @@ class TestDevloopSlimRetired(unittest.TestCase):
             self.assertIn(
                 required_subagents,
                 text,
-                f"{rel}: the memory-engine sub-agent `{required_subagents}` must be "
-                "the harness-required sub-agent set after the slim.",
+                f"{rel}: the doctor must report `{required_subagents}` for "
+                "agentm's own sub-agents.",
             )
             self.assertIn(
                 phase_commands,

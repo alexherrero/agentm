@@ -9,10 +9,11 @@ the cooldown allows — the anti-fatigue guard from auto_orchestration.py. The
 after the always-load recall.
 
 Signals (each defensive — absent/empty/malformed source → 0, never raises):
-  - inbox          : count of <vault>/personal/_inbox/*.md (operator-curatable
-                     staging)
-  - watchlist_high : _skill-watchlist entries with evaluator_classification HIGH
-                     + status pending-review (reviewed by hand under `_skill-watchlist/`)
+  - inbox          : how many memories are waiting to be looked at (needs_review)
+
+The skill-discovery signals (`watchlist_high`, `staged_adapt` and the
+`stale_promoted` nudge) retired with skill discovery on 2026-12-12 (GH #840):
+nothing files a watchlist entry any more, so they could only count leftovers.
 
 The idea-ledger signal and the promote-suggest nudge read the hand-kept
 `Ideas.md` and retired with it (agentm-vault part 13): the file is generated over
@@ -36,7 +37,6 @@ yields an empty briefing, so a SessionStart hook can `|| true` around it safely.
 """
 from __future__ import annotations
 
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -48,9 +48,6 @@ import sys
 from pathlib import Path
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-import engine_state  # noqa: E402
-import vault_layout  # noqa: E402
-
 # sibling import (same scripts dir; Python puts the script dir on sys.path[0],
 # and tests insert it explicitly)
 import auto_orchestration as ao
@@ -76,150 +73,9 @@ def count_inbox(vault: Path) -> int:
         return 0
 
 
-def _read_frontmatter(path: Path) -> dict[str, str]:
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return {}
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    out: dict[str, str] = {}
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        if ":" not in line or line.strip().startswith("#"):
-            continue
-        k, _, v = line.partition(":")
-        out[k.strip()] = v.strip()
-    return out
-
-
-def count_watchlist_high_pending(vault: Path) -> int:
-    root = vault_layout.feature_state_path(vault, "_skill-watchlist")
-    if not root.is_dir():
-        return 0
-    n = 0
-    try:
-        for source_dir in root.iterdir():
-            if not source_dir.is_dir() or source_dir.name == "_archive":
-                continue
-            for entry in source_dir.glob("*.md"):
-                if not entry.is_file():
-                    continue
-                fm = _read_frontmatter(entry)
-                if (
-                    fm.get("evaluator_classification", "").strip().upper() == "HIGH"
-                    and fm.get("status", "").strip().lower() == "pending-review"
-                ):
-                    n += 1
-    except OSError:
-        return n
-    return n
-
-
-# ── nudge signals (V4 #23 task 6: sub-item g) ───────────────────────────────
-# Sub-item f, the promote-suggest nudge, retired with the idea-ledger signal in
-# agentm-vault part 13: both read the hand-kept `Ideas.md`, which is generated
-# over `personal/ideas/` now, and both pointed at a garbage collection of ideas
-# the operator ruled out — an idea card is never flagged or demoted.
-
-
-def _parse_iso_ts(s: str) -> datetime | None:
-    """Tolerant ISO-8601 parse → aware UTC datetime, or None. Handles a trailing
-    `Z`, full timestamps, and date-only strings; never raises."""
-    s = (s or "").strip()
-    if not s:
-        return None
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    dt = None
-    try:
-        dt = datetime.fromisoformat(s)
-    except ValueError:
-        try:
-            dt = datetime.strptime(s[:10], "%Y-%m-%d")
-        except ValueError:
-            return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
-
-
-def count_stale_promoted(vault: Path, stale_days: int, now: datetime) -> int:
-    """(g) Count `_skill-watchlist/` entries marked `status: promoted` whose
-    `promoted_at` is older than `stale_days` — the operator said "I'll author
-    this skill" N days ago and hasn't. The safety-rail nudge. Never raises → 0."""
-    root = vault_layout.feature_state_path(vault, "_skill-watchlist")
-    if not root.is_dir():
-        return 0
-    cutoff = max(0, int(stale_days))
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    n = 0
-    try:
-        for source_dir in root.iterdir():
-            if not source_dir.is_dir() or source_dir.name == "_archive":
-                continue
-            for entry in source_dir.glob("*.md"):
-                if not entry.is_file():
-                    continue
-                fm = _read_frontmatter(entry)
-                if fm.get("status", "").strip().lower() != "promoted":
-                    continue
-                pa = _parse_iso_ts(fm.get("promoted_at", ""))
-                if pa is None:
-                    continue
-                if (now - pa).days >= cutoff:
-                    n += 1
-    except OSError:
-        return n
-    return n
-
-
-def count_staged_adapt(vault: Path) -> int:
-    """Count staged Pass-1 adapt candidates awaiting a Pass-2 verdict — JSONs at
-    `_meta/skill-discovery-cache/adapt-state/<source>/<pattern>.json` that have
-    NO corresponding `_skill-watchlist/<source>/<pattern>.md` entry yet. This
-    closes the discover→adapt→evaluate loop: the idle chain stages Pass-1
-    candidates, this surfaces them so the operator runs `/memory adapt-skills`
-    (which dispatches the adapt-evaluator, Pass-2). Excluding already-watchlisted
-    candidates means the count clears as the operator evaluates. Never raises → 0.
-    (The sibling root-level `evaluated.json` is a file, not a source dir, so the
-    `is_dir()` guard skips it.)"""
-    root = engine_state.engine_state_dir() / "skill-discovery-cache" / "adapt-state"
-    if not root.is_dir():
-        return 0
-    wl_root = vault_layout.feature_state_path(vault, "_skill-watchlist")
-    n = 0
-    try:
-        for source_dir in root.iterdir():
-            if not source_dir.is_dir():
-                continue
-            for j in source_dir.glob("*.json"):
-                if not j.is_file():
-                    continue
-                if not (wl_root / source_dir.name / f"{j.stem}.md").exists():
-                    n += 1
-    except OSError:
-        return n
-    return n
-
-
 # ── gather + render ─────────────────────────────────────────────────────────
 def gather_signals(vault: Path, config: dict, now: datetime) -> dict:
-    sig = {
-        "inbox": count_inbox(vault),
-        "watchlist_high": count_watchlist_high_pending(vault),
-        "staged_adapt": count_staged_adapt(vault),
-    }
-    # Nudges (task 6) — gated by their own toggles so a disabled nudge computes
-    # 0 (no wasted parse) and stays out of the shifted-state snapshot.
-    sig["stale_promoted"] = (
-        count_stale_promoted(vault, int(config.get("stale_promotion_days", 30)), now)
-        if config.get("enable_stale_promotion_nudge", True) else 0
-    )
-    return sig
+    return {"inbox": count_inbox(vault)}
 
 
 def _over_threshold(signals: dict, config: dict) -> dict:
@@ -227,15 +83,6 @@ def _over_threshold(signals: dict, config: dict) -> dict:
     out = {}
     if signals["inbox"] >= int(config.get("inbox_threshold", 10)):
         out["inbox"] = signals["inbox"]
-    if signals["watchlist_high"] >= int(config.get("watchlist_high_threshold", 1)):
-        out["watchlist_high"] = signals["watchlist_high"]
-    if signals.get("staged_adapt", 0) >= 1:  # candidates awaiting Pass-2 eval
-        out["staged_adapt"] = signals["staged_adapt"]
-    # Nudges (task 6) — the stale threshold is applied inside the counter, and
-    # the toggle inside gather_signals, so any non-zero count here is already a
-    # qualifying, enabled signal.
-    if signals.get("stale_promoted", 0) >= 1:
-        out["stale_promoted"] = signals["stale_promoted"]
     return out
 
 
@@ -247,16 +94,6 @@ def build_briefing(signals: dict, config: dict) -> str:
     parts = []
     if "inbox" in active:
         parts.append(f"{active['inbox']} inbox entr{'y' if active['inbox'] == 1 else 'ies'} to sort")
-    if "watchlist_high" in active:
-        n = active["watchlist_high"]
-        parts.append(f"{n} HIGH skill-watchlist {'pattern' if n == 1 else 'patterns'} to review (`projects/agentm/_skill-watchlist/`)")
-    if "staged_adapt" in active:
-        n = active["staged_adapt"]
-        parts.append(f"{n} skill candidate{'' if n == 1 else 's'} staged for adapt-evaluation (`/memory adapt-skills`)")
-    if "stale_promoted" in active:
-        n = active["stale_promoted"]
-        d = config.get("stale_promotion_days", 30)
-        parts.append(f"{n} skill-watchlist {'pattern' if n == 1 else 'patterns'} promoted >{d}d ago without action — author or dismiss (`projects/agentm/_skill-watchlist/`)")
     lines = ["# MemoryVault — pending"]
     for p in parts:
         lines.append(f"- {p}")
@@ -288,13 +125,20 @@ def emit_briefing(vault: Path, now: datetime | None = None) -> str:
         # threshold doesn't count as a change worth re-surfacing.
         signals = gather_signals(vault, config, now)
         active = _over_threshold(signals, config)
+        # A snapshot written before a signal retired (the skill-discovery ones,
+        # 2026-12-12) still names it. Compare only the signals gathered now, so
+        # the retired key alone never reads as a change worth re-showing.
+        shown = state.get("last_shown") or {}
+        pruned = {k: v for k, v in shown.items() if k in signals}
+        if pruned != shown:
+            state["last_shown"] = pruned
         if not active:
             # Nothing pending right now. Record the cleared snapshot so a later
             # equal-count pile reads as a genuine shift instead of being
             # suppressed by a stale last_shown. This writes the *shown* snapshot
             # only (no fire → cooldown is not consumed), and only when there's a
             # stale snapshot to clear (avoids churning the state file every boot).
-            if state.get("last_shown"):
+            if shown:
                 ao.record_shown(state, {})
                 ao.save_state(vault, state)
             return ""

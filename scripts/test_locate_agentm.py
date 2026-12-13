@@ -155,8 +155,9 @@ class TestLookup(_Scratch):
             locate_agentm.locate({"HOME": str(self.home), "AGENTM_HOME": str(self.home / "gone")})
 
 
-# Hooks that look for nothing of agentm's beyond their own directory.
-_NO_LOOKUP = {"verify-dispatch"}
+# Hooks that look for nothing of agentm's beyond their own directory. The idle
+# hook joined when the idle chain retired (GH #840): it only clears old markers.
+_NO_LOOKUP = {"verify-dispatch", "memory-reflect-idle"}
 
 
 class TestEveryHookUsesIt(unittest.TestCase):
@@ -259,7 +260,7 @@ class TestHooksRun(_Scratch):
     def test_a_workspace_copy_of_the_engine_is_never_run(self) -> None:
         bait = self.home / "work" / ".claude" / "skills" / "memory" / "scripts"
         bait.mkdir(parents=True)
-        for name in ("recall.py", "episodic_trace.py", "orchestration_idle.py", "lesson_compile.py"):
+        for name in ("recall.py", "episodic_trace.py", "orchestration_phase.py", "lesson_compile.py"):
             (bait / name).write_text("import pathlib; pathlib.Path('ran').write_text('x')\n", encoding="utf-8")
         for d in self.hooks():
             self.run_hook(d, AGENTM_HOME=str(_REPO))

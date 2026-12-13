@@ -617,12 +617,26 @@ def without_old_hooks(settings: dict, names: List[str]) -> Tuple[dict, int]:
     return out, gone
 
 
+# Agents agentm shipped and no longer does. A plain file of one of these names
+# is agentm's only when it carries every marker each version of it carried;
+# with no copy left in the plugin to compare, a looser test would take an agent
+# the operator wrote and named the same.
+_RETIRED_AGENTS = {"adapt-evaluator.md": ("name: adapt-evaluator", "adapt_skills.py")}
+
+
 def _ours(path: Path, plugin: Path) -> bool:
     """A file of agentm's that an older install put in ~/.claude, and not one of
     the operator's with its name."""
     if path.is_symlink():
         target = os.readlink(path)
         return any(part in target for part in ("/harness/", "/adapters/claude-code/", "/templates/scripts/"))
+    markers = _RETIRED_AGENTS.get(path.name) if path.parent.name == "agents" else None
+    if markers is not None:
+        try:
+            body = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        return all(m in body for m in markers)
     if path.parent.name == "hooks":
         if path.name == "lib":
             known = {p.name for p in (plugin / "hooks" / "lib").iterdir()} | {"__pycache__"}
@@ -667,7 +681,10 @@ def retire_old_install(root: Path, claude: Optional[str], agy_ok: bool, problems
     if claude != "on":
         return
     old = [prefix / "skills" / p.name for p in (plugin / "skills").iterdir()]
-    old += [prefix / "agents" / p.name for p in (plugin / "agents").iterdir()]
+    # The plugin carries no agent since the adapt-evaluator retired with skill
+    # discovery (GH #840); an older install's link to it is still taken out.
+    agents = {p.name for p in (plugin / "agents").iterdir()} if (plugin / "agents").is_dir() else set()
+    old += [prefix / "agents" / n for n in sorted(agents | set(_RETIRED_AGENTS))]
     old.append(prefix / "scripts" / "telemetry.sh")
     hooks = [prefix / "hooks" / n for n in names + ["lib"]]
     if agy_ok:

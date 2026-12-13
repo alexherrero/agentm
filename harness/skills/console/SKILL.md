@@ -35,7 +35,7 @@ Both modes are read-only: nothing here mutates the repo, the vault, or the GitHu
 - **Plans** — `scripts/queue_status_lite.py`, the coordinator's read-only glance over every active plan: a project's open tasks, or a repo-local `.harness/` pair for a project with no vault.
 - **Board drift** — crickets' github-projects plugin's `scripts/check_project_sync.py`, from wherever a host installed it (the plugin's own `.harness/project.json` must resolve a `github.repo`). Says "n/a", naming the missing plugin, if it is not installed, or reports the detector's own graceful-skip line if this repo isn't board-synced.
 - **Spend** — `scripts/runner/aggregator.py` refreshes the SQLite rollup (best-effort; a missing tokens plugin means no refresh, not a failure) and `scripts/health/observability_console.py` reads it.
-- **Memory activity** — inbox count (`<vault>/personal/_inbox/*.md`), the five most-recently-modified curated entries under `<vault>/personal/` (excluding the inbox/skill-watchlist/archive staging areas), and the heat-based always-load decay report (`recall.py heat-policy`, dry-run). Says "n/a" if no vault resolves (`$MEMORY_ROOT` or `plugins.obsidian-vault.vault_path`).
+- **Memory activity** — inbox count (`<vault>/personal/_inbox/*.md`), the five most-recently-modified curated entries under `<vault>/personal/` (excluding the inbox, the archive and other staging areas), and the heat-based always-load decay report (`recall.py heat-policy`, dry-run). Says "n/a" if no vault resolves (`$MEMORY_ROOT` or `plugins.obsidian-vault.vault_path`).
 
 ## Known scope limits (v1)
 

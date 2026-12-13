@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # verify-v4.sh — kernel integration check for V4 #23 auto-orchestration
-# invariants: config-seed · idle-chain · emit-gating/atomic-state.
+# invariants: config-seed · emit-gating/atomic-state. (The idle chain retired
+# with skill discovery on 2026-12-12, GH #840.)
 #
 # V5-5 (task 4) fracture: briefing+nudge signals → verify-orchestration-briefing.sh
 # (PM-half); phase-dispatch checks → verify-phases.sh (Developer half). This file
@@ -76,19 +77,11 @@ echo "verify-v4: scratch vault = $SV"
 CFG="$("$PY" "$S/auto_orchestration.py" --vault-path "$SV" show-config 2>/dev/null)"
 assert_contains "config: show-config emits valid keys"          "$CFG" '"briefing_cooldown_hours"'
 assert_contains "config: defaults parse (inbox_threshold=10)"   "$CFG" '"inbox_threshold": 10'
-assert_contains "config: defaults parse (idle cooldown=24)"     "$CFG" '"idle_chain_cooldown_hours": 24'
-
-# ── E. idle chain (dry-run: ordering + bounded flags) ───────────────────────
-# Scope note (issue #71): these are plan-shape assertions and nothing more — a
-# chain whose every step silently no-ops still passes them. The non-dry-run
-# counterpart lives in verify-idle-chain.sh, which runs the real chain and
-# asserts the mutations. Keep new mutation checks there; this file stays
-# render-only so it never mines a transcript.
-IDLE="$("$PY" "$S/orchestration_idle.py" --vault-path "$SV" --dry-run 2>/dev/null)"
-assert_contains "idle: dry-run status"                          "$IDLE" '"status": "dry-run"'
-assert_contains "idle: step 1 discover-skills"                  "$IDLE" 'discover-skills'
-assert_not_contains "idle: no mining step (task 199)"           "$IDLE" 'reflect.py'
-assert_contains "idle: bounded (--limit)"                       "$IDLE" '"--limit"'
+assert_not_contains "config: no skill-discovery key (GH #840)"  "$CFG" 'idle_chain'
+assert_not_contains "config: no watchlist key (GH #840)"        "$CFG" 'watchlist'
+[ ! -e "$S/orchestration_idle.py" ] \
+  && pass "idle: the idle chain is gone (GH #840)" \
+  || fail "idle: the idle chain is gone (GH #840)" "orchestration_idle.py is still shipped"
 
 # ── G-seed: minimal inbox signal so emit-gating check has content ────────────
 # Ten memories waiting for a judgment. Filing v2 removed the staging
@@ -111,7 +104,7 @@ assert_equals  "emit: second run (cooldown/unchanged) is silent" "$EMIT2" ""
 TMPS="$(find "$AGENTM_STATE_DIR" -maxdepth 1 -name '*.tmp' 2>/dev/null | wc -l | tr -d ' ')"
 assert_equals  "state: atomic write leaves no .tmp artifact"    "$TMPS" "0"
 # V5-5 [LC-2] single-writer: save_state is defined only in auto_orchestration.py;
-# sibling scripts (orchestration_{phase,idle,briefing}) call ao.save_state() — they
+# sibling scripts (orchestration_{phase,briefing}) call ao.save_state() — they
 # never define their own writer or touch the state file directly.
 SW_DEFS="$(grep -l "^def save_state" "$S"/orchestration_*.py 2>/dev/null | wc -l | tr -d ' ')"
 assert_equals  "state: single-writer — save_state not redefined in sibling scripts" "$SW_DEFS" "0"

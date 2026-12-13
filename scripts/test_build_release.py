@@ -128,8 +128,9 @@ class TestContents(_Package):
 
     def test_the_claude_marketplace_is_in_it(self) -> None:
         for n in ("claude/.claude-plugin/marketplace.json", "claude/agentm/hooks/hooks.json",
-                  "claude/agentm/skills/memory/SKILL.md", "claude/agentm/agents/adapt-evaluator.md"):
+                  "claude/agentm/skills/memory/SKILL.md"):
             self.assertIn(n, self.names)
+        self.assertFalse([n for n in self.names if "/agents/" in n or "adapt-evaluator" in n])
 
 
 class TestNothingIsMissing(_Package):
@@ -266,7 +267,7 @@ class TestRefusals(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = self.repo(Path(td))
             (repo / ".git" / "info" / "exclude").write_text("*.env\n")
-            for d in ("harness/hooks/lib", "harness/skills/memory", "harness/agents"):
+            for d in ("harness/hooks/lib", "harness/skills/memory"):
                 (repo / d / "secret.env").write_text("x\n")
             self.assertEqual([n for n in br.contents(repo, _VERSION) if n.endswith(".env")], [])
 

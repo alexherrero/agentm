@@ -171,12 +171,12 @@ run_lifecycle() {
   assert_equals  "$label release: post-release dispatch non-blocking (exit 0)" "$rc" "0"
   if [ "$vault_mode" = "1" ]; then
     assert_contains "$label work: post-work renders a dry-run plan"  "$pw" '"status"'
-    if printf '%s' "$pr" | grep -qF 'index_skills.py'; then
-      fail "$label release: post-release no longer runs index-skills" "the dry-run plan still names index_skills.py"
+    if printf '%s' "$pr" | grep -qE 'index_skills\.py|discover_skills\.py'; then
+      fail "$label release: post-release runs no skill script" "the dry-run plan still names one"
     else
-      pass "$label release: post-release no longer runs index-skills"
+      pass "$label release: post-release runs no skill script"
     fi
-    assert_contains "$label release: post-release runs discover-skills" "$pr" 'discover_skills.py'
+    assert_contains "$label release: post-release renders a dry-run plan" "$pr" '"status"'
   else
     assert_equals  "$label work: post-work graceful-skips (no vault, empty)"  "$pw" ""
     assert_equals  "$label release: post-release graceful-skips (no vault)"   "$pr" ""
@@ -257,7 +257,12 @@ else
   pass "bridge: post-work never routes"
 fi
 PR_SM="$(sm_hm phase-dispatch post-release --project-root "$SM_PROJ" --dry-run 2>/dev/null)"
-assert_contains "bridge: post-release runs discover-skills"         "$PR_SM"  'discover_skills.py'
+assert_contains "bridge: post-release renders a dry-run plan"       "$PR_SM"  '"status"'
+if printf '%s' "$PR_SM" | grep -qF 'discover_skills.py'; then
+  fail "bridge: post-release runs no skill discovery" "the dry-run plan names discover_skills.py"
+else
+  pass "bridge: post-release runs no skill discovery"
+fi
 
 # ── crystallization staging: retired ────────────────────────────────────────
 # The sibling step that staged a marker per session at post-work and

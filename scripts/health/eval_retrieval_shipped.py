@@ -153,7 +153,12 @@ def _remap_trims(path: str, vault_root: "Path | None | bool" = False) -> str:
             # A later move took the file on from where the trims left it (the
             # AgentKV convergence put the settings files in `desk/`): the trims
             # still happened, and the convergence fold finishes the path.
-            if _remap_convergence(folded, root) != folded:
+            converged = _remap_convergence(folded, root)
+            if converged != folded:
+                return candidate
+            # Or a retirement took it on to `completed/` (skill discovery's
+            # two source lists, 2026-12-12).
+            if _remap_retired(converged, root) != converged:
                 return candidate
             return path
     return path
@@ -414,6 +419,14 @@ _RETIRE_REMAPS = (
      "projects/agentm/completed/research-concurrent-vault-writes.md"),
     ("projects/agentm/decisions/research-token-efficiency-novel.md",
      "projects/agentm/completed/research-token-efficiency-novel.md"),
+    # Skill discovery retired (agentm task 228, GH #840, 2026-12-12): its two
+    # source lists left `desk/` for a dated folder in agentm's `completed/`.
+    # Keyed on the path the convergence fold returns once `desk/` no longer
+    # holds them.
+    ("projects/agentm/skill-discovery-sources.md",
+     "projects/agentm/completed/skill-discovery-2026-12/skill-discovery-sources.md"),
+    ("projects/agentm/trusted-sources.md",
+     "projects/agentm/completed/skill-discovery-2026-12/trusted-sources.md"),
 )
 
 

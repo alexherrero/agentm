@@ -14,22 +14,20 @@ config-toggleable dispatches the phase specs call at their tail:
                 (task 199; until then this ran `reflect.py --route` and
                 cooperated with the Stop hook through `.reflected` markers).
 
-  post-release  After `/release`, refresh the skill surfaces to align with what
-                shipped: `discover_skills.py --cadence-check` (external sources,
-                self-throttled so a release never blocks on a full network
-                fetch). `index_skills.py` left this chain on 2026-11-24: no
-                skill paths were ever configured, so it failed on every release,
-                and its `personal-skills/` output sits outside the memory root's
-                shape and outside recall's spaces. The host lists installed
-                skills itself; `/memory index-skills` stays a manual command.
+  post-release  After `/release`, level the local `main` with what shipped
+                (`refresh_local_main`). It runs no step of its own any more:
+                `index_skills.py` left on 2026-11-24 (no skill paths were ever
+                configured, so it failed on every release), and
+                `discover_skills.py` on 2026-12-12, when skill discovery
+                retired (GH #840). With nothing network-touching left there is
+                no cooldown, and it records no fire.
 
-Both mirror the task-2 gate pattern used by the briefing (task 3) + idle chain
-(task 4): `enable_phase_integration` toggle → `phase_reflect_cooldown_hours`
-cooldown via `auto_orchestration.should_fire` → run → `record_fire` + `save_state`.
-post-work uses chain `phase_reflect`; post-release uses chain `phase_release`
-(separate last-fire timestamps, same cooldown value) so a reflect doesn't block a
-release refresh. `--dry-run` returns the resolved plan without executing or
-touching state. Never raises (phase-spec-invoked; must not wedge a phase).
+post-work mirrors the task-2 gate pattern used by the briefing (task 3):
+`enable_phase_integration` toggle → `phase_reflect_cooldown_hours` cooldown via
+`auto_orchestration.should_fire` → run → `record_fire` + `save_state`, on chain
+`phase_reflect`. post-release honours the same toggle. `--dry-run` returns the
+resolved plan without executing or touching state. Never raises
+(phase-spec-invoked; must not wedge a phase).
 """
 from __future__ import annotations
 
@@ -43,11 +41,9 @@ from pathlib import Path
 import auto_orchestration as ao
 
 _REFLECT_CHAIN = "phase_reflect"
-_RELEASE_CHAIN = "phase_release"
 
 _STEP_TIMEOUT_SEC = {
     "reflect": 120,
-    "discover-skills": 90,
 }
 
 
@@ -288,14 +284,12 @@ def post_release_refresh(
     dry_run: bool = False,
     runner=None,
 ) -> dict:
-    """Refresh skill surfaces after `/release`: discover_skills
-    (cadence-checked). Returns a result dict; never raises. Status: disabled |
-    dry-run | cooldown | ran | error."""
+    """Level the local `main` after `/release`. Returns a result dict; never
+    raises. Status: disabled | dry-run | ran | error. `steps` stays in the
+    result, always empty, for readers that list it: the skill refresh that ran
+    here retired with skill discovery (GH #840). `now` and `runner` are kept for
+    the callers' signature."""
     vault = Path(vault)
-    if now is None:
-        now = datetime.now(timezone.utc)
-    if runner is None:
-        runner = _default_runner
     result: dict = {"dispatch": "post-release", "status": None, "dry_run": dry_run, "steps": []}
     try:
         if config is None:
@@ -303,46 +297,10 @@ def post_release_refresh(
         if not config.get("enable_phase_integration", True):
             result["status"] = "disabled"
             return result
-
-        v = str(vault)
-        steps = [
-            # cadence-check keeps a release from blocking on a full network fetch
-            ("discover-skills", [_script("discover_skills.py"), "--vault-path", v, "--cadence-check"]),
-        ]
-
-        # Outside the cooldown gate on purpose. The cooldown exists to keep a
-        # burst of releases from re-running the network-touching skill refresh;
-        # levelling a local ref is free and idempotent, and "after every
-        # release" is the whole guarantee — a release skipped by the cooldown
-        # is exactly when the clone would go stale unnoticed.
         repo = _repo_root()
         if repo is not None:
             result["local_main"] = refresh_local_main(repo, dry_run=dry_run)
-
-        state = ao.load_state(vault)
-        cooldown_ok = ao.should_fire(state, _RELEASE_CHAIN, now, _cooldown_hours(config))
-
-        if dry_run:
-            result["status"] = "dry-run"
-            result["cooldown_ok"] = cooldown_ok
-            result["steps"] = [{"name": n, "argv": argv} for n, argv in steps]
-            return result
-
-        if not cooldown_ok:
-            result["status"] = "cooldown"
-            return result
-
-        for name, argv in steps:
-            r = runner(name, argv)
-            result["steps"].append({
-                "name": name,
-                "argv": argv,
-                "returncode": r.get("returncode"),
-                "timed_out": bool(r.get("timed_out", False)),
-            })
-        ao.record_fire(state, _RELEASE_CHAIN, now)
-        ao.save_state(vault, state)
-        result["status"] = "ran"
+        result["status"] = "dry-run" if dry_run else "ran"
         return result
     except Exception as e:
         result["status"] = "error"

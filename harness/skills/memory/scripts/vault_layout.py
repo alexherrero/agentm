@@ -172,19 +172,19 @@ def projects_dir_candidates(root) -> list[Path]:
     return [v / PROJECTS_DIRNAME for v in vault_root_candidates(root)]
 
 
-# The config and source lists machinery reads, which leave the project root
+# The settings and state files machinery reads, which leave the project root
 # for `projects/agentm/desk/` (the AgentKV layout rulings of 2026-09-24: the
 # root holds five files and no others, and `desk/` holds what nobody opens).
-# The skill watchlist is a directory and keeps its own path.
+# A directory keeps its own path. The two skill-discovery source lists left
+# this set when skill discovery retired on 2026-12-12 (GH #840).
 DESK_FEATURE_FILES = frozenset({
-    "auto-orchestration-config.md", "skill-discovery-sources.md",
-    "trusted-sources.md", "field-brief.md",
+    "auto-orchestration-config.md", "field-brief.md",
 })
 
 
 def feature_state_candidates(root, name: str) -> list[Path]:
     """Where a feature's state may be, under each vault-root spelling, newest
-    first. A config or source list lives in `projects/agentm/desk/`, and only
+    first. A settings or state file lives in `projects/agentm/desk/`, and only
     there: the project root holds five files, the door refuses a sixth, and
     the move emptied it (task 176). The retired `memory/<name>` is not a
     candidate either: nothing reads or writes it since the vault moved."""
@@ -195,10 +195,10 @@ def feature_state_candidates(root, name: str) -> list[Path]:
 
 
 def feature_state_path(root, name: str) -> Path:
-    """Where a feature's state file or directory lives — `_skill-watchlist`,
-    `auto-orchestration-config.md`, `skill-discovery-sources.md`,
-    `trusted-sources.md`, `field-brief.md`. The first that exists, else the newest home, so a
-    list seeded fresh lands in `desk/`."""
+    """Where a feature's state file or directory lives —
+    `auto-orchestration-config.md`, `field-brief.md`, or a directory of its
+    own. The first that exists, else the newest home, so a file seeded fresh
+    lands in `desk/`."""
     return _resolve(feature_state_candidates(root, name))
 
 

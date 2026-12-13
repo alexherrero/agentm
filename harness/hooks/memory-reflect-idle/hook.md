@@ -1,14 +1,14 @@
 ---
 name: memory-reflect-idle
-description: "SessionStart hook that clears the retired .harness/session-id-*.start and .reflected markers and launches the cooldown-gated idle orchestration chain (discover-skills, adapt Pass-1). Until task 199 it swept those markers for crashed sessions and mined them; mining moved to the night's lesson compile, keyed by a per-session bookmark in the engine's state directory, and the markers retired. Never blocks session start."
+description: "SessionStart hook that clears the retired .harness/session-id-*.start and .reflected markers. Until task 199 it swept those markers for crashed sessions and mined them; mining moved to the night's lesson compile, keyed by a per-session bookmark in the engine's state directory, and the markers retired. Never blocks session start."
 kind: hook
 supported_hosts: [claude-code]
-version: 0.2.0
+version: 0.3.0
 ---
 
-# memory-reflect-idle — clear the retired markers, fire the idle chain
+# memory-reflect-idle — clear the retired markers
 
-A `SessionStart` hook with two jobs since task 199.
+A `SessionStart` hook with one job since skill discovery retired on 2026-12-12 (GH #840).
 
 ## Retired markers
 
@@ -16,27 +16,18 @@ Until task 199, SessionStart wrote `.harness/session-id-<sid>.start`, the Stop h
 
 Mining moved to the night. The lesson compile ([`lesson_compile.py`](../../skills/memory/scripts/lesson_compile.py)) keeps a high-water mark per session in the engine's state directory and scans every transcript folder, worktree and chip sessions included, so it needs no marker to find a session. Nothing writes or reads a marker now. This hook deletes any `.harness/session-id-*.start` or `.reflected` it finds, whatever its age, and says how many on stderr. A marker was a pointer to a transcript, never the transcript, so deleting one loses nothing. Nothing else in `.harness/` is touched.
 
-## Idle orchestration chain (V4 #23 task 4)
+## The idle chain, retired
 
-The hook then launches `orchestration_idle.py`, a cooldown-gated driver that turns idle time into a small, bounded push of work:
-
-1. **discover-skills** — `discover_skills.py --cadence-check`: refresh discovery sources, self-throttled to the cadence (default 7d).
-2. **adapt-pass1** — `adapt_skills.py --limit 3`: stage ≤3 enriched candidate JSONs for the `adapt-evaluator` (Pass-2, agent-side) to judge.
-
-The chain's first step, `reflect-corpus`, mined five unseen transcripts a pass and filed what it found. It retired with task 199, when the regex miner stopped filing on its own.
-
-The chain is gated by the `auto_orchestration.py` state (chain `idle_chain`, default cooldown 24h) and the `enable_idle_chain` toggle, so most boots are a fast no-op. When it does fire, it can exceed this hook's 30s SessionStart timeout, so the driver is launched **detached** and the hook returns immediately. Its results surface on the next session through the `memory-recall-session-start` briefing. Pass-2 is not run here: a hook can't dispatch a sub-agent.
+Until 2026-12-12 the hook also launched `orchestration_idle.py`, which ran skill discovery: it fetched a list of web pages, staged skill candidates, and left them for a reviewer sub-agent to file in a watchlist. The reviewer lost its command when forward learning retired, nothing was filed after that, and the weekly field brief covers new skills. The chain, its scripts and the sub-agent were removed (GH #840).
 
 ## Failure modes (all soft)
 
-- **python3 not on PATH** → exit 0 silently.
 - **`.harness/` doesn't exist, or holds no markers** → nothing to clear.
-- **`orchestration_idle.py` not found, or no vault resolves** → the chain is not launched.
 
 ## What it never does
 
 - **Never blocks session start.**
-- **Never mines a transcript or writes to the vault.**
+- **Never mines a transcript, reads the vault or writes to it.**
 - **Never touches a transcript, or any `.harness/` file but the retired markers.**
 
 ## Antigravity equivalent

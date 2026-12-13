@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for harness/skills/memory/scripts/auto_orchestration.py (V4 #23 task 2).
 
-Covers the state + config primitives that the push-surface (briefing, idle-chain,
-nudges) builds on: state round-trip + corruption tolerance, cooldown logic,
+Covers the state + config primitives that the push-surface (the briefing and
+the phase dispatch) builds on: state round-trip + corruption tolerance, cooldown logic,
 the "only when state shifted" guard, and the operator-editable config
 (seed-is-idempotent / never-clobbers / parse + type-coercion).
 
@@ -169,13 +169,13 @@ class TestConfig(unittest.TestCase):
         p.write_text(
             p.read_text(encoding="utf-8")
             .replace("inbox_threshold = 10", "inbox_threshold = 25")
-            .replace("enable_idle_chain = true", "enable_idle_chain = false"),
+            .replace("enable_phase_integration = true", "enable_phase_integration = false"),
             encoding="utf-8",
         )
         cfg = ao.load_config(self.vault)
-        self.assertEqual(cfg["inbox_threshold"], 25)        # overridden int
-        self.assertFalse(cfg["enable_idle_chain"])           # overridden bool
-        self.assertEqual(cfg["stale_promotion_days"], 30)    # untouched default
+        self.assertEqual(cfg["inbox_threshold"], 25)          # overridden int
+        self.assertFalse(cfg["enable_phase_integration"])      # overridden bool
+        self.assertEqual(cfg["briefing_cooldown_hours"], 8)    # untouched default
 
     def test_type_coercion_and_inline_comment(self) -> None:
         cfg = ao._parse_config_md(

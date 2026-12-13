@@ -9,7 +9,8 @@ and the `_idea-incubator/` folder no longer exists. These tests pin that:
   2. No live surface (code, install and integrity lists, doctor, contracts)
      names the deleted script or the sub-agent. `CHANGELOG.md` and `wiki/`
      are excluded: they record what was, and `check-wiki.py` gates them.
-  3. Doctor's required sub-agent set is `adapt-evaluator` alone.
+  3. Doctor's required sub-agent set is empty (adapt-evaluator, the last one,
+     retired with skill discovery on 2026-12-12).
 
 The scan reads `git ls-files`, so a gitignored `.claude/worktrees/` checkout
 is never picked up.
@@ -64,10 +65,11 @@ class IdeaIncubatorRetired(unittest.TestCase):
             hits += [f"{rel}: {n}" for n in NEEDLES if n in text]
         self.assertEqual(hits, [], "live surfaces still name the retired incubator")
 
-    def test_doctor_requires_adapt_evaluator_alone(self):
+    def test_doctor_requires_no_sub_agent(self):
         for rel in ("harness/skills/doctor.md", "adapters/claude-code/skills/doctor/SKILL.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("1/1 required (adapt-evaluator)", text, rel)
+            self.assertIn("none required (agentm ships none)", text, rel)
+            self.assertNotIn("(adapt-evaluator)", text, rel)
 
 
 if __name__ == "__main__":

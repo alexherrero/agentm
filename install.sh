@@ -507,15 +507,25 @@ fi
 
 # Copy customizations from this tree into the prefix. There is no source mode
 # any more (task 211): an install never links a clone.
-# harness/{agents,skills,hooks} each need their own name as the destination's
+# harness/{skills,hooks} each need their own name as the destination's
 # top-level dir (install_copy.py relativizes against source_dir, so copying
 # straight into $USER_INSTALL_PREFIX would drop that segment).
-for src_subdir in harness/agents harness/skills harness/hooks; do
+for src_subdir in harness/skills harness/hooks; do
   if [[ -d "$HARNESS_ROOT/$src_subdir" ]]; then
     python3 "$HARNESS_ROOT/lib/install/python/install_copy.py" \
       "$HARNESS_ROOT/$src_subdir" "$USER_INSTALL_PREFIX/$(basename "$src_subdir")" >/dev/null 2>&1 || true
   fi
 done
+# The adapt-evaluator agent retired with skill discovery (GH #840), and
+# nothing copies agents any more. A copy or link an earlier run left would keep
+# loading in Claude Code: take it out when it is agentm's (a link into a
+# harness/ tree, or a file that names the agent and its pipeline).
+old_agent="$USER_INSTALL_PREFIX/agents/adapt-evaluator.md"
+if [[ -L "$old_agent" ]]; then
+  case "$(readlink "$old_agent")" in */harness/agents/adapt-evaluator.md) rm -f "$old_agent" ;; esac
+elif [[ -f "$old_agent" ]] && grep -q "name: adapt-evaluator" "$old_agent" && grep -q "adapt_skills.py" "$old_agent"; then
+  rm -f "$old_agent"
+fi
 # adapters/claude-code already nests commands/, skills/, agents/ as its own
 # immediate children, so it copies straight into the prefix.
 if [[ -d "$HARNESS_ROOT/adapters/claude-code" ]]; then

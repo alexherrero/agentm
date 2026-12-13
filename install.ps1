@@ -121,13 +121,27 @@ $installCopyPy = Join-Path $HarnessRoot 'lib/install/python/install_copy.py'
 
 # Copy customizations from this tree into the prefix. There is no source mode
 # any more (task 211): an install never links a clone.
-# harness/{agents,skills,hooks} each need their own name as the destination's
+# harness/{skills,hooks} each need their own name as the destination's
 # top-level dir (install_copy.py relativizes against source_dir).
-foreach ($srcSubdir in @('harness/agents', 'harness/skills', 'harness/hooks')) {
+foreach ($srcSubdir in @('harness/skills', 'harness/hooks')) {
     $srcPath = Join-Path $HarnessRoot $srcSubdir
     if (Test-Path $srcPath) {
         $destPath = Join-Path $UserInstallPrefix (Split-Path -Leaf $srcSubdir)
         & $pythonCmd.Source $installCopyPy $srcPath $destPath *>$null
+    }
+}
+# The adapt-evaluator agent retired with skill discovery (GH #840), and
+# nothing copies agents any more. A copy or link an earlier run left would keep
+# loading in Claude Code: take it out when it is agentm's (a link into a
+# harness/ tree, or a file that names the agent and its pipeline).
+$oldAgent = Join-Path $UserInstallPrefix 'agents/adapt-evaluator.md'
+$oldItem = Get-Item -LiteralPath $oldAgent -Force -ErrorAction SilentlyContinue
+if ($oldItem) {
+    if ($oldItem.LinkType) {
+        if ("$($oldItem.Target)" -match '[\\/]harness[\\/]agents[\\/]adapt-evaluator\.md$') { Remove-Item -LiteralPath $oldAgent -Force }
+    } else {
+        $oldBody = Get-Content -LiteralPath $oldAgent -Raw -ErrorAction SilentlyContinue
+        if ($oldBody -and $oldBody.Contains('name: adapt-evaluator') -and $oldBody.Contains('adapt_skills.py')) { Remove-Item -LiteralPath $oldAgent -Force }
     }
 }
 # adapters/claude-code already nests commands/, skills/, agents/ as its own

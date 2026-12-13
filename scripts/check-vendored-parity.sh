@@ -188,16 +188,17 @@ mode_storage_seam() {
   return 0
 }
 
-# ── hook-config: function-body extraction + diff across 4 hooks ────────────
+# ── hook-config: function-body extraction + diff across 3 hooks ────────────
 mode_hook_config() {
   local hooks=(
     "harness/hooks/memory-recall-session-start/memory-recall-session-start.sh"
     "harness/hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh"
     "harness/hooks/memory-reflect-stop/memory-reflect-stop.sh"
-    "harness/hooks/memory-reflect-idle/memory-reflect-idle.sh"
   )
+  # memory-reflect-idle left this list on 2026-12-12 (GH #840): with the idle
+  # chain retired it only clears old markers and reads no vault or python.
 
-  # Each of these is replicated verbatim across all four hooks rather than
+  # Each of these is replicated verbatim across all three hooks rather than
   # sourced, because a hook is copied into an install as a standalone file.
   #   _resolve_vault_path     — the dual-key config read (R1.2 / agentmEngine#0)
   #   _resolve_agentm_python  — the bootstrap that hands the memory scripts an
@@ -254,7 +255,7 @@ mode_hook_config() {
   if [[ "$drift" -ne 0 ]]; then
     return 1
   fi
-  echo "check-vendored-parity[hook-config]: clean (all four copies of ${funcs[*]} are byte-identical)"
+  echo "check-vendored-parity[hook-config]: clean (all three copies of ${funcs[*]} are byte-identical)"
   return 0
 }
 

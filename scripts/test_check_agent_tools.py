@@ -3,8 +3,8 @@
 
 Each case writes a fixture repo with one agent and asserts the gate's exit
 code and message, so a test fails if the rule it names stops being enforced:
-  - a read-only description with no `tools:` line fails (the adapt-evaluator
-    shape before the fix);
+  - a read-only description with no `tools:` line fails (the shape the
+    retired adapt-evaluator had before its fix);
   - a read-only agent whose `tools:` grants Write, Edit, MultiEdit,
     NotebookEdit or `*` fails;
   - a body self-declaration ("read-only by contract", "a read-only
@@ -12,7 +12,8 @@ code and message, so a test fails if the rule it names stops being enforced:
   - no `tools:` line fails unless the description says "Full tool access";
   - a malformed `tools:` value fails; a YAML list is accepted;
   - agents under adapters/*/agents/ are scanned too;
-  - the real tree passes.
+  - the real tree passes. It ships no agent since adapt-evaluator retired with
+    skill discovery (GH #840); the gate stays for the next one.
 """
 from __future__ import annotations
 
@@ -153,12 +154,10 @@ class RealTree(unittest.TestCase):
         violations, setup = _mod.check(_HERE.parent)
         self.assertEqual(setup, [])
         self.assertEqual(violations, [])
-        self.assertTrue(_mod.agent_files(_HERE.parent), "no shipped agents found to check")
 
-    def test_adapt_evaluator_writes_only_through_write(self):
-        text = (_HERE.parent / "harness/agents/adapt-evaluator.md").read_text(encoding="utf-8")
-        fm, _ = _mod.split_frontmatter(text)
-        self.assertEqual(_mod.parse_tools(fm["tools"]), ["Read", "Glob", "Grep", "Write"])
+    def test_the_retired_adapt_evaluator_is_not_shipped(self):
+        names = [p.name for p in _mod.agent_files(_HERE.parent)]
+        self.assertNotIn("adapt-evaluator.md", names)
 
 
 if __name__ == "__main__":

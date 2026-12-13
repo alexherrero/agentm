@@ -10,7 +10,7 @@ Two files drive the memory push-surface. You tune the config at `<vault>/project
 | Where is the operator config? | `<vault>/projects/agentm/desk/auto-orchestration-config.md` — optional, made by `seed-config`, operator-editable. The project root and the retired `<vault>/memory/` spelling are never read (task 176 locked the root to five files). |
 | Where is the runtime state? | `~/.local/state/agentm/auto-orchestration-state.json` (engine state directory; `$AGENTM_STATE_DIR` overrides) — `last_fire` timestamps + `last_shown` snapshot. |
 | Does a re-seed overwrite my edits? | No. `seed_config` is idempotent and never clobbers an existing file. |
-| What are the four config groups? | Emission toggles · briefing thresholds · nudge thresholds · chain cooldowns. |
+| What are the three config groups? | Emission toggles · briefing thresholds · chain cooldowns. |
 | What does the state file gate? | Cooldown windows (`should_fire(chain, now)`) and the shifted-since-last-shown briefing check. |
 | Who writes the state file? | `auto_orchestration.py` alone — via `save_state()`. No other script in `orchestration_*.py` may call `save_state` directly (V5-5 single-writer invariant, LC-2; enforced by `verify-v4.sh` segment G). |
 | Related pages | [Auto-orchestration](Auto-Orchestration), [Tune auto-orchestration](Tune-Auto-Orchestration) |
@@ -22,9 +22,7 @@ Each `enable_*` toggle turns one emission off entirely. A `false` value short-ci
 | Key | Controls | Default |
 |---|---|---|
 | `enable_briefing` | the SessionStart pending-state briefing | `true` |
-| `enable_idle_chain` | the idle-time orchestration chain | `true` |
-| `enable_phase_integration` | post-`/work` reflect + post-`/release` skill refresh | `true` |
-| `enable_stale_promotion_nudge` | the stale-`promoted` watchlist safety-rail nudge | `true` |
+| `enable_phase_integration` | post-`/work` reflect + post-`/release` refresh of the local main branch | `true` |
 
 ## Briefing thresholds
 
@@ -33,17 +31,12 @@ These counts decide whether the SessionStart briefing reports a section. A signa
 | Key | Controls | Default |
 |---|---|---|
 | `inbox_threshold` | The `_inbox/*.md` count that triggers a briefing flag. Filing v2's write path retired `_inbox/` as a capture destination, so this still reads that directory and effectively sees nothing — it does not see the low-confidence filings (`filing_confidence: low`) that now live at their class directories instead | `10` |
-| `watchlist_high_threshold` | `_skill-watchlist/` HIGH + `pending-review` count to surface | `1` |
 
 `incubator_pending_threshold` retired with the idea incubator on 2026-11-03 — ideas are cards in `personal/ideas/` now, and `_idea-incubator/` is gone. A config file that still carries the key is read as before; nothing consults it.
 
-## Nudge thresholds
+## Retired keys
 
-This threshold applies inside the one remaining nudge counter before it surfaces. The idea-ledger signal and the "you keep having this idea — promote it?" nudge (`idea_ledger_stale_months`, `promote_mention_threshold`, `enable_promote_suggest`) retired in agentm-vault part 13 with the hand-kept `Ideas.md` they read — `Ideas.md` is generated over `personal/ideas/` now, and an idea card is never garbage-collected or flagged for recurring. A config file that still carries those three keys is read as before; nothing consults them any more.
-
-| Key | Controls | Default |
-|---|---|---|
-| `stale_promotion_days` | days a `_skill-watchlist/` entry can sit `status: promoted` before the nudge fires | `30` |
+Skill discovery retired on 2026-12-12, and these keys with it: `enable_idle_chain`, `idle_chain_cooldown_hours`, `watchlist_high_threshold`, `enable_stale_promotion_nudge` and `stale_promotion_days`. The idle chain, the watchlist signal and the stale-promotion nudge are gone. The idea-ledger signal and its nudge (`idea_ledger_stale_months`, `promote_mention_threshold`, `enable_promote_suggest`) retired earlier, in agentm-vault part 13. A config file that still carries any of these keys is read as before; nothing consults them.
 
 ## Chain cooldowns
 
@@ -52,21 +45,7 @@ This is the minimum window in hours between fires of each chain. The `should_fir
 | Key | Controls | Default |
 |---|---|---|
 | `briefing_cooldown_hours` | min gap between SessionStart briefing emissions (chain `briefing`) | `8` |
-| `idle_chain_cooldown_hours` | min gap between idle-chain runs (chain `idle_chain`) | `24` |
-| `phase_reflect_cooldown_hours` | min gap for the phase-integration dispatches (chains `phase_reflect` + `phase_release`) | `1` |
-
-## Idle-chain steps
-
-The idle chain runs these bounded steps in order. The `enable_idle_chain` toggle and the `idle_chain` cooldown gate the whole chain. You cannot toggle steps individually. Each underlying script self-no-ops when you give it empty input.
-
-| Step | What it runs | Bound |
-|---|---|---|
-| `reflect-corpus` | `reflect.py corpus --execute` — mine unseen session transcripts | `--batch-size 5 --max-batches 1` (≤5 sessions/pass) |
-| `discover-skills` | `discover_skills.py --cadence-check` — refresh discovery sources | cadence-check (self-throttled) |
-| `adapt-pass1` | `adapt_skills.py --limit 3` — stage Pass-1 candidate JSONs | `--limit 3` |
-
-> [!NOTE]
-> Pass-2 (the `adapt-evaluator` sub-agent) is **not** an idle-chain step. A hook fires outside the agent loop. It cannot dispatch a sub-agent. The chain stages Pass-1 candidates instead. It surfaces the staged count (`staged_candidates` in the run result). The Pass-2 hand-off lands via phase-dispatch or nudge. You gate dispatch there.
+| `phase_reflect_cooldown_hours` | min gap between post-`/work` reflects (chain `phase_reflect`) | `1` |
 
 ## State file shape
 
@@ -74,7 +53,7 @@ The idle chain runs these bounded steps in order. The `enable_idle_chain` toggle
 
 | Field | Type | Meaning |
 |---|---|---|
-| `last_fire` | object | `{<chain>: <ISO-8601 timestamp>}` of the most recent fire per chain; read by `should_fire`. Chains: `briefing`, `idle_chain`, `phase_reflect`, `phase_release`. |
+| `last_fire` | object | `{<chain>: <ISO-8601 timestamp>}` of the most recent fire per chain; read by `should_fire`. Chains: `briefing`, `phase_reflect`. An older file may still hold `idle_chain` or `phase_release`; nothing reads them. |
 | `last_shown` | object | `{<signal>: <count>}` snapshot of the over-threshold signals the briefing last displayed; `state_shifted_since_last_shown` compares against it to suppress re-firing until a count changes. |
 
 ## Related

@@ -183,7 +183,7 @@ class TheNamedSuitesAreGoverned(unittest.TestCase):
         "test_calendar_promotion", "test_console",
         "test_correction", "test_dream_storage_rules",
         "test_lint", "test_notes_link_discovery",
-        "test_orchestration_briefing", "test_orchestration_idle",
+        "test_orchestration_briefing",
         "test_repair_excerpts", "test_retro_mining_cleanup", "test_needs_review",
         "test_skill_modules_file_loadable", "test_storage_rules", "test_vault_lint",
         # Derived by running every state-mentioning suite against a scratch

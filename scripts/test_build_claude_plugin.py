@@ -83,10 +83,11 @@ class TestPlugin(_Built):
         for name in ("locate-agentm.sh", "locate_agentm.py", "resolve-python.sh"):
             self.assertTrue((self.plugin / "hooks" / "lib" / name).is_file())
 
-    def test_skills_and_agents(self) -> None:
+    def test_skills_and_no_agent(self) -> None:
         self.assertEqual(sorted(p.parent.name for p in self.plugin.glob("skills/*/SKILL.md")),
                          ["console", "doctor", "memory"])
-        self.assertEqual([p.name for p in self.plugin.glob("agents/*")], ["adapt-evaluator.md"])
+        # The last agent, adapt-evaluator, retired with skill discovery (GH #840).
+        self.assertFalse((self.plugin / "agents").exists())
         # The engine is found by the locator; a second copy would drift from it.
         self.assertEqual(list(self.plugin.rglob("recall.py")), [])
 
@@ -158,8 +159,9 @@ class TestClaudeLoadsIt(_Built):
         provides = self.claude("validate", str(self.plugin))
         for d in bcp.hook_dirs(_REPO):
             self.assertEqual(provides.count(f"/hooks/{d.name}/{d.name}.sh"), 1, d.name)
-        for part in ("agentm:console", "agentm:doctor", "agentm:memory", "agentm:adapt-evaluator"):
+        for part in ("agentm:console", "agentm:doctor", "agentm:memory"):
             self.assertIn(part, provides)
+        self.assertNotIn("adapt-evaluator", provides)
 
         current = self.current()
         self.claude("marketplace", "add", str(current / "claude"))
@@ -168,7 +170,7 @@ class TestClaudeLoadsIt(_Built):
         self.assertEqual((row["enabled"], row["version"]), (True, "1.2.3"))
         self.assertEqual(row["readFromFolder"], str(current / "claude" / "agentm"))
         details = self.claude("details", "agentm@agentm")
-        for line in ("Skills (3)", "Agents (1)", "Hooks (6)"):
+        for line in ("Skills (3)", "Agents (0)", "Hooks (6)"):
             self.assertIn(line, details)
 
 

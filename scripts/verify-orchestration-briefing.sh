@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # verify-orchestration-briefing.sh — integration check for the V4 #23
-# orchestration-briefing push surface (briefing signals · staged-adapt · nudges).
+# orchestration-briefing push surface (the briefing's signal and its retired ones).
 #
 # PM-half: these checks verify orchestration_briefing.py signal-gathering and
 # nudge behavior. They travel with the PM-trigger plan in crickets when that
@@ -89,29 +89,25 @@ for i in $(seq 1 10); do
 done
 assert_contains "briefing: inbox over threshold surfaces"       "$(render)" "10 inbox entries to sort"
 
-mkdir -p "$SV/projects/agentm/_skill-watchlist/src"
-printf -- '---\nstatus: pending-review\nevaluator_classification: HIGH\n---\nb\n' \
-  > "$SV/projects/agentm/_skill-watchlist/src/p1.md"
-assert_contains "briefing: HIGH skill-watchlist surfaces"       "$(render)" "1 HIGH skill-watchlist"
 
 # The incubator retired on 2026-11-03 (ideas are cards in personal/ideas/): a
 # leftover `_idea-incubator/<slug>/` dir puts no line in the briefing.
 mkdir -p "$SV/_idea-incubator/an-idea"
 assert_absent   "briefing: leftover incubator dir stays silent" "$(render)" "incubator"
 
-# ── C. staged-adapt signal (v4.13.1) surfaces + clears on evaluation ────────
-mkdir -p "$AGENTM_STATE_DIR/skill-discovery-cache/adapt-state/src"
-printf '{}' > "$AGENTM_STATE_DIR/skill-discovery-cache/adapt-state/src/newpat.json"
-printf '{}' > "$AGENTM_STATE_DIR/skill-discovery-cache/adapt-state/evaluated.json"   # root file: must be skipped
-assert_contains "briefing: staged adapt candidate surfaces"     "$(render)" "1 skill candidate staged for adapt-evaluation"
-printf -- '---\nstatus: pending-review\n---\nb\n' \
-  > "$SV/projects/agentm/_skill-watchlist/src/newpat.md"   # Pass-2 verdict exists → clears
-assert_absent  "briefing: staged adapt clears once evaluated"   "$(render)" "staged for adapt-evaluation"
-
-# ── D. nudges (f + g) ───────────────────────────────────────────────────────
+# ── C. the skill-discovery signals retired (GH #840) ───────────────────────
+# Skill discovery retired on 2026-12-12. Leftover watchlist entries and staged
+# candidates, of every shape the three signals counted, put no line in it.
+mkdir -p "$SV/projects/agentm/_skill-watchlist/src" "$AGENTM_STATE_DIR/skill-discovery-cache/adapt-state/src"
+printf -- '---\nstatus: pending-review\nevaluator_classification: HIGH\n---\nb\n' \
+  > "$SV/projects/agentm/_skill-watchlist/src/p1.md"
 printf -- '---\nstatus: promoted\npromoted_at: 2026-01-01T00:00:00+00:00\n---\nb\n' \
   > "$SV/projects/agentm/_skill-watchlist/src/stale.md"
-assert_contains "nudge: stale-promotion (>30d) surfaces"        "$(render)" "promoted >30d ago"
+printf '{}' > "$AGENTM_STATE_DIR/skill-discovery-cache/adapt-state/src/newpat.json"
+assert_absent  "briefing: a leftover HIGH watchlist entry stays silent" "$(render)" "skill-watchlist"
+assert_absent  "briefing: a leftover staged candidate stays silent"     "$(render)" "adapt"
+assert_absent  "briefing: a leftover promoted entry stays silent"       "$(render)" "promoted"
+assert_contains "briefing: the inbox line still surfaces beside them"   "$(render)" "10 inbox entries to sort"
 
 # The two idea-ledger nudges retired with the hand-kept Ideas.md (agentm-vault
 # part 13): the file is generated over personal/ideas/ now, and an idea is never

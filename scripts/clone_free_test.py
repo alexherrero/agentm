@@ -136,11 +136,14 @@ class Run:
                     "daemon.port": self.port})
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(cfg), encoding="utf-8")
-        # The idle chain runs detached and asks GitHub; nothing here waits for it.
+        # One unrelated note, so the vault holds three with the round trip's
+        # card and the pinned canary below. In a vault of two, every word-only
+        # score is near zero and recall's floor drops the match (GH #1051);
+        # this note was here as the idle chain's off switch until that retired.
         desk = self.vault / "projects" / "agentm" / "desk"
         desk.mkdir(parents=True)
         (desk / "auto-orchestration-config.md").write_text(
-            "```settings\nenable_idle_chain = false\n```\n", encoding="utf-8")
+            "```settings\nenable_briefing = true\n```\n", encoding="utf-8")
         # A project that keeps its plan beside itself, for the hooks that read one.
         harness = self.project / ".harness"
         harness.mkdir()
