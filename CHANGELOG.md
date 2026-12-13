@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.18.0] - 2026-12-13
+
+The memory daemon's model calls now count in the dreaming budget, so the 10% weekly share covers the whole nightly run, and a spent share or a week at the floor stops the daemon's jobs until a later night. A new Claude or Gemini model puts a reminder to re-run the hobbling audit in the morning note, with a staged task to do it. Two new doctor rows show whether memory reaches the model and how often cross-review falls back to a self-review. Skill discovery is retired. The night's record now counts every digest of the run in the week's share.
+
 ### Added
 
 - **A new Claude or Gemini model puts a re-audit reminder in the morning note** (task 230; the unhobbling audit's decision D14). The runner job `model-release-watch` (a template under `templates/jobs/`; register it by copying it, as for the other jobs) checks once a day, with no model call, for a model it has not seen: Gemini from `agy models`, Claude from Anthropic's public models overview page. A new family or version counts; a re-dated snapshot or another effort level does not, the first run only seeds the lists, and a read that finds more than eight new models at once is treated as a changed source. A new model records a release with its first-seen date, stages a queued vault task `re-audit-the-harness-for-<model>` carrying the unhobbling audit's method and a prompt to paste, and adds "<Model> shipped on <date>: re-run the hobbling audit by <date + 7>" to the morning note's "what needs you". The line joins the headline from day 5, says overdue after day 7, and goes when the task's tracker leaves `queued`. It never runs the audit. A source it cannot read is an UNVERIFIED doctor row (`model-release-watch`), never a failure.
