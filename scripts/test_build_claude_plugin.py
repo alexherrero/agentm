@@ -71,7 +71,7 @@ class TestPlugin(_Built):
                     self.assertIsNotNone(m, h["command"])
                     got.append((event, g.get("matcher"), h.get("timeout"), m.group(1)))
         want = self.fragments()
-        self.assertEqual(len(want), 11)
+        self.assertEqual(len(want), 10)  # 11 until memory-reflect-idle retired (2026-12-12)
         self.assertEqual(Counter(got), Counter(want))
 
     def test_every_hook_dir_is_registered(self) -> None:
