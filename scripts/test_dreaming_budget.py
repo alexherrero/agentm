@@ -400,11 +400,6 @@ class TestReport(Scratch):
         self.assertIsNone(rep["week"][db.CLAUDE]["pct"])
         self.assertIsNone(rep["week"][db.CLAUDE]["night_pct"])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestFloor(Scratch):
     """Task 228: dreaming stops on a quota whose week has 10% or less left."""
 
@@ -467,3 +462,6 @@ class TestFloor(Scratch):
         line = db.behind_sentence([{"waiting": 12, "oldest_days": 1.0, "deferred": 12, "budget_pct": 10,
                                     "week": {db.GEMINI: {"pct": 1.2}}, "floor": [db.GEMINI], "floor_pct": 10}])
         self.assertIn("the Gemini week is at the 10% floor", line)
+
+if __name__ == "__main__":
+    unittest.main()
