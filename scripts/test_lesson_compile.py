@@ -1727,6 +1727,29 @@ class TestQuotaBudget(_Base):
         self.assertEqual(out["backlog"]["deferred_agy"], 2)
         self.assertEqual(out["backlog"]["floor"], [db.GEMINI])
 
+    def test_the_nights_record_counts_digests_booked_late_in_the_run(self) -> None:
+        # The week's share is read at the end of the run: a digest booked ten
+        # minutes after the run began is part of it.
+        for i in range(2):
+            self.stage_agy(f"g{i}", 10 - i)
+        runner = MeteredRunner(candidates=[], start=0.80, per_digest=0.006)
+        clock = [_NOW.timestamp()]
+        meter = db.AgyMeter(runner, clock=lambda: clock[0])
+        budget = db.NightBudget(now=_NOW.timestamp(), pct=10.0, claude={"mode": "quota"}, meter=meter,
+                                metered=meter.start())
+        real = runner.__call__
+
+        def later(argv, *a, **k):
+            if argv[:2] == ["agy", "-p"]:
+                clock[0] += 600
+            return real(argv, *a, **k)
+        runner.__call__ = later
+        out = self.compile(later, budget=budget, ledger=self.ledger(5.0),
+                           settings=lc.Settings(agy_enabled=True))
+        week = out["backlog"]["week"][db.GEMINI]
+        self.assertAlmostEqual(week["pct"], 1.2)
+        self.assertAlmostEqual(week["night_pct"], 1.2)
+
     def test_use_in_the_last_seven_days_counts_against_tonight(self) -> None:
         self.stage_agy("g0", 5)
         db.agy_ledger_path().parent.mkdir(parents=True, exist_ok=True)
