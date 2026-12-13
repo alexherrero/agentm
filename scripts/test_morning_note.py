@@ -1249,5 +1249,136 @@ class TheDaemonsShareOfTheLedger(_Night):
         self.assertNotIn("The spend ledger, last night", text)
 
 
+class TheModelRelease(_Night):
+    """Task 230: a new Claude or Gemini model puts a re-audit reminder in the note.
+
+    The detector (`model_release_watch.py`) leaves a release record and a queued
+    task; the note says when the audit is due, moves the line into the headline
+    from day 5, says overdue after day 7, and goes quiet once the task leaves
+    `queued`. It is a reminder: it never names a failure."""
+
+    def setUp(self):
+        super().setUp()
+        # A vault with a sibling `projects/` space, the way the real one is laid out.
+        (self.root / "standards").mkdir()
+        self.tasks = self.root / "projects" / "agentm" / "tasks"
+        self.tasks.mkdir(parents=True)
+        self.state = self.engine / "model-releases"
+
+    def release(self, first_seen="2026-09-10", name="Claude Fable 5.3", staged=True):
+        import model_release_watch as mrw
+        day = datetime.fromisoformat(first_seen).date()
+        rel = {"id": f"{first_seen}-claude-fable-5-3", "provider": "claude",
+               "models": [{"key": "claude-fable-5-3", "name": name}], "name": name,
+               "first_seen": first_seen,
+               "due": (day + mrw.timedelta(days=mrw.DUE_DAYS)).isoformat(),
+               "task": "re-audit-the-harness-for-claude-fable-5-3", "task_dir": None}
+        if staged:
+            rel["task_dir"] = mrw.stage_task(self.tasks, rel)
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "releases.json").write_text(json.dumps([rel]), encoding="utf-8")
+        return rel
+
+    def test_a_release_is_a_line_in_what_needs_you_with_its_due_date(self):
+        rel = self.release("2026-09-11")
+        text, *_ = self.build()
+        self.assertIn("**Claude Fable 5.3 shipped on 2026-09-11: re-run the hobbling audit by 2026-09-18.**", text)
+        self.assertIn(f"[[projects/agentm/tasks/{rel['task_dir']}/spec|", text)
+        self.assertNotIn("overdue", text)
+
+    def test_the_headline_names_it_from_day_five_and_not_before(self):
+        self.release("2026-09-08")      # day 4 on 09-12
+        _t, _p, _h, head = self.build()
+        self.assertNotIn("re-audit", head)
+        self.release("2026-09-07")      # day 5
+        _t, _p, _h, head = self.build()
+        self.assertIn("Claude Fable 5.3 re-audit due 2026-09-14", head)
+
+    def test_it_says_overdue_after_day_seven(self):
+        self.release("2026-09-04")      # day 8
+        text, _p, _h, head = self.build()
+        self.assertIn("(overdue by 1 day)", text)
+        self.assertIn("Claude Fable 5.3 re-audit overdue", head)
+
+    def test_the_line_goes_when_the_task_is_started(self):
+        rel = self.release("2026-09-04")
+        tracker = self.tasks / rel["task_dir"] / "tracker.md"
+        tracker.write_text(tracker.read_text(encoding="utf-8").replace("status: queued", "status: active"),
+                           encoding="utf-8")
+        text, _p, _h, head = self.build()
+        self.assertNotIn("re-run the hobbling audit", text)
+        self.assertNotIn("re-audit", head)
+
+    def test_no_release_means_no_line(self):
+        text, _p, _h, head = self.build()
+        self.assertNotIn("hobbling audit", text)
+        self.assertNotIn("re-audit", head)
+
+    def test_a_release_with_no_staged_task_still_reminds(self):
+        self.release("2026-09-11", staged=False)
+        text, *_ = self.build()
+        self.assertIn("re-run the hobbling audit by 2026-09-18", text)
+        self.assertIn("No task could be staged", text)
+
+    def test_an_unreadable_release_file_costs_the_note_nothing(self):
+        self.state.mkdir(parents=True)
+        (self.state / "releases.json").write_text("{not json", encoding="utf-8")
+        text, *_ = self.build()
+        self.assertNotIn("hobbling audit", text)
+
+
+class TheDeliveryRows(_Night):
+    """Task 230: the note names the two health rows only when they WARN."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "standards").mkdir()
+        self.repo = self.root / "repo"
+        (self.repo / ".harness").mkdir(parents=True)
+        (self.engine / "repos.json").write_text(json.dumps({"version": 1, "repos": [
+            {"slug": "repo", "root_path": str(self.repo)}]}), encoding="utf-8")
+
+    def delivery(self, *rows):
+        (self.engine / "hook-delivery.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def row(self, hook, session, chars, injected, cut=False):
+        return {"ts": NOW - 3600, "hook": hook, "session": session, "chars": chars,
+                "injected": injected, "cut": cut, "over": chars > 10_000}
+
+    def loops(self, degraded, clean):
+        for i in range(degraded + clean):
+            f = self.repo / ".harness" / f"loop-{i}.json"
+            f.write_text("CROSS-REVIEW-DEGRADED: agy timed out" if i < degraded else "{}", encoding="utf-8")
+            os.utime(f, (NOW - 3600, NOW - 3600))
+
+    def test_a_healthy_day_says_nothing_about_either_row(self):
+        self.delivery(self.row("session-start", "a", 6000, 4), self.row("prompt-submit", "a", 900, 3))
+        self.loops(1, 9)
+        text, *_ = self.build()
+        self.assertNotIn("Memory is not reaching", text)
+        self.assertNotIn("Cross-review is falling back", text)
+
+    def test_no_telemetry_and_no_records_say_nothing(self):
+        text, *_ = self.build()
+        self.assertNotIn("Memory is not reaching", text)
+        self.assertNotIn("Cross-review is falling back", text)
+
+    def test_cut_output_is_named_on_warn(self):
+        self.delivery(self.row("session-start", "a", 9000, 4, cut=True))
+        text, _p, _h, head = self.build()
+        self.assertIn("**Memory is not reaching the model as it should:**", text)
+        self.assertIn("cut to fit", text)
+        self.assertIn("`memory-reached-model`", text)
+        self.assertIn("need you", head)
+
+    def test_the_fallback_rate_is_named_on_warn_with_its_threshold(self):
+        self.loops(6, 4)
+        text, *_ = self.build()
+        self.assertIn("**Cross-review is falling back to a same-model reviewer:**", text)
+        self.assertIn("21 of 38", text)
+        self.assertIn("`cross-review-fallback-rate`", text)
+
+
 if __name__ == "__main__":
     unittest.main()

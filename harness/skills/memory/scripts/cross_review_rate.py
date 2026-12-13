@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""cross_review_rate.py — how often cross-review fell back to a same-model reviewer.
+
+The unhobbling audit (vault task 218, finding U16) found that 21 of 38 loop
+records noted a timeout or degradation: the Gemini review the per-step stack
+depends on had quietly become a second Claude read. `cross-review.sh` now prints
+a `CROSS-REVIEW-DEGRADED` line when it falls back, and task 225 raised its
+ceilings. This counts that marker across the newest loop records, so the rate
+shows up on the doctor and in the morning note instead of in an audit.
+
+A loop record is the JSON file the build-it and create-it loop keeps for one
+step. They live in a registered repo's `.harness/` (`loops/*.json` or
+`loop-*.json`) and, for a repo whose plans live in the vault, beside each task
+(`projects/<slug>/tasks/<task>/loop-*.json`, and under `completed/tasks/`). The
+newest `WINDOW_RECORDS` records modified in the last `WINDOW_DAYS` days count.
+
+A record carries the marker only when the run wrote it down: crickets'
+`loop_record.py` has no field for it, so the count is a floor and the row says so.
+
+WARN at or above the pre-fix baseline, 21 of 38 (task 225, plan step 9), with at
+least `MIN_RECORDS` records; fewer is too few to judge. Stdlib only.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Iterable, Optional
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+import engine_state  # noqa: E402
+
+MARKER = "CROSS-REVIEW-DEGRADED"
+BASELINE_DEGRADED = 21
+BASELINE_TOTAL = 38
+WINDOW_RECORDS = 10
+WINDOW_DAYS = 7
+MIN_RECORDS = 3
+
+
+def registry_repos(state_dir: Optional[Path] = None) -> list:
+    """`[(slug, root Path)]` from the repo registry in the engine state dir."""
+    path = (Path(state_dir) if state_dir else engine_state.engine_state_dir()) / "repos.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for r in (data.get("repos") or []) if isinstance(data, dict) else []:
+        if isinstance(r, dict) and r.get("slug") and r.get("root_path"):
+            out.append((str(r["slug"]), Path(str(r["root_path"]))))
+    return out
+
+
+def loop_record_files(repos: Iterable, projects_dir: Optional[Path] = None) -> list:
+    """Every loop record of the registered repos, as a sorted list of unique paths."""
+    found = set()
+    for slug, root in repos:
+        harness = Path(root) / ".harness"
+        for pattern in ("loops/*.json", "loop-*.json"):
+            found.update(harness.glob(pattern))
+        if projects_dir is not None:
+            project = Path(projects_dir) / slug
+            for sub in ("tasks", "completed/tasks"):
+                found.update((project / sub).glob("*/loop-*.json"))
+    return sorted(found)
+
+
+def newest(files: Iterable, *, now: Optional[float] = None) -> list:
+    """The newest `WINDOW_RECORDS` files modified in the last `WINDOW_DAYS` days."""
+    now = time.time() if now is None else now
+    dated = []
+    for f in files:
+        try:
+            mtime = Path(f).stat().st_mtime
+        except OSError:
+            continue
+        if mtime >= now - WINDOW_DAYS * 86400:
+            dated.append((mtime, str(f)))
+    dated.sort(reverse=True)
+    return [Path(f) for _m, f in dated[:WINDOW_RECORDS]]
+
+
+def count(files: Iterable) -> tuple:
+    """`(degraded, total)` over `files`; an unreadable file is not counted."""
+    degraded = total = 0
+    for f in files:
+        try:
+            text = Path(f).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        total += 1
+        if MARKER in text:
+            degraded += 1
+    return degraded, total
+
+
+def at_or_above_baseline(degraded: int, total: int) -> bool:
+    return total > 0 and degraded * BASELINE_TOTAL >= BASELINE_DEGRADED * total
+
+
+def grade(degraded: int, total: int, *, repos: int = 0) -> tuple:
+    """`(status, detail)` for the doctor row and the morning note."""
+    threshold = f"{BASELINE_DEGRADED} of {BASELINE_TOTAL} ({BASELINE_DEGRADED / BASELINE_TOTAL:.0%})"
+    if total == 0:
+        return ("UNVERIFIED", f"no loop records in the last {WINDOW_DAYS} days across {repos} registered "
+                              f"repo(s), so there is no rate to read. WARN is at {threshold}")
+    if total < MIN_RECORDS:
+        return ("UNVERIFIED", f"only {total} loop record(s) in the last {WINDOW_DAYS} days ({degraded} with "
+                              f"{MARKER}); {MIN_RECORDS} are needed to judge. WARN is at {threshold}")
+    rate = degraded / total
+    facts = (f"{degraded} of the newest {total} loop records (last {WINDOW_DAYS} days, {repos} registered "
+             f"repo(s)) carry {MARKER}: {rate:.0%}. A record carries it only when its run wrote it down, "
+             "so this is a floor")
+    if at_or_above_baseline(degraded, total):
+        return ("WARN", f"{facts}. That is at or above the pre-fix baseline of {threshold}, task 225's "
+                        "measurement before the ceilings were raised: the Gemini review is falling back "
+                        "to a same-model reviewer as often as it did before the fix")
+    return ("OK", f"{facts}. WARN is at {threshold}, task 225's pre-fix baseline")
+
+
+def measure(*, repos: Optional[list] = None, projects_dir: Optional[Path] = None,
+            now: Optional[float] = None) -> tuple:
+    """`(status, detail)` over the registered repos' newest loop records."""
+    repos = registry_repos() if repos is None else repos
+    files = newest(loop_record_files(repos, projects_dir), now=now)
+    degraded, total = count(files)
+    return grade(degraded, total, repos=len(repos))

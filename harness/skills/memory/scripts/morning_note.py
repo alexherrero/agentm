@@ -57,13 +57,17 @@ if str(_HERE) not in sys.path:
 
 import claude_login  # noqa: E402  (same skill dir)
 import corpus_scorecard  # noqa: E402
+import cross_review_rate  # noqa: E402
 import dreaming_budget  # noqa: E402
 import engine_state  # noqa: E402
+import hook_delivery  # noqa: E402
 import lesson_compile  # noqa: E402
 import lifecycle_transitions  # noqa: E402
+import model_release_watch  # noqa: E402
 import needs_review  # noqa: E402
 import report_history  # noqa: E402
 import runner_pulse  # noqa: E402
+import vault_layout  # noqa: E402
 import vault_size  # noqa: E402
 import vault_worktrees  # noqa: E402
 import write_meter  # noqa: E402
@@ -362,6 +366,9 @@ class Night:
     backlog: list = field(default_factory=list)  # the compile's nightly backlog records (task 227)
     quota: Optional[dict] = None    # the dreaming run's share of each weekly quota
     ledger_night: Optional[dict] = None  # the spend ledger's record of the night (task 229)
+    model_releases: list = field(default_factory=list)  # new models whose re-audit task is still queued (task 230)
+    memory_reached: Optional[tuple] = None  # (status, detail): did memory reach the model (task 230)
+    cross_review: Optional[tuple] = None    # (status, detail): the cross-review fallback rate (task 230)
 
 
 # The reasons a cycle gives whatever the hour, because it reads the switch and
@@ -531,6 +538,29 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
         night.ledger_night = nights.get(dreaming_budget.night_of(start))
     except Exception:
         night.backlog, night.quota, night.ledger_night = [], None, None
+    # A new Claude or Gemini model whose re-audit task has not been started
+    # (task 230). A reader that will not run costs the note this line only.
+    try:
+        night.model_releases = model_release_watch.open_reminders(
+            Path(engine_dir) / model_release_watch.STATE_SUBDIR,
+            model_release_watch.default_tasks_dir(vault),
+            datetime.fromtimestamp(now).date())
+    except Exception:
+        night.model_releases = []
+    # The two health rows the doctor shares (task 230), named in the note only
+    # when they WARN. Read from the same engine state the doctor reads.
+    try:
+        night.memory_reached = hook_delivery.grade(hook_delivery.read(
+            now=now, hours=24, file=Path(engine_dir) / hook_delivery.FILE_NAME))
+    except Exception:
+        night.memory_reached = None
+    try:
+        night.cross_review = cross_review_rate.measure(
+            repos=cross_review_rate.registry_repos(Path(engine_dir)),
+            projects_dir=next((p for p in vault_layout.projects_dir_candidates(vault) if p.is_dir()), None),
+            now=now)
+    except Exception:
+        night.cross_review = None
     try:
         status = ask(["status"]) or {}
         night.queue = (status.get("health") or {}).get("queue") or {}
@@ -817,6 +847,37 @@ def dreaming_behind(night: Night) -> Optional[tuple]:
                    f"`{dreaming_budget.CONFIG_KEY}` (now {budget:g}).")
 
 
+def model_release_lines(night: Night) -> list:
+    """One line per new model whose re-audit task is still `queued` (task 230).
+
+    A reminder, never a failure: the audit is a large multi-agent review the
+    operator starts, so the line says when it is due and where the staged task
+    is, and it stops the day that task's tracker leaves `queued`."""
+    lines = []
+    for r in night.model_releases:
+        task = (r.get("release") or {}).get("task_dir")
+        where = (f" The task is staged at [[projects/agentm/tasks/{task}/spec|{task}]]; its spec ends with "
+                 "the prompt to paste." if task else " No task could be staged; the method is task 218's.")
+        lines.append(f"- **{r['line']}.**{where}")
+    return lines
+
+
+def delivery_lines(night: Night) -> list:
+    """The two health rows, each only when it WARNs (task 230).
+
+    Memory that does not reach the model, and a cross-review that keeps falling
+    back to a same-model reviewer, are the audit's two worst findings. Quiet
+    when they are fine; the doctor's rows carry the figures either way."""
+    lines = []
+    if night.memory_reached and night.memory_reached[0] == "WARN":
+        lines.append(f"- **Memory is not reaching the model as it should:** {night.memory_reached[1]}. "
+                     "The doctor's `memory-reached-model` row has the detail.")
+    if night.cross_review and night.cross_review[0] == "WARN":
+        lines.append(f"- **Cross-review is falling back to a same-model reviewer:** {night.cross_review[1]}. "
+                     "The doctor's `cross-review-fallback-rate` row has the detail.")
+    return lines
+
+
 def needs_you(night: Night) -> list:
     lines = []
     lapsed = sum(claude_login.lapsed(r.get("errors") or []) for r in night.tonight_runs)
@@ -828,6 +889,8 @@ def needs_you(night: Night) -> list:
     behind = dreaming_behind(night)
     if behind:
         lines.append(f"- **{behind[0]}:** {behind[1]}")
+    lines.extend(model_release_lines(night))
+    lines.extend(delivery_lines(night))
     if night.pulse is not None and night.pulse.level in ("WARN", "FAIL"):
         lines.append(f"- **The runner {'has stopped' if night.pulse.level == 'FAIL' else 'is late'}:** "
                      f"{night.pulse.detail}. The doctor's `runner-cycle` row has the detail.")
@@ -1264,6 +1327,11 @@ def headline(night: Night, needs: list) -> str:
     if behind:
         waiting = int(night.backlog[-1].get("waiting") or 0)
         parts.append(f"dreaming is falling behind ({waiting} waiting)")
+    # A model's audit moves up here from day 5, and says overdue after day 7.
+    for r in night.model_releases:
+        if r["headline"]:
+            rel = r["release"]
+            parts.append(f"{rel['name']} re-audit {'overdue' if r['overdue'] else 'due ' + rel['due']}")
     n = sum(1 for line in needs if not line.startswith("- The full lists"))
     parts.append(f"{n} list(s) need you" if n else "nothing needs you")
     return " · ".join(parts)

@@ -199,6 +199,26 @@ class JobTemplatesLoad(unittest.TestCase):
         self.assertIn("agentmd judge-ideas -apply", job.command)
         self.assertNotIn("-yes", job.command)
 
+    def test_the_model_release_watch_is_cheap_unwindowed_and_registered_by_copy(self):
+        """Task 230: the daily check for a new Claude or Gemini model. It calls
+        no model, so it declares no budget and sits in no window; it writes a
+        queued task into the operator's vault, so it is the operator-curated
+        tier; and it ships enabled, because its first run only seeds a list."""
+        with tempfile.TemporaryDirectory() as td:
+            jobs = Path(td) / "jobs"
+            jobs.mkdir()
+            shutil.copy(TEMPLATES / "model-release-watch.yaml", jobs / "model-release-watch.yaml")
+            (job,) = manifest.load_manifests(jobs)
+        self.assertEqual((job.schedule, job.tier, job.enabled, job.dry_run), ("daily", "T2", True, False))
+        self.assertIsNone(job.budget_tokens)
+        self.assertIsNone(job.window)
+        self.assertIn("model_release_watch.py check", job.command)
+        for model_call in ("claude -p", "agy -p", "--yes"):
+            self.assertNotIn(model_call, job.command)
+        # The script the command names exists where the command says.
+        self.assertTrue((_HERE.parent / "harness" / "skills" / "memory" / "scripts"
+                         / "model_release_watch.py").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

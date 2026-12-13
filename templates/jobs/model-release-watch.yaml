@@ -1,0 +1,44 @@
+# model-release-watch.yaml — the daily check for a new Claude or Gemini model
+# (task 230; the unhobbling audit's decision D14, finding U12).
+#
+# When a new model ships, the harness should be re-audited within a week: what
+# it still does for the new model, and what it now holds back. This job notices.
+# It reads `agy models` (Gemini, and the Claude ids Antigravity serves) and
+# Anthropic's public Models overview page (Claude) over plain HTTPS, and keeps the
+# last-seen lists in the engine state dir (model-releases/). A new model records a
+# release, stages a queued vault task `re-audit-the-harness-for-<model>` in
+# projects/agentm/tasks/ with the audit's method and a ready-to-paste opening
+# prompt, and puts a line in the morning note's "what needs you": the model, the
+# date, and the date to re-run the audit by. The first run seeds the lists and
+# fires nothing. It never runs the audit, which is a large multi-agent review the
+# operator starts, and it makes no model call. See
+# harness/skills/memory/scripts/model_release_watch.py.
+#
+# A source it cannot read is a doctor row (`model-release-watch`, UNVERIFIED),
+# never a failure: nothing goes red for a model release.
+#
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying it to
+# ~/.agentm/runner/jobs/model-release-watch.yaml on the machine that runs the
+# agentm runner; the doctor's row for this job says "not registered" until then.
+schedule: daily
+lookback: 36h
+
+# No window: it calls no model and spends nothing, so it has no reason to wait
+# for the night, and a model that ships in the morning is noticed that day. A
+# window on a job that is not night work would also stall it all day outside it.
+
+enabled: true
+
+# Runs from `scripts/` as cwd, with MEMORY_ROOT exported by the runner. The last
+# line printed is a JSON object whose `total_cost_usd` is always 0. To see what it
+# would do without writing anything:
+#
+#     python3 ../harness/skills/memory/scripts/model_release_watch.py check --dry-run
+command: python3 ../harness/skills/memory/scripts/model_release_watch.py check
+
+# It stages a note under the operator's vault, so this is the operator-curated
+# tier, the same as the docs-drift report.
+tier: T2
+
+dry_run: false

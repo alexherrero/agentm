@@ -1341,6 +1341,94 @@ def check_dreaming_backlog(*, engine_dir: Optional[Path] = None) -> Check:
                              f"(as of {last.get('day')})")
 
 
+def check_memory_reached_model(*, file: Optional[Path] = None, now: Optional[float] = None) -> Check:
+    """Did memory reach the model? (task 230; the unhobbling audit's finding U28.)
+
+    The recall and always-load hooks write one row each time they print
+    (`hook_delivery.py`). Over the last 24 hours this reports the sessions that
+    got recall, the injections sent, any output the clamp cut and any over the
+    host's 10,000-character limit, and says WARN when output was cut or went
+    over, or no memory reached any session on a day with sessions. UNVERIFIED
+    when the counter has no rows to read, which is the case until the release
+    that carries it is installed. Reported, never repaired."""
+    name = "memory-reached-model"
+    try:
+        _skill_dir()
+        import hook_delivery  # noqa: PLC0415
+        rows = hook_delivery.read(now=now, hours=24, file=file)
+        status, detail = hook_delivery.grade(rows)
+    except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
+        return Check(name, "UNVERIFIED", f"the hook-delivery record did not read: {exc}")
+    return Check(name, status, detail)
+
+
+def check_cross_review_fallback_rate(*, repos: Optional[list] = None, projects_dir: Optional[Path] = None,
+                                     now: Optional[float] = None) -> Check:
+    """How often cross-review fell back to a same-model reviewer (task 230; finding U16).
+
+    Counts `CROSS-REVIEW-DEGRADED` across the newest ten loop records of the
+    last seven days in every registered repo, and says WARN at or above the
+    pre-fix baseline, 21 of 38 (task 225, plan step 9). `repos` and
+    `projects_dir` are injectable for tests; production reads the repo registry
+    and the vault's projects space."""
+    name = "cross-review-fallback-rate"
+    try:
+        _skill_dir()
+        import cross_review_rate  # noqa: PLC0415
+        if repos is None:
+            repos = cross_review_rate.registry_repos()
+        if projects_dir is None:
+            import harness_memory as hm  # noqa: PLC0415
+            mem_root = hm.memory_root()
+            projects_dir = hm._root_projects_dir(Path(mem_root)) if mem_root is not None else None
+        status, detail = cross_review_rate.measure(repos=repos, projects_dir=projects_dir, now=now)
+    except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
+        return Check(name, "UNVERIFIED", f"the loop records did not read: {exc}")
+    return Check(name, status, detail)
+
+
+def check_model_release_watch(*, state_dir: Optional[Path] = None, now: Optional[float] = None) -> Check:
+    """Can the daily model-release check read its two sources? (task 230; decision D14.)
+
+    The job `model-release-watch` reads `agy models` and Anthropic's public
+    models page. This row is how an unreadable source shows: UNVERIFIED, never a
+    failure, because a missed read only delays a reminder. OK says what is known
+    and what is waiting on the operator."""
+    name = "model-release-watch"
+    try:
+        _skill_dir()
+        import model_release_watch as mrw  # noqa: PLC0415
+        state_dir = Path(state_dir) if state_dir else mrw.default_state_dir()
+        status = mrw.read_status(state_dir)
+        seen = mrw.read_seen(state_dir)
+    except Exception as exc:  # noqa: BLE001
+        return Check(name, "UNVERIFIED", f"the release record did not read: {exc}")
+    if not status:
+        return Check(name, "UNVERIFIED", "the check has not run yet (it runs once a day; register the "
+                                         "`model-release-watch` job to start it)")
+    bad = [f"{p}: {status[p].get('error') or 'unreadable'}" for p in mrw.PROVIDERS
+           if isinstance(status.get(p), dict) and not status[p].get("ok", True)]
+    note = [f"{p}: {status[p]['error']}" for p in mrw.PROVIDERS
+            if isinstance(status.get(p), dict) and status[p].get("ok", True) and status[p].get("error")]
+    known = ", ".join(f"{len(seen.get(p, {}).get('models', {}))} {p}" for p in mrw.PROVIDERS)
+    if bad:
+        return Check(name, "UNVERIFIED", "a source could not be read, so a new model there would go "
+                                         "unnoticed: " + "; ".join(bad))
+    if note:
+        return Check(name, "UNVERIFIED", "; ".join(note))
+    now_dt = time.time() if now is None else now
+    stamps = [status[p].get("at") for p in mrw.PROVIDERS if isinstance(status.get(p), dict)]
+    try:
+        last = max(datetime.fromisoformat(s).timestamp() for s in stamps if s)
+    except (ValueError, TypeError):
+        last = None
+    if last is not None and now_dt - last > 3 * 86400:
+        return Check(name, "UNVERIFIED", f"the check last ran {int((now_dt - last) // 86400)} days ago "
+                                         "(it should run daily)")
+    waiting = len(mrw.read_releases(state_dir))
+    return Check(name, "OK", f"both sources read; {known} models known; {waiting} release(s) recorded")
+
+
 def check_vault_worktrees(*, vault: Optional[Path] = None) -> Check:
     """Whether a git worktree has got into the vault.
 
@@ -1714,6 +1802,9 @@ def run_inventory(
     checks.append(check_harness_dirs())
     checks.append(check_vault_worktrees())
     checks.append(check_dreaming_backlog())
+    checks.append(check_memory_reached_model())
+    checks.append(check_cross_review_fallback_rate())
+    checks.append(check_model_release_watch())
     crickets_check = check_crickets_sibling()
     checks.append(crickets_check)
     crickets_root = find_crickets_root()
