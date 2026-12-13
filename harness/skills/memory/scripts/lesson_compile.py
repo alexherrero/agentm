@@ -2015,7 +2015,11 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         backlog["floor_pct"] = budget.floor if budget else dreaming_budget.DEFAULT_FLOOR
     if budget is not None:
         try:
-            backlog["week"] = dreaming_budget.report(now.timestamp())["week"]
+            # Read the week as it stands at the end of the run, not its start: the
+            # digests booked during the run are part of the week (a start-time read
+            # left out every one booked more than a minute in).
+            at = max(now.timestamp(), budget.meter.clock())
+            backlog["week"] = dreaming_budget.report(at, night_at=now.timestamp())["week"]
         except Exception as e:  # a report that will not read costs the record its shares
             backlog["week_error"] = f"{type(e).__name__}: {e}"[:200]
     if not dry_run:
