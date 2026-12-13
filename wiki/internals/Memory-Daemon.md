@@ -866,6 +866,42 @@ the numbers above. At the measured steady state a card adds about 33,000
 tokens and costs about $0.39. The run's own totals still count every token
 processed; see [Usage, printed and recorded](#usage-printed-and-recorded).
 
+### The dreaming budget, asked before every call
+
+The nightly run may use 10% of each weekly quota over any seven days, and
+never the last 10% of a week (`dreaming.quota_week_pct`,
+`dreaming.quota_floor_pct`). The spend ledger,
+`scripts/health/spend_ledger.py`, keeps that share in dollars. Since task
+229 every model call the daemon makes spends from it: enrichment and its
+faithfulness judge, crystallize and its recheck, judge-ideas, restated and
+the tier audit.
+
+`enrich.Caller` carries a `Spend` gate (`daemon/internal/enrich/gate.go`).
+Before a call it asks the ledger; after the call it settles what the
+envelope says it cost, under `agentmd <job>`. A process that never started
+gives its hold back. The gate is a client: `cmd/agentmd/spend_gate.go` runs
+`python3 spend_ledger.py ask|settle|release`, so the ledger and the
+allowance stay in one Python module.
+
+- **Quota mode** (the Claude week has a price): a call holds up to $0.75 of
+  the night's share and is refused when less than $0.05 is left.
+- **Fallback** (no price yet): the call runs under the token line and call
+  guard above, and the ledger books what it cost.
+- **The floor**: when the Claude week has 10% or less left, every call is
+  refused, and the reason says floor.
+- **A ledger that cannot answer** refuses the call, and the reason names
+  the fault.
+
+A refusal is a deferral. The batch stops with `stopped by the dreaming
+budget (…)` or `…the dreaming budget's floor (…)`, keeps its cursor before
+the refused note, counts no failure, and exits 0. The other jobs stop their
+loop the same way and write `stopped_by` in their run records. The ledger
+is found at `AGENTM_SPEND_LEDGER`, else under `AGENTM_ROOT` (the runner
+exports it), else `AGENTM_HOME`, else the installed release.
+`AGENTM_SPEND_LEDGER=off` runs unbooked and says so; the package's tests
+set it. The daemon makes no Antigravity call, so the Antigravity ledger is
+untouched.
+
 ### What the call keeps out
 
 Each call is a `claude -p` subprocess, isolated five ways in
@@ -1555,7 +1591,7 @@ Each section is left out when it has nothing to say. When *What ran*, *What need
 | What ran · did not run | `Did not run last night: <step> (<reason>)` for enrichment, the dreaming binary, the Python cycle or the corpus scorecard | the runner's per-job markers and `~/.agentm/runner/state/last-cycle.json` |
 | What needs you | first, when they apply: `The Claude login has lapsed — run \`claude\` then \`/login\` in a terminal.` when the night's enrichment calls failed to authenticate (the enrichment line then says how many of its failures that was), and `The runner has stopped` or `is late` (task 198); then a count and the first five of: closed task folders the mover held back, each with its reason, and those a pass began and did not finish; unfiled notes the batch judged below the floor (they carry `enriched_at`), possible twins, shared keys, proposed facets, the binary's archive candidates, and what sank in the last seven days; then a link to `[[needs-review]]` | the needs-review reading, `dreaming/review-proposals.json`, `last-report.json`, the lifecycle journal |
 | The corpus | a writes line (task 190): new memory cards in the last 24 hours by class, self-probes apart, against `daily_card_budget`; the vault's net notes; maps, project trackers, `needs-review` and entity pages rewritten, with how many changed only the calendar (the `updated:` stamp, the dream cycle's date, a count of days) or line order, where a date that is data, such as `last_worked` or an entity page's seen-dates, is a change; and enrichment restamps in project docs. Over budget, a dates-or-order-only rewrite, and a committer an hour behind are marked `⚠`. The scorecard carries the same reading as its `writes, the last 24 hours` row. Then one line: class populations, `N awaiting a judgment, the oldest <age>`, `coverage N of M stamped at this pass`, and a link to the day's corpus scorecard when it exists; `not measured (<reason>)` when the daemon does not answer. When the ledger answers 0 eligible over a corpus that holds cards, the note reads coverage once more after a 2-second pause, since the first read can land while the daemon is still reconciling cards the batch just rewrote (`_coverage`, `COVERAGE_REREAD_PAUSE`); a second 0 prints `coverage not measured (the ledger answered 0 eligible twice over a corpus of N cards — read it again)`. An empty corpus reads `0 of 0`, once | the class directories, `agentmd status`, `agentmd ledger --pending --limit 0`, `diagnostics/health/` |
-| Spend | `Last night:` tokens added against the line, per tier as `<tier> N of <line>`, then tokens processed, calls against the 250-call guard, and dollars, always held to the operator's numbers whatever a run lowered; `Seven days:` tokens added and processed, and dollars, across the week's runs; `Sessions, the last day:` when the rollup recorded any | `enrich-runs.jsonl`; `~/.cache/agentm/telemetry/rollup.db`, opened read-only |
+| Spend | `Last night:` tokens added against the line, per tier as `<tier> N of <line>`, then tokens processed, calls against the 250-call guard, and dollars, always held to the operator's numbers whatever a run lowered; `Seven days:` tokens added and processed, and dollars, across the week's runs; `The spend ledger, last night:` the ledger's dollars, the night's share of the Claude week in quota mode, and the memory daemon's part by job (task 229); `Sessions, the last day:` when the rollup recorded any | `enrich-runs.jsonl`; `~/.cache/agentm/telemetry/rollup.db`, opened read-only |
 
 A step counts as run when its runner marker finished since the opening, or when its own record is from tonight, so a batch run by hand inside the window reports as ran. For a step that did not run, the reason is the one its outcome carries in the runner's last cycle:
 
