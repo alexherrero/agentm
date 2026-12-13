@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -1225,6 +1226,143 @@ class DreamingBacklogRow(unittest.TestCase):
     def test_the_row_is_in_the_inventory(self):
         names = [c.name for c in md.run_inventory()]
         self.assertIn("dreaming-backlog", names)
+
+
+class MemoryReachedModelRow(unittest.TestCase):
+    """Task 230: did memory reach the model over the last 24 hours."""
+
+    NOW = 1_800_000_000.0
+
+    def file(self, *rows):
+        d = Path(tempfile.mkdtemp(prefix="doctor-delivery-"))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        f = d / "hook-delivery.jsonl"
+        if rows:
+            f.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return f
+
+    def row(self, hook, session, chars, injected, cut=False, ago=600):
+        return {"ts": self.NOW - ago, "hook": hook, "session": session, "chars": chars,
+                "injected": injected, "cut": cut, "over": chars > 10_000}
+
+    def test_a_counter_never_written_is_unverified_not_ok(self):
+        row = md.check_memory_reached_model(file=self.file(), now=self.NOW)
+        self.assertEqual(row.status, "UNVERIFIED")
+        self.assertIn("no hook-delivery record yet", row.detail)
+
+    def test_a_healthy_day_is_ok_with_the_counts(self):
+        f = self.file(self.row("session-start", "a", 6000, 4), self.row("prompt-submit", "a", 800, 3))
+        row = md.check_memory_reached_model(file=f, now=self.NOW)
+        self.assertEqual(row.status, "OK")
+        self.assertIn("1 session(s)", row.detail)
+        self.assertIn("7 injection(s) sent", row.detail)
+
+    def test_a_cut_output_is_a_warn_and_never_a_fail(self):
+        f = self.file(self.row("session-start", "a", 9000, 4, cut=True))
+        row = md.check_memory_reached_model(file=f, now=self.NOW)
+        self.assertEqual(row.status, "WARN")
+        self.assertIn("cut to fit", row.detail)
+
+    def test_output_over_the_hosts_limit_is_a_warn(self):
+        row = md.check_memory_reached_model(
+            file=self.file(self.row("prompt-submit", "a", 10_400, 5)), now=self.NOW)
+        self.assertEqual(row.status, "WARN")
+        self.assertIn("10,000", row.detail)
+
+    def test_sessions_with_no_memory_are_a_warn(self):
+        f = self.file(self.row("session-start", "a", 0, 0), self.row("prompt-submit", "a", 0, 0))
+        row = md.check_memory_reached_model(file=f, now=self.NOW)
+        self.assertEqual(row.status, "WARN")
+        self.assertIn("no memory reached any session", row.detail)
+
+    def test_rows_older_than_a_day_are_not_graded(self):
+        f = self.file(self.row("session-start", "a", 9000, 4, cut=True, ago=2 * 86400))
+        self.assertEqual(md.check_memory_reached_model(file=f, now=self.NOW).status, "UNVERIFIED")
+
+
+class CrossReviewFallbackRateRow(unittest.TestCase):
+    """Task 230: how often cross-review fell back, against task 225's 21 of 38."""
+
+    NOW = 1_800_000_000.0
+
+    def repo(self, degraded, clean):
+        root = Path(tempfile.mkdtemp(prefix="doctor-loops-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / ".harness").mkdir()
+        for i in range(degraded + clean):
+            f = root / ".harness" / f"loop-{i}.json"
+            f.write_text('{"x": "CROSS-REVIEW-DEGRADED: agy timed out"}' if i < degraded else "{}",
+                         encoding="utf-8")
+            os.utime(f, (self.NOW - 3600, self.NOW - 3600))
+        return [("r", root)]
+
+    def test_a_low_rate_is_ok_and_names_its_threshold(self):
+        row = md.check_cross_review_fallback_rate(repos=self.repo(1, 9), projects_dir=None, now=self.NOW)
+        self.assertEqual(row.status, "OK")
+        self.assertIn("1 of the newest 10", row.detail)
+        self.assertIn("21 of 38", row.detail)
+
+    def test_a_rate_at_the_baseline_is_a_warn(self):
+        row = md.check_cross_review_fallback_rate(repos=self.repo(6, 4), projects_dir=None, now=self.NOW)
+        self.assertEqual(row.status, "WARN")
+        self.assertIn("pre-fix baseline", row.detail)
+
+    def test_no_records_is_unverified(self):
+        row = md.check_cross_review_fallback_rate(repos=self.repo(0, 0), projects_dir=None, now=self.NOW)
+        self.assertEqual(row.status, "UNVERIFIED")
+
+
+class ModelReleaseWatchRow(unittest.TestCase):
+    """Task 230: an unreadable model source is an UNVERIFIED row, never a failure."""
+
+    NOW = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc).timestamp()
+
+    def state(self, **status):
+        d = Path(tempfile.mkdtemp(prefix="doctor-mrw-"))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        if status:
+            at = "2026-12-12T06:00:00+00:00"
+            body = {p: {"ok": True, "error": "", "at": at} for p in ("claude", "gemini")}
+            for p, v in status.items():
+                body[p].update(v)
+            (d / "status.json").write_text(json.dumps(body), encoding="utf-8")
+            (d / "seen.json").write_text(json.dumps({"version": 1, "providers": {
+                "claude": {"models": {"claude-opus-5-5": {}, "claude-fable-5-2": {}}},
+                "gemini": {"models": {"gemini-4-neon": {}}}}}), encoding="utf-8")
+        return d
+
+    def test_never_run_is_unverified(self):
+        row = md.check_model_release_watch(state_dir=self.state(), now=self.NOW)
+        self.assertEqual(row.status, "UNVERIFIED")
+        self.assertIn("has not run yet", row.detail)
+
+    def test_both_sources_read_is_ok(self):
+        row = md.check_model_release_watch(state_dir=self.state(claude={}), now=self.NOW)
+        self.assertEqual(row.status, "OK")
+        self.assertIn("2 claude, 1 gemini models known", row.detail)
+
+    def test_an_unreadable_claude_page_is_unverified_and_says_which(self):
+        d = self.state(claude={"ok": False, "error": "no 'Claude API ID' row in the models overview page"})
+        row = md.check_model_release_watch(state_dir=d, now=self.NOW)
+        self.assertEqual(row.status, "UNVERIFIED")
+        self.assertIn("claude: no 'Claude API ID' row", row.detail)
+        self.assertIn("would go unnoticed", row.detail)
+
+    def test_a_missing_agy_is_unverified(self):
+        d = self.state(gemini={"ok": False, "error": "agy is not installed"})
+        self.assertEqual(md.check_model_release_watch(state_dir=d, now=self.NOW).status, "UNVERIFIED")
+
+    def test_a_check_that_stopped_running_is_unverified(self):
+        later = self.NOW + 5 * 86400
+        row = md.check_model_release_watch(state_dir=self.state(claude={}), now=later)
+        self.assertEqual(row.status, "UNVERIFIED")
+        self.assertIn("5 days ago", row.detail)
+
+    def test_the_rows_are_in_the_inventory_and_the_job_is_listed_as_shipped(self):
+        names = [c.name for c in md.run_inventory()]
+        for n in ("memory-reached-model", "cross-review-fallback-rate", "model-release-watch"):
+            self.assertIn(n, names)
+        self.assertIn("model-release-watch", md.job_names(md.repo_root()))
 
 
 if __name__ == "__main__":

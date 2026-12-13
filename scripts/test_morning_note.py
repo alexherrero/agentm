@@ -1327,5 +1327,58 @@ class TheModelRelease(_Night):
         self.assertNotIn("hobbling audit", text)
 
 
+class TheDeliveryRows(_Night):
+    """Task 230: the note names the two health rows only when they WARN."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "standards").mkdir()
+        self.repo = self.root / "repo"
+        (self.repo / ".harness").mkdir(parents=True)
+        (self.engine / "repos.json").write_text(json.dumps({"version": 1, "repos": [
+            {"slug": "repo", "root_path": str(self.repo)}]}), encoding="utf-8")
+
+    def delivery(self, *rows):
+        (self.engine / "hook-delivery.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def row(self, hook, session, chars, injected, cut=False):
+        return {"ts": NOW - 3600, "hook": hook, "session": session, "chars": chars,
+                "injected": injected, "cut": cut, "over": chars > 10_000}
+
+    def loops(self, degraded, clean):
+        for i in range(degraded + clean):
+            f = self.repo / ".harness" / f"loop-{i}.json"
+            f.write_text("CROSS-REVIEW-DEGRADED: agy timed out" if i < degraded else "{}", encoding="utf-8")
+            os.utime(f, (NOW - 3600, NOW - 3600))
+
+    def test_a_healthy_day_says_nothing_about_either_row(self):
+        self.delivery(self.row("session-start", "a", 6000, 4), self.row("prompt-submit", "a", 900, 3))
+        self.loops(1, 9)
+        text, *_ = self.build()
+        self.assertNotIn("Memory is not reaching", text)
+        self.assertNotIn("Cross-review is falling back", text)
+
+    def test_no_telemetry_and_no_records_say_nothing(self):
+        text, *_ = self.build()
+        self.assertNotIn("Memory is not reaching", text)
+        self.assertNotIn("Cross-review is falling back", text)
+
+    def test_cut_output_is_named_on_warn(self):
+        self.delivery(self.row("session-start", "a", 9000, 4, cut=True))
+        text, _p, _h, head = self.build()
+        self.assertIn("**Memory is not reaching the model as it should:**", text)
+        self.assertIn("cut to fit", text)
+        self.assertIn("`memory-reached-model`", text)
+        self.assertIn("need you", head)
+
+    def test_the_fallback_rate_is_named_on_warn_with_its_threshold(self):
+        self.loops(6, 4)
+        text, *_ = self.build()
+        self.assertIn("**Cross-review is falling back to a same-model reviewer:**", text)
+        self.assertIn("21 of 38", text)
+        self.assertIn("`cross-review-fallback-rate`", text)
+
+
 if __name__ == "__main__":
     unittest.main()
