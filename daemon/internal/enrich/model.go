@@ -303,15 +303,23 @@ var ErrNoResponse = errors.New("enrich: model returned no usable response")
 
 // Call runs one enrichment call and returns the raw response text.
 func (c *Caller) Call(ctx context.Context, prompt string) (string, error) {
+	text, _, err := c.CallUsage(ctx, prompt)
+	return text, err
+}
+
+// CallUsage is Call that also returns what the call spent, read from its
+// envelope. The usage is zero when the call never ran, and carries one call
+// with no cost when it ran and answered nothing.
+func (c *Caller) CallUsage(ctx context.Context, prompt string) (string, Usage, error) {
 	cwd, err := neutralCwd()
 	if err != nil {
-		return "", fmt.Errorf("enrich: neutral working directory: %w", err)
+		return "", Usage{}, fmt.Errorf("enrich: neutral working directory: %w", err)
 	}
 
 	// The dreaming budget first: a refused call is never started.
 	hold, gated, err := c.ask(ctx)
 	if err != nil {
-		return "", err
+		return "", Usage{}, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
@@ -334,7 +342,7 @@ func (c *Caller) Call(ctx context.Context, prompt string) (string, error) {
 			c.settle(ctx, hold, Usage{Calls: 1}, false)
 		}
 		c.record(Usage{Calls: 1}, runErr)
-		return "", fmt.Errorf("enrich: call timed out after %s: %w", c.Timeout, ctx.Err())
+		return "", Usage{Calls: 1}, fmt.Errorf("enrich: call timed out after %s: %w", c.Timeout, ctx.Err())
 	}
 
 	// The envelope is read even on a non-zero exit: an authentication failure
@@ -363,20 +371,20 @@ func (c *Caller) Call(ctx context.Context, prompt string) (string, error) {
 		usage.Calls = 1
 		err := fmt.Errorf("enrich: %s exited %w: %s", c.Bin, runErr, truncate(detail, 400))
 		c.record(usage, err)
-		return "", err
+		return "", usage, err
 	}
 	if perr != nil {
 		usage.Calls = 1
 		c.record(usage, perr)
-		return "", perr
+		return "", usage, perr
 	}
 	c.record(usage, nil)
 
 	out := strings.TrimSpace(text)
 	if out == "" {
-		return "", ErrNoResponse
+		return "", usage, ErrNoResponse
 	}
-	return out, nil
+	return out, usage, nil
 }
 
 // record tells the meter what one call spent.

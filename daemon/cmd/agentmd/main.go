@@ -59,6 +59,7 @@ const usage = `agentmd — the agentm memory daemon
   agentmd crystallize  write the lesson a recurrence taught (weekly)
   agentmd restated   judge the rules stated twice, and merge them (nightly)
   agentmd judge-ideas  judge the sessions' idea remarks: steering, a repeat, or new (nightly)
+  agentmd judge-shadow-report  what the faithfulness judge's shadow found (cheap vs strong)
   agentmd status     ask a running daemon how it is doing
   agentmd probe      run the round-trip self-probe now
   agentmd gate       ask whether a corpus-wide write job may start
@@ -105,6 +106,8 @@ func main() {
 		err = cmdRestated(os.Args[2:])
 	case "judge-ideas":
 		err = cmdJudgeIdeas(os.Args[2:])
+	case "judge-shadow-report":
+		err = cmdJudgeShadowReport(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
 	case "probe":
@@ -1659,11 +1662,13 @@ func cmdEnrich(args []string) error {
 	judgeCaller := enrich.DefaultCaller(name)
 	judgeCaller.Meter, judgeCaller.Label = meter, "faithfulness judge"
 	judge := enrich.NewJudge(judgeCaller)
+	shadowCaller, judge := attachJudgeShadow(cfg, judgeCaller, name, judge, time.Now())
 	attachPostGates(pass, cfg, judge)
 
-	// The dreaming budget (task 229): both callers ask the spend ledger before
-	// every call and book what it cost. A refusal stops the batch, deferred.
-	attachSpend(os.Stderr, caller, judgeCaller)
+	// The dreaming budget (task 229): every caller asks the spend ledger before
+	// every call and books what it cost. A refusal stops the batch, deferred
+	// (the judge's shadow, when there is one, is only skipped).
+	attachSpend(os.Stderr, caller, judgeCaller, shadowCaller)
 
 	// Writes go through the Applier, so class membership, the while-unlinked
 	// slug rule and the journal all engage. Writing bytes directly here would

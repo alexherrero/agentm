@@ -83,6 +83,7 @@ launchctl bootout gui/$(id -u)/com.agentm.daemon && rm ~/Library/LaunchAgents/co
 | `crystallize` | Write the lesson a recurrence taught. `--dry-run` finds the recurrences and makes no call, `--topic` narrows the run, `--cap` lowers the five-lesson limit, `--yes` runs one pass without needing `daemon.crystallize_enabled` set. |
 | `restated` | Judge the convention, preference and workflow pairs that may state one rule twice, and merge the ones that do. `-dry-run` shortlists and makes no call, `-line` sets the shortlist's similarity (0.74), `-cap` bounds the pairs judged a run (30), `-apply` merges while `daemon.restated_merge_enabled` is on, `-yes` merges once without it. |
 | `judge-ideas` | Judge the idea remarks the sessions recorded in their traces: steering is dropped, a repeat is added to its idea card, a new idea is carded in the inbox. `-dry-run` lists the remarks and makes no call, `-cap` bounds the remarks judged a run (20), `-report` judges and writes nothing, `-apply` writes while `daemon.idea_judge_enabled` is on, `-yes` writes once without it. See [The idea judge](#the-idea-judge-the-nightly-verdicts). |
+| `judge-shadow-report` | What the faithfulness judge's shadow found: items judged by both models, each one's rejection rate, agreement, and the shadow's cost. `-days N` limits it to the last N days. |
 | `ledger` | Ask what dreaming has already done, and what is pending. |
 | `queue` | Show the pending-work queues, or record work owed. |
 | `sources` | Ask whether a source has been mined, and watermark it. |
@@ -253,6 +254,8 @@ Read from `~/.claude/.agentm-config.json`, overridable per-invocation by flags.
 | `daemon.probe_every` | `24h` | How often the self-probe runs. |
 | `daemon.probe_budget` | `10s` | How long one round trip may take before it counts as failed. |
 | `daemon.people_email_evidence_enabled` | `false` | Lets a mail thread with you count as shared work for each person on it, toward the two a person needs for an entity page (task 179). Nothing reads mail yet: the builder asks an email source only while this is on, and none ships. Set it with `agentm_config.py --people-email-evidence-enabled true`. `agentmd status --json` lists it under `switches` with the other daemon switches. |
+| `enrich.judge_shadow_model` | — (off) | A model name, such as `claude-haiku-5-5`. While set, and until `enrich.judge_shadow_until`, each faithfulness-judge call is also put to this model and both verdicts are logged. See [The judge's shadow](#the-judges-shadow-task-232). |
+| `enrich.judge_shadow_until` | — (off) | The last day the shadow runs, `YYYY-MM-DD`, inclusive. Required: a model with no end date, or one that will not parse, leaves the shadow off, so it always stops by itself. |
 | `plugins.autonomy.email_to` | — | Where alerts go. Shared with the daily email that carries the morning note. |
 | `plugins.autonomy.email_smtp_url` | — | `smtp://[user[:password]@]host[:port]`. Both keys required, or the channel skips. |
 | `plugins.autonomy.email_from` | `email_to` | For relays that need a domain-verified sender. |
@@ -1046,6 +1049,31 @@ reason for the same reason. Every run, saved or not, appends one line to
 `tier-audits.jsonl` beside `enrich-runs.jsonl` (`appendTierAudit`), for
 the morning note to read later. `--samples` defaults to 30 — the floor
 plus a margin for excluded calls — and `--seed S` redraws the same cards.
+
+### The judge's shadow (task 232)
+
+The faithfulness judge runs on the strong tier, and the unhobbling audit
+(vault task 218, D7) ruled to keep it there unless a week of evidence shows the
+cheap tier rejects as often. The shadow collects that week. It is off unless
+both `enrich.judge_shadow_model` and `enrich.judge_shadow_until` are set and the
+date has not passed (`enrich.ShadowActive`).
+
+While it is on, each real judge call is followed by the same prompt to the
+shadow model (`enrich.ShadowJudge`). The real verdict alone decides: a shadow
+that errors, disagrees or is refused changes nothing that is written, and a
+real judge that could not answer is not shadowed. The shadow's call goes through
+the spend gate like every other, under the job `judge-shadow` (ledger check
+`agentmd judge-shadow`), so the dreaming budget counts it and can stop it; a
+refused shadow call is skipped, not retried. It is not counted in the night's
+token lines or call guard, so it cannot change how many notes the night gets
+through.
+
+Each comparison appends one line to `judge-shadow.jsonl` in the engine state
+dir: a hash naming the question, both model names, each verdict (`grounded`,
+`rejected`, or `error` for the shadow), and each call's cost. It holds no note
+text, claim text or path. The file keeps the newest 5,000 lines.
+`agentmd judge-shadow-report` prints the window: items both models judged, each
+one's rejection rate, how often they agreed, and the shadow's cost.
 
 ### Sequential, decided
 

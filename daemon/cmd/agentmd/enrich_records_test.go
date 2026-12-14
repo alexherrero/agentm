@@ -279,15 +279,22 @@ import (
 )
 
 func main() {
-	prompt := ""
+	prompt, model := "", ""
 	for i, a := range os.Args {
 		if a == "-p" && i+1 < len(os.Args) {
 			prompt = os.Args[i+1]
+		}
+		if a == "--model" && i+1 < len(os.Args) {
+			model = os.Args[i+1]
 		}
 	}
 	answer := os.Getenv("AGENTMD_STUB_ANSWER")
 	if strings.HasPrefix(prompt, "You are checking what a pass proposes") {
 		answer = os.Getenv("AGENTMD_STUB_VERDICT")
+		// The judge's shadow (task 232) is the one judge call made on another model.
+		if m := os.Getenv("AGENTMD_STUB_SHADOW_MODEL"); m != "" && model == m {
+			answer = os.Getenv("AGENTMD_STUB_SHADOW_VERDICT")
+		}
 	}
 	b, _ := json.Marshal(map[string]any{
 		"type": "result", "subtype": "success", "is_error": false, "result": answer,

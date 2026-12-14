@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A shadow for the enrichment faithfulness judge, for a one-week A/B** (task 232; the unhobbling audit's decision D7, finding U3). Off by default. With `enrich.judge_shadow_model` and an end date `enrich.judge_shadow_until` set, each judge call is also put to the named cheap model, and both verdicts and costs are appended to `judge-shadow.jsonl` in the engine state dir (a hash, the verdicts and the costs; no note text; newest 5,000 lines). The real verdict alone decides, the shadow's call is booked in the dreaming budget under `agentmd judge-shadow` and skipped when refused, and it stops by itself after its end date. `agentmd judge-shadow-report` prints items judged, each model's rejection rate, agreement and the shadow's cost. Tests extend the model and ledger stubs (a shadow-model verdict, a per-check refusal); no existing test changed.
+
 ### Removed
 
 - **The `memory-reflect-idle` session-start hook.** After skill discovery left, its only job was deleting the `.harness/session-id-*` markers that nothing has written since task 199. That cleanup is dropped rather than moved: a marker is a few inert bytes, and every session start was paying for a search that finds nothing. The plugin and both installers no longer register the hook. An update takes an older install's copy and its `settings.json` entry out (`agentm-update` moves them into the backup; `install.sh` and `install.ps1` remove them through the new `scripts/retire_hooks.py`).
