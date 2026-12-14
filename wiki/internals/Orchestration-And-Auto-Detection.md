@@ -12,7 +12,7 @@ Detection and orchestration are separate surfaces over the same vault:
 | Surface | Trigger | Does |
 |---|---|---|
 | **Auto-detect** | install / register | reads project shape → writes `.harness/project.json` config |
-| **Push (orchestration)** | session start · idle | briefing + idle chains surface over-threshold signals |
+| **Push (orchestration)** | session start · phase end | the briefing surfaces over-threshold signals; the post-phase dispatch runs after a phase ends |
 | **Pull (auto-context)** | phase boundary | recalls relevant memory in, saves phase state out |
 
 Every emission is gated — thresholds, cooldowns, and per-emission toggles in `auto-orchestration-config.md` — so a signal fires only when it crosses a bar *and* its cooldown allows. Nothing emits on every session by default; the config is yours to tune, and a re-seed never clobbers your edits.
