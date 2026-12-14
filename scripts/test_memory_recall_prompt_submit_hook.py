@@ -192,6 +192,14 @@ class TestMemoryRecallPromptSubmitHook(unittest.TestCase):
     def _env(self, with_vault: bool = True, **over) -> dict:
         env = {**os.environ, "HOME": str(self.fake_home)}
         env.pop("AGENTM_INSTALL_PREFIX", None)
+        # A machine with agentm installed has `agentmd` on PATH, and recall asks
+        # it first: it would search the real vault, not this fixture, and find
+        # nothing. Leave it off PATH so recall runs its own engine, as on CI.
+        # (`$AGENTMD` stays: recall's search never reads it, and on CI it names
+        # the binary built from this tree that parses the filing contract.)
+        env["PATH"] = os.pathsep.join(
+            d for d in env.get("PATH", "").split(os.pathsep)
+            if d and not os.access(os.path.join(d, "agentmd"), os.X_OK))
         # Never let a test write the operator's real recall ledger — see
         # recall_counter.default_history_path().
         env["AGENTM_RECALL_HISTORY"] = str(self.root / "recall-history.jsonl")
@@ -201,6 +209,8 @@ class TestMemoryRecallPromptSubmitHook(unittest.TestCase):
         # See _TEST_BUDGET_MS.
         env["RECALL_BUDGET_MS"] = str(_TEST_BUDGET_MS)
         if with_vault:
+            # `$MEMORY_ROOT` from the shell would outrank the fixture's alias.
+            env.pop("MEMORY_ROOT", None)
             env["MEMORY_VAULT_PATH"] = str(self.vault)
         else:
             env.pop("MEMORY_ROOT", None)
