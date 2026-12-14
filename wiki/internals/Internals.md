@@ -62,7 +62,7 @@ The publish step drops `wiki/designs/` and `wiki/internals/` before it writes th
 | [Read the weekly field brief](Read-The-Weekly-Field-Brief.md) | Read the week's note on what is new in agent harnesses, memory, automation and skills, steer what it looks for, ask it a question, and keep the items worth keeping (pending). |
 | [Review flagged memories](Review-Flagged-Memories.md) | Work through the needs-review page's duplicates, contradictions, unfiled captures, low-confidence notes, and the dream cycle's twins and proposed facets. |
 | [Try a change before it is released](Develop-And-Release.md) | A dev session in one folder, then a release candidate, before the installed copy changes. |
-| [Tune auto-orchestration](Tune-Auto-Orchestration.md) | Toggles and thresholds behind the briefing and idle chain. |
+| [Tune auto-orchestration](Tune-Auto-Orchestration.md) | Toggles and thresholds behind the session-start briefing and the post-phase dispatch. |
 | [Tune the archive](Tune-The-Archive.md) | Understand what ages a memory, where the thresholds and the cap live, and how to archive or revive one. |
 | [Tutorial 2 — Your first Agent View dispatch](02-First-Agent-View-Dispatch.md) | The one-time auth setup a new machine needs before background dispatch works. |
 | [Use AgentMemory in any agent](Use-AgentMemory-In-Any-Agent.md) | Read the vault from Claude.ai, Gemini, or Antigravity. |
