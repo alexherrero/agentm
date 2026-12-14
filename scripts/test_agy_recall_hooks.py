@@ -288,6 +288,12 @@ class _AgyFixture(unittest.TestCase):
                "RECALL_BUDGET_MS": "3000", "PYTHONDONTWRITEBYTECODE": "1"}
         for k in ("AGENTM_INSTALL_PREFIX", "AGENTM_HOST", "AGENTM_AGY_RECALL"):
             env.pop(k, None)
+        # A machine with agentm installed has `agentmd` on PATH, and recall asks
+        # it first: it would search the real vault, not this fixture, and find
+        # nothing. Leave it off PATH so recall runs its own engine, as on CI.
+        env["PATH"] = os.pathsep.join(
+            d for d in env.get("PATH", "").split(os.pathsep)
+            if d and not os.access(os.path.join(d, "agentmd"), os.X_OK))
         env.update(over)
         return env
 
