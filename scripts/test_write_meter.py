@@ -27,6 +27,13 @@ from pathlib import Path
 from unittest import mock
 
 _HERE = Path(__file__).resolve().parent
+
+
+def _noon() -> float:
+    """Today at noon, local time. The window tests put the previous morning
+    23h56m back; from the real clock that lands on today's date in a day's
+    last four minutes, and the lookup rightly finds no earlier morning."""
+    return datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
 _SKILL = _HERE.parent / "harness" / "skills" / "memory" / "scripts"
 for p in (_SKILL, _HERE):
     if str(p) not in sys.path:
@@ -490,14 +497,14 @@ class SeamTests(_Vault):
         # on both.
         out = self.tmp / "morning"
         out.mkdir()
-        yesterday = time.time() - 86400 + 240
+        now = _noon()
+        yesterday = now - 86400 + 240
         (out / datetime.fromtimestamp(yesterday).strftime("%Y-%m-%d.md")).write_text(
             f"---\ntitle: Morning\nwindow_until: {int(yesterday)}\n---\n\n# Morning\n", encoding="utf-8")
         self.write("agent/memory/episodic/before.md", "# before\n")
         self.commit(yesterday - 120)
         self.write("agent/memory/episodic/after.md", "# after\n")
-        self.commit(time.time() - 600)
-        now = time.time()
+        self.commit(now - 600)
         since = morning_note.previous_window_end(out, now)
         self.assertEqual(since, float(int(yesterday)))
         night = morning_note.Night(now=now, start=now - 3600)
@@ -511,7 +518,7 @@ class SeamTests(_Vault):
         # Task 201: the morning note keeps one page; where each morning's
         # window ended is in its history row.
         out = self.tmp / "morning"
-        now = time.time()
+        now = _noon()
         yesterday = now - 86400 + 240
         day = datetime.fromtimestamp(yesterday).strftime("%Y-%m-%d")
         morning_note.report_history.record(out, morning_note.HISTORY_REPORT, day,
@@ -527,7 +534,7 @@ class SeamTests(_Vault):
     def test_the_history_row_wins_over_a_dated_note_for_the_same_morning(self):
         out = self.tmp / "morning"
         out.mkdir()
-        now = time.time()
+        now = _noon()
         yesterday = now - 86400 + 240
         day = datetime.fromtimestamp(yesterday).strftime("%Y-%m-%d")
         (out / f"{day}.md").write_text(
