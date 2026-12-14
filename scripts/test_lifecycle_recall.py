@@ -190,16 +190,22 @@ class TheParserReadsCRLF(unittest.TestCase):
 
 class TheDaemonPath(_Vault):
     def _argv(self, **kw) -> list:
-        seen: dict = {}
+        # Every call, not the last one: after the search, recall asks the
+        # contract for its always-load areas (`agentmd rules --json`) unless
+        # that is already cached in this process. Keeping only the last call
+        # read the rules call as the search whenever the cache was cold, which
+        # it always is on a hand run of this file.
+        calls: list = []
 
         def fake_run(argv, *a, **k):
-            seen["argv"] = list(argv)
+            calls.append(list(argv))
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"results": []}), stderr="")
 
         with mock.patch.object(recall.subprocess, "run", side_effect=fake_run):
             recall._daemon_search(vault=self.vault, query_text="release gate checks", k=5, drops={}, **kw)
-        self.assertIn("search", seen.get("argv", []), "the daemon was not asked")
-        return seen["argv"]
+        searches = [argv for argv in calls if argv[1:2] == ["search"]]
+        self.assertEqual(len(searches), 1, f"the daemon was not asked exactly once: {calls}")
+        return searches[0]
 
     def test_the_explicit_archive_query_reaches_the_daemons_own_wall(self):
         self.assertIn("-include-archived", self._argv(include_archive=True))

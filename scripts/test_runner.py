@@ -1254,8 +1254,11 @@ class StateRootTests(unittest.TestCase):
             due, reason = cycle.is_due(job, now=1000.0, state_root=root)
             self.assertEqual((due, reason), (True, "never-run"))
             self.assertFalse(root.exists(), "a reader made the state root")
-            # The same through the default, under a cache root of this test's own.
-            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": td}):
+            # The same through the default, under a runner home of this test's
+            # own. The default root follows `AGENTM_RUNNER_HOME` (task 211), not
+            # the cache root, so patching `XDG_CACHE_HOME` left a hand run
+            # asserting on the machine's real `~/.agentm/runner/state`.
+            with mock.patch.dict(os.environ, {"AGENTM_RUNNER_HOME": str(Path(td) / "runner-home")}):
                 state.read_marker("j")
                 state.cycle_summary_path()
                 watchdog.read_health("j")

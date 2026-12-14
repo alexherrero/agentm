@@ -141,5 +141,21 @@ class TheAuditsRepliesTests(unittest.TestCase):
         self.assertEqual(len(mined["idea_candidates"]), 1)
 
 
+# Every test in this module gets its own engine state dir. Reflection's
+# filed-ledger lives there (task 186): without this, a hand run records its
+# candidates in the machine's real `~/.local/state/agentm/reflect-filed.jsonl`,
+# and every later run dedupes them as already filed. The battery's runner
+# isolates each test from outside, which hid the leak from CI.
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+from engine_state_isolation import isolate_module  # noqa: E402
+from filing_isolation import isolate_filing_module  # noqa: E402
+
+isolate_module(globals())
+# And the shipped filing contract with no daemon shortlist: on a machine with
+# agentm installed, the contract and the neighbours come from the real vault.
+isolate_filing_module(globals())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

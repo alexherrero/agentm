@@ -188,6 +188,15 @@ class TestInteractiveBudgetEnvReachesTheEngine(unittest.TestCase):
             "RECALL_BUDGET_MS": budget_ms,
         }
         env.pop("AGENTM_INSTALL_PREFIX", None)
+        env.pop("MEMORY_ROOT", None)  # from the shell, it would outrank the fixture
+        # A machine with agentm installed has `agentmd` on PATH, and recall asks
+        # it first: it would search the real vault, not this fixture, and find
+        # nothing. Leave it off PATH so recall runs its own engine, as on CI.
+        # (`$AGENTMD` stays: recall's search never reads it, and on CI it names
+        # the binary built from this tree that parses the filing contract.)
+        env["PATH"] = os.pathsep.join(
+            d for d in env.get("PATH", "").split(os.pathsep)
+            if d and not os.access(os.path.join(d, "agentmd"), os.X_OK))
         return subprocess.run(
             [sys.executable, str(self._RECALL_PY), "prompt-submit"],
             input=json.dumps({"hookEventName": "UserPromptSubmit",
