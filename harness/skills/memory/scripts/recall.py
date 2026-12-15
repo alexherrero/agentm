@@ -133,6 +133,15 @@ DEFAULT_TOKEN_BUDGET = 20_000
 # is the one knob for that.
 SCORE_FLOOR_HYBRID = 0.0160
 SCORE_FLOOR_LEXICAL = 2.0
+# A vault with fewer notes than this has no lexical floor. BM25 weighs a word by
+# how rare it is: ln((N - n + 0.5) / (n + 0.5)) for a word in n of N notes, and
+# SQLite clamps anything at or under zero to 1e-6. In a vault of one or two
+# notes every word is in half of them or more, so every word score is near zero
+# and the floor dropped every match (issue 1051). A word found once in a single
+# note's body scores about that weight, which first reaches 2.0 at about 12
+# notes; 25 leaves room for longer notes. The hybrid floor ranks, not scores, so
+# it does not depend on the vault's size and stays.
+SMALL_VAULT_NOTES = 25
 SUMMARY_MAX_CHARS = 200
 _POINTER_READ_CHARS = 8192
 
@@ -2355,11 +2364,12 @@ def format_head(hit: dict) -> str:
     return "\n".join(lines)
 
 
-def _score_floor(result: dict) -> float:
+def _score_floor(result: dict, *, small_vault: bool = False) -> float:
     """The score a hit must reach to be sent, or 0.0 when it has no floor.
 
     Only the daemon's scores have a known scale; the in-process engine's
-    sim-plus-keyword merge is left alone.
+    sim-plus-keyword merge is left alone. A lexical hit has no floor in a
+    small vault (see `SMALL_VAULT_NOTES`).
     """
     if result.get("source") != "daemon":
         return 0.0
@@ -2369,8 +2379,37 @@ def _score_floor(result: dict) -> float:
         scale = 1.0
     if scale <= 0:
         return 0.0
-    base = SCORE_FLOOR_LEXICAL if result.get("mode") == "lexical" else SCORE_FLOOR_HYBRID
-    return base * scale
+    if result.get("mode") == "lexical":
+        return 0.0 if small_vault else SCORE_FLOOR_LEXICAL * scale
+    return SCORE_FLOOR_HYBRID * scale
+
+
+def _is_small_vault(vault: Path, daemon_root: str | None = None) -> bool:
+    """Whether the daemon's index holds fewer than `SMALL_VAULT_NOTES` notes.
+
+    BM25 weighs a word against every note the daemon indexed, so that is the
+    count that matters, and the daemon indexes from its own root: the Obsidian
+    root on a nested install, which holds the operator's own folders as well as
+    the memory root. `daemon_root` is that root as `_daemon_search` found it;
+    without it, the Obsidian root of a nested layout, else the memory root.
+    Counts `.md` files, skipping hidden folders, and stops at the limit, so a
+    large vault costs a few directory reads. A folder it cannot read counts as
+    nothing.
+    """
+    vault = Path(vault)
+    if daemon_root:
+        root = Path(daemon_root)
+    elif (vault.parent / ".obsidian").is_dir() and not (vault / ".obsidian").is_dir():
+        root = vault.parent
+    else:
+        root = vault
+    count = 0
+    for _dir, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        count += sum(1 for f in files if f.endswith(".md"))
+        if count >= SMALL_VAULT_NOTES:
+            return False
+    return True
 
 
 def _one_line(text: str, limit: int = SUMMARY_MAX_CHARS) -> str:
@@ -3265,6 +3304,9 @@ def _daemon_search(
             "admitted": len(out),
             "matched": payload.get("matched"),
             "mode": effective_mode,
+            # The directory the daemon's paths are relative to: the root its
+            # index covers, which the score floor's small-vault count walks.
+            "root": str(root) if root is not None else None,
             "note": note,
         })
     return out
@@ -3448,7 +3490,12 @@ def prompt_submit(
     # The score floor. A hit that scored under it is the engine's weakest
     # guess and costs a line of context for little; counted in the ledger's
     # drops so the floor's effect is visible.
-    below_floor = [r for r in results if r.get("score", 0.0) < _score_floor(r)]
+    small_vault = any(r.get("mode") == "lexical" for r in results) and _is_small_vault(
+        vault, daemon_status.get("root")
+    )
+    below_floor = [
+        r for r in results if r.get("score", 0.0) < _score_floor(r, small_vault=small_vault)
+    ]
     if below_floor:
         results = [r for r in results if r not in below_floor]
         daemon_drops["below_score_floor"] = (
