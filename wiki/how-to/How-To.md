@@ -1,7 +1,7 @@
 <!-- mode: index -->
 # How-to
 
-Step-by-step guides for setting up and running AgentM. Start with the [setup guide](Setup-Guide). For flags, files and settings, see [Reference](Reference).
+Step-by-step guides for setting up and running AgentM. Start with the [setup guide](Setup-Guide). For the exact details of each flag and setting, see [Reference](Reference).
 
 | How-to | What it does |
 |---|---|
@@ -10,7 +10,7 @@ Step-by-step guides for setting up and running AgentM. Start with the [setup gui
 
 ## Older guides
 
-AgentM has more guides than these two, for features such as the daily email, capture from your phone and the daily calendar. Their commands still assume a copy of the source, not a release install, so they are kept in the repository under [Internals](Internals) until each one has been checked against a release.
+AgentM has more guides than these two, for features such as the daily email and the daily calendar, or capture from your phone. Their commands still assume a copy of the source, not a release install, so they are kept in the repository under [Internals](Internals) until each one has been checked against a release.
 
 ## See also
 

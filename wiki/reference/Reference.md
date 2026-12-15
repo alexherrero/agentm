@@ -5,14 +5,14 @@ Look up the exact details of AgentM: commands, flags, files, settings and limits
 
 | Page | What it covers |
 |---|---|
-| [Installer reference](Installer-CLI) | Every command, flag, file and setting of the installer and `agentm-update`. |
+| [Installer reference](Installer-CLI) | Every command and flag of the installer and `agentm-update`, with the files and settings they use. |
 | [Compatibility](Compatibility) | What each harness and operating system gets. |
 | [Memory tools](Memory-MCP-Tools) | The two tools the memory service gives an agent: search and capture. |
 | [Known issues](Known-Issues) | Limits and rough edges in the current release, and what to do about each. |
 
 ## For people who work on AgentM
 
-The reference pages for M's own code, checks and file formats are written for maintainers. They are kept in the repository under [Internals](Internals).
+The reference pages for M's own code are written for maintainers. They cover its checks and file formats as well, and they are kept in the repository under [Internals](Internals).
 
 ## See also
 
