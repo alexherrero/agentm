@@ -47,6 +47,12 @@ def _note(vault: Path, rel: str, *, title: str = "", summary: str = "", body: st
     path.write_text(fm + (body or f"Opening line of {rel}.\n\nSecond paragraph.\n\n{BODY_SENTINEL}\n"), encoding="utf-8")
 
 
+def _pad(vault: Path, count: int, folder: str = "memory/padding") -> None:
+    """`count` filler notes, enough to lift a vault out of the small-vault rule."""
+    for i in range(count):
+        _note(vault, f"{folder}/filler-{i}.md")
+
+
 def _hit(rel: str, score: float, mode: str = "hybrid", **extra) -> dict:
     return {"path": rel, "slug": Path(rel).stem, "sim": 0.0, "keyword": 0, "combined": score,
             "score": score, "source": "daemon", "mode": mode, **extra}
@@ -129,6 +135,7 @@ class RecallDropsWeakHits(unittest.TestCase):
         self.assertEqual(r.ledger[-1]["drops"], {"below_score_floor": 1})
 
     def test_a_lexical_hit_has_its_own_floor(self):
+        _pad(self.vault, recall.SMALL_VAULT_NOTES)
         r = _Recall(self.vault, [_hit("memory/strong.md", 9.0, mode="lexical"),
                                  _hit("memory/weak.md", 1.0, mode="lexical")])
         out = r()
@@ -145,6 +152,72 @@ class RecallDropsWeakHits(unittest.TestCase):
 
     def test_the_in_process_engine_has_no_floor(self):
         self.assertEqual(recall._score_floor({"source": "grep", "score": 0.0}), 0.0)
+
+
+class RecallKeepsWordMatchesInASmallVault(unittest.TestCase):
+    """Issue 1051: in a vault of a note or two every word score is near zero.
+
+    The memory service scores word matches with BM25, whose weight for a word
+    falls to almost nothing when the word is in half the notes or more. In a
+    vault of one or two notes that is every word, so the lexical floor dropped
+    every match, and a newcomer's first cards were never recalled.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.vault = Path(self.tmp.name)
+        _note(self.vault, "memory/widgets.md")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_new_vaults_word_match_is_sent(self):
+        r = _Recall(self.vault, [_hit("memory/widgets.md", 0.0, mode="lexical")])
+        out = r()
+        self.assertIn("`memory/widgets.md`", out)
+        self.assertFalse(r.ledger[-1]["drops"])
+
+    def test_the_word_floor_returns_once_the_vault_has_grown(self):
+        _pad(self.vault, recall.SMALL_VAULT_NOTES)
+        self.assertEqual(_Recall(self.vault, [_hit("memory/widgets.md", 0.0, mode="lexical")])(), "")
+
+    def test_the_hybrid_floor_still_holds_in_a_small_vault(self):
+        self.assertEqual(_Recall(self.vault, [_hit("memory/widgets.md", 0.001)])(), "")
+
+    def test_hidden_folders_and_other_files_do_not_count_as_notes(self):
+        for i in range(recall.SMALL_VAULT_NOTES):
+            _note(self.vault, f".trash/old-{i}.md")
+            (self.vault / "memory" / f"image-{i}.png").write_bytes(b"")
+        r = _Recall(self.vault, [_hit("memory/widgets.md", 0.0, mode="lexical")])
+        self.assertIn("`memory/widgets.md`", r())
+
+    def test_the_root_projects_space_counts(self):
+        # A memory root inside an Obsidian vault: the daemon indexes from the
+        # Obsidian root, so its sibling `projects/` counts toward the size.
+        root = self.vault / "agent"
+        (self.vault / ".obsidian").mkdir()
+        _note(root, "memory/widgets.md")
+        _pad(self.vault / "projects", recall.SMALL_VAULT_NOTES, folder="demo")
+        self.assertEqual(_Recall(root, [_hit("memory/widgets.md", 0.0, mode="lexical")])(), "")
+
+    def test_the_operators_own_folders_count(self):
+        # A new install inside an Obsidian vault that already holds the
+        # operator's notes: the daemon scores against all of them, so its
+        # scores are on the usual scale and the floor holds.
+        root = self.vault / "agent"
+        (self.vault / ".obsidian").mkdir()
+        _note(root, "memory/widgets.md")
+        _pad(self.vault, recall.SMALL_VAULT_NOTES, folder="Journal")
+        self.assertEqual(_Recall(root, [_hit("memory/widgets.md", 0.4, mode="lexical")])(), "")
+        self.assertEqual(_Recall(root, [_hit("../Journal/filler-3.md", 0.4, mode="lexical")])(), "")
+
+    def test_the_count_walks_the_root_the_daemon_reports(self):
+        # A layout with no `.obsidian` to go by: the daemon's own root decides.
+        root = self.vault / "agent"
+        _note(root, "memory/widgets.md")
+        _pad(self.vault, recall.SMALL_VAULT_NOTES, folder="Journal")
+        self.assertTrue(recall._is_small_vault(root))
+        self.assertFalse(recall._is_small_vault(root, str(self.vault)))
 
 
 class RecallSkipsWhatTheSessionHas(unittest.TestCase):

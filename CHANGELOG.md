@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A new vault's first notes are recalled** (GH #1051). Per-prompt recall dropped every word match in a vault of a note or two: word scores depend on how rare a word is across the vault, so in so small a vault they all sit near zero, under the fixed lexical floor of 2.0. When the memory service's index holds fewer than 25 notes there is now no lexical floor. Recall counts the notes under the root the service indexes (on an install inside an Obsidian vault, the whole vault, your own notes included), only when a lexical hit comes back, and stops at 25. The hybrid floor is unchanged. The candidate install test drops the extra note that padded its vault, so CI checks a two-note vault end to end.
+
 ## [10.19.0] - 2026-12-14
 
 The cross-review fallback row now reads the field every crickets loop record carries, so the doctor and the morning note show how often cross-review fell back to a self-review. The enrichment judge gains a shadow for a one-week trial of the cheaper model: off by default, booked against the dreaming budget, and never changing a verdict. The `memory-reflect-idle` hook is retired. Pairs with [crickets v9.4.0](https://github.com/alexherrero/crickets/releases/tag/v9.4.0), whose loop records this row reads (tasks 231 and 232).
