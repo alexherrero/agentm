@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.20.0] - 2026-12-16
+
+A new vault's first notes now come back in the next session. Recall used to drop every word match in a vault of only a note or two, so a newcomer's first saved note never returned. Tests that touched this Mac's live state or the real clock are isolated, and the internal and index wiki pages are tidied.
+
 ### Fixed
 
 - **A new vault's first notes are recalled** (GH #1051). Per-prompt recall dropped every word match in a vault of a note or two: word scores depend on how rare a word is across the vault, so in so small a vault they all sit near zero, under the fixed lexical floor of 2.0. When the memory service's index holds fewer than 25 notes there is now no lexical floor. Recall counts the notes under the root the service indexes (on an install inside an Obsidian vault, the whole vault, your own notes included), only when a lexical hit comes back, and stops at 25. The hybrid floor is unchanged. The candidate install test drops the extra note that padded its vault, so CI checks a two-note vault end to end.
+
+### Internal
+
+- **Tests stay off live state.** Nine unit test files and two more tests no longer read this Mac's live state, the real clock or the running memory service (#1060, #1062). Tests only; no behaviour changes.
+- **Wiki tidy-ups.** The Internals pages no longer describe the idle chain that retired with skill discovery (#1061), and the Reference and How-to index pages drop two lists of three each that `check-slop --strict` flagged (#1063).
 
 ## [10.19.0] - 2026-12-14
 
