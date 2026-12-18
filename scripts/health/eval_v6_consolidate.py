@@ -82,7 +82,7 @@ def run_eval() -> dict:
 
         query_text = "widget migration pattern"
 
-        before_results = recall.query(vault=vault, query_text=query_text, k=5, mode="stub")
+        before_results = recall.query(vault=vault, query_text=query_text, k=5)
         before_corpus_size = sum(1 for _ in vault.rglob("*.md"))
         before_hits_needed_for_full_coverage = sum(
             1 for r in before_results if r["path"] in _RECURRING_SOURCES
@@ -99,7 +99,7 @@ def run_eval() -> dict:
             recurring["widget-migration-pattern"],
         )
 
-        after_results = recall.query(vault=vault, query_text=query_text, k=5, mode="stub")
+        after_results = recall.query(vault=vault, query_text=query_text, k=5)
         after_corpus_size = sum(1 for _ in vault.rglob("*.md"))
         after_paths = [r["path"] for r in after_results]
         consolidated_path = "memory/crystallized/consolidated-widget-migration-pattern.md"
