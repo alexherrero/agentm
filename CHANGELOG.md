@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A How-to page that shows memory working across two sessions.** [See memory work across two sessions](https://github.com/alexherrero/agentm/wiki/See-Memory-Across-Two-Sessions) has a newcomer save a fact in one Claude Code or Antigravity session and see a new session answer with it, with what to check when nothing comes back. The How-to list, both sidebars and Setup guide step 3 link to it.
+
 ## [10.21.0] - 2026-12-17
 
 Memory cards are now written in plain English, from one definition, and the proof page's "recall in sessions" row reads dreaming's own nightly records instead of a model judge. Several memory measures are fixed too. The new card definition changes enrichment's prompt fingerprint, so every enriched card gets one fresh pass over the next two nights (about 750 cards, about $45, approved for task 216).

@@ -36,7 +36,7 @@ One command installs M with its default settings. Each section stands alone, so 
    curl -s http://127.0.0.1:7821/health
    ```
 
-   The first prints the release you installed. The second answers `"ok": true` when the memory service is running. In Claude Code, `claude mcp list` shows `agentmemory` as connected.
+   The first prints the release you installed. The second answers `"ok": true` when the memory service is running. In Claude Code, `claude mcp list` shows `agentmemory` as connected. To see a saved note come back in a new session, follow [See memory work across two sessions](See-Memory-Across-Two-Sessions).
 
 ## Choose where the vault lives
 
