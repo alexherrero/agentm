@@ -66,7 +66,8 @@ class _Recall:
 
     def __call__(self, session_id=None, prompt="what about widgets") -> str:
         def fake(**kw):
-            return [h for h in self.hits if h["path"] not in kw.get("dedup_paths", ())]
+            left_out = set(kw.get("dedup_paths", ())) | set(kw.get("sent_paths", ()))
+            return [h for h in self.hits if h["path"] not in left_out]
 
         def record(prompt_, slugs, hits=None, **kw):
             self.ledger.append({"slugs": list(slugs), "drops": kw.get("drops")})
