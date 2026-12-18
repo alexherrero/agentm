@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Memory cards are written in plain English, from one definition.** `harness/skills/memory/plain-english.md` says what plain English means for a card: a title says what is true or what to do, the way a person would say it, with at most one command, file or setting in it; the first sentence says what happened or what to do; everyday words; no conversation ids, commit hashes, issue numbers or note references in the prose; and five made-up examples, before and after. Every writer that has a model put words on a card now carries it: the nightly lesson compile (drafting and deciding), enrichment, the `memory_capture` tool's description, weekly opinions and arc syntheses, the idea judge, the field brief and the claude.ai inbox prompt; `/memory save` and `/memory evolve` point to it. The memory service builds in its own copy, and `check-vendored-parity.sh plain-english` fails when that copy or the inbox prompt's block differs from the file. Enrichment's prompt hash covers the definition, so this release owes every enriched card one deep pass: about 750 cards over two nights, about 45 dollars, after which every title and summary is in plain English. A card's own text is never rewritten by enrichment; the existing cards' text waits for a separate rewrite. A slug is not renamed for being unplain (task 216 step 3).
+
 ## [10.20.0] - 2026-12-16
 
 A new vault's first notes now come back in the next session. Recall used to drop every word match in a vault of only a note or two, so a newcomer's first saved note never returned. Tests that touched this Mac's live state or the real clock are isolated, and the internal and index wiki pages are tidied.
