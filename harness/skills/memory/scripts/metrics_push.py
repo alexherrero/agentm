@@ -93,6 +93,12 @@ NAMES = frozenset({
     "runner_jobs_refused",
     "runner_jobs_failed",     # jobs whose last run exited non-zero
     "runner_missed_7d",       # missed runs recorded in the last 7 days
+    # recall in sessions (recall_row.py, from the sorter's nightly records)
+    "recall_nights_7d",       # nights in the last 7 with a usable record
+    "recall_bad_nights_7d",   # nights the compile ran with no record, or one unreadable
+    "recall_missed_7d",       # left out, never 0, when a night is bad
+    "recall_given_unused_7d",
+    "recall_unknown_7d",
     # the pusher itself
     "push_queued",            # numbers waiting when this run started
 })
@@ -275,10 +281,30 @@ def runner_numbers(state: Path, now: float) -> dict:
     return {k: v for k, v in out.items() if v is not None}
 
 
+def recall_numbers(now: float) -> dict:
+    """The recall row's numbers. The row only reads files; anything it can't
+    do leaves the recall numbers out and the rest of the push goes on."""
+    try:
+        import recall_row
+        got = recall_row.numbers(recall_row.row(now=now))
+    except Exception:
+        return {}
+    out = {}
+    for name, value in got.items():
+        try:
+            check(name, value, int(now))
+        except Refused:
+            continue
+        out[name] = value
+    return out
+
+
 def collect(now: float, *, ask: Callable[[], dict] = _agentmd_status,
-            state: Optional[Path] = None) -> dict:
+            state: Optional[Path] = None,
+            recall: Callable[[float], dict] = recall_numbers) -> dict:
     out = daemon_numbers(ask)
     out.update(runner_numbers(state or default_runner_state(), now))
+    out.update(recall(now))
     return out
 
 

@@ -26,6 +26,24 @@ for p in (_SKILL, _HERE):
 
 import metrics_push as mp  # noqa: E402
 
+_ISOLATE = None
+
+
+def setUpModule():
+    # The recall numbers read the engine state and the install's config; keep
+    # every test here off this machine's own.
+    global _ISOLATE
+    import os
+    from unittest import mock
+    td = tempfile.mkdtemp()
+    _ISOLATE = mock.patch.dict(os.environ, {"AGENTM_STATE_DIR": str(Path(td) / "state"),
+                                            "AGENTM_INSTALL_PREFIX": str(Path(td) / "prefix")})
+    _ISOLATE.start()
+
+
+def tearDownModule():
+    _ISOLATE.stop()
+
 CFG = {"url": "http://door.invalid:8186", "keychain_item": "test-item"}
 TOKEN = "tok-5f1e-not-a-real-token"
 NIGHT1 = 1796700000
@@ -189,6 +207,35 @@ class OnlyNumbersLeave(unittest.TestCase):
         self.assertEqual(got["runner_jobs_loaded"], 28)
         self.assertEqual(got["runner_jobs_failed"], 1)
         self.assertEqual(got["runner_missed_7d"], 1)
+
+    def test_the_recall_numbers_go_out_through_the_same_gate(self):
+        recall = lambda now: {"recall_nights_7d": 7, "recall_bad_nights_7d": 0, "recall_missed_7d": 21,
+                              "recall_given_unused_7d": 4, "recall_unknown_7d": 53}
+        with tempfile.TemporaryDirectory() as td:
+            got = mp.collect(NIGHT1, ask=lambda: STATUS, state=_state(Path(td)), recall=recall)
+        self.assertLessEqual(set(got), mp.NAMES)
+        self.assertEqual(got["recall_missed_7d"], 21)
+        for name, value in got.items():
+            mp.check(name, value, NIGHT1)
+
+    def test_a_recall_row_that_breaks_leaves_the_rest_of_the_push(self):
+        import recall_row
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(recall_row, "row", side_effect=RuntimeError("boom")):
+            got = mp.collect(NIGHT1, ask=lambda: STATUS, state=_state(Path(td)))
+        self.assertFalse([k for k in got if k.startswith("recall_")])
+        self.assertEqual(got["unfiled"], 4)
+
+    def test_a_recall_number_the_gate_refuses_is_dropped_and_the_push_goes_on(self):
+        import recall_row
+        from unittest import mock
+        bad = {"recall_nights_7d": 7, "recall_bad_nights_7d": 0, "recall_missed_7d": 10 ** 400,
+               "recall_given_unused_7d": float("nan"), "recall_unknown_7d": 3}
+        with mock.patch.object(recall_row, "row", return_value={}), \
+                mock.patch.object(recall_row, "numbers", return_value=bad):
+            got = mp.recall_numbers(NIGHT1)
+        self.assertEqual(got, {"recall_nights_7d": 7, "recall_bad_nights_7d": 0, "recall_unknown_7d": 3})
 
     def test_a_daemon_that_does_not_answer_is_daemon_up_0(self):
         def down():
