@@ -50,6 +50,9 @@ _REPO = _HERE.parent.parent
 _MEMORY_SCRIPTS = _REPO / "harness" / "skills" / "memory" / "scripts"
 if str(_MEMORY_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_MEMORY_SCRIPTS))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import v6_eval_paths  # noqa: E402
 
 _DEFAULT_QUERY_SET = _REPO / "scripts" / "health" / "fixtures" / "v6-eval" / "query-set-v0.json"
 
@@ -99,7 +102,7 @@ def _resolve_expected_path(raw: str) -> str:
     raw = _ARCHIVED_PATH_CORRECTIONS.get(raw, raw)
     if raw.startswith(_MERGED_PREFIX):
         raw = _MERGED_REAL_PREFIX + raw[len(_MERGED_PREFIX):]
-    return raw
+    return v6_eval_paths.repoint(raw)
 
 
 def _expected_exists(vault: Path, rel: str) -> bool:
