@@ -187,6 +187,18 @@ class TheJoin(unittest.TestCase):
 
 
 class TheSummary(unittest.TestCase):
+    def test_empties_are_counted_net_of_what_was_already_sent(self):
+        rows = [
+            {"hit_count": 2},
+            {"hit_count": 0, "drops": {"returned": 3, "already_sent": 3}},
+            {"hit_count": 0, "drops": {"returned": 0, "already_sent": 0}},
+            {"hit_count": 0},  # a row from before the key: still a miss
+        ]
+        got = rt.summarize(rows, [])
+        self.assertEqual(got["nothing_new"], 1)
+        self.assertEqual(got["zero_hit"], 2)
+        self.assertEqual(got["zero_hit_rate"], 0.5)
+
     def test_an_empty_corpus_reports_none_not_zero(self):
         # Same rule the scorecard lives by: a rate nobody measured must not
         # render as a measured 0%.
