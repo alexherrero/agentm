@@ -72,7 +72,7 @@ INCLUDE = (
     "scripts/verify-state-routing.sh", "scripts/verify-v4.sh",
     "scripts/health/__init__.py", "scripts/health/agreement.py", "scripts/health/always_valid.py",
     "scripts/health/build_label_worksheet.py", "scripts/health/completeness_grade.py",
-    "scripts/health/eval_retrieval_shipped.py", "scripts/health/eval_v6_*.py",
+    "scripts/health/eval_retrieval_shipped.py", "scripts/health/eval_v6_*.py", "scripts/health/v6_eval_paths.py",
     "scripts/health/health_score.py", "scripts/health/inbox_digest.py", "scripts/health/jsonl_emit.sh",
     "scripts/health/observability_console.py", "scripts/health/online_recall_*.py", "scripts/health/panel.py",
     "scripts/health/recall_traffic.py", "scripts/health/retrieval_gate_job.py", "scripts/health/run-fast-tier.sh",

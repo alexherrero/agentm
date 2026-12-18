@@ -165,13 +165,28 @@ PAYLOAD_TRANSCRIPT="$PROJ/elsewhere/payload-supplied.jsonl"
 mkdir -p "$PROJ/elsewhere"
 cp "$TRANSCRIPT" "$PAYLOAD_TRANSCRIPT"
 
+# A machine with agentm installed has `agentmd` on PATH, and recall asks that
+# live daemon first -- which indexes the operator's real vault, never this
+# scratch one, so the canary note is never found. Run the hooks with every PATH
+# directory that holds an executable `agentmd` left off, so recall runs its own
+# engine over the scratch vault, as it does on CI (same fix as agentm#1060 in
+# test_agy_recall_hooks.py).
+HOOK_PATH=""
+_old_ifs="$IFS"; IFS=:
+for _d in $PATH; do
+  [ -n "$_d" ] || continue
+  [ -x "$_d/agentmd" ] && continue
+  HOOK_PATH="${HOOK_PATH:+$HOOK_PATH:}$_d"
+done
+IFS="$_old_ifs"
+
 run_hook() {  # run_hook <hook-script-relpath> [stdin] — stdout only
-  ( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
+  ( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" PATH="$HOOK_PATH" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
       bash "$HOOKS/$1" <<<"${2:-}" 2>/dev/null )
 }
 
 run_hook_stderr() {  # run_hook_stderr <hook-script-relpath> [stdin] — stderr only
-  ( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
+  ( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" PATH="$HOOK_PATH" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
       bash "$HOOKS/$1" <<<"${2:-}" 2>&1 >/dev/null )
 }
 

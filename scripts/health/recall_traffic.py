@@ -493,9 +493,20 @@ def verify_join(ledger_rows: list, injections: list) -> dict:
     return result
 
 
+def nothing_new(row: dict) -> bool:
+    """A recall that sent nothing because everything it matched had already
+    gone to this session. The engine found notes; there was just nothing new to
+    send, which is not a miss and must not count as one."""
+    return (not row.get("hit_count")
+            and int((row.get("drops") or {}).get("already_sent", 0) or 0) > 0)
+
+
 def summarize(ledger_rows: list, injections: list) -> dict:
     hit_counts = [r.get("hit_count", 0) for r in ledger_rows]
-    zero = sum(1 for c in hit_counts if c == 0)
+    # Empty rate net of `drops.already_sent`: only a recall that matched nothing
+    # (or whose matches were all filtered for another reason) is a miss.
+    held_back = sum(1 for r in ledger_rows if nothing_new(r))
+    zero = sum(1 for r in ledger_rows if r.get("hit_count", 0) == 0 and not nothing_new(r))
     ranks = [h.get("rank") for r in ledger_rows for h in (r.get("hits") or [])
              if h.get("rank")]
     stamps = sorted(r["ts"] for r in ledger_rows if r.get("ts"))
@@ -507,6 +518,7 @@ def summarize(ledger_rows: list, injections: list) -> dict:
         "ledger_rows": len(ledger_rows),
         "zero_hit": zero,
         "zero_hit_rate": round(zero / len(ledger_rows), 4) if ledger_rows else None,
+        "nothing_new": held_back,
         "hit_count_median": statistics.median(hit_counts) if hit_counts else None,
         "rank_distribution": dict(sorted(collections.Counter(ranks).items())),
         "injections": len(injections),
@@ -551,7 +563,8 @@ def main(argv: list = None) -> int:
     w = s["window"]
     print(f"recall traffic — {w[0]} to {w[1]}" if w else "recall traffic")
     print(f"\nthe ledger ({s['ledger_rows']} recalls)")
-    print(f"  surfaced nothing   : {s['zero_hit']} ({s['zero_hit_rate']:.1%})")
+    print(f"  surfaced nothing   : {s['zero_hit']} ({s['zero_hit_rate']:.1%})"
+          f"  (net of {s['nothing_new']} with nothing new to send)")
     print(f"  median hit count   : {s['hit_count_median']}")
     if s["rank_distribution"]:
         shown = list(s["rank_distribution"].items())[:6]

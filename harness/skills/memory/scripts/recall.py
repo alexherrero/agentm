@@ -2988,6 +2988,7 @@ def _daemon_search(
     query_text: str,
     k: int = DEFAULT_K,
     dedup_paths: set[str] | None = None,
+    sent_paths: set[str] | None = None,
     include_inbox: bool = False,
     include_archive: bool = False,
     budget_ms: int = DAEMON_BUDGET_MS,
@@ -3040,6 +3041,11 @@ def _daemon_search(
     is sent, and the call is byte-identical to before this task.
     """
     dedup_paths = dedup_paths or set()
+    # What this session was already sent. Left out like `dedup_paths`, but
+    # counted apart (`drops["already_sent"]`): a prompt whose matches were all
+    # sent earlier found something, and "nothing new to send" must not read as
+    # "nothing matched" in the ledger.
+    sent_paths = sent_paths or set()
     scope = (
         scope or os.environ.get(DAEMON_SCOPE_ENV) or DAEMON_SCOPE_DEFAULT
     ).strip().lower()
@@ -3174,7 +3180,7 @@ def _daemon_search(
         drops.setdefault("returned", 0)
         drops["returned"] += len(raw)
         for _reason in ("malformed", "inadmissible", "unrooted",
-                        "out_of_scope", "deduped", "always_load_area",
+                        "out_of_scope", "deduped", "already_sent", "always_load_area",
                         "session_trace_no_temporal_bound", "recall_excluded"):
             drops.setdefault(_reason, 0)
 
@@ -3232,6 +3238,9 @@ def _daemon_search(
             continue
         if rel in dedup_paths or rel in seen:
             _drop("deduped")
+            continue
+        if rel in sent_paths:
+            _drop("already_sent")
             continue
         if _in_always_load_area(rel, vault, always_load):
             _drop("always_load_area")
@@ -3403,7 +3412,9 @@ def prompt_submit(
     # Already in the conversation: the retired pen's entries, and whatever recall
     # sent this session. Both go to the searches as a drop list, so a hit that
     # is left out is replaced by the next one rather than leaving a short list.
-    always_load_paths = _collect_always_load_paths(vault) | recall_session.seen(session_id)
+    sent_this_session = recall_session.seen(session_id)
+    retired_pen_paths = _collect_always_load_paths(vault)
+    always_load_paths = retired_pen_paths | sent_this_session
 
     # The trace rule (agentm-vault § Surfaces). Computed once for the prompt
     # and handed to whichever arm answers, so the two cannot disagree about
@@ -3437,7 +3448,8 @@ def prompt_submit(
                     vault=vault,
                     query_text=prompt,
                     k=k,
-                    dedup_paths=always_load_paths,
+                    dedup_paths=retired_pen_paths,
+                    sent_paths=sent_this_session,
                     include_inbox=include_inbox,
                     include_archive=include_archive,
                     budget_ms=min(DAEMON_BUDGET_MS, remaining_ms),

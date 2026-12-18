@@ -41,6 +41,9 @@ _REPO = _HERE.parent.parent
 _MEMORY_SCRIPTS = _REPO / "harness" / "skills" / "memory" / "scripts"
 if str(_MEMORY_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_MEMORY_SCRIPTS))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import v6_eval_paths  # noqa: E402
 
 _DEFAULT_FIXTURE = _REPO / "scripts" / "health" / "fixtures" / "v6-eval" / "edge-fixture-v0.json"
 
@@ -85,7 +88,7 @@ def run_eval(vault: Path, fixture_path: Path, *, stderr=sys.stderr) -> dict:
     files_read = 0
 
     for source_path, labeled in by_source.items():
-        full_path = vault / source_path
+        full_path = vault / v6_eval_paths.repoint(source_path)
         try:
             content = full_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
