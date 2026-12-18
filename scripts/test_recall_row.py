@@ -241,6 +241,7 @@ class StaleWhenTheRecordsStop(unittest.TestCase):
         self.assertEqual(r["totals"]["missed"], 0 + 1 + 2 + 3)
 
 
+@unittest.skipUnless(hasattr(time, "tzset"), "the zone can only be pinned where time.tzset exists (not Windows)")
 class NightsAreLocal(unittest.TestCase):
     """The compile writes its time in UTC and the sorter names the night by the
     local date. Far east of UTC the two dates differ for most of the day, so a
