@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.21.0] - 2026-12-17
+
+Memory cards are now written in plain English, from one definition, and the proof page's "recall in sessions" row reads dreaming's own nightly records instead of a model judge. Several memory measures are fixed too. The new card definition changes enrichment's prompt fingerprint, so every enriched card gets one fresh pass over the next two nights (about 750 cards, about $45, approved for task 216).
+
 ### Added
 
 - **The "recall in sessions" row reads dreaming's own records** (task 212 step 6). `recall_row.py` reads the nightly records the recall sorter writes after the lesson compile. It sums what recall missed, what it gave that went unused, and what it couldn't tell, over the last seven nights, with no model call and no spend. The row reads FAILED when the compile ran on a night that has no record, or when a record can't be read. A record that can't be read is never counted as zero. The row reads STALE when there is no record from the last seven nights, and UNCHECKED until the operator accepts the sorter's back-test by setting `plugins.autonomy.recall_counts_accepted` to the date they did. Only then can it read PROVEN. The metrics pusher sends five recall numbers. When a night is bad it leaves out the three counts rather than sending zeros, and a row that fails to read never stops the rest of the push. This replaces the nightly recall judge the plan first had for this row.
@@ -14,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Memory cards are written in plain English, from one definition.** `harness/skills/memory/plain-english.md` says what plain English means for a card: a title says what is true or what to do, the way a person would say it, with at most one command, file or setting in it; the first sentence says what happened or what to do; everyday words; no conversation ids, commit hashes, issue numbers or note references in the prose; and five made-up examples, before and after. Every writer that has a model put words on a card now carries it: the nightly lesson compile (drafting and deciding), enrichment, the `memory_capture` tool's description, weekly opinions and arc syntheses, the idea judge, the field brief and the claude.ai inbox prompt; `/memory save` and `/memory evolve` point to it. The memory service builds in its own copy, and `check-vendored-parity.sh plain-english` fails when that copy or the inbox prompt's block differs from the file. Enrichment's prompt hash covers the definition, so this release owes every enriched card one deep pass: about 750 cards over two nights, about 45 dollars, after which every title and summary is in plain English. A card's own text is never rewritten by enrichment; the existing cards' text waits for a separate rewrite. A slug is not renamed for being unplain (task 216 step 3).
+
+### Fixed
+
+- **The memory measures count what they say** (#1068). Recall's ledger records notes it held back because they were already sent this session (`already_sent`), and the recall traffic report reads its empty rate net of them, so a recall with nothing new to send no longer reads as a miss. `verify-hook-resolution` runs the hooks without the live memory service on PATH. The V6 evaluation label sets point at where the notes live now, and `eval_v6_consolidate` stops passing a mode `query()` no longer takes.
 
 ## [10.20.0] - 2026-12-16
 
