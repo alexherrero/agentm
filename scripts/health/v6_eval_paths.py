@@ -1,4 +1,6 @@
-"""Where the notes the V6 eval label sets name have moved to.
+"""harness-deprecation: file — the old side of a frozen remap: the label sets name the retired layout.
+
+Where the notes the V6 eval label sets name have moved to.
 
 `fixtures/v6-eval/edge-fixture-v0.json` and `query-set-v0.json` are hash-pinned
 (see that folder's README: a correction is a new hashed version, never an edit
