@@ -36,7 +36,7 @@ One command installs M with its default settings. Each section stands alone, so 
    curl -s http://127.0.0.1:7821/health
    ```
 
-   The first prints the release you installed. The second answers `"ok": true` when the memory service is running. In Claude Code, `claude mcp list` shows `agentmemory` as connected.
+   The first prints the release you installed. The second answers `"ok": true` when the memory service is running. In Claude Code, `claude mcp list` shows `agentmemory` as connected. To see a saved note come back in a new session, follow [See memory work across two sessions](See-Memory-Across-Two-Sessions).
 
 ## Choose where the vault lives
 
@@ -167,8 +167,7 @@ Neither command ever removes your vault, or the Git history kept beside it. Both
 ## Good to know
 
 - **Search matches words.** The installer doesn't fetch an embedding model yet, so the memory service finds cards by the words in them, not by their meaning.
-- **The log on macOS.** The memory service writes to `~/Library/Logs/agentm/daemon.log`.
-- **The port.** The memory service answers on port 7821. If you changed `daemon.port` in `~/.claude/.agentm-config.json`, use that port in the commands above.
+- **When something doesn't work.** [Troubleshooting](Troubleshooting) has the checks to run, where the log is and how to find the port.
 
 ## Related
 
