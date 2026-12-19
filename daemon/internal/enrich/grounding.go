@@ -63,7 +63,18 @@ func (j *callerJudge) Judge(ctx context.Context, prompt string) (Verdict, error)
 // records it beside the verdict).
 func (j *callerJudge) JudgeCost(ctx context.Context, prompt string) (Verdict, Usage, error) {
 	var v Verdict
-	raw, u, err := j.c.CallUsage(ctx, prompt)
+	// The question's head is the same on every call of a night; see
+	// faithfulnessShared. A prompt built some other way goes as one string.
+	var (
+		raw string
+		u   Usage
+		err error
+	)
+	if strings.HasPrefix(prompt, faithfulnessShared) {
+		raw, u, err = j.c.CallSharedUsage(ctx, faithfulnessShared, prompt[len(faithfulnessShared):])
+	} else {
+		raw, u, err = j.c.CallUsage(ctx, prompt)
+	}
 	if err != nil {
 		return v, u, err
 	}
@@ -152,14 +163,19 @@ func (g *Grounding) Check(ctx context.Context, req Request, body string) error {
 	return nil
 }
 
+// faithfulnessShared is the head of every faithfulness question: the prompt and
+// the heading the card's text follows. Nothing in it belongs to one card, so the
+// judge marks its end as a cache point (Caller.CallShared) and each call after
+// the first reads it back rather than writing it again.
+const faithfulnessShared = faithfulnessPrompt + "\n\nSOURCE — the card:\n\n"
+
 // faithfulnessQuestion is the source — the card's own text and the neighbours
 // it was shown — and the proposal: the title, the summary, and any prose the
 // deep pass would add. The neighbours are part of the source because drawing on
 // them is what the deep pass is for.
 func faithfulnessQuestion(req Request, r Response) string {
 	var b strings.Builder
-	b.WriteString(faithfulnessPrompt)
-	b.WriteString("\n\nSOURCE — the card:\n\n")
+	b.WriteString(faithfulnessShared)
 	b.WriteString(judgeSource(req.Raw))
 	if len(req.Neighbours) > 0 {
 		b.WriteString("\n\nSOURCE — its neighbours:\n\n")

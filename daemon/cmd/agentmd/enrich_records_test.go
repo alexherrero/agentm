@@ -266,7 +266,10 @@ func TestAProjectCardsNeighboursLeadWithItsProjectsRecords(t *testing.T) {
 // nightStubSource is the model a fixture night talks to: a compiled stand-in for
 // `claude`, found on PATH the way the real one is. It answers the faithfulness
 // judge with AGENTMD_STUB_VERDICT and every other prompt with AGENTMD_STUB_ANSWER,
-// inside the envelope `--output-format json` asks for. Compiled rather than
+// inside the envelope `--output-format json` asks for. A prompt sent as a
+// stream-json message on stdin (a shared head and the rest, as two blocks) is
+// read as the two joined, and answered with the envelope as the last line of a
+// stream-json answer, as the real CLI does. Compiled rather than
 // scripted, like the enrich package's stub, because a shell script is not a
 // program on Windows.
 const nightStubSource = `package main
@@ -274,18 +277,36 @@ const nightStubSource = `package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
 
 func main() {
-	prompt, model := "", ""
+	prompt, model, stream := "", "", false
 	for i, a := range os.Args {
-		if a == "-p" && i+1 < len(os.Args) {
+		if a == "-p" && i+1 < len(os.Args) && !strings.HasPrefix(os.Args[i+1], "--") {
 			prompt = os.Args[i+1]
 		}
 		if a == "--model" && i+1 < len(os.Args) {
 			model = os.Args[i+1]
+		}
+		if a == "--input-format" && i+1 < len(os.Args) && os.Args[i+1] == "stream-json" {
+			stream = true
+		}
+	}
+	if stream {
+		in, _ := io.ReadAll(os.Stdin)
+		var m struct {
+			Message struct {
+				Content []struct {
+					Text string ` + "`json:\"text\"`" + `
+				} ` + "`json:\"content\"`" + `
+			} ` + "`json:\"message\"`" + `
+		}
+		json.Unmarshal(in, &m)
+		for _, b := range m.Message.Content {
+			prompt += b.Text
 		}
 	}
 	answer := os.Getenv("AGENTMD_STUB_ANSWER")
@@ -302,6 +323,9 @@ func main() {
 		"usage": map[string]any{"input_tokens": 1000, "output_tokens": 100,
 			"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
 	})
+	if stream {
+		fmt.Println(` + "`" + `{"type":"system","subtype":"init"}` + "`" + `)
+	}
 	fmt.Print(string(b))
 }
 `
