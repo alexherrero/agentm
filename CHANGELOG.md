@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.22.0] - 2026-12-18
+
+A question about a finished design now finds it. Notes in a project's `completed/` folder were ranked at 30% of their score, so they never reached the model; they now rank at 95%, enough to lose close calls to current work and still win when they are the clear answer. Nightly enrichment reads its shared prompt from the cache again, which cuts its cost per card, and a new check counts the jargon in memory cards without a model.
+
 ### Changed
 
 - **Finished work now ranks at x0.95, not x0.30, and the v6 retrieval check fails only on a real drop** (task 236). A question about a finished design was buried: the notes under a project's `completed/` folder (and `archive`, `_archive`) took a 0.30 multiplier in both recall arms, so the nightly `eval-v6-retrieval` check read R@5 0.015 while the same notes score 0.803 at 0.95. The multiplier is `_ARCHIVE_DEMOTION` in `recall.py` and `ClassArchiveClass` in the daemon, kept equal by a parity test; the other demoted classes keep 0.30. The check itself compared an old formula that no longer exists with the new one, so it could never pass; it now passes at R@5 0.65 or better. The sweep that chose 0.95 is `scripts/health/sweep_archive_demotion.py`.
