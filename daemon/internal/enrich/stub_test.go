@@ -84,12 +84,41 @@ const stubSource = `package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"time"
 )
 
 func main() {
+	stream, streamIn := false, false
+	for i, a := range os.Args {
+		if i+1 < len(os.Args) && a == "--output-format" && os.Args[i+1] == "stream-json" {
+			stream = true
+		}
+		if i+1 < len(os.Args) && a == "--input-format" && os.Args[i+1] == "stream-json" {
+			streamIn = true
+		}
+	}
+	if streamIn {
+		in, _ := io.ReadAll(os.Stdin)
+		if f := os.Getenv("ENRICH_STUB_STDIN_FILE"); f != "" {
+			os.WriteFile(f, in, 0o600)
+		}
+		// What the API answers when it refuses a cache point: an error
+		// result naming cache_control, and a non-zero exit.
+		if os.Getenv("ENRICH_STUB_REFUSE_SHARED") != "" {
+			b, _ := json.Marshal(map[string]any{
+				"type": "result", "subtype": "success", "is_error": true,
+				"result": "API Error: 400 messages.1.content.0.cache_control.ttl: refused",
+				"total_cost_usd": 0, "usage": map[string]any{"input_tokens": 0,
+					"output_tokens": 0, "cache_creation_input_tokens": 0,
+					"cache_read_input_tokens": 0},
+			})
+			fmt.Println(string(b))
+			os.Exit(1)
+		}
+	}
 	if ms := os.Getenv("ENRICH_STUB_SLEEP_MS"); ms != "" {
 		if n, err := strconv.Atoi(ms); err == nil {
 			time.Sleep(time.Duration(n) * time.Millisecond)
@@ -104,7 +133,7 @@ func main() {
 		// The real CLI, asked for --output-format json, wraps its text in an
 		// envelope that carries the call's usage. So does the stub, unless a
 		// test asks for the raw text to prove the Caller refuses it.
-		envelope := false
+		envelope := stream
 		for i, a := range os.Args {
 			if a == "--output-format" && i+1 < len(os.Args) && os.Args[i+1] == "json" {
 				envelope = true
@@ -124,6 +153,10 @@ func main() {
 				},
 			})
 			s = string(b)
+			if stream {
+				// stream-json is a line per event, the envelope last.
+				s = "{\"type\":\"system\",\"subtype\":\"init\"}\n" + s + "\n"
+			}
 		}
 		fmt.Print(s)
 	}

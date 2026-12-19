@@ -201,8 +201,71 @@ const transcriptIsolation = "--no-session-persistence"
 // a call that leaves its transcript behind answers exactly like one that does
 // not — so they are asserted on the command rather than inferred from a result.
 func (c *Caller) command(ctx context.Context, prompt, cwd string) *exec.Cmd {
-	args := []string{
-		"-p", prompt,
+	// The envelope carries the call's usage beside its text; see usage.go.
+	return c.build(ctx, cwd, []string{"-p", prompt}, "--output-format", "json")
+}
+
+// sharedCommand builds the invocation for a prompt with a shared head
+// (CallShared). The prompt goes in on stdin as one user message of two text
+// blocks rather than as an argument, because a block is the only place a cache
+// point can be set; the CLI accepts that message only as stream-json, and
+// answers stream-json only beside it. -p stays, without an argument, so the
+// transcript flag keeps the place it is honoured in.
+func (c *Caller) sharedCommand(ctx context.Context, shared, rest, cwd string) (*exec.Cmd, error) {
+	msg, err := sharedMessage(shared, rest)
+	if err != nil {
+		return nil, err
+	}
+	cmd := c.build(ctx, cwd, []string{"-p"},
+		"--input-format", "stream-json",
+		"--output-format", "stream-json", "--verbose")
+	cmd.Stdin = strings.NewReader(string(msg) + "\n")
+	return cmd, nil
+}
+
+// sharedPrefixTTL is how long the cache point after the shared head lives.
+//
+// It is not a choice of ours so much as the only value the request accepts:
+// the CLI marks its own cache points with a one-hour lifetime, and the API
+// refuses a request in which a one-hour point comes after a shorter one. Ours
+// sits before the CLI's last point (the environment block it appends after the
+// message), so it has to be at least as long. A night's calls arrive seconds
+// apart, so the hour costs nothing it would not have cost at five minutes:
+// the CLI already wrote every token at the one-hour price.
+const sharedPrefixTTL = "1h"
+
+// sharedMessage is the stream-json line that carries a split prompt: one user
+// message whose first block is the shared head, marked as a cache point, and
+// whose second is the rest. The two blocks hold shared and rest exactly, so the
+// model reads the same text the one-string call sends.
+func sharedMessage(shared, rest string) ([]byte, error) {
+	type cacheControl struct {
+		Type string `json:"type"`
+		TTL  string `json:"ttl"`
+	}
+	type block struct {
+		Type         string        `json:"type"`
+		Text         string        `json:"text"`
+		CacheControl *cacheControl `json:"cache_control,omitempty"`
+	}
+	type message struct {
+		Role    string  `json:"role"`
+		Content []block `json:"content"`
+	}
+	return json.Marshal(struct {
+		Type    string  `json:"type"`
+		Message message `json:"message"`
+	}{"user", message{"user", []block{
+		{Type: "text", Text: shared, CacheControl: &cacheControl{"ephemeral", sharedPrefixTTL}},
+		{Type: "text", Text: rest},
+	}}})
+}
+
+// build is the invocation both shapes share: everything but how the prompt
+// goes in and how the answer comes out.
+func (c *Caller) build(ctx context.Context, cwd string, input []string, output ...string) *exec.Cmd {
+	args := append([]string{}, input...)
+	args = append(args,
 		// Load-bearing, and honoured only beside -p. See transcriptIsolation.
 		transcriptIsolation,
 		"--model", c.Model,
@@ -215,9 +278,8 @@ func (c *Caller) command(ctx context.Context, prompt, cwd string) *exec.Cmd {
 		"--tools", noTools,
 		"--disallowed-tools", strings.Join(disallowedTools, ","),
 		"--max-turns", fmt.Sprint(c.MaxTurns),
-		// The envelope carries the call's usage beside its text; see usage.go.
-		"--output-format", "json",
-	}
+	)
+	args = append(args, output...)
 	cmd := exec.CommandContext(ctx, c.Bin, args...)
 	// Killing the process is not enough to unblock the read.
 	//
@@ -311,6 +373,47 @@ func (c *Caller) Call(ctx context.Context, prompt string) (string, error) {
 // envelope. The usage is zero when the call never ran, and carries one call
 // with no cost when it ran and answered nothing.
 func (c *Caller) CallUsage(ctx context.Context, prompt string) (string, Usage, error) {
+	return c.callUsage(ctx, "", prompt)
+}
+
+// CallShared is Call for a prompt whose head is the same on every call of a
+// night: shared + rest is the prompt, byte for byte.
+//
+// The difference is what the cache can keep. Sent as one string, the prompt
+// sits in one block, and the only cache point the CLI sets on it falls after
+// the whole of it, card included, so every call writes its whole prompt to the
+// cache and no other call ever reads it back. From 10.16.0, when the tool
+// definitions that used to carry a shared prefix left the call, the strong tier
+// read nothing from the cache at all, night after night. With the head in a
+// block of its own and a cache point after it, the second call onwards reads
+// the head instead of writing it: measured on 2026-12-18, two different cards
+// read 7,887 tokens each where the one-string call read none.
+func (c *Caller) CallShared(ctx context.Context, shared, rest string) (string, error) {
+	text, _, err := c.CallSharedUsage(ctx, shared, rest)
+	return text, err
+}
+
+// CallSharedUsage is CallShared that also returns what the call spent.
+//
+// If the API refuses the cache point itself — a later CLI that sets more cache
+// points of its own, or shorter-lived ones, can make the request invalid — the
+// call is made again as one string, which is what it was before the split, and
+// the refused attempt is metered as the failed call it was. A cache point is
+// worth money, never a night.
+func (c *Caller) CallSharedUsage(ctx context.Context, shared, rest string) (string, Usage, error) {
+	if shared == "" {
+		return c.callUsage(ctx, "", rest)
+	}
+	text, u, err := c.callUsage(ctx, shared, rest)
+	if err != nil && strings.Contains(err.Error(), "cache_control") {
+		return c.callUsage(ctx, "", shared+rest)
+	}
+	return text, u, err
+}
+
+// callUsage runs one call. An empty shared sends prompt as one string; a
+// non-empty one sends shared and prompt as the two blocks of CallShared.
+func (c *Caller) callUsage(ctx context.Context, shared, prompt string) (string, Usage, error) {
 	cwd, err := neutralCwd()
 	if err != nil {
 		return "", Usage{}, fmt.Errorf("enrich: neutral working directory: %w", err)
@@ -325,7 +428,17 @@ func (c *Caller) CallUsage(ctx context.Context, prompt string) (string, Usage, e
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 
-	cmd := c.command(ctx, prompt, cwd)
+	var cmd *exec.Cmd
+	if shared == "" {
+		cmd = c.command(ctx, prompt, cwd)
+	} else {
+		if cmd, err = c.sharedCommand(ctx, shared, prompt, cwd); err != nil {
+			if gated {
+				c.release(ctx, hold)
+			}
+			return "", Usage{}, fmt.Errorf("enrich: building the message: %w", err)
+		}
+	}
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -348,7 +461,13 @@ func (c *Caller) CallUsage(ctx context.Context, prompt string) (string, Usage, e
 	// The envelope is read even on a non-zero exit: an authentication failure
 	// or a usage limit comes back as an envelope with `is_error` set, and its
 	// `result` is the only place the reason is written.
-	text, usage, perr := parseEnvelope(stdout.String())
+	// A stream-json answer is a line per event; the envelope is its last
+	// `result` line, with the same fields the json answer carries.
+	answer := stdout.String()
+	if shared != "" {
+		answer = resultLine(answer)
+	}
+	text, usage, perr := parseEnvelope(answer)
 	if gated {
 		// An envelope with usage in it is an answered call, whatever its exit:
 		// the ledger books its cost. Without one the hold counts in full.
@@ -358,7 +477,7 @@ func (c *Caller) CallUsage(ctx context.Context, prompt string) (string, Usage, e
 		// A non-zero exit with an empty stderr is common enough here — usage
 		// limits come back that way — that reporting only stderr produced 132
 		// journal lines reading "failed: " and nothing else in the Python pass.
-		detail := envelopeReason(stdout.String())
+		detail := envelopeReason(answer)
 		if detail == "" {
 			detail = strings.TrimSpace(stderr.String())
 		}
@@ -407,6 +526,22 @@ func envelopeReason(stdout string) string {
 		return ""
 	}
 	return strings.TrimSpace(*e.Result)
+}
+
+// resultLine is the last `result` event of a stream-json answer, or the whole
+// answer when it has none, so that parseEnvelope refuses it with the output in
+// the message rather than this reading it as an empty call.
+func resultLine(stdout string) string {
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		var e struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal([]byte(lines[i]), &e) == nil && e.Type == "result" {
+			return lines[i]
+		}
+	}
+	return stdout
 }
 
 // CallJSON runs one call and unmarshals the response into v.

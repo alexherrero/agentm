@@ -394,7 +394,9 @@ func (p *Pass) call(ctx context.Context, req Request) (string, error) {
 		rubric = p.rubric()
 	}
 	c := p.caller.With(req.Route, req.Rel+" · "+req.Depth.String())
-	return c.Call(ctx, BuildPrompt(req, types, rubric))
+	// The head is the same for every card of the night; see BuildPromptParts.
+	shared, rest := BuildPromptParts(req, types, rubric)
+	return c.CallShared(ctx, shared, rest)
 }
 
 // unwrapReason strips the sentinel so a log line reads as a sentence rather than
