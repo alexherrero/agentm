@@ -224,15 +224,15 @@ CASES = [
     ("personal/Homework/algebra.md", False, 0.30),
     ("agent/diagnostics/lint/2026-09-17.md", False, 0.30),
     ("agent/memory/semantic/a-fact.md", False, 1.0),
-    ("agent/archive/memory/semantic/a-fact.md", False, 0.30),
-    ("projects/agentm/completed/a-brief.md", False, 0.30),
-    ("projects/completed/blog/x.md", False, 0.30),
-    ("projects/blog/drafts/_archive/old.md", False, 0.30),
+    ("agent/archive/memory/semantic/a-fact.md", False, 0.95),
+    ("projects/agentm/completed/a-brief.md", False, 0.95),
+    ("projects/completed/blog/x.md", False, 0.95),
+    ("projects/blog/drafts/_archive/old.md", False, 0.95),
     ("projects/agentm/decisions/a-ruling.md", False, 1.0),
     # Archival twice over is not twice as finished.
-    ("projects/completed/blog/drafts/_archive/x.md", False, 0.30),
-    # A dampened area holding finished work is both, and composes.
-    ("personal/Home/_Archive/2019.md", False, 0.09),
+    ("projects/completed/blog/drafts/_archive/x.md", False, 0.95),
+    # A dampened area holding finished work is both, and composes (0.30 x 0.95).
+    ("personal/Home/_Archive/2019.md", False, 0.285),
     # A file is not a directory; a word inside a name is not the name.
     ("projects/agentm/completed.md", False, 1.0),
     ("projects/agentm/archived-ideas/x.md", False, 1.0),

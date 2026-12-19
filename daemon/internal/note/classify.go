@@ -182,13 +182,19 @@ var Weights = map[string]float64{
 	ClassArchived:   0.30,
 	ClassSuperseded: 0.30,
 	// Finished work, by its path — the memory archive, a project's `completed/`,
-	// the operator's own `_Archive`. Same 0.30 as every other demoted class, for
-	// the sweep's reason.
-	ClassArchiveClass: 0.30,
+	// the operator's own `_Archive`. 0.95, not the 0.30 the other demoted classes
+	// share, and that is the one place this class differs: it is the one class
+	// whose notes are routinely the right answer. A question about a finished
+	// design is answered by the note under `completed/`, and at 0.30 that note
+	// ranked 16th to 137th (R@5 0.015 on the v6 set); at 0.95 it ranks with the
+	// live work (R@5 0.803) and still loses a close call to a live note. The sweep
+	// of 2026-12-18 (task 236) is in the Vault design's amendment log. Kept equal
+	// to `_ARCHIVE_DEMOTION` in recall.py by scripts/test_archive_demotion_parity.py.
+	ClassArchiveClass: 0.95,
 	// The retired spelling of the line above, weighted identically so index rows
 	// written before the rename rank the same until the next reindex re-derives
 	// their flags.
-	ClassCompleted: 0.30,
+	ClassCompleted: 0.95,
 	// A note the operator has marked as saying little — `importance` at or below
 	// the contract's `importance_dampen_at_or_below`. The rubric calls 1 residue
 	// and 2-3 the record of a moment that decides nothing, and this is where that

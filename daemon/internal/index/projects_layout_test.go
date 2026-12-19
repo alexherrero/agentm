@@ -73,7 +73,7 @@ func TestAProgressLogIsIndexedFromItsHead(t *testing.T) {
 	}
 }
 
-func TestACompletedRecordRanksAtThirtyPercentOfItsTwin(t *testing.T) {
+func TestACompletedRecordRanksJustBelowItsTwin(t *testing.T) {
 	x := newTestIndex(t)
 	body := "The release gate waits for the checks to finish before the tag.\n"
 	for _, rel := range []string{"projects/agentm/completed/a-brief.md", "projects/agentm/research/b-brief.md"} {
@@ -96,12 +96,13 @@ func TestACompletedRecordRanksAtThirtyPercentOfItsTwin(t *testing.T) {
 	// The class this record earns is the archive family's, which is what a
 	// project's `completed/` joined when the axis-per-space landing gave the
 	// three archival folder names one rule. The demotion it asserts is
-	// unchanged: x0.30, penalized and never walled.
+	// x0.95 (eased from x0.30 in task 236): penalized, never walled, and mild
+	// enough that a note answering the question outright still surfaces.
 	if !strings.Contains(done.Penalty, note.ClassArchiveClass) {
 		t.Errorf("the class is not visible on the row: %q", done.Penalty)
 	}
-	if want := done.RawScore * 0.30; math.Abs(done.Score-want) > 1e-9 {
-		t.Errorf("completed row scored %.6f, want raw %.6f x 0.30", done.Score, done.RawScore)
+	if want := done.RawScore * 0.95; math.Abs(done.Score-want) > 1e-9 {
+		t.Errorf("completed row scored %.6f, want raw %.6f x 0.95", done.Score, done.RawScore)
 	}
 	if out.ArchivedHidden != 0 || out.Matched != 2 {
 		t.Errorf("a completed record is penalized, never walled: hidden=%d matched=%d", out.ArchivedHidden, out.Matched)

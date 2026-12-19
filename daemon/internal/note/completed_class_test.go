@@ -3,7 +3,7 @@ package note
 import "testing"
 
 // agentm-vault § Lifecycle per space: one archive path class — `archive`,
-// `_archive`, `completed` — ranked at x0.30 wherever it appears, penalized
+// `_archive`, `completed` — ranked at x0.95 wherever it appears, penalized
 // rather than excluded.
 //
 // This test was written for the narrower rule that preceded it, where only
@@ -65,17 +65,17 @@ func TestTheArchiveClassIsEarnedOnce(t *testing.T) {
 	if n != 1 {
 		t.Errorf("a path archival at two depths earned the class %d times, want 1", n)
 	}
-	if m := Multiplier(flags); m != 0.30 {
-		t.Errorf("Multiplier = %v, want 0.30 — compounding would put it under the decay floor", m)
+	if m := Multiplier(flags); m != 0.95 {
+		t.Errorf("Multiplier = %v, want 0.95 — earned once, not compounded", m)
 	}
 }
 
-func TestTheArchiveClassIsWeightedLikeTheOtherDemotions(t *testing.T) {
-	if w := Weights[ClassArchiveClass]; w != 0.30 {
-		t.Errorf("Weights[ClassArchiveClass] = %v, want 0.30", w)
+func TestTheArchiveClassIsTheMildDemotion(t *testing.T) {
+	if w := Weights[ClassArchiveClass]; w != 0.95 {
+		t.Errorf("Weights[ClassArchiveClass] = %v, want 0.95", w)
 	}
-	if m := Multiplier([]string{ClassArchiveClass}); m != 0.30 {
-		t.Errorf("Multiplier(archive-class) = %v, want 0.30", m)
+	if m := Multiplier([]string{ClassArchiveClass}); m != 0.95 {
+		t.Errorf("Multiplier(archive-class) = %v, want 0.95", m)
 	}
 }
 
@@ -83,7 +83,7 @@ func TestTheArchiveClassIsWeightedLikeTheOtherDemotions(t *testing.T) {
 // flags, because an unlisted class multiplies by 1.0 — dropping the entry would
 // rank every not-yet-reindexed completed record *up* for the length of the gap.
 func TestTheRetiredCompletedFlagStillWeighs(t *testing.T) {
-	if w := Weights[ClassCompleted]; w != 0.30 {
-		t.Errorf("Weights[ClassCompleted] = %v, want 0.30 for stale index rows", w)
+	if w := Weights[ClassCompleted]; w != 0.95 {
+		t.Errorf("Weights[ClassCompleted] = %v, want 0.95 for stale index rows", w)
 	}
 }

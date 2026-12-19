@@ -30,6 +30,13 @@ vector+lexical hybrid fusion. Still a genuine, fair, apples-to-apples
 comparison (both formulas are equally vec-less here); re-run once
 sqlite-vec is loadable to also measure the vector stream's contribution.
 
+Verdict (changed 2026-12-18, task 236): the check passes when R@5 on the
+live pipeline is at or above an absolute floor (`R_AT_5_FLOOR`), and fails
+only on a real drop. The old-vs-new comparison above is still computed by
+`run_eval` for experiments that pass two retrieval functions, but the old
+formula is gone, so by default both arms are the live pipeline and the delta
+signals are zero by construction; they no longer gate anything.
+
 Graceful-skip contract: no reachable vault -> exit 0, skip (matches
 eval_v6_graph.py's contract; CI has no vault access).
 
@@ -170,6 +177,38 @@ def _new_formula_top_k(vault: Path, query_text: str, k: int = 5) -> list[str]:
     import recall
     results = recall.query(vault=vault, query_text=query_text, k=k)
     return [r["path"] for r in results]
+
+
+# The gate: an absolute floor on R@5, so it fails only when retrieval gets worse.
+#
+# It used to compare an "old" formula with a "new" one and pass only when the new
+# one improved compression or found notes the old one missed. The old formula was
+# removed, and `run_eval` defaults both arms to the live pipeline, so discovery
+# was always 0 and compression never improved: `merge_gate_passed` was False
+# whatever search did, and the check could not tell a good ranker from a broken
+# one. A gate has to be able to pass.
+#
+# The floor is set from the measured value with the finished-work demotion at its
+# chosen strength: R@5 0.803 at x0.95 (task 236's sweep, in its progress.md and
+# the design's amendment log). 0.65 leaves 0.15 for the vault's own drift --
+# expected notes move and new notes compete, so a floor at the measurement would
+# fail on a quiet week -- and still sits above what a harsh demotion scores (0.63
+# at x0.85, 0.36 at x0.75, 0.015 at the old x0.30), so a demotion that buries
+# finished work again fails it.
+# Compression (average rank of the first hit) is reported, not gated.
+R_AT_5_FLOOR = 0.65
+
+
+def gate_verdict(result: dict, floor: float = R_AT_5_FLOOR) -> tuple[bool, str]:
+    """Whether the measured R@5 clears the floor, and a line saying so."""
+    r5 = result["accuracy"]["new_r_at_5"]
+    rank = result["compression"]["new_avg_rank_to_first_hit"]
+    passed = r5 >= floor
+    verdict = "PASS" if passed else "FAIL"
+    return passed, (
+        f"{verdict}: R@5 {r5:.3f} vs floor {floor:.2f}; "
+        f"avg rank to first hit {rank}"
+    )
 
 
 def run_eval(
@@ -330,39 +369,15 @@ def main(argv: list[str] | None = None) -> int:
 
     acc = result["accuracy"]
     comp = result["compression"]
-    disc = result["discovery_rate"]
+    passed, why = gate_verdict(result)
 
-    accuracy_improved = acc["new_r_at_5"] > acc["old_r_at_5"] or acc["new_p_at_5"] > acc["old_p_at_5"]
-    accuracy_regressed = acc["new_r_at_5"] < acc["old_r_at_5"] and acc["new_p_at_5"] < acc["old_p_at_5"]
-
-    compression_improved = (
-        comp["new_avg_rank_to_first_hit"] is not None
-        and comp["old_avg_rank_to_first_hit"] is not None
-        and comp["new_avg_rank_to_first_hit"] < comp["old_avg_rank_to_first_hit"]
-    ) or comp["new_queries_with_a_hit"] > comp["old_queries_with_a_hit"]
-    discovery_improved = disc["rate"] > 0.0
-
-    # The plan's guard rule, applied: never merge on accuracy alone — must
-    # also move compression or discovery-rate. Accuracy holding steady (not
-    # improving, but not regressing either) is fine; regressing outright is
-    # not, regardless of what the other two signals show.
-    merge_gate_passed = not accuracy_regressed and (compression_improved or discovery_improved)
-
-    print(
-        f"\n[eval-v6-retrieval] accuracy_improved={accuracy_improved} "
-        f"accuracy_regressed={accuracy_regressed} "
-        f"compression_improved={compression_improved} "
-        f"discovery_improved={discovery_improved} "
-        f"-> merge_gate_passed={merge_gate_passed}",
-        file=sys.stderr,
-    )
+    print(f"\n[eval-v6-retrieval] {why}", file=sys.stderr)
 
     _emit_jsonl(
         args.jsonl_out,
-        f"{label}: R@5 {acc['old_r_at_5']:.3f}->{acc['new_r_at_5']:.3f}, "
-        f"compression(avg-rank) {comp['old_avg_rank_to_first_hit']}->{comp['new_avg_rank_to_first_hit']}, "
-        f"discovery-rate={disc['rate']:.3f}",
-        merge_gate_passed,
+        f"{label}: R@5 {acc['new_r_at_5']:.3f} (floor {R_AT_5_FLOOR:.2f}), "
+        f"compression(avg-rank) {comp['new_avg_rank_to_first_hit']}",
+        passed,
     )
     return 0
 

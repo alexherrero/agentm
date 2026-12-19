@@ -358,9 +358,20 @@ _SPACE_DEMOTION = 0.30
 # work that is still true, two words for two meanings and one ranker rule.
 #
 # Earned once however many of those directories a path passes through: archival
-# twice over is not twice as finished, and compounding 0.30 into 0.09 would put
+# twice over is not twice as finished, and compounding the multiplier would put
 # a note under the floor of the decay curve for a folder name appearing twice.
-_ARCHIVE_DEMOTION = 0.30
+#
+# 0.95, not the 0.30 the other demoted classes share. Finished work is the one
+# demoted class whose notes are routinely the right answer: asked directly about
+# a finished design, the note under `completed/` is the answer, and at 0.30 it
+# ranked 16th to 137th (R@5 0.015 on the v6 set) while at 0.95 it ranks with live
+# work (R@5 0.803). At parity (1.0) the same questions rank well, but live-work
+# gold questions lose hits to finished notes (4 of 30 against 6 of 30), so 0.95
+# is the setting that finds finished work when it is clearly the best match and
+# lets a live note win a close call. The sweep is in the Vault design's
+# amendment log (task 236); the Go arm's `ClassArchiveClass` must equal it
+# (scripts/test_archive_demotion_parity.py).
+_ARCHIVE_DEMOTION = 0.95
 ARCHIVE_SEGMENTS = ("archive", "_archive", "completed")
 
 # A source whose lesson has been written: `consolidated_into` names the

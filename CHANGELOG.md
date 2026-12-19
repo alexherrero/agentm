@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Finished work now ranks at x0.95, not x0.30, and the v6 retrieval check fails only on a real drop** (task 236). A question about a finished design was buried: the notes under a project's `completed/` folder (and `archive`, `_archive`) took a 0.30 multiplier in both recall arms, so the nightly `eval-v6-retrieval` check read R@5 0.015 while the same notes score 0.803 at 0.95. The multiplier is `_ARCHIVE_DEMOTION` in `recall.py` and `ClassArchiveClass` in the daemon, kept equal by a parity test; the other demoted classes keep 0.30. The check itself compared an old formula that no longer exists with the new one, so it could never pass; it now passes at R@5 0.65 or better. The sweep that chose 0.95 is `scripts/health/sweep_archive_demotion.py`.
+
 ### Added
 
 - **A plain-English check for memory cards, with no model** (task 216 step 4). `harness/skills/memory/scripts/plain_check.py` reads a card's title and the first sentence of its text and of each addition, and flags six kinds of jargon: file names, paths, names from the code (including commands and flags), reference codes such as issue or task numbers, conversation ids and commit hashes, and abbreviations the card never spells out. A title may name one command, file or setting, as the plain-English definition allows. In the first sentence, a name in backticks is fine. The check reports and never refuses a card. The nightly lesson review records which of its writes it flags, and the morning note's lessons line says how many of the night's writes it flagged. A run record from before this change shows no count. `python3 plain_check.py scan <memory-root> [--examples N] [--json]` counts a whole vault: on this Mac, before the first night on the new instructions, 192 of 639 cards and 74 of 250 additions. Tests cover each kind, plain cards that must pass, the card's parts, a vault scan, and a fixed-seed property test over a thousand generated sentences.
