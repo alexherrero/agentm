@@ -1084,7 +1084,8 @@ def size_line(night: Night) -> list:
 
 def lessons_line(night: Night) -> list:
     """One line for the lesson compile: new and augmented lessons per
-    project, the night's spend against its cap, the slices still waiting, a
+    project, the night's spend against its cap, how many of the night's
+    writes the plain-English check flagged, the slices still waiting, a
     warning naming any slice the night dropped unread, one giving the reason
     when the night's Antigravity digests failed, and one naming any card
     an addition corrected, whose title and main text still say the old thing."""
@@ -1107,6 +1108,13 @@ def lessons_line(night: Night) -> list:
         parts.append(f"${float(r.get('spent') or 0):,.2f} of tonight's ${float(share):,.2f} share of the Claude week")
     else:
         parts.append(f"${float(r.get('spent') or 0):,.2f}" + (f" of the ${float(cap):,.2f} cap" if cap else ""))
+    # A record from before the check carries no count: say nothing rather
+    # than a count of zero that was never measured.
+    checked = [p for p in r.get("projects") or [] if "unplain" in p]
+    writes = sum(len(p.get("new") or []) + len(p.get("augmented") or []) for p in checked)
+    if writes:
+        flagged = sum(len(p["unplain"] or []) for p in checked)
+        parts.append(f"the plain-English check flagged {flagged} of {writes} write(s)")
     waiting = r.get("pending") or {}
     if waiting:
         parts.append(f"{sum(waiting.values())} slice(s) waiting ("
