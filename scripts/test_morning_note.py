@@ -1206,6 +1206,20 @@ class TheDreamingBudget(_Night):
         self.assertIn("Dreaming's Claude share: not priced yet", text)
         self.assertIn("$2.50 last night", text)
 
+    def test_the_lesson_line_says_how_many_writes_the_plain_english_check_flagged(self):
+        projects = [{"project": "alpha", "new": ["a.md", "b.md"], "augmented": ["c.md"], "unplain": [{"card": "a.md"}]},
+                    {"project": "beta", "new": [], "augmented": [], "unplain": []}]
+        night = mn.Night(now=0.0, start=0.0, lessons={"projects": projects, "spent": 1.0, "night_cap_usd": 4.0})
+        (line,) = mn.lessons_line(night)
+        self.assertIn("the plain-English check flagged 1 of 3 write(s)", line)
+
+    def test_a_night_with_no_writes_or_no_count_says_nothing_about_the_check(self):
+        for projects in ([{"project": "alpha", "new": [], "augmented": [], "unplain": []}],
+                         [{"project": "alpha", "new": ["a.md"], "augmented": []}]):
+            night = mn.Night(now=0.0, start=0.0, lessons={"projects": projects, "spent": 1.0, "night_cap_usd": 4.0})
+            (line,) = mn.lessons_line(night)
+            self.assertNotIn("plain-English", line)
+
     def test_the_lesson_line_names_the_nights_share_of_the_claude_week(self):
         night = mn.Night(now=0.0, start=0.0, lessons={"projects": [], "spent": 1.2, "night_cap_usd": None,
                                                       "ledger_cap_usd": 14.0, "claude_mode": "quota"})

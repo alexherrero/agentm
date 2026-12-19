@@ -440,6 +440,30 @@ class TestCompile(_Base):
         self.assertEqual(self.pending("alpha"), [], "a compiled project's slices are consumed")
         self.assertAlmostEqual(out["total_cost_usd"], 0.10)
 
+    def test_the_night_counts_the_writes_the_plain_english_check_flags(self) -> None:
+        # Task 216: the check reports and never refuses, so both lessons land
+        # and only the one with jargon in its title or first sentence counts.
+        existing = self.vault / "memory" / "procedural" / "warm-the-widget-cache.md"
+        existing.write_text("---\ntitle: Warm the widget cache\ntype: workflow\n---\n\nWarm it first.\n",
+                            encoding="utf-8")
+        self.stage()
+        runner = FakeRunner(
+            candidates=[_cand()],
+            search={"widget": [{"path": "memory/procedural/warm-the-widget-cache.md", "title": "Warm the widget cache",
+                                "type": "workflow", "lifecycle": "active", "summary": "warm first"}]},
+            actions=[{"candidate": 1, "action": "new", "title": "Set retry_limit in widget.yaml", "type": "fix",
+                      "body": "The importer stops when retry_limit runs out."},
+                     {"candidate": 1, "action": "new", "title": "Gauges drift in the rain", "type": "fix",
+                      "body": "A wet gauge reads low until it dries."},
+                     {"candidate": 1, "action": "augment", "target": "N1.1", "kind": "evidence",
+                      "added": "Seen again in session 4f1a9c2e."}])
+        rep = self.compile(runner)["projects"][0]
+        self.assertEqual((len(rep["new"]), len(rep["augmented"])), (2, 1), "nothing is refused")
+        self.assertEqual([(u["action"], u["kinds"]) for u in rep["unplain"]],
+                         [("new", ["file", "code"]), ("augment", ["id"])])
+        self.assertEqual(rep["unplain"][1]["card"], "memory/procedural/warm-the-widget-cache.md")
+        self.assertIn("4f1a9c2e", rep["unplain"][1]["words"])
+
     def test_a_lesson_with_leaked_tool_markup_is_dropped_and_the_rest_land(self) -> None:
         existing = self.vault / "memory" / "procedural" / "warm-the-widget-cache.md"
         original = "---\ntitle: Warm the widget cache\ntype: workflow\n---\n\nWarm the cache first.\n"

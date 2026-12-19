@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A plain-English check for memory cards, with no model** (task 216 step 4). `harness/skills/memory/scripts/plain_check.py` reads a card's title and the first sentence of its text and of each addition, and flags six kinds of jargon: file names, paths, names from the code (including commands and flags), reference codes such as issue or task numbers, conversation ids and commit hashes, and abbreviations the card never spells out. A title may name one command, file or setting, as the plain-English definition allows. In the first sentence, a name in backticks is fine. The check reports and never refuses a card. The nightly lesson review records which of its writes it flags, and the morning note's lessons line says how many of the night's writes it flagged. A run record from before this change shows no count. `python3 plain_check.py scan <memory-root> [--examples N] [--json]` counts a whole vault: on this Mac, before the first night on the new instructions, 192 of 639 cards and 74 of 250 additions. Tests cover each kind, plain cards that must pass, the card's parts, a vault scan, and a fixed-seed property test over a thousand generated sentences.
+
 ## [10.21.0] - 2026-12-17
 
 Memory cards are now written in plain English, from one definition, and the proof page's "recall in sessions" row reads dreaming's own nightly records instead of a model judge. Several memory measures are fixed too. The new card definition changes enrichment's prompt fingerprint, so every enriched card gets one fresh pass over the next two nights (about 750 cards, about $45, approved for task 216).
