@@ -4,6 +4,7 @@
 - [Setup guide](Setup-Guide)
 - [Run the background jobs](Run-The-Background-Jobs)
 - [See memory work across two sessions](See-Memory-Across-Two-Sessions)
+- [Troubleshooting](Troubleshooting)
 ### 📖 [Reference](Reference)
 - [Installer reference](Installer-CLI)
 - [Compatibility](Compatibility)

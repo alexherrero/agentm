@@ -71,9 +71,7 @@ After the scheduler has run it, `~/.agentm/runner/state/last-cycle.json` holds t
 
 ## Troubleshooting
 
-- **`PyYAML not available`.** The scheduler found a `python3` without PyYAML. Install it for that Python (`sudo apt install python3-yaml` on Debian and Ubuntu, `python3 -m pip install --user pyyaml` elsewhere).
-- **The service fails at once on Linux.** The log folder is missing; run the `mkdir` line above.
-- **A job needs `agentmd`.** Jobs such as the nightly enrichment call the AgentM binaries in `~/.local/bin`. The release install puts them there; the scheduler files already add that folder to `PATH`.
+See [A background job fails](Troubleshooting#a-background-job-fails) in Troubleshooting.
 
 ## See also
 

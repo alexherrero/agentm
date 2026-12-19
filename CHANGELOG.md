@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **A How-to page that shows memory working across two sessions.** [See memory work across two sessions](https://github.com/alexherrero/agentm/wiki/See-Memory-Across-Two-Sessions) has a newcomer save a fact in one Claude Code or Antigravity session and see a new session answer with it, with what to check when nothing comes back. The How-to list, both sidebars and Setup guide step 3 link to it.
+- **A How-to page that shows memory working across two sessions.** [See memory work across two sessions](https://github.com/alexherrero/agentm/wiki/See-Memory-Across-Two-Sessions) has a newcomer save a fact in one Claude Code or Antigravity session and see a new session answer with it, and links to a new [Troubleshooting](https://github.com/alexherrero/agentm/wiki/Troubleshooting) page for when nothing comes back. Troubleshooting is grouped by what you see: memory that doesn't come back, finding the memory service's log or port, and a background job that fails. The Setup guide's log and port notes and Run the background jobs' troubleshooting moved there, and each page links to it. The How-to list and both sidebars list both new pages, and Setup guide step 3 links to the two-sessions page.
 
 ## [10.21.0] - 2026-12-17
 
