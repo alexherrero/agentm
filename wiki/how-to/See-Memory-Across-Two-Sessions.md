@@ -14,7 +14,7 @@ You'll see a new session answer with a fact you told the session before it. With
    claude
    ```
 
-   In Antigravity, start a new conversation instead.
+   A new session opens, waiting for your message; in Antigravity, start a new conversation instead.
 
 2. **Tell it something it couldn't guess.** Type:
 
@@ -38,7 +38,7 @@ You'll see a new session answer with a fact you told the session before it. With
    claude
    ```
 
-   In Antigravity, start another new conversation.
+   A second session opens with nothing from the first one in it; in Antigravity, start another new conversation.
 
 5. **Ask about it.** Type:
 

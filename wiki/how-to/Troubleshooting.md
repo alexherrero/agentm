@@ -4,7 +4,7 @@
 > **Goal:** Find what is wrong from what you see, and fix it.
 > **Prereqs:** AgentM installed from a release with the [Setup guide](Setup-Guide).
 
-Find what you see below, then work through its checks in order.
+Find what you see below, then work through its checks in order: the first one that fails tells you what to fix.
 
 ## Nothing comes back from memory
 
