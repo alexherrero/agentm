@@ -167,8 +167,7 @@ Neither command ever removes your vault, or the Git history kept beside it. Both
 ## Good to know
 
 - **Search matches words.** The installer doesn't fetch an embedding model yet, so the memory service finds cards by the words in them, not by their meaning.
-- **The log on macOS.** The memory service writes to `~/Library/Logs/agentm/daemon.log`.
-- **The port.** The memory service answers on port 7821. If you changed `daemon.port` in `~/.claude/.agentm-config.json`, use that port in the commands above.
+- **When something doesn't work.** [Troubleshooting](Troubleshooting) has the checks to run, where the log is and how to find the port.
 
 ## Related
 

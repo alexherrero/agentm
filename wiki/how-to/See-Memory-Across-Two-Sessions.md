@@ -50,12 +50,7 @@ You'll see a new session answer with a fact you told the session before it. With
 
 ## If nothing comes back
 
-- **The memory service answers.** `curl -s http://127.0.0.1:7821/health` replies with `"ok": true`. If you changed the port, use yours.
-- **The memory tools are connected.** `claude mcp list` shows `agentmemory` as connected, and `agy mcp list` shows it as enabled. If it is missing, run the install command again.
-- **Both sessions started after the install.** A session that was already open when you installed runs without M. Ask the question in a session you started after the note was saved.
-- **The note is on disk.** If `grep` in step 3 printed nothing, the first session didn't save the fact.
-- **Search finds the note.** `agentmd search heron-7` prints the note and the fact in it. This is the index the second session searches.
-- **The question shares words with the note.** Search matches words, not meaning, because a release install has no embedding model yet. A question with none of the note's words, such as "Which server holds our test data?", brings nothing back. Use words the note has, like *staging database*.
+Work through [Nothing comes back from memory](Troubleshooting#nothing-comes-back-from-memory) in Troubleshooting.
 
 ## Related
 

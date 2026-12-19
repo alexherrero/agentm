@@ -8,6 +8,7 @@ Step-by-step guides for setting up and running AgentM. Start with the [setup gui
 | [Setup guide](Setup-Guide) | Install AgentM, choose where the vault lives, add Google Drive, Git, Obsidian and Dreaming, update, and uninstall. |
 | [Run the background jobs](Run-The-Background-Jobs) | Have macOS (launchd) or Linux (systemd or cron) run AgentM's scheduled jobs every 30 minutes. |
 | [See memory work across two sessions](See-Memory-Across-Two-Sessions) | Tell your agent a fact in one session, see a new session answer with it, and what to check when it doesn't. |
+| [Troubleshooting](Troubleshooting) | What to check when memory doesn't come back, where the log and port are, and what to do when a background job fails. |
 
 ## Older guides
 
