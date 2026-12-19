@@ -55,7 +55,7 @@ class TestIterEntryPathsExclusions(unittest.TestCase):
 
     def test_an_archive_subtree_is_walked_and_dampened_not_excluded(self):
         # The axis-per-space landing retired the exclusion. A directory no
-        # longer hides a note: the archive class ranks it at x0.30 wherever it
+        # longer hides a note: the archive class ranks it at x0.95 wherever it
         # sits, which is what the daemon has always done and what this arm did
         # not. An exclusion cannot be out-ranked by a better match, so a note
         # the operator was looking for was unreachable in one arm and merely
@@ -116,7 +116,7 @@ class TestQueryEndToEndArchiveAndShelf(unittest.TestCase):
         This asserted that an `_archive/` note was absent from an ordinary
         search and came back only with `include_archive=True`. The
         axis-per-space landing retired that exclusion: the note is served, at
-        x0.30, below an equally-good live twin. Same intent — the archive does
+        x0.95 (eased from x0.30 in task 236), below an equally-good live twin. Same intent — the archive does
         not crowd the present — expressed as a rank rather than an absence, so
         the note is still reachable when it is the only answer.
         """
@@ -131,7 +131,7 @@ class TestQueryEndToEndArchiveAndShelf(unittest.TestCase):
         # own rank contributions: the two notes fuse at different ranks, so
         # their combined scores are not in the ratio of their dampens.
         self.assertEqual(
-            recall._area_demotion("memory/_archive/old-widget.md", self.vault), 0.30)
+            recall._area_demotion("memory/_archive/old-widget.md", self.vault), 0.95)
         self.assertEqual(
             recall._area_demotion("memory/reference/live-widget.md", self.vault), 1.0)
 

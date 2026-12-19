@@ -128,6 +128,50 @@ class TestCLIDispatch(unittest.TestCase):
         self.assertEqual(kwargs, {})  # no override kwargs passed -> defaults apply
 
 
+class TestFloorGate(unittest.TestCase):
+    """The verdict is an absolute floor on R@5 (contract changed in task 236:
+    it was an old-vs-new comparison that could never pass, because both arms
+    are the live pipeline)."""
+
+    @staticmethod
+    def _result(r5, rank=2.0):
+        res = dict(_FAKE_RESULT)
+        res["accuracy"] = dict(_FAKE_RESULT["accuracy"], new_r_at_5=r5)
+        res["compression"] = dict(_FAKE_RESULT["compression"], new_avg_rank_to_first_hit=rank)
+        return res
+
+    def test_passes_at_and_above_the_floor(self):
+        self.assertTrue(ev.gate_verdict(self._result(ev.R_AT_5_FLOOR))[0])
+        self.assertTrue(ev.gate_verdict(self._result(0.95))[0])
+
+    def test_fails_below_the_floor(self):
+        passed, why = ev.gate_verdict(self._result(ev.R_AT_5_FLOOR - 0.01))
+        self.assertFalse(passed)
+        self.assertIn("FAIL", why)
+
+    def test_the_old_always_false_case_now_passes(self):
+        # Identical old and new arms, no discovery, no compression gain: the
+        # case the retired gate rejected whatever the ranker did.
+        res = self._result(0.8)
+        self.assertEqual(res["discovery_rate"]["rate"], 0.0)
+        self.assertTrue(ev.gate_verdict(res)[0])
+
+    def test_main_reports_the_verdict_through_the_jsonl_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp)
+            qs = vault / "q.json"
+            _write_query_set(qs)
+            out = vault / "out.jsonl"
+            for r5, want in ((0.9, True), (0.1, False)):
+                out.write_text("")
+                with mock.patch.object(ev, "run_eval", return_value=self._result(r5)):
+                    code = ev.main(["--vault-path", str(vault), "--query-set", str(qs),
+                                    "--jsonl-out", str(out)])
+                self.assertEqual(code, 0)
+                rec = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
+                self.assertEqual(rec["pass"], want)
+
+
 class TestExpectedNotesExistenceCheck(unittest.TestCase):
     """run_eval() reports expected-notes paths that don't exist in the vault —
     the corpus-drift signal eval_v6_graph.py's v9.0.5 fix pioneered
