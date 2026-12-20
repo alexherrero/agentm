@@ -1475,6 +1475,7 @@ class Night:
     # limits of `settings` are then the whole of it.
     budget: "dreaming_budget.NightBudget | None" = None
     ledger: object = None
+    plain_words: "frozenset | None" = None  # your everyday words, read on the first write
 
     @property
     def quota_mode(self) -> bool:
@@ -1699,7 +1700,7 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
             akind = str(act.get("kind") or "")
             if night.dry_run or augment(night.memory_root, target, added=added, kind=akind, day=night.day):
                 rep["augmented"].append(target)
-                _note_unplain(rep, target, "augment", "", added)
+                _note_unplain(rep, night, target, "augment", "", added)
                 # An addition cannot change the title or main text above it, so
                 # a corrected card reads against itself until someone rewrites it.
                 if akind == "correct":
@@ -1716,7 +1717,7 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
             continue
         if night.dry_run:
             rep["new"].append(title)
-            _note_unplain(rep, title, "new", title, body)
+            _note_unplain(rep, night, title, "new", title, body)
             night.written.append(Written("(dry run)", title, body, "new"))
             writes += 1
             continue
@@ -1731,18 +1732,21 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
             continue
         rel = Path(path).resolve().relative_to(Path(night.memory_root).resolve()).as_posix()
         rep["new"].append(rel)
-        _note_unplain(rep, rel, "new", title, body)
+        _note_unplain(rep, night, rel, "new", title, body)
         night.written.append(Written(rel, title, body, "new"))
         writes += 1
     return rep
 
 
-def _note_unplain(rep: dict, card: str, action: str, title: str, text: str) -> None:
+def _note_unplain(rep: dict, night, card: str, action: str, title: str, text: str) -> None:
     """Count a write the plain-English check flags: its title or first
     sentence holds a file name, a path, a name from the code, a reference
-    code, an id or an unexplained abbreviation. The check only reports; the
+    code, an id or an unexplained abbreviation. Your own everyday words, from
+    the vault's list, are read once a night. The check only reports; the
     write has already landed."""
-    found = plain_check.check_text(title, text)
+    if night.plain_words is None:
+        night.plain_words = plain_check.vault_words(night.memory_root)
+    found = plain_check.check_text(title, text, words=night.plain_words)
     if found:
         rep["unplain"].append({"card": card, "action": action, "kinds": plain_check.kinds(found),
                                "words": [f.word for f in found][:6]})

@@ -464,6 +464,21 @@ class TestCompile(_Base):
         self.assertEqual(rep["unplain"][1]["card"], "memory/procedural/warm-the-widget-cache.md")
         self.assertIn("4f1a9c2e", rep["unplain"][1]["words"])
 
+    def test_the_nights_count_leaves_out_the_words_on_your_list(self) -> None:
+        voice = self.vault / "standards" / "voice"
+        voice.mkdir(parents=True)
+        (voice / "plain-words.md").write_text("---\ntitle: Plain words\nkind: reference\n---\n\n- QMR\n",
+                                              encoding="utf-8")
+        self.stage()
+        runner = FakeRunner(candidates=[_cand()], actions=[
+            {"candidate": 1, "action": "new", "title": "Empty the QMR before a long sync", "type": "fix",
+             "body": "The QMR fills before a long sync ends."},
+            {"candidate": 1, "action": "new", "title": "Gauges in the ZPQ drift in the rain", "type": "fix",
+             "body": "A wet ZPQ gauge reads low until it has dried out overnight."}])
+        rep = self.compile(runner)["projects"][0]
+        self.assertEqual(len(rep["new"]), 2)
+        self.assertEqual([u["words"] for u in rep["unplain"]], [["ZPQ", "ZPQ"]])
+
     def test_a_lesson_with_leaked_tool_markup_is_dropped_and_the_rest_land(self) -> None:
         existing = self.vault / "memory" / "procedural" / "warm-the-widget-cache.md"
         original = "---\ntitle: Warm the widget cache\ntype: workflow\n---\n\nWarm the cache first.\n"

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The plain-English check reads your own everyday words from the vault, and no longer flags stop signals** (task 216). You keep a bullet list of words in `plain-words.md` in the vault's voice folder (`<vault>/standards/voice/`), and the check never flags them. The list stays in the vault so a word such as the name of your own hardware is never written into code anyone can read. The note sits in the voice folder, not in `standards/` itself, because every note there loads into every session. The nightly lesson review reads the list once a night. `plain_check.py scan` reads it and prints it. Stop-signal names such as `SIGTERM` no longer count as names from the code. Both changes come from marking 20 cards by hand: 4 of the 10 flagged cards read as plain, two because of one abbreviation the maintainer knows and one because of signal names. Under the new rules the check agrees with 19 of the 20 marks. Those are the same 20 cards it was tuned on, so the next fresh sample is the real test.
+
 ## [10.22.0] - 2026-12-18
 
 A question about a finished design now finds it. Notes in a project's `completed/` folder were ranked at 30% of their score, so they never reached the model; they now rank at 95%, enough to lose close calls to current work and still win when they are the clear answer. Nightly enrichment reads its shared prompt from the cache again, which cuts its cost per card, and a new check counts the jargon in memory cards without a model.

@@ -43,7 +43,6 @@ class EachKind(unittest.TestCase):
         self.assertEqual(kinds(opening="The page calls loadSettings before it draws."), ["code"])
         self.assertEqual(kinds(opening="Set WIDGET_HOME to move the cache."), ["code"])
         self.assertEqual(kinds(opening="Run the build again with --fresh to skip the cache."), ["code"])
-        self.assertEqual(kinds(opening="Stopping the sync with SIGTERM leaves half a list."), ["code"])
         self.assertEqual(kinds(opening="Run /tidy before the import."), ["code"], "a slash command")
 
     def test_a_reference_code(self) -> None:
@@ -121,6 +120,11 @@ class PlainCardsPass(unittest.TestCase):
                                "The read/write switch is on the left, and Read/Glob/Grep are its tools."), [])
         self.assertEqual(kinds(opening="Files are saved as UTF-8 on the M2 Mac at example.com."), [])
 
+    def test_stop_signals_read_as_plain(self) -> None:
+        # Marked plain on 2026-12-19: a title naming two stop signals.
+        self.assertEqual(kinds("Escalate from SIGTERM to SIGKILL when a child ignores the first",
+                               "A watchdog that only sends SIGINT does not stop a child that ignores it."), [])
+
     def test_shorthand_is_not_a_path(self) -> None:
         self.assertEqual(kinds(opening="Rerun it w/ a warm cache, and/or restart it."), [])
 
@@ -158,6 +162,35 @@ class TheCardsParts(unittest.TestCase):
         self.assertEqual(adds, ["See PR #40. More."])
 
 
+class YourOwnWords(unittest.TestCase):
+    NOTE = ("---\ntitle: Plain words\nkind: reference\n---\n\n"
+            "Words the plain-English check never flags.\n\n"
+            "- QMR — the quick message ring\n- `ZEN`\n* retry_limit\n\nNot a bullet: XYZ\n")
+
+    def test_a_note_lists_one_word_per_bullet(self) -> None:
+        self.assertEqual(pc.parse_words(self.NOTE), frozenset({"QMR", "ZEN", "retry_limit"}))
+
+    def test_a_listed_word_is_never_flagged_and_others_still_are(self) -> None:
+        words = pc.parse_words(self.NOTE)
+        self.assertEqual(pc.check("Empty the QMR before a long sync", "The ZEN fills; the QMRs too.",
+                                  words=words), [])
+        self.assertEqual(kinds(title="Empty the QMR before a long sync"), ["abbr"], "without the list")
+        self.assertEqual(pc.kinds(pc.check("", "The XYZ fills and retry_limit runs out.", words=words)),
+                         ["abbr"])
+
+    def test_the_note_lives_in_the_voice_folder_and_a_missing_one_is_no_list(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            vault = Path(d)
+            (vault / ".obsidian").mkdir()
+            (vault / "agent" / "memory").mkdir(parents=True)
+            self.assertEqual(pc.vault_words(vault / "agent"), frozenset())
+            voice = vault / "standards" / "voice"
+            voice.mkdir(parents=True)
+            (voice / "plain-words.md").write_text(self.NOTE, encoding="utf-8")
+            self.assertEqual(pc.words_note(vault / "agent"), voice / "plain-words.md")
+            self.assertEqual(pc.vault_words(vault / "agent"), frozenset({"QMR", "ZEN", "retry_limit"}))
+
+
 class AVaultScan(unittest.TestCase):
     def test_it_counts_cards_and_additions_in_the_card_folders_only(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -173,6 +206,10 @@ class AVaultScan(unittest.TestCase):
             (mem / "episodic" / "trace.md").write_text(
                 "---\ntitle: session 4f1a9c2e trace\n---\n\nRan fetch.py.\n", encoding="utf-8")
             out = pc.scan(Path(d), examples=5)
+            (mem / "semantic" / "plain.md").write_text(
+                "---\ntitle: Warm the QMR first\n---\n\nA cold cache fails the build.\n", encoding="utf-8")
+            listed = pc.scan(Path(d), words=frozenset({"QMR"}))
+            unlisted = pc.scan(Path(d), words=frozenset())
         self.assertEqual((out["cards"], out["cards_flagged"]), (2, 1), "a session trace is not a card")
         self.assertEqual((out["additions"], out["additions_flagged"]), (1, 1))
         self.assertEqual(out["cards_by_kind"]["code"], 1)
@@ -180,6 +217,8 @@ class AVaultScan(unittest.TestCase):
         self.assertEqual(out["additions_by_kind"]["ref"], 1)
         self.assertEqual([e["card"] for e in out["flagged_examples"]], ["jargon.md"])
         self.assertEqual([e["card"] for e in out["clean_examples"]], ["plain.md"])
+        self.assertEqual((listed["cards_flagged"], unlisted["cards_flagged"]), (1, 2),
+                         "a word on your list is not counted")
 
 
 class EveryGeneratedSentence(unittest.TestCase):
