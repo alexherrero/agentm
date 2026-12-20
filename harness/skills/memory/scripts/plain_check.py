@@ -23,6 +23,10 @@ first sentence a file, path or code name is fine inside backticks, which is how
 the definition asks for one to be written, and flagged outside them. Reference
 codes, ids and unexplained abbreviations are flagged wherever they appear.
 
+Your own everyday words are never flagged. They are kept as a bullet list in
+`plain-words.md` in your vault's voice folder (`<vault>/standards/voice/`), so
+a word such as the name of your own hardware stays out of this code.
+
 It reports and never refuses: the lesson compile counts what it flags each
 night, and `scan` gives the count for a whole vault. Whether it should ever
 stop a card is decided later, from what you mark plain or not.
@@ -65,6 +69,7 @@ _DOMAIN = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|ai|ap
 # the top-level folders of a Mac or Linux machine are paths.
 _SLASH_COMMAND = re.compile(r"^/(?!(?:tmp|home|usr|var|etc|opt|dev|mnt|srv|boot|proc|bin|sbin|lib|run|root|data|"
                             r"private|Users|Volumes|Applications|Library|System)$)[a-z][\w:-]*$")
+# Stop signals such as SIGTERM read as plain to a reader who knows the tools.
 _SIGNAL = re.compile(r"^SIG[A-Z]{2,}$")
 _ASSIGN = re.compile(r"^[A-Za-z_]\w*=\S+$")
 
@@ -201,7 +206,7 @@ def _technical(w: str) -> "str | None":
         return "code"
     if _CALL.match(w) and w.endswith(("()", "(")) and len(w) > 3:
         return "code"
-    if _SIGNAL.match(w) or _SLASH_COMMAND.match(w):
+    if _SLASH_COMMAND.match(w):
         return "code"
     return None
 
@@ -249,16 +254,18 @@ def _abbrs(text: str, card_text: str) -> list:
     for w in _tokens(text):
         if not _ABBR.match(w):
             continue
-        if w in _ABBR_OK or w.rstrip("s") in _ABBR_OK or _explained(w, card_text):
+        if w in _ABBR_OK or w.rstrip("s") in _ABBR_OK or _SIGNAL.match(w) or _explained(w, card_text):
             continue
         out.append(w)
     return out
 
 
-def check(title: str, opening: str, *, card_text: str = "") -> list:
+def check(title: str, opening: str, *, card_text: str = "", words: frozenset = frozenset()) -> list:
     """Findings for a card's title and the first sentence of its text (or of
     an addition). `card_text` is the whole card, where an abbreviation may be
-    spelled out; it defaults to the two parts given."""
+    spelled out; it defaults to the two parts given. `words` are your own
+    everyday words, from the vault (see `vault_words`): none of them is
+    flagged."""
     card_text = card_text or f"{title}\n{opening}"
     out: list = []
     # Title: every technical name counts, backticked or not. One command,
@@ -284,24 +291,58 @@ def check(title: str, opening: str, *, card_text: str = "") -> list:
     out += [Finding("abbr", "opening", w) for w in _abbrs(bare, card_text)]
     seen, uniq = set(), []
     for f in out:
+        if f.word in words or (f.word.endswith("s") and f.word[:-1] in words):
+            continue
         if f not in seen:
             seen.add(f)
             uniq.append(f)
     return uniq
 
 
-def check_card(md: str) -> "tuple[list, list]":
+def check_card(md: str, *, words: frozenset = frozenset()) -> "tuple[list, list]":
     """Findings for a card's title and opening, and one list per addition."""
     title, main, additions = card_parts(md)
-    card = check(title, first_sentence(main), card_text=md)
-    adds = [check("", first_sentence(a), card_text=md) for a in additions]
+    card = check(title, first_sentence(main), card_text=md, words=words)
+    adds = [check("", first_sentence(a), card_text=md, words=words) for a in additions]
     return card, adds
 
 
-def check_text(title: str, text: str) -> list:
+def check_text(title: str, text: str, *, words: frozenset = frozenset()) -> list:
     """Findings for a card about to be written: its title and the first
     sentence of `text`. An addition passes an empty title."""
-    return check(title, first_sentence(text), card_text=f"{title}\n{text}")
+    return check(title, first_sentence(text), card_text=f"{title}\n{text}", words=words)
+
+
+# ── your own everyday words ─────────────────────────────────────────────────
+
+WORDS_NOTE = "plain-words.md"
+
+
+def words_note(memory_root) -> Path:
+    """Where your list of everyday words lives: `plain-words.md` in the
+    vault's voice folder (`<vault>/standards/voice/`). It sits there, not in
+    `standards/` itself, because every note there loads into every session.
+    The list is kept in your vault so that a word like the name of your own
+    hardware never has to be written into code anyone can read."""
+    import vault_layout
+    return vault_layout.voice_dir(memory_root) / WORDS_NOTE
+
+
+def parse_words(text: str) -> frozenset:
+    """The words a list note holds: the first word of each bullet line, so a
+    bullet may carry a note after it ("- QMR — the quick message ring")."""
+    body = re.sub(r"\A---\r?\n.*?\r?\n---\r?\n", "", text, flags=re.S)
+    found = re.findall(r"(?m)^\s*[-*]\s+`?([A-Za-z0-9][\w.+-]*)`?", body)
+    return frozenset(found)
+
+
+def vault_words(memory_root) -> frozenset:
+    """Your everyday words, or none when there is no list or it will not
+    read. A missing list is not an error: the check then uses its own list."""
+    try:
+        return parse_words(words_note(memory_root).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ImportError):
+        return frozenset()
 
 
 def kinds(findings: list) -> list:
@@ -322,11 +363,13 @@ def cards(memory_root: Path) -> list:
     return out
 
 
-def scan(memory_root: Path, *, examples: int = 0, seed: int = 216) -> dict:
+def scan(memory_root: Path, *, examples: int = 0, seed: int = 216, words: "frozenset | None" = None) -> dict:
     """Counts over every card under the memory root: cards and additions
     flagged, and how often each kind appears. With `examples`, that many
     flagged and that many unflagged cards, picked at random with a fixed
-    seed, so the same vault gives the same picks."""
+    seed, so the same vault gives the same picks. Your everyday words come
+    from the vault's list unless `words` is given."""
+    words = vault_words(memory_root) if words is None else words
     by_kind = {k: 0 for k in KINDS}
     add_kind = {k: 0 for k in KINDS}
     n = flagged = n_add = add_flagged = 0
@@ -337,7 +380,7 @@ def scan(memory_root: Path, *, examples: int = 0, seed: int = 216) -> dict:
             md = p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        card, adds = check_card(md)
+        card, adds = check_card(md, words=words)
         n += 1
         title, main, _ = card_parts(md)
         rec = {"card": p.name, "title": title, "opening": first_sentence(main),
@@ -357,7 +400,7 @@ def scan(memory_root: Path, *, examples: int = 0, seed: int = 216) -> dict:
                 add_flagged += 1
                 for k in kinds(a):
                     add_kind[k] += 1
-    out = {"cards": n, "cards_flagged": flagged, "titles_flagged": titles_flagged,
+    out = {"words": sorted(words), "cards": n, "cards_flagged": flagged, "titles_flagged": titles_flagged,
            "openings_flagged": openings_flagged, "cards_by_kind": by_kind,
            "additions": n_add, "additions_flagged": add_flagged, "additions_by_kind": add_kind}
     if examples:
@@ -384,6 +427,7 @@ def main(argv: "list | None" = None) -> int:
         return 0
     def pct(x, n):
         return f"{x} of {n}" + (f" ({100 * x / n:.0f}%)" if n else "")
+    print(f"your everyday words: {', '.join(out['words']) or 'none'}")
     print(f"cards flagged: {pct(out['cards_flagged'], out['cards'])}")
     print(f"  in the title: {out['titles_flagged']} · in the first sentence: {out['openings_flagged']}")
     print("  by kind: " + ", ".join(f"{k} {v}" for k, v in out["cards_by_kind"].items()))
