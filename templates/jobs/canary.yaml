@@ -1,0 +1,41 @@
+# canary.yaml — the nightly canary (agentm task 212).
+#
+# A made-up fact, named by a word nobody uses, goes the whole road a lesson
+# takes: a session transcript, the session's trace, a card filed by the lesson
+# compile's real calls, the memory daemon's index, and a new session's recall.
+# An ordinary session must not be handed it, and then it is removed. The night's
+# record, `canary/<night>.json` in the runner's state folder, names the first
+# stage that failed. See scripts/health/canary.py.
+#
+# The card is born marked as a test (`instrument: canary`), so enrichment,
+# dreaming and crystallize leave it alone and recall serves it only to the
+# canary's own ask. It lives a few minutes and is gone before the run ends; a
+# card an earlier night left is removed first. The trace and the transcript
+# stay in a scratch folder and never reach the vault.
+#
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying it to
+# ~/.agentm/runner/jobs/canary.yaml on the machine that runs the runner.
+schedule: daily
+lookback: 36h
+
+# After the night's writers (the compile 0, enrichment 1, the dreaming binary
+# 2, the Python cycle 3), so it measures the memory as the night left it, and
+# before the morning note (5), which can then read its record.
+window: "02:00-06:00"
+order: 4
+
+# A job that spends is armed by a person, never by an update: it ships off.
+# Turn it on in the live copy (`enabled: true`) to start the nightly runs.
+enabled: false
+
+command: python3 health/canary.py run
+
+tier: T3
+
+# Two Sonnet calls, about 20 cents, asked of the night's spend ledger first
+# under `canary`. Declared so the fleet's daily dollar ceiling gates it too.
+budget:
+  tokens: 200000
+
+dry_run: false
