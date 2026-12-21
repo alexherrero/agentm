@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.24.1] - 2026-12-20
+
+The nightly canary now gives its test card an embedding before it asks for it, so a healthy night passes instead of stopping at the ask.
+
 ### Fixed
 
 - **The canary's ask no longer fails every night.** Its first live night stopped at the ask. The memory daemon indexes a note's words as soon as it is written, but its embedding only when `agentmd embed` runs. Recall ranks by both, so a card a few seconds old, with words and no embedding, lost to five older notes that had both. A real card meets its first question after an embed run, so the canary now has one too: a new `embed` stage, between the index and the ask, runs `agentmd embed` scoped to the card alone and checks the card was embedded. It runs the local model and spends nothing, but it starts its own embedder, which can take a few minutes cold. A night that can't embed the card now stops at `embed` and names why.
