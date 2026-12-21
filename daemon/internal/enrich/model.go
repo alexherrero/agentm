@@ -177,6 +177,31 @@ const hookIsolation = `{"disableAllHooks":true}`
 // before the first note was read.
 const mcpIsolation = `{"mcpServers":{}}`
 
+// settingIsolation keeps the operator's own Claude Code setup out of the call:
+// the setting sources it names are the only ones loaded, and the user's is not
+// among them.
+//
+// The neutral working directory keeps out the instruction files of a project.
+// It does nothing for the operator's global `~/.claude/CLAUDE.md`, which the CLI
+// loads from the user's settings home whatever the directory. Until 2026-12-20
+// every enrichment and judge call carried it — about 12K characters of the
+// operator's standing instructions to coding sessions, in front of a prompt that
+// is supposed to see only the card — and nothing showed it: the answers looked
+// like any other. Measured through a logging proxy, one trivial call sent
+// 15,090 bytes with the user's settings loaded and 2,705 without, and the
+// difference was that file. The user's other settings (plugins, permissions,
+// a default model) have no business in this call either.
+//
+// The project and local sources stay named rather than the list left empty: in
+// the neutral directory there is nothing for them to load (neutralCwd removes
+// any `.claude` it finds), and naming them keeps the flag's meaning plain —
+// everything but the user's.
+//
+// What this does not remove: the CLI also attaches the signed-in account's
+// email address as a context block, and no flag or setting turns that off short
+// of `--bare`, which refuses the subscription login this call is billed through.
+const settingIsolation = "project,local"
+
 // transcriptIsolation keeps the call from leaving a copy of the note behind.
 //
 // The other measures keep things out of the call; this one is about what the
@@ -271,6 +296,8 @@ func (c *Caller) build(ctx context.Context, cwd string, input []string, output .
 		"--model", c.Model,
 		// Load-bearing. See hookIsolation.
 		"--settings", hookIsolation,
+		// Load-bearing. See settingIsolation.
+		"--setting-sources", settingIsolation,
 		// Load-bearing, and the cheapest tokens in the night. See mcpIsolation.
 		"--strict-mcp-config", "--mcp-config", mcpIsolation,
 		"--system-prompt", c.SystemPrompt,

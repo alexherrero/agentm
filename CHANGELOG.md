@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Nightly model calls no longer carry your global CLAUDE.md.** Enrichment, its faithfulness judge, crystallize, the idea judge and the lesson compiler each start `claude -p` from a neutral folder so that no project's instruction files reach the prompt. But the CLI loads your global `~/.claude/CLAUDE.md` from the user's settings whatever the folder, so every one of those calls carried about 12K characters of your standing instructions to coding sessions. Each call now passes `--setting-sources project,local`, which leaves the user's settings out. Measured through a logging proxy, a call's request shrank from about 15K to about 5K bytes, and the calls still bill through the subscription login. One block remains: the CLI attaches the signed-in account's email address, and nothing short of `--bare` turns that off. `--bare` refuses the subscription login.
+
 ## [10.23.0] - 2026-12-19
 
 The plain-English check for memory cards now learns your own everyday words. You list them in a note in your vault, and the check stops flagging them; it also stops counting stop-signal names as jargon. The nightly count of cards that aren't plain moves closer to what a reader would mark.

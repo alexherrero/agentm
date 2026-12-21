@@ -987,6 +987,10 @@ class TestCompile(_Base):
         self.assertIn("--no-session-persistence", argv)
         self.assertIn("--tools=", argv)
         self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), {"disableAllHooks": True})
+        # The user's settings carry the operator's global CLAUDE.md into the call.
+        self.assertIn("--setting-sources", argv)
+        sources = argv[argv.index("--setting-sources") + 1].split(",")
+        self.assertNotIn("user", [s.strip() for s in sources])
         self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "0.60")
 
 
