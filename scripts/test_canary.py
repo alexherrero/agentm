@@ -425,13 +425,17 @@ class TestReviewRoundThree(_Base):
             self.assertEqual(rec["stages"][-1]["ok"], True)
 
     def test_an_unreadable_folder_fails_removal_instead_of_passing(self):
-        locked = self.memory / "memory" / "locked"
-        locked.mkdir()
-        locked.chmod(0)
-        try:
+        # The walk meets a folder it can't list (chmod can't make one on
+        # Windows, so the error is reported the way os.walk reports it).
+        real_walk = os.walk
+
+        def walk(top, *a, **kw):
+            onerror = kw.get("onerror")
+            if onerror is not None:
+                onerror(PermissionError(13, "Permission denied", str(Path(top) / "memory" / "locked")))
+            return real_walk(top, *a, **kw)
+        with mock.patch.object(canary.os, "walk", walk):
             rec = self.run_canary()
-        finally:
-            locked.chmod(0o755)
         self.assertFalse(rec["passed"])
         self.assertEqual(rec["stopped_at"], "removal")
         self.assertFalse(rec["removed"])
