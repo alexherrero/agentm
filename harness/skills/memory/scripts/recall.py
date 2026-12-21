@@ -456,7 +456,35 @@ def _unserved(fm: dict, *, include_archive: bool = False) -> bool:
     relation). One reading, shared by both in-process arms and the daemon path."""
     if fm.get("status") in _UNSERVED_STATUSES:
         return True
+    if canary_hidden(fm):
+        return True
     return _lifecycle_of(fm) in _UNSERVED_LIFECYCLES and not include_archive
+
+
+# The canary's test card (task 212) carries `instrument: canary` and its night's
+# token as `canary:`. Recall serves it only to the canary's own ask, which names
+# the token in this variable; every other session is never handed it. Set to
+# anything at all, the variable also makes the process a measurement
+# (`canary_asking`): the canary's check that an ordinary session is not handed
+# the card sets it to a word no card carries.
+CANARY_INSTRUMENT = "canary"
+CANARY_ASK_ENV = "AGENTM_CANARY_ASK"
+
+
+def canary_hidden(fm: dict) -> bool:
+    """Whether this is a canary card the asking process may not see."""
+    if str(fm.get("instrument") or "").strip() != CANARY_INSTRUMENT:
+        return False
+    token = str(fm.get("canary") or "").strip()
+    return not token or os.environ.get(CANARY_ASK_ENV, "").strip() != token
+
+
+def canary_asking() -> bool:
+    """Whether this process is the canary's ask. It is a measurement, not a
+    recall: the daemon is asked as one (`-surface measure`, no clock moves),
+    and nothing is recorded, so a nightly test question never warms a real
+    note, fills the ledger or counts as a delivery."""
+    return bool(os.environ.get(CANARY_ASK_ENV, "").strip())
 
 
 def _stem(token: str) -> str:
@@ -3079,6 +3107,8 @@ def _daemon_search(
         "-mode", DAEMON_SEARCH_MODE,
         "-question", query_text,
     ]
+    if canary_asking():
+        argv += ["-surface", "measure"]
     if temporal is not None:
         after, before = temporal
         if after:
@@ -3620,11 +3650,15 @@ def prompt_submit(
     # per hit under the vault mutex on a 300ms path.
     served = [(hit["path"], slug) for slug, hit in kept_pairs
               if hit.get("path") in servable_fm]
+    asking = canary_asking()
+    if asking:
+        served = []
     try:
         from recall_counter import record_recall as _record_recall_event  # type: ignore
-        _record_recall_event(prompt, loaded_slugs, hits=kept_hits,
-                             drops=daemon_drops or None,
-                             surface=SURFACE_PROMPT_SUBMIT)
+        if not asking:
+            _record_recall_event(prompt, loaded_slugs, hits=kept_hits,
+                                 drops=daemon_drops or None,
+                                 surface=SURFACE_PROMPT_SUBMIT)
     except ImportError:
         pass
     if _record_recall_hit is not None and served:
@@ -3682,9 +3716,11 @@ def prompt_submit(
         # out: only the hits whose pointer survived the clamp and the print.
         reached = [hit.get("path") for hit in kept_hits
                    if hit.get("path") and f"`{hit['path']}`" in text]
-        recall_session.remember(session_id, reached)
+        if not asking:
+            recall_session.remember(session_id, reached)
         printed_chars, delivered, was_cut = len(text) + 1, len(reached), hook_delivery.was_cut(text)
-    hook_delivery.record("prompt-submit", session_id, chars=printed_chars, injected=delivered, cut=was_cut)
+    if not asking:
+        hook_delivery.record("prompt-submit", session_id, chars=printed_chars, injected=delivered, cut=was_cut)
 
     overrun = (budget_ms <= 0) or (time.monotonic() >= deadline)
     slug_list = ", ".join(loaded_slugs) if loaded_slugs else "(none)"

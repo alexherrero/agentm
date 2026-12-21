@@ -1428,7 +1428,12 @@ def _lesson_body(body: str, evidence: list) -> str:
 
 
 def file_new(memory_root: Path, *, project: str, title: str, mtype: str, body: str, evidence: list,
-             day: str) -> "Path | None":
+             day: str, stamps: "dict | None" = None) -> "Path | None":
+    """File a new lesson. `stamps`, when given, are extra frontmatter the card
+    is born with, and they make the write add-only: a decision to update,
+    supersede or reinforce a note already on file writes nothing. The canary
+    (task 212) files its test card this way, so it is marked from its first
+    byte and can never change a real note."""
     import card_shape
     import filing_engine
     import session_binding
@@ -1436,9 +1441,11 @@ def file_new(memory_root: Path, *, project: str, title: str, mtype: str, body: s
     text = _lesson_body(body, evidence)
     slug = card_shape.kebab(title)[:60].strip("-") or "lesson"
     binding = session_binding.Binding(None if project == GENERAL else project, None)
-    extra = {"captured": day, **session_binding.stamps_for_type(binding, mtype)}
+    extra = {"captured": day, **session_binding.stamps_for_type(binding, mtype), **(stamps or {})}
     decision = filing_engine.decide(memory_root, title=title, body=text, slug=slug, type_hint=mtype,
                                     confidence="medium", source="conversation")
+    if stamps and decision.op != "add":
+        return None
     if decision.op == "noop":
         filing_engine.apply(memory_root, decision, body=text)
         return None
@@ -1482,11 +1489,19 @@ class Night:
     # limits of `settings` are then the whole of it.
     budget: "dreaming_budget.NightBudget | None" = None
     ledger: object = None
+    # The canary's run (task 212): frontmatter every new card is born with.
+    # Set, the night only adds: no augment, no trace summary, no write that
+    # would change a note already on file.
+    stamps: dict = field(default_factory=dict)
+    check: str = CHECK  # the name the spend ledger books this night's calls under
+    # A check (the canary) asks the ledger before every call whatever its mode,
+    # as every Claude-driven check must (task 212 step 5).
+    always_ask: bool = False
     plain_words: "frozenset | None" = None  # your everyday words, read on the first write
 
     @property
     def quota_mode(self) -> bool:
-        return self.ledger is not None and getattr(self.ledger, "mode", "") == "quota"
+        return self.ledger is not None and (self.always_ask or getattr(self.ledger, "mode", "") == "quota")
 
     def left(self, project_spent: float) -> float:
         if self.quota_mode:
@@ -1511,13 +1526,13 @@ class Night:
                              runner=self.runner)
             if self.ledger is not None:
                 try:
-                    self.ledger.record(CHECK, res.cost_usd)
+                    self.ledger.record(self.check, res.cost_usd)
                 except Exception:  # a ledger fault must not cost the night its lessons
                     pass
             return res
         hold_usd = min(self.left(project_spent), PER_CALL_HOLD_USD)
         try:
-            hold = self.ledger.ask(CHECK, hold_usd, model=self.settings.model)
+            hold = self.ledger.ask(self.check, hold_usd, model=self.settings.model)
         except Exception as exc:  # spend_ledger.Stopped, or a ledger that will not read
             return CallResult(error=f"{self.stop_reason()}: {exc}", stopped=True)
         res = run_claude(prompt, model=self.settings.model, budget=hold_usd, runner=self.runner)
@@ -1623,7 +1638,7 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         _keep_unparsed(project, "draft", draft.text)
         rep["error"] = "draft: the reply held no JSON"
         return rep
-    rep["summarized"] = apply_session_summaries(night, slices, drafted.get("sessions"))
+    rep["summarized"] = [] if night.stamps else apply_session_summaries(night, slices, drafted.get("sessions"))
     cands = [c for c in drafted.get("candidates") or [] if isinstance(c, dict)
              and str(c.get("lesson") or "").strip()][:MAX_CANDIDATES]
     # Which conversation each lesson came from, for the record (task 215):
@@ -1685,7 +1700,8 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         rep["actions"].append({"action": str(kind), "title": _cut(str(act.get("title") or ""), 120),
                                "target": str(act.get("target") or ""), "why": _cut(str(act.get("why") or ""), 300),
                                "sessions": came_from, "sessions_from": by})
-        if kind not in ("new", "augment") or writes >= night.settings.max_lessons:
+        if kind not in ("new", "augment") or writes >= night.settings.max_lessons \
+                or (kind == "augment" and night.stamps):
             rep["dropped"] += 1
             continue
         # One lesson with leaked tool-call markup is dropped; the rest still land.
@@ -1730,7 +1746,8 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
             continue
         try:
             path = file_new(night.memory_root, project=project, title=title, mtype=str(act.get("type") or ""),
-                            body=body, evidence=act.get("evidence") or [], day=night.day)
+                            body=body, evidence=act.get("evidence") or [], day=night.day,
+                            stamps=night.stamps or None)
         except Exception as e:  # the volume gate, a contract that will not parse
             rep["error"] = f"filing: {e}"
             break

@@ -71,6 +71,7 @@ INCLUDE = (
     "scripts/verify-orchestration-briefing.sh", "scripts/verify-phases.sh", "scripts/verify-reflection.sh",
     "scripts/verify-state-routing.sh", "scripts/verify-v4.sh",
     "scripts/health/__init__.py", "scripts/health/agreement.py", "scripts/health/always_valid.py",
+    "scripts/health/canary.py",
     "scripts/health/build_label_worksheet.py", "scripts/health/completeness_grade.py",
     "scripts/health/eval_retrieval_shipped.py", "scripts/health/eval_v6_*.py", "scripts/health/v6_eval_paths.py",
     "scripts/health/health_score.py", "scripts/health/inbox_digest.py", "scripts/health/jsonl_emit.sh",

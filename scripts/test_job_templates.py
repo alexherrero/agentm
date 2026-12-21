@@ -125,7 +125,7 @@ class JobTemplatesLoad(unittest.TestCase):
         order 0, and before it by name, when both are due in one cycle.
         """
         night = ["dreaming-lessons", "enrich-nightly", "judge-ideas-nightly", "dreaming", "restated-nightly", "crystallize-weekly", "dream",
-                 "corpus-scorecard", "morning-note", "observability-email-daily"]
+                 "canary", "corpus-scorecard", "morning-note", "observability-email-daily"]
         with tempfile.TemporaryDirectory() as td:
             jobs = Path(td) / "jobs"
             jobs.mkdir()
