@@ -2,7 +2,8 @@
 #
 # A made-up fact, named by a word nobody uses, goes the whole road a lesson
 # takes: a session transcript, the session's trace, a card filed by the lesson
-# compile's real calls, the memory daemon's index, and a new session's recall.
+# compile's real calls, the memory daemon's index and an embedding for the
+# card (`agentmd embed`, scoped to the card alone), and a new session's recall.
 # An ordinary session must not be handed it, and then it is removed. The night's
 # record, `canary/<night>.json` in the runner's state folder, names the first
 # stage that failed. See scripts/health/canary.py.
@@ -33,7 +34,7 @@ command: python3 health/canary.py run
 
 tier: T3
 
-# Two Sonnet calls, about 20 cents, asked of the night's spend ledger first
+# Two Sonnet calls, about 5 to 20 cents, asked of the night's spend ledger first
 # under `canary`. Declared so the fleet's daily dollar ceiling gates it too.
 budget:
   tokens: 200000
