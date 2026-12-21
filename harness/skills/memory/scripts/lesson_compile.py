@@ -1026,16 +1026,23 @@ class CallResult:
 
 def claude_argv(model: str, budget: float) -> list:
     """The shape `field_brief.py` uses, with no tools at all: the compile
-    reads what it is given and answers in JSON."""
+    reads what it is given and answers in JSON.
+
+    `--setting-sources project,local` leaves the user's settings out, and with
+    them the operator's global `~/.claude/CLAUDE.md`: the scratch directory keeps
+    out a project's instruction files, but the CLI loads the global one from the
+    user's settings home whatever the directory."""
     settings = {"disableAllHooks": True}
     return ["claude", "-p", "--model", model, "--no-session-persistence", "--tools=",
-            "--settings", json.dumps(settings), "--strict-mcp-config", "--disable-slash-commands",
+            "--settings", json.dumps(settings), "--setting-sources", "project,local",
+            "--strict-mcp-config", "--disable-slash-commands",
             "--output-format", "json", "--max-budget-usd", f"{budget:.2f}"]
 
 
 def run_claude(prompt: str, *, model: str, budget: float, runner) -> CallResult:
-    """One `claude -p` from a scratch directory, so no CLAUDE.md or memory index
-    is loaded and no session transcript is left behind to be read tomorrow."""
+    """One `claude -p` from a scratch directory with the user's settings left
+    out (claude_argv), so no CLAUDE.md or memory index is loaded and no session
+    transcript is left behind to be read tomorrow."""
     cwd = tempfile.mkdtemp(prefix="lesson-compile-")
     try:
         code, out, err = runner(claude_argv(model, budget), input_text=prompt, cwd=cwd,

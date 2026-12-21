@@ -51,6 +51,41 @@ func TestTheCommandDisablesHooks(t *testing.T) {
 	t.Errorf("no --settings flag at all: %v", cmd.Args)
 }
 
+// The operator's global CLAUDE.md is loaded from the user's setting source,
+// whatever the working directory, so the call names the sources it loads and
+// leaves the user's out. Both shapes build on the same list; both are checked.
+func TestTheCommandLeavesTheUsersSettingsOut(t *testing.T) {
+	c := DefaultCaller("sonnet")
+	plain := c.command(context.Background(), "a prompt", t.TempDir())
+	shared, err := c.sharedCommand(context.Background(), "head", "rest", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, cmd := range map[string][]string{"one-string": plain.Args, "shared": shared.Args} {
+		found := false
+		for i, a := range cmd {
+			if a != "--setting-sources" {
+				continue
+			}
+			found = true
+			if i+1 >= len(cmd) {
+				t.Errorf("%s: --setting-sources has no value: %v", name, cmd)
+				continue
+			}
+			for _, src := range strings.Split(cmd[i+1], ",") {
+				if strings.TrimSpace(src) == "user" {
+					t.Errorf("%s: the user's settings are loaded, and with them the "+
+						"operator's global CLAUDE.md: %v", name, cmd)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no --setting-sources, so the CLI loads the user's settings "+
+				"and the operator's global CLAUDE.md into the call: %v", name, cmd)
+		}
+	}
+}
+
 func TestTheCommandLoadsNoMCPServers(t *testing.T) {
 	c := DefaultCaller("sonnet")
 	cmd := c.command(context.Background(), "a prompt", t.TempDir())
