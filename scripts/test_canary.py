@@ -44,6 +44,10 @@ import spend_ledger as sl  # noqa: E402
 WORD = "canarybcdfghjk"
 
 
+def stage(rec: dict, name: str) -> dict:
+    return next(s for s in rec["stages"] if s["stage"] == name)
+
+
 def _envelope(result: str, cost: float = 0.05) -> str:
     return json.dumps({"type": "result", "result": result, "total_cost_usd": cost, "is_error": False,
                        "usage": {"input_tokens": 100, "output_tokens": 50}}) + "\n"
@@ -61,7 +65,10 @@ class World:
         self.forgets = True           # the index drops deleted files
         self.recall_works = True      # the recall hook answers
         self.wall_holds = True        # an ordinary session is kept from the card
+        self.embeds = True            # the embedder gives the card its vector
         self.indexed: set = set()
+        self.embedded: set = set()
+        self.embed_calls: list = []
         self.claude_calls = 0
         self.stub_bin = root / "ask-bin"
         self.stub_bin.mkdir(exist_ok=True)
@@ -101,6 +108,16 @@ class World:
 
     # the canary's runner: the daemon's search and the recall hook
     def runner(self, argv, input_text=None, timeout=60, env=None):
+        if Path(argv[0]).stem == "agentmd" and argv[1] == "embed":
+            self.embed_calls.append(list(argv))
+            scope = argv[argv.index("-embed-scope") + 1].split(",")
+            hit = sorted(p for p in self.indexed - self.embedded
+                         if p in scope or any(p.startswith(s.rstrip("/") + "/") for s in scope))
+            if not self.embeds:
+                return 0, json.dumps({"embedded": 0, "remaining": len(hit), "failed": len(hit),
+                                      "failed_paths": hit}), ""
+            self.embedded |= set(hit)
+            return 0, json.dumps({"embedded": len(hit), "remaining": 0, "failed": 0, "scope": scope}), ""
         if Path(argv[0]).stem == "agentmd":
             assert "-surface" in argv and argv[argv.index("-surface") + 1] == "measure", argv
             now = set(self._scan())
@@ -112,6 +129,10 @@ class World:
         if argv[1].endswith("recall.py"):
             if not self.recall_works:
                 return 0, "", "[memory-recall-prompt-submit] Loaded 0 relevant entries: (none)\n"
+            # The daemon's hybrid ranking: a card with words and no embedding
+            # loses to older notes that have both, so it is not handed over.
+            if env.get(canary.ASK_ENV) == WORD and not (self.embedded & set(self._scan())):
+                return 0, "", "[memory-recall-prompt-submit] Loaded 5 relevant entries: older notes\n"
             env = dict(env)
             env["PATH"] = f"{self.stub_bin}{os.pathsep}{env.get('PATH', '')}"
             if not self.wall_holds and env.get(canary.ASK_ENV) == canary.NO_WORD:
@@ -164,7 +185,8 @@ class _Base(unittest.TestCase):
 
     def canary(self, **kw) -> canary.Canary:
         kw.setdefault("ledger", self.ledger)
-        return canary.Canary(memory_root=self.memory, state_dir=self.state, runner=self.world.runner,
+        kw.setdefault("runner", self.world.runner)
+        return canary.Canary(memory_root=self.memory, state_dir=self.state,
                              compile_runner=self.world.compile_runner, word=WORD, wait_s=0.0,
                              sleep=lambda s: None, **kw)
 
@@ -262,6 +284,12 @@ class TestEachBrokenStageIsNamed(_Base):
         self.assertEqual(len(rec["cards"]), 1, "the card was filed, and removal took it away")
         self.assertTrue(rec["stages"][-1]["ok"])
 
+    def test_embed(self) -> None:
+        self.world.embeds = False
+        rec = self.run_canary()
+        self.assertStoppedAt(rec, "embed")
+        self.assertIn(f"refused agent/{rec['cards'][0]}", stage(rec, "embed")["detail"])
+
     def test_ask(self) -> None:
         self.world.recall_works = False
         self.assertStoppedAt(self.run_canary(), "ask")
@@ -270,7 +298,7 @@ class TestEachBrokenStageIsNamed(_Base):
         self.world.wall_holds = False
         rec = self.run_canary()
         self.assertStoppedAt(rec, "hidden")
-        self.assertIn("ordinary session", rec["stages"][5]["detail"])
+        self.assertIn("ordinary session", stage(rec, "hidden")["detail"])
 
     def test_removal(self) -> None:
         self.world.forgets = False
@@ -349,7 +377,7 @@ class TestReviewFindings(_Base):
                           sleep=lambda s: None, ledger=self.ledger)
         rec = c.run()
         self.assertStoppedAt(rec, "hidden")
-        self.assertIn("boom", rec["stages"][5]["detail"])
+        self.assertIn("boom", stage(rec, "hidden")["detail"])
 
 
 class TestReviewRoundTwo(_Base):
@@ -440,6 +468,90 @@ class TestReviewRoundThree(_Base):
         self.assertEqual(rec["stopped_at"], "removal")
         self.assertFalse(rec["removed"])
         self.assertEqual(self.words_left(), [], "tonight's known card was left in the vault")
+
+
+class TestEmbedStage(_Base):
+    """The live night of 2026-12-20 stopped at ask: the daemon had the card's
+    words but no embedding, and its hybrid ranking put five older notes first.
+    The embed stage gives the card its vector before the ask."""
+
+    def answer(self, code: int, out: str, err: str = ""):
+        world = self.world.runner
+
+        def runner(argv, input_text=None, timeout=60, env=None):
+            if Path(argv[0]).stem == "agentmd" and argv[1] == "embed":
+                return code, out, err
+            return world(argv, input_text=input_text, timeout=timeout, env=env)
+        return runner
+
+    def test_the_embed_names_the_card_alone_and_comes_before_the_ask(self) -> None:
+        rec = self.run_canary()
+        self.assertTrue(rec["passed"], json.dumps(rec["stages"], indent=1))
+        self.assertEqual(len(self.world.embed_calls), 1)
+        argv = self.world.embed_calls[0]
+        card = "agent/" + rec["cards"][0]
+        self.assertEqual(argv[argv.index("-embed-scope") + 1], card, "the scope is the card's own path")
+        self.assertIn("-json", argv)
+        self.assertNotIn("-surface", argv)
+        names = [s["stage"] for s in rec["stages"]]
+        self.assertLess(names.index("embed"), names.index("ask"))
+
+    def test_without_the_embed_the_ask_fails_as_it_did_live(self) -> None:
+        with mock.patch.object(canary.Canary, "stage_embed", return_value=(True, "skipped")):
+            rec = self.run_canary()
+        self.assertStoppedAt(rec, "ask")
+
+    def test_a_failed_embed_run_is_named_with_its_error(self) -> None:
+        rec = self.run_canary(runner=self.answer(1, "", "no embedder to run the backfill with\n"))
+        self.assertStoppedAt(rec, "embed")
+        self.assertIn("exited 1: no embedder", stage(rec, "embed")["detail"])
+
+    def test_an_embed_that_cannot_be_started_is_named(self) -> None:
+        world = self.world.runner
+
+        def runner(argv, input_text=None, timeout=60, env=None):
+            if Path(argv[0]).stem == "agentmd" and argv[1] == "embed":
+                raise subprocess.TimeoutExpired(argv, timeout)
+            return world(argv, input_text=input_text, timeout=timeout, env=env)
+        rec = self.run_canary(runner=runner)
+        self.assertStoppedAt(rec, "embed")
+        self.assertIn("TimeoutExpired", stage(rec, "embed")["detail"])
+
+    def test_reports_that_prove_nothing_fail(self) -> None:
+        cases = {
+            "not json": "embedded 1 notes",
+            "not a dict": "[1]",
+            "no counts": json.dumps({"model": "m"}),
+            "a count that is not a number": json.dumps({"embedded": "1", "remaining": 0, "failed": 0}),
+            "a true for a count": json.dumps({"embedded": True, "remaining": 0, "failed": 0}),
+            "left to embed": json.dumps({"embedded": 0, "remaining": 1, "failed": 0}),
+            "nothing embedded": json.dumps({"embedded": 0, "remaining": 0, "failed": 0}),
+            "stalled": json.dumps({"embedded": 0, "remaining": 0, "failed": 0, "stalled": True}),
+            "refused": json.dumps({"embedded": 0, "remaining": 1, "failed": 1}),
+            "one embedded, one still pending": json.dumps({"embedded": 1, "remaining": 1, "failed": 0}),
+        }
+        for name, out in cases.items():
+            with self.subTest(name):
+                rec = self.run_canary(runner=self.answer(0, out))
+                self.assertStoppedAt(rec, "embed")
+
+
+    def test_a_refusal_names_the_note_the_daemon_refused(self) -> None:
+        out = json.dumps({"embedded": 1, "remaining": 1, "failed": 1,
+                          "failed_paths": ["agent/memory/semantic/b-card.md"]})
+        rec = self.run_canary(runner=self.answer(0, out))
+        self.assertStoppedAt(rec, "embed")
+        self.assertIn("refused agent/memory/semantic/b-card.md", stage(rec, "embed")["detail"])
+
+    def test_no_card_or_a_comma_never_widens_the_scope(self) -> None:
+        for cards in ([], ["memory/semantic/a,b.md"]):
+            with self.subTest(cards=cards):
+                self.world.embed_calls.clear()
+                c = self.canary()
+                c.cards = list(cards)
+                ok, _detail = c.stage_embed()
+                self.assertFalse(ok)
+                self.assertEqual(self.world.embed_calls, [], "no embed is run with an unsafe scope")
 
 
 class TestCli(_Base):

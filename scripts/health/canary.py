@@ -13,13 +13,19 @@ road a real lesson takes, and the record says how far it got:
      born marked as a test (`instrument: canary`, `canary: <word>`), and this
      run may only add: it can't augment, supersede or reinforce a real note.
   4. **index** — the memory daemon's search finds the card by its word.
-  5. **ask** — a new session asks for the fact through the recall hook's own
+  5. **embed** — `agentmd embed`, the same command the nightly retrieval gate
+     runs, gives the card its embedding, scoped to the card alone. The daemon
+     indexes a note's words as soon as it is written, but its embedding only
+     when an embed run comes round. Recall ranks by both, so a card with words
+     and no embedding loses to older notes that have both: a real card meets
+     its first question after that run, and the canary's ask has to as well.
+  6. **ask** — a new session asks for the fact through the recall hook's own
      code, and the card is among what it is handed.
-  6. **hidden** — the same question from an ordinary session is not handed the
+  7. **hidden** — the same question from an ordinary session is not handed the
      card. The recall hook serves a canary card only to a process naming its
      word. The daemon's own search tool knows no such wall: a session that
      searches the vault by hand in the few minutes the card lives could see it.
-  7. **removal** — the card is deleted, the search no longer finds it, and no
+  8. **removal** — the card is deleted, the search no longer finds it, and no
      note under the memory root holds the word.
 
 The first stage that fails is the one the record names (`stopped_at`); the
@@ -29,7 +35,9 @@ first, so no test card outlives a second night.
 
 # What it costs, and what it spends against
 
-Two Sonnet calls, the compile's draft and decision, about 20 cents. Each one
+Two Sonnet calls, the compile's draft and decision, about 5 to 20 cents. The
+embed runs the local model on this machine and spends nothing, but it starts
+an embedder of its own, which can take a few minutes cold. Each call
 asks the night's spend ledger first (`spend_ledger`, 10 dollars a night across
 every check), under the name `canary`. The record and the last line printed
 carry `total_cost_usd`, which the runner reads.
@@ -72,7 +80,7 @@ for _p in (str(_HERE), str(_HERE.parent), str(_MEMORY)):
 
 import spend_ledger  # noqa: E402
 
-STAGES = ("session", "trace", "card", "index", "ask", "hidden", "removal")
+STAGES = ("session", "trace", "card", "index", "embed", "ask", "hidden", "removal")
 CHECK = "canary"
 INSTRUMENT = "canary"
 ASK_ENV = "AGENTM_CANARY_ASK"
@@ -86,6 +94,9 @@ GATE_USD = 1.50
 # How long the daemon may take to index the card, and to forget it.
 WAIT_SECONDS = 180.0
 POLL_SECONDS = 2.0
+# How long the embed may take: its embedder's cold start (the daemon gives it
+# three minutes) and one note.
+EMBED_TIMEOUT_S = 600
 # The recall hook's own time budget is 300ms; the ask is given this much so a
 # cold embedder at 3 a.m. is not read as a broken recall. A slow answer is
 # still noted in the record.
@@ -370,6 +381,47 @@ class Canary:
                 return True, f"the daemon found the card after {self.clock() - start:.0f}s"
             return False, f"the daemon's search did not return the card within {self.wait_s:.0f}s"
         return self._until(found)
+
+    def stage_embed(self) -> tuple:
+        # The scope names the cards themselves (the daemon matches a scope entry
+        # as a path or a folder), so the run embeds tonight's cards and no other
+        # note. An empty scope would mean the configured one, the whole vault,
+        # and the flag is split on commas, so neither is ever sent.
+        rels = sorted({self._vault_rel(r) for r in self.cards})
+        if not rels:
+            return False, "there is no card to embed"
+        if any("," in r for r in rels):
+            return False, f"a card's path holds a comma, which the embed's scope can't name: {rels[0]}"
+        argv = [self.agentmd, "embed", "-json", "-embed-scope", ",".join(rels)]
+        try:
+            code, out, err = self.runner(argv, timeout=EMBED_TIMEOUT_S)
+        except Exception as e:  # not on PATH, or no answer in time
+            return False, f"the embed could not be run ({type(e).__name__})"
+        if code != 0:
+            why = (err or "").strip().splitlines()
+            return False, f"the embed exited {code}" + (f": {why[-1][:200]}" if why else "")
+        try:
+            rep = json.loads(out)
+        except (json.JSONDecodeError, TypeError):
+            rep = None
+        if not isinstance(rep, dict):
+            return False, "the embed answered something that is not a JSON report"
+        def count(key: str, default=None):
+            v = rep.get(key, default)
+            return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+        embedded, remaining, failed = count("embedded"), count("remaining"), count("failed", 0)
+        if None in (embedded, remaining, failed):
+            return False, "the embed's report has no usable counts"
+        # The scope names only tonight's cards, so any refusal is one of them;
+        # the report says which (a stalled run is one whose notes all failed).
+        if failed:
+            named = [p for p in rep.get("failed_paths") or [] if isinstance(p, str)]
+            return False, f"the embedder refused {named[0] if named else 'the card'}"
+        if remaining:
+            return False, f"the card still has no embedding ({remaining} left to embed)"
+        if embedded < 1:
+            return False, "the embed found no card to embed (it left the index, or was never in it)"
+        return True, "the card was embedded"
 
     def ask(self, *, as_canary: bool) -> tuple:
         """The recall hook's prompt-submit, run as a new session would run it:
