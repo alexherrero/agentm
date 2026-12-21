@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.24.0] - 2026-12-20
+
+A nightly canary now proves the memory works end to end and names where it broke. The nightly model calls (enrichment and its judge, crystallize, the idea judge and the lesson compiler) no longer carry your personal Claude Code instructions: they judge a card from the card and the prompt alone.
+
 ### Added
 
 - **A nightly canary proves the memory works end to end, and names where it broke** (task 212 step 7). `scripts/health/canary.py`, run by the new `canary` job, plants a made-up fact each night, named by a word nobody uses. The fact goes the whole road a lesson takes. A session transcript holds it, and the lesson compile's own reader turns it into a slice. The trace writer puts it in a trace in a scratch folder. The lesson compile's two real Sonnet calls file a card in the vault. The memory daemon's search finds the card, and a new session's recall is handed it. An ordinary session's recall is not. Then the card is deleted and must be gone from the search and from every note. The night's record, `canary/<night>.json` in the runner's state folder, names the first stage that failed. Removal runs whenever a card was filed, and a card an earlier night left is removed first. The card is born marked `instrument: canary`, so enrichment, dreaming and crystallize leave it alone. In this run the lesson compile may only add a card: it can't add to, replace or retitle a real note. The recall hook serves a canary card only to a process that names its word. The daemon's own search tool has no such wall yet, so a session searching the vault by hand in the few minutes the card lives could see it. The canary's own questions are measurements: no note's clock moves, and the recall log, the heat and decay records and the delivery log record nothing. Its two calls ask the night's spend ledger first, under `canary`, and cost about 8 cents. The job ships off; you turn it on in the live copy. `python3 health/canary.py last` prints the newest record.
