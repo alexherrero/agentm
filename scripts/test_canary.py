@@ -23,6 +23,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -552,6 +553,127 @@ class TestEmbedStage(_Base):
                 ok, _detail = c.stage_embed()
                 self.assertFalse(ok)
                 self.assertEqual(self.world.embed_calls, [], "no embed is run with an unsafe scope")
+
+
+class TestSlowAsk(_Base):
+    """The scheduled night of 2026-12-21 stopped at ask with the card embedded:
+    the daemon needed longer than a session waits, and the search recall fell
+    back to missed the card."""
+
+    LATE = (f"{canary.LOADED_LINE} 0 relevant entries: (none) (engine: in-process — daemon declined: "
+            "agentmd did not answer within 500ms)\n")
+
+    def night(self, *served: bool) -> dict:
+        """A night whose asks are handed the card or not, in turn."""
+        world, left = self.world.runner, list(served)
+        self.asks: list = []
+
+        def runner(argv, input_text=None, timeout=60, env=None):
+            if argv[1].endswith("recall.py") and env.get(canary.ASK_ENV) == WORD:
+                self.asks.append(env.get("RECALL_BUDGET_MS"))
+                if not left.pop(0):
+                    return 0, "", self.LATE
+                return 0, f"- `{self.world._scan()[0]}`\n", (
+                    f"{canary.LOADED_LINE} 1 relevant entries: x (engine: daemon, 90ms, mode=hybrid, "
+                    f"scope=vault, terms: '{WORD}')\n")
+            return world(argv, input_text=input_text, timeout=timeout, env=env)
+        with mock.patch.dict(os.environ, {"RECALL_BUDGET_MS": "9999"}):
+            return self.run_canary(runner=runner)
+
+    def test_a_card_handed_over_in_a_sessions_time_is_a_clean_pass(self) -> None:
+        rec = self.night(True)
+        self.assertTrue(rec["passed"], json.dumps(rec["stages"], indent=1))
+        self.assertIs(rec["ask_needed_longer"], False)
+        self.assertEqual(self.asks, [None], "asked once, with the hook's own limits")
+        self.assertIn("(engine: daemon, 90ms, mode=hybrid)", stage(rec, "ask")["detail"])
+        self.assertNotIn(WORD, stage(rec, "ask")["detail"], "the line's searched terms are left out")
+        self.assertNotIn("a real session", canary.describe(rec))
+
+    def test_a_card_only_the_longer_ask_got_passes_and_says_so(self) -> None:
+        rec = self.night(False, True)
+        self.assertTrue(rec["passed"], json.dumps(rec["stages"], indent=1))
+        self.assertIs(rec["ask_needed_longer"], True)
+        self.assertEqual(self.asks, [None, str(canary.ASK_BUDGET_MS)])
+        self.assertIn("a real session would have missed it", canary.describe(rec))
+        self.assertIn("agentmd did not answer within 500ms", canary.describe(rec), "and why")
+
+    def test_a_card_neither_ask_got_stops_the_night(self) -> None:
+        rec = self.night(False, False)
+        self.assertStoppedAt(rec, "ask")
+        self.assertIsNone(rec["ask_needed_longer"])
+        self.assertIn("first ask: in-process", stage(rec, "ask")["detail"])
+
+    def test_a_night_that_never_asked_does_not_say(self) -> None:
+        self.world.indexes = False
+        self.assertIsNone(self.run_canary()["ask_needed_longer"])
+
+    def test_the_ordinary_ask_has_the_longer_time_too(self) -> None:
+        seen = []
+        world = self.world.runner
+
+        def runner(argv, input_text=None, timeout=60, env=None):
+            if argv[1].endswith("recall.py") and env.get(canary.ASK_ENV) == canary.NO_WORD:
+                seen.append(env.get("RECALL_BUDGET_MS"))
+            return world(argv, input_text=input_text, timeout=timeout, env=env)
+        self.assertTrue(self.run_canary(runner=runner)["passed"])
+        self.assertEqual(seen, [str(canary.ASK_BUDGET_MS)])
+
+    def test_an_ordinary_ask_that_searched_nothing_proves_nothing(self) -> None:
+        # The words are recall's own: a daemon that hangs for the whole budget
+        # leaves the slower search no time, and the hook still says "Loaded 0".
+        err = io.StringIO()
+
+        def hang(argv, **kw):
+            time.sleep(kw["timeout"])
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+        (self.memory / "memory/semantic/a.md").write_text("---\ntitle: a\n---\nThe relay.\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {recall.CANARY_ASK_ENV: canary.NO_WORD}), \
+                mock.patch.object(recall.subprocess, "run", hang):
+            recall.prompt_submit(vault=self.memory, prompt="what about the relay queue",
+                                 budget_ms=recall.PROMPT_SUBMIT_BUDGET_MS + 100,
+                                 stdout=io.StringIO(), stderr=err)
+        self.assertIn(canary.UNSEARCHED, err.getvalue())
+        world = self.world.runner
+
+        def runner(argv, input_text=None, timeout=60, env=None):
+            if argv[1].endswith("recall.py") and env.get(canary.ASK_ENV) == canary.NO_WORD:
+                return 0, "", err.getvalue()
+            return world(argv, input_text=input_text, timeout=timeout, env=env)
+        rec = self.run_canary(runner=runner)
+        self.assertStoppedAt(rec, "hidden")
+        self.assertTrue(rec["removed"])
+
+    def test_what_answered_is_read_whole(self) -> None:
+        for line, want in (
+                (" (engine: in-process — daemon declined: agentmd could not be run (PermissionError))",
+                 "in-process — daemon declined: agentmd could not be run (PermissionError)"),
+                (f" (engine: daemon, 9ms, mode=lexical, scope=vault, terms: '{WORD}') [note]\nmore",
+                 "daemon, 9ms, mode=lexical"),
+                (" (engine: in-process — daemon declined: x) (NOTHING WAS SEARCHED — y)\n",
+                 "in-process — daemon declined: x")):
+            with self.subTest(line=line):
+                self.assertEqual(canary._ANSWER.search(canary.LOADED_LINE + line).group(1), want)
+
+    def daemon_limit(self, budget_ms: int, ask: str) -> float:
+        """How long recall would let the daemon take, in seconds."""
+        seen = []
+
+        def run(argv, **kw):
+            seen.append(kw["timeout"])
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"results": []}), "")
+        with mock.patch.dict(os.environ, {recall.CANARY_ASK_ENV: ask}), \
+                mock.patch.object(recall.subprocess, "run", run):
+            recall.prompt_submit(vault=self.memory, prompt="what about the relay queue", budget_ms=budget_ms,
+                                 stdout=io.StringIO(), stderr=io.StringIO())
+        return seen[0]
+
+    def test_only_the_canarys_longer_ask_outlasts_a_sessions_limit(self) -> None:
+        limit = recall.DAEMON_BUDGET_MS / 1000
+        longer = self.daemon_limit(canary.ASK_BUDGET_MS, WORD)
+        self.assertGreater(longer, limit * 4)
+        self.assertLessEqual(longer, canary.ASK_BUDGET_MS / 1000)
+        self.assertEqual(self.daemon_limit(canary.ASK_BUDGET_MS, ""), limit, "a session, whatever its budget")
+        self.assertLessEqual(self.daemon_limit(recall.PROMPT_SUBMIT_BUDGET_MS, WORD), limit, "the first ask")
 
 
 class TestCli(_Base):
