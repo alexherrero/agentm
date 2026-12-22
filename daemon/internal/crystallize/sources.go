@@ -371,7 +371,11 @@ func traceCandidates(rel, path, text string, fm map[string]string) []Source {
 			continue
 		}
 		m := candidateLineRe.FindStringSubmatch(trimmed)
-		if m == nil || strings.TrimSpace(m[2]) == "" {
+		// A `not filed:` line is what the miner refused: a reply, a question,
+		// or words quoted from a standing rule. It is nobody's sighting, as
+		// dreaming's `promotable` already holds (#901).
+		if m == nil || strings.TrimSpace(m[2]) == "" ||
+			strings.HasPrefix(strings.TrimSpace(m[1]), "not filed:") {
 			continue
 		}
 		s := Source{

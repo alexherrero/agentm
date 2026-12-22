@@ -1099,3 +1099,15 @@ func TestTheDreamingBudgetStopsTheRun(t *testing.T) {
 			len(f.prompts), rep.Errors, len(rep.Lessons), rep.Considered)
 	}
 }
+
+// A `not filed:` line is a drop the miner logged, not a sighting (#901).
+func TestANotFiledLineIsNotASource(t *testing.T) {
+	text := "## Candidates\n\n" +
+		"- not filed: a question, not a directive — \"should the release wait for `green-matrix`?\"\n" +
+		"- not filed: quotes CLAUDE.md (×3) — \"always wait for `green-matrix` before the release\"\n" +
+		"- wait for the matrix — \"the release waits for `green-matrix`\"\n"
+	got := traceCandidates("memory/episodic/t.md", "t.md", text, map[string]string{})
+	if len(got) != 1 || got[0].Title != "wait for the matrix" {
+		t.Errorf("sources = %+v, want only the filed line", got)
+	}
+}
