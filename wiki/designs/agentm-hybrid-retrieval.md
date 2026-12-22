@@ -290,13 +290,18 @@ questions. This measures recall while working on recall.
 **How it is taken: at the change, not continuously.** Standing nightly
 measurement was priced and declined — $120–180 a month for a ten-point
 instrument watching a system with no active retrieval work, against an offline
-ladder that already governs every change. Instead, when retrieval changes,
-turns from either side are judged in one interleaved run. That is cheaper and
-better resolved: the judge's five-point drift is common-mode, so it largely
-cancels in a paired difference, where it does not cancel between two rates
-measured a month apart. The interval is reported on the difference rather than
-on each rate, because two overlapping rate intervals can still be a real
-change.
+ladder that already governs every change. Instead, when retrieval changes, one
+run asks the old and the new retrieval the same prompts, about 300 that a person
+typed, drawn at random. That is cheaper and better resolved: the judge's
+five-point drift is common-mode, so it largely cancels in a paired difference,
+where it does not cancel between two rates measured a month apart. The judge
+reads the conversation before each prompt, and only prompts where the two sides
+returned different notes are judged, since the same notes cannot score
+differently. The result is an exact McNemar test over the prompts where one side
+was enough and the other was not, so a small net gain does not pass for an
+improvement. A pair in which either search was cut short is set aside: it would
+measure the deadline, not the ranking. The tool is
+`scripts/health/online_recall_ab.py`; a full run costs at most about $30.
 
 **Re-audit triggers.** Re-measure the drift when the judge's model, its prompt,
 or its replicate count changes — the five-point figure is a property of that
@@ -380,6 +385,21 @@ it.
   — the cross-system findings this design absorbs and corrects.
 
 ## Amendment log
+- **2026-12-22 · The paired run asks both sides the same prompts (task 215).**
+  `online_recall_ab.py` judged turns from before a date against different turns
+  from after it, so whatever else changed between those dates counted as the
+  retrieval change. It had never been run. It now draws one random sample of
+  typed prompts and puts each through both retrievals, asked as measurements that
+  record nothing, each on its own copy of the index. In a trial over 40 prompts, a retrieval made to return the same
+  unrelated notes every time read as worse: the working one alone was enough on 7
+  prompts, the broken one alone on none, p = 0.016, for $3.25.
+  - **Why not an interval on the difference.** The arms are now the same prompts,
+    so only the ones that flip carry information, and the exact test on flips is
+    the rule the gold-set gate already uses.
+  - **What it cannot see.** A change that only makes recall faster or slower: both
+    sides get five seconds, so that neither loses for being late.
+  - **Re-audit** if recall stops sending pointers to notes, or the host stops
+    marking which prompts a person typed. The draw rests on that mark.
 - **2026-12-21 · The dense arm has its own deadline, and the hook's budget is
   600ms.** The hook gave the daemon 250ms of 300ms, and a call that ran past it
   was dropped whole. The dense arm embeds the whole prompt, so a long prompt or
