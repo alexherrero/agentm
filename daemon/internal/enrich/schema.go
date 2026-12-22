@@ -172,12 +172,18 @@ func (g *Schema) Name() string { return "schema" }
 // round-trips differently through the two writers is a rename waiting to happen.
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-func (g *Schema) Check(_ context.Context, _ Request, body string) error {
+func (g *Schema) Check(_ context.Context, req Request, body string) error {
 	r, _, err := decodeResponse(body)
 	if err != nil {
 		// Malformed JSON or an invented field is a retryable model failure,
 		// not a durable refusal against the card.
 		return err
+	}
+	// A record in the projects space is never renamed, so its slug proposal is
+	// read by nothing: refusing the whole judgment over its shape threw away a
+	// paid answer (#824).
+	if InProjectsSpace(req.Rel) {
+		r.Slug = ""
 	}
 	return g.Validate(r)
 }
