@@ -42,9 +42,11 @@ class TestQueryCliBudgetDefault(unittest.TestCase):
 
     def test_interactive_hook_budgets_are_unchanged(self):
         # SessionStart/UserPromptSubmit are a separate, locked design call
-        # (plan #7a part 2) — this fix must not touch either.
+        # (plan #7a part 2) — the query CLI's budget must not touch either.
+        # UserPromptSubmit was 300ms until the operator's ruling of 2026-12-21
+        # raised it: at 300ms about a third of recalls were cut off.
         self.assertEqual(recall.SESSION_START_BUDGET_MS, 500)
-        self.assertEqual(recall.PROMPT_SUBMIT_BUDGET_MS, 300)
+        self.assertEqual(recall.PROMPT_SUBMIT_BUDGET_MS, 600)
 
 
 class TestQueryCliBudgetSurvivesSlowEmbed(unittest.TestCase):

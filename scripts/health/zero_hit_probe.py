@@ -246,7 +246,8 @@ def history_bands() -> list:
                           ("last 7 days", "2026-08-23", "2999-01-01")):
         sub = [r for r in rows if lo <= (r.get("ts") or "")[:10] <= hi]
         out.append((label, lo, hi, len(sub),
-                    sum(1 for r in sub if not r.get("hit_count") and not rt.nothing_new(r))))
+                    sum(1 for r in sub if not r.get("hit_count") and not rt.nothing_new(r)
+                        and not rt.unanswered(r))))
     return out
 
 

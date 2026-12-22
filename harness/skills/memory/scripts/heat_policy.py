@@ -130,7 +130,7 @@ def record_hits(vault: Path, served, *, today: str | None = None) -> None:
 
     Batched because the sidecar is one file: recording five hits one at a time
     read and rewrote it five times, under the vault mutex each time, on a path
-    with a 300ms budget.
+    with a 600ms budget.
 
     Best-effort: all exceptions are swallowed — heat tracking must never block
     or fail the recall pipeline.

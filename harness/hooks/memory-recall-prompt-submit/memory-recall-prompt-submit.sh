@@ -5,7 +5,7 @@
 # (and other session metadata) as JSON on stdin; passes it through to
 # recall.py's prompt-submit subcommand, which calls the recall engine for
 # top-K relevant entries and emits them on stdout for context injection.
-# Transparency line on stderr. Hard 300ms time budget; degraded-graceful
+# Transparency line on stderr. Hard 600ms time budget; degraded-graceful
 # on overrun.
 #
 # See hook.md in this directory for full documentation.
@@ -90,5 +90,5 @@ AGENTM_PY="$(_resolve_agentm_python)"
 # Pipe stdin (the UserPromptSubmit JSON payload) through to recall.py.
 # recall.py handles MEMORY_ROOT resolution, JSON parsing, prompt
 # extraction, recall engine query (lands in task 3), dedup, output, and
-# the 300ms time budget internally.
+# the 600ms time budget internally.
 exec "$AGENTM_PY" "$RECALL_PY" prompt-submit

@@ -63,9 +63,10 @@ import recall_session  # noqa: E402
 
 # Hard time budgets per locked design call (plan #7a part 2):
 #   SessionStart: 500ms
-#   UserPromptSubmit: 300ms
+#   UserPromptSubmit: 600ms. It was 300ms until 2026-12-21. See DAEMON_BUDGET_MS
+#   for what that cost: about a third of recalls were cut off and showed nothing.
 SESSION_START_BUDGET_MS = 500
-PROMPT_SUBMIT_BUDGET_MS = 300
+PROMPT_SUBMIT_BUDGET_MS = 600
 
 # The standalone `query` CLI subcommand is an explicit, operator-initiated
 # search, so it can afford a full corpus walk (~3.1s measured on an M-series
@@ -148,8 +149,8 @@ _POINTER_READ_CHARS = 8192
 # --- daemon fast path --------------------------------------------------------
 # `agentmd` (the Go memory daemon) answers a search off a maintained index in
 # ~12ms including process startup, against ~3170ms for this module's own corpus
-# walk over the same vault. The interactive hook budgets are 300ms and stay
-# there, so on a daemon-backed machine the daemon is the only engine that can
+# walk over the same vault. The prompt hook has 600ms (300ms until 2026-12-21),
+# so on a daemon-backed machine the daemon is the only engine that can
 # finish inside one — the in-process engine returned nothing at all on every
 # prompt, because a partial corpus walk is discarded rather than ranked (GH #92).
 #
@@ -176,7 +177,7 @@ _FLAG_UNKNOWN_CWD = "flag provided but not defined: -cwd"
 # claimed. Substring, not equality: the note can be joined with others.
 _DAEMON_HYBRID_DEGRADE_MARK = "no query vector was available"
 
-# Most of the 300ms goes to the daemon, and the split is deliberately lopsided.
+# Most of the 600ms goes to the daemon, and the split is deliberately lopsided.
 #
 # The fallback's value is almost entirely in the daemon-is-absent case, and that
 # case costs nothing to detect: a missing binary raises FileNotFoundError in
@@ -187,11 +188,38 @@ _DAEMON_HYBRID_DEGRADE_MARK = "no query vector was available"
 # early to hand 150ms to an engine that needs 3170ms produces exactly what this
 # change exists to fix: no results, slower.
 #
-# 250ms against a measured worst case of 153ms over 18 realistic prompts (p50
-# 20ms, p90 138ms). An earlier 150ms setting clipped that tail — one prompt in
-# 15 timed out, fell through to the doomed walk, and took 408ms to return
-# nothing.
-DAEMON_BUDGET_MS = 250
+# 500ms, raised from 250ms on 2026-12-21. 250ms had been sized against 18
+# short prompts on an idle machine (worst case 153ms). Real traffic is neither.
+# The dense arm embeds the whole prompt, so a 7,400-character scheduled prompt
+# took about 280ms by itself, and two sessions asking at once pushed an ordinary
+# one past the wall. From 2026-11-27 to 2026-12-20, 900 of 2,892 recalls got no
+# answer from the daemon; of the 1,700 that did and left a timing line, 272 took
+# 225-250ms and almost none longer, which is what a cut-off tail looks like.
+# With no limit, four long prompts asked at once all answered inside 489ms.
+DAEMON_BUDGET_MS = 500
+
+# How much of the daemon's budget is kept back for the lexical arm. The rest is
+# the dense arm's: `-embed-budget-ms` tells the daemon how long the query vector
+# may take, and when it is late the search answers from the words alone (see
+# `_DAEMON_VECTOR_LATE_MARK`). A late vector used to mean no answer at all.
+# The lexical arm alone, process start included, measured 60-97ms here, so
+# 200ms leaves it twice that.
+DAEMON_WORD_RESERVE_MS = 200
+# What Go's flag package says to a binary built before the flag existed.
+_FLAG_UNKNOWN_EMBED_BUDGET = "flag provided but not defined: -embed-budget-ms"
+# The daemon's words for "the vector missed its budget" (noteVectorLate in
+# daemon/cmd/agentmd/main.go). It rides with `_DAEMON_HYBRID_DEGRADE_MARK`,
+# which says the answer is lexical; this says why.
+_DAEMON_VECTOR_LATE_MARK = "was not ready within"
+
+# Why the daemon gave no answer, as the recall ledger records it. Codes, never
+# the reason's own words: a reason can quote a stderr line, and that file's
+# contract is a hashed query and no raw text.
+NO_ANSWER_NO_TERMS = "no_terms"            # nothing to search for ("yes", "ok")
+NO_ANSWER_TIMEOUT = "timeout"              # the daemon was cut off
+NO_ANSWER_NOT_INSTALLED = "not_installed"  # no agentmd on PATH
+NO_ANSWER_BUDGET_SPENT = "budget_spent"    # no time left to ask it
+NO_ANSWER_FAILED = "failed"                # it ran and did not answer
 
 # The daemon ranks the whole vault and knows none of recall's hygiene rules
 # (_dream-staging/, _inbox/, _archive/, superseded, memory-root scope), so ask
@@ -929,7 +957,7 @@ def _resolve_budget_ms(arg_value: int | None, default: int) -> int:
     This exists because the budget is a production tuning constant that a test
     driving the hook end-to-end would otherwise race. The setup a recall pays
     before the corpus walk even starts is a FIXED cost, independent of corpus
-    size. It was 25-42ms of the 300ms prompt-submit budget on an idle M-series
+    size. It was 25-42ms of the prompt-submit budget (300ms then) on an idle M-series
     Mac when opening the vector index dominated it, and is smaller now that
     nothing loads a native extension. On a loaded CI
     runner it can consume the whole budget, at which point `_bm25_search` finds
@@ -3011,7 +3039,7 @@ def _daemon_admissible(
     #
     # `recall_exempt_areas` is deliberately **not** re-checked here, and the
     # reason is the budget. Reading the contract from Python means spawning the
-    # daemon, and this function runs on the prompt-submit path, which has 300ms
+    # daemon, and this function runs on the prompt-submit path, which has 600ms
     # for everything — so a re-check would spend a second process per prompt to
     # re-derive what the process that just answered already enforced. The Go arm
     # walls twice, at the walk and again at search time by path, so a walled note
@@ -3019,6 +3047,16 @@ def _daemon_admissible(
     # stale one. The walk in `_iter_entry_paths` is where Python is the only
     # enforcement, and that is where the wall is read.
     return True
+
+
+def _daemon_flag_at(argv: list[str], flag: str) -> int | None:
+    """Where `flag` sits in a daemon call, or None. The prompt is in the call
+    too, as `-question`'s value, and a prompt that is itself the name of a flag
+    is not one."""
+    for i, arg in enumerate(argv):
+        if arg == flag and (i == 0 or argv[i - 1] != "-question"):
+            return i
+    return None
 
 
 def _daemon_search(
@@ -3089,16 +3127,17 @@ def _daemon_search(
         scope or os.environ.get(DAEMON_SCOPE_ENV) or DAEMON_SCOPE_DEFAULT
     ).strip().lower()
 
-    def _skip(reason: str) -> None:
+    def _skip(reason: str, code: str = NO_ANSWER_FAILED) -> None:
         if status is not None:
-            status.update({"ran": False, "reason": reason, "engine": "daemon"})
+            status.update({"ran": False, "reason": reason, "engine": "daemon",
+                           "no_answer": code})
         return None
 
     if not query_text or not query_text.strip():
-        return _skip("empty query")
+        return _skip("empty query", NO_ANSWER_NO_TERMS)
     search_terms = _daemon_query_terms(query_text)
     if not search_terms:
-        return _skip("prompt carried no content words to search for")
+        return _skip("prompt carried no content words to search for", NO_ANSWER_NO_TERMS)
     temporal = _extract_temporal_bound(query_text)
 
     argv = [
@@ -3106,6 +3145,9 @@ def _daemon_search(
         "-k", str(max(1, k) * DAEMON_OVERFETCH),
         "-mode", DAEMON_SEARCH_MODE,
         "-question", query_text,
+        # The dense arm's share of the budget. Past it the daemon answers from
+        # the lexical arm alone, inside what is kept back for it.
+        "-embed-budget-ms", str(max(1, budget_ms - DAEMON_WORD_RESERVE_MS)),
     ]
     if canary_asking():
         argv += ["-surface", "measure"]
@@ -3142,33 +3184,34 @@ def _daemon_search(
             timeout=budget_ms / 1000.0,
         )
     except FileNotFoundError:
-        return _skip(f"{DAEMON_BIN} not on PATH")
+        return _skip(f"{DAEMON_BIN} not on PATH", NO_ANSWER_NOT_INSTALLED)
     except subprocess.TimeoutExpired:
-        return _skip(f"{DAEMON_BIN} did not answer within {budget_ms}ms")
+        return _skip(f"{DAEMON_BIN} did not answer within {budget_ms}ms", NO_ANSWER_TIMEOUT)
     except OSError as e:  # noqa: BLE001 — never block the prompt
         return _skip(f"{DAEMON_BIN} could not be run ({type(e).__name__})")
     elapsed_ms = (time.monotonic() - started) * 1000.0
 
-    if proc.returncode != 0 and project and _FLAG_UNKNOWN_PROJECT in (proc.stderr or ""):
-        # An installed binary older than the flag refuses it. Ask it again
-        # without the flag rather than send every prompt of a bound session to
-        # the in-process engine until the binary is rebuilt.
-        retry = list(argv)
-        at = retry.index("-project")
-        del retry[at:at + 2]
+    # An installed binary older than a flag refuses it. Ask it again without
+    # the flag rather than send every prompt to the in-process engine until the
+    # binary is rebuilt. Go names the first flag it does not know, so the
+    # flags are tried in the order the call carries them, and each retry starts
+    # from the call the last one made: a binary missing two is asked a third
+    # time without both.
+    for flag, refusal in (("-embed-budget-ms", _FLAG_UNKNOWN_EMBED_BUDGET),
+                          ("-project", _FLAG_UNKNOWN_PROJECT),
+                          ("-cwd", _FLAG_UNKNOWN_CWD)):
+        if proc.returncode == 0:
+            break
+        at = _daemon_flag_at(argv, flag)
+        if at is None or refusal not in (proc.stderr or ""):
+            continue
+        del argv[at:at + 2]
         try:
-            proc = subprocess.run(retry, capture_output=True, text=True, timeout=budget_ms / 1000.0)
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=budget_ms / 1000.0)
         except (subprocess.TimeoutExpired, OSError) as e:  # noqa: BLE001 — never block the prompt
-            return _skip(f"{DAEMON_BIN} could not be asked again without -project ({type(e).__name__})")
-        elapsed_ms = (time.monotonic() - started) * 1000.0
-    if proc.returncode != 0 and _FLAG_UNKNOWN_CWD in (proc.stderr or ""):
-        retry = list(argv)
-        at = retry.index("-cwd")
-        del retry[at:at + 2]
-        try:
-            proc = subprocess.run(retry, capture_output=True, text=True, timeout=budget_ms / 1000.0)
-        except (subprocess.TimeoutExpired, OSError) as e:  # noqa: BLE001 — never block the prompt
-            return _skip(f"{DAEMON_BIN} could not be asked again without -cwd ({type(e).__name__})")
+            return _skip(
+                f"{DAEMON_BIN} could not be asked again without {flag} ({type(e).__name__})",
+                NO_ANSWER_TIMEOUT if isinstance(e, subprocess.TimeoutExpired) else NO_ANSWER_FAILED)
         elapsed_ms = (time.monotonic() - started) * 1000.0
     if proc.returncode != 0:
         detail = (proc.stderr or "").strip().splitlines()
@@ -3354,11 +3397,36 @@ def _daemon_search(
             "admitted": len(out),
             "matched": payload.get("matched"),
             "mode": effective_mode,
+            # The answer is lexical because the vector missed its budget, as
+            # opposed to there being no model to make one.
+            "vector_late": _DAEMON_VECTOR_LATE_MARK in note,
             # The directory the daemon's paths are relative to: the root its
             # index covers, which the score floor's small-vault count walks.
             "root": str(root) if root is not None else None,
             "note": note,
         })
+    return out
+
+
+def _recall_answer(recall_status: dict, daemon_status: dict) -> dict:
+    """Who answered this recall, for the ledger: the engine, and either how the
+    daemon answered or why it did not. Without it a recall that was cut off and
+    a recall that matched nothing write the same row, and for a month a third
+    of recalls were the first kind while the empty rate counted them as the
+    second."""
+    if recall_status.get("engine") == "daemon":
+        out: dict = {"engine": "daemon",
+                     "mode": daemon_status.get("mode") or "",
+                     "elapsed_ms": int(daemon_status.get("elapsed_ms") or 0)}
+        if daemon_status.get("vector_late"):
+            out["vector_late"] = True
+        return out
+    out = {"engine": recall_status.get("engine") or "none"}
+    if daemon_status.get("no_answer"):
+        out["no_answer"] = daemon_status["no_answer"]
+    if (recall_status.get("lexical") or {}).get("complete") is False:
+        # The in-process walk was cut short and thrown away: nothing was searched.
+        out["searched"] = False
     return out
 
 
@@ -3477,7 +3545,7 @@ def prompt_submit(
     if budget_ms > 0:
         # Ask the daemon first. On a daemon-backed machine it is the only engine
         # that fits an interactive budget at all — this module's own corpus walk
-        # needs ~3170ms against 300ms, and a walk cut short is discarded rather
+        # needs ~3170ms against 600ms, and a walk cut short is discarded rather
         # than ranked, so the in-process path returned nothing on every prompt.
         # When the daemon cannot answer, the engine below runs exactly as it did
         # before, with whatever budget the attempt did not spend.
@@ -3503,13 +3571,14 @@ def prompt_submit(
                 )
             except Exception as e:  # noqa: BLE001 — never block the prompt
                 daemon_status.update(
-                    {"ran": False, "reason": f"{type(e).__name__}: {e}", "engine": "daemon"}
+                    {"ran": False, "reason": f"{type(e).__name__}: {e}", "engine": "daemon",
+                     "no_answer": NO_ANSWER_FAILED}
                 )
                 daemon_results = None
         else:
             daemon_status.update(
                 {"ran": False, "reason": "budget exhausted before the daemon was asked",
-                 "engine": "daemon"}
+                 "engine": "daemon", "no_answer": NO_ANSWER_BUDGET_SPENT}
             )
 
         if daemon_results is not None:
@@ -3647,7 +3716,7 @@ def prompt_submit(
     #
     # `record_recall` is the single call site; the sidecar updates ride with it,
     # batched, so the two files are read and written once each rather than once
-    # per hit under the vault mutex on a 300ms path.
+    # per hit under the vault mutex on a 600ms path.
     served = [(hit["path"], slug) for slug, hit in kept_pairs
               if hit.get("path") in servable_fm]
     asking = canary_asking()
@@ -3658,7 +3727,8 @@ def prompt_submit(
         if not asking:
             _record_recall_event(prompt, loaded_slugs, hits=kept_hits,
                                  drops=daemon_drops or None,
-                                 surface=SURFACE_PROMPT_SUBMIT)
+                                 surface=SURFACE_PROMPT_SUBMIT,
+                                 answer=_recall_answer(recall_status, daemon_status))
     except ImportError:
         pass
     if _record_recall_hit is not None and served:

@@ -120,10 +120,16 @@ func startEmbedder(
 			// and a transient bind collision on the first attempt is common.
 			_ = detail
 		}
+		// Never sleep past the deadline: a caller with a short wait (the prompt
+		// hook's -embed-budget-ms) would otherwise overshoot it by most of a poll.
+		poll := 200 * time.Millisecond
+		if left := time.Until(deadline); left < poll {
+			poll = left
+		}
 		select {
 		case <-ctx.Done():
 			return sup, ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(poll):
 		}
 	}
 	st, detail := sup.State()
