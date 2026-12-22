@@ -33,6 +33,7 @@ _NOT_NEEDED = {
     # health-pass runs these on a development checkout, and run-fast-tier skips
     # a suite whose script is not in the tree.
     "check-wiki.py": "its subject is the repository's wiki",
+    "wiki_config.py": "check-wiki.py's config reader",
     "check-slop.py": "its subject is the repository's wiki",
     "verify-battery-integrity.py": "its subject is the repository's own battery",
     "check-all.sh": "named in messages; a developer runs it",

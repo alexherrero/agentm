@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -115,14 +116,16 @@ class TestRuleRImagesResolve(unittest.TestCase):
 
 class TestInternalsArea(unittest.TestCase):
     """The Internals home is a known folder (rule a), and a user-facing
-    sidebar may not link into the unpublished folders (rule j). The design
-    and Internals sidebars list their own pages."""
+    sidebar may not link into the folders wiki.json marks unpublished (rule j).
+    The design and Internals sidebars list their own pages."""
 
     def _wiki(self, tmp: str, root_sidebar: str) -> Path:
         root = Path(tmp) / "wiki"
         (root / "designs").mkdir(parents=True)
         (root / "internals").mkdir()
         (root / "explanation").mkdir()
+        (root / "wiki.json").write_text(json.dumps({"folders": {
+            "explanation": "user", "designs": "unpublished", "internals": "unpublished"}}))
         (root / "Home.md").write_text("# Home\n")
         (root / "_Sidebar.md").write_text(root_sidebar)
         (root / "explanation" / "Why.md").write_text("# Why\n\nProse.\n")
@@ -160,6 +163,35 @@ class TestInternalsArea(unittest.TestCase):
             (root / "misc").mkdir()
             (root / "misc" / "Stray.md").write_text("# Stray\n")
             self.assertIn("a", [i.rule for i in self._hard(root)])
+
+    def test_with_no_config_every_folder_is_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._wiki(tmp, "[Why](Why)\n[A design](a-design)\n")
+            (root / "wiki.json").unlink()
+            self.assertEqual(self._hard(root), [])
+
+    def test_a_declared_folder_passes_and_its_mode_is_the_page_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._wiki(tmp, "[Why](Why)\n[Setup](Setup)\n")
+            (root / "contributing").mkdir()
+            (root / "contributing" / "Setup.md").write_text("# Setup\n\nProse.\n")
+            self.assertEqual([i.rule for i in self._hard(root)], ["a"])
+            conf = json.loads((root / "wiki.json").read_text())
+            conf["folders"]["contributing"] = "contributor"
+            (root / "wiki.json").write_text(json.dumps(conf))
+            self.assertEqual(self._hard(root), [])
+            conf["folders"]["contributing"] = {"audience": "contributor", "mode": "how-to"}
+            (root / "wiki.json").write_text(json.dumps(conf))
+            self.assertIn("b", [i.rule for i in self._hard(root)])
+
+    def test_an_unusable_config_stops_the_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._wiki(tmp, "[Why](Why)\n")
+            (root / "wiki.json").write_text('{"folders": {"designs": "secret"}}')
+            r = subprocess.run([sys.executable, str(_SCRIPTS / "check-wiki.py"), "--root", str(root)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("audience 'secret'", r.stderr)
 
 
 if __name__ == "__main__":

@@ -20,8 +20,8 @@ name: "[W] Update Wiki"
 #                 show up in a git checkout: raw YAML frontmatter displaying
 #                 above the H1, and tree-relative asset links (images, PDFs)
 #                 404ing once pages are served at flat wiki URLs. The same
-#                 transform drops the unpublished maintainer folders
-#                 (wiki/designs/ and wiki/internals/) and points published
+#                 transform drops the folders wiki/wiki.json marks
+#                 unpublished (designs/ and internals/) and points published
 #                 links into them at the repo source. Then smoke-checks
 #                 the just-published Home page and one rewritten asset URL
 #                 before declaring success.
@@ -36,11 +36,13 @@ on:
       - 'wiki/**'
       - 'scripts/check-wiki.py'
       - 'scripts/wiki_publish_transform.py'
+      - 'scripts/wiki_config.py'
   pull_request:
     paths:
       - 'wiki/**'
       - 'scripts/check-wiki.py'
       - 'scripts/wiki_publish_transform.py'
+      - 'scripts/wiki_config.py'
   workflow_dispatch:
 
 permissions:

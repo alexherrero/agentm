@@ -9,6 +9,7 @@ wiki-sync's own post-publish smoke check (a 404 on the fabricated URL).
 """
 from __future__ import annotations
 
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -77,8 +78,8 @@ class RewriteAssetLinksTests(unittest.TestCase):
 
 
 class UnpublishedFoldersTests(unittest.TestCase):
-    """designs/ and internals/ stay in the repo but never reach the
-    published wiki; a published link into them points at the repo source."""
+    """The folders wiki.json marks unpublished stay in the repo but never reach
+    the published wiki; a published link into them points at the repo source."""
 
     BLOB = "https://github.com/alexherrero/agentm/blob/main/wiki/"
 
@@ -86,6 +87,8 @@ class UnpublishedFoldersTests(unittest.TestCase):
         self._tmp = TemporaryDirectory()
         self.root = Path(self._tmp.name)
         files = {
+            "wiki.json": json.dumps({"folders": {
+                "reference": "user", "designs": "unpublished", "internals": "unpublished"}}),
             "Home.md": "# Home\n\nSee [the personas design](agentm-personas#roster).\n",
             "_Sidebar.md": "[Home](Home)\n",
             "reference/Known-Issues.md": (
@@ -120,6 +123,39 @@ class UnpublishedFoldersTests(unittest.TestCase):
                            for p in self.root.rglob("*") if p.is_file())
         self.assertEqual(published, ["Home.md", "_Sidebar.md",
                                      "reference/Install.md", "reference/Known-Issues.md"])
+
+    def test_the_config_itself_is_not_published(self):
+        self._run()
+        self.assertFalse((self.root / "wiki.json").exists())
+
+    def test_with_no_config_everything_is_published(self):
+        (self.root / "wiki.json").unlink()
+        self._run()
+        self.assertTrue((self.root / "designs/agentm-runner.md").exists())
+        self.assertTrue((self.root / "internals/CI-Gates.md").exists())
+
+    def test_the_flag_wins_over_the_config(self):
+        rc = wpt.main([str(self.root), "--repo", "a/b", "--unpublished", "internals"])
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.root / "designs").exists())
+        self.assertFalse((self.root / "internals").exists())
+
+    def test_an_unusable_config_or_folder_name_changes_nothing(self):
+        def tree():
+            return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        for conf, extra in (("{not json", []), ('{"folders": {"..": "unpublished"}}', []),
+                            ('{"folders": {"designs": "hidden"}}', []),
+                            ('{"folders": {"designs": "user"}}', ["--unpublished", "../x"])):
+            with self.subTest(conf=conf, extra=extra):
+                (self.root / "wiki.json").write_text(conf)
+                before = tree()
+                self.assertEqual(wpt.main([str(self.root), "--repo", "a/b", *extra]), 2)
+                self.assertEqual(tree(), before)
+
+    def test_a_published_sidebar_link_never_means_a_hidden_folders_sidebar(self):
+        (self.root / "Home.md").write_text("[menu](_Sidebar.md)\n")
+        self._run()
+        self.assertEqual((self.root / "Home.md").read_text(), "[menu](_Sidebar.md)\n")
 
     def test_links_into_unpublished_pages_point_at_the_source(self):
         self._run()
