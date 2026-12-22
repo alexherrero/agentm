@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The nightly lesson compile finds its Antigravity model again, and a night when Antigravity fails no longer puts your Claude lessons at risk.
+## [10.25.0] - 2026-12-22
+
+Recall no longer comes back empty when the memory daemon answers late, and its log says who answered. The nightly canary asks the way a real session does, and says when a real session would have missed the card. The nightly lesson compile finds its Antigravity model again, and a night when Antigravity fails no longer puts your Claude lessons at risk.
 
 ### Added
 
