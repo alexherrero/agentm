@@ -52,7 +52,7 @@
 # spawn, and the first capable candidate returns immediately — ~40 ms end to end
 # on a box whose bare `python3` is incapable (bash startup, one failed probe,
 # one successful one), ~25 ms where it is capable. That matters because this
-# runs inside the UserPromptSubmit hook's 300 ms budget. The probe deliberately
+# runs inside the UserPromptSubmit hook's 600 ms budget. The probe deliberately
 # imports nothing beyond `sqlite3`: adding an `import sqlite_vec` to it measured
 # ~28 ms more per capable candidate, which buys a tie-break this resolver
 # doesn't need (see below) at a tenth of the interactive budget.

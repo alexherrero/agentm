@@ -43,8 +43,8 @@ this design adds, and nothing else.
 **Fast path — the hook.** Dual retrieval (FTS5 and dense vectors) → reciprocal
 rank fusion → cross-encoder rerank of the top ~20 → a floor on the
 cross-encoder score → inject the survivors, or inject nothing. Entirely local,
-no network, no LLM call; the budget is 300ms warm and every stage is
-milliseconds. A cross-encoder score is a calibrated relevance judgment in a
+no network, no LLM call; the budget is 600ms warm (300ms until 2026-12-21)
+and every stage is milliseconds. A cross-encoder score is a calibrated relevance judgment in a
 bounded range — the signal a BM25 floor pretends to be and measurably is not.
 
 **Deliberate path — the agent and the background jobs.** The interactive agent
@@ -380,6 +380,21 @@ it.
   — the cross-system findings this design absorbs and corrects.
 
 ## Amendment log
+- **2026-12-21 · The dense arm has its own deadline, and the hook's budget is
+  600ms.** The hook gave the daemon 250ms of 300ms, and a call that ran past it
+  was dropped whole. The dense arm embeds the whole prompt, so a long prompt or
+  two sessions asking at once ran past it: from 2026-11-27 to 2026-12-20 the
+  daemon gave no answer to 900 of 2,892 prompt recalls. `agentmd search` now
+  takes `-embed-budget-ms`. The hook passes 300ms of a 500ms daemon budget,
+  inside a 600ms hook budget. When the query vector misses that deadline the
+  search returns the lexical arm alone, and its note says the vector was late.
+  The Memory design's log of the same date has the measurements.
+  - **Why not only a longer budget.** It moves the cliff and keeps it. With a
+    deadline of its own the dense arm can be late and the answer still comes.
+  - **What is still open.** The ladder's rung 5 bar (p50/p90 under 300ms through
+    the installed hook) was set against the old budget and has not been
+    re-measured. Embedding less of a long prompt would cut the dense arm's
+    cost, and it needs a measured comparison before anyone rules on it.
 - **2026-11-28 · A model server stays in the daemon's process group (task 208,
   A4).** An orphaned `llama-server` was found on 2026-11-27, and the first fix
   gave each child a process group of its own. That made one case worse. launchd

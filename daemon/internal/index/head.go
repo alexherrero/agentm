@@ -27,7 +27,7 @@ import (
 //     operator edits the note, and the index reconciles on a timer. A hit would
 //     carry the summary the note had this morning and say nothing about it.
 //   - **Cheap**, because k is five. Five small reads against a warm page cache
-//     are microseconds on a path that budgets 300ms, and the prompt hook already
+//     are microseconds on a path that budgets 600ms, and the prompt hook already
 //     reads every hit it injects.
 //   - **Small**, because it needs no schema change, no backfill and no reindex —
 //     a migration whose only purpose is to cache something already on disk.

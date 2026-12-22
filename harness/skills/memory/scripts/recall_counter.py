@@ -40,6 +40,24 @@ RETENTION_DAYS = 90.0
 MAX_BYTES = 25 * 1024 * 1024
 
 
+# The fields `record_recall`'s `answer` may add to a row, and the type each is
+# written as.
+_ANSWER_FIELDS = (("engine", str), ("mode", str), ("elapsed_ms", int),
+                  ("vector_late", bool), ("no_answer", str), ("searched", bool))
+
+# `no_answer` codes that mean the daemon was asked, or should have been, and
+# did not answer. `no_terms` is not one: a prompt with nothing to search for
+# was never a question.
+UNANSWERED_CODES = frozenset({"timeout", "not_installed", "budget_spent", "failed"})
+
+
+def unanswered(row: dict) -> bool:
+    """A recall that showed nothing because the search did not run to an
+    answer. It is not an empty recall: nothing was looked for, so nothing can
+    be said about what the vault holds."""
+    return not row.get("hit_count") and row.get("no_answer") in UNANSWERED_CODES
+
+
 def default_history_path() -> Path:
     """The ledger path, overridable via `$AGENTM_RECALL_HISTORY`.
 
@@ -75,6 +93,7 @@ def record_recall(query_text: str, hit_slugs: list[str], *,
                    hits: "list[dict] | None" = None,
                    drops: "dict | None" = None,
                    surface: "str | None" = None,
+                   answer: "dict | None" = None,
                    now: "datetime | None" = None,
                    history_path: "Path | None" = None) -> dict:
     """Append one recall event. Best-effort: a write failure never raises --
@@ -120,6 +139,19 @@ def record_recall(query_text: str, hit_slugs: list[str], *,
         # the extracted terms: those are prompt vocabulary, and this file's
         # contract is a hashed query, never raw text.
         row["drops"] = {k: int(v) for k, v in sorted(drops.items())}
+    if answer:
+        # Who answered, or why nobody did (2026-12-21). `engine` is `daemon`,
+        # `in-process` or `none`. A daemon answer carries `mode` (`hybrid`, or
+        # `lexical` when the dense arm had no vector), `elapsed_ms`, and
+        # `vector_late` when the vector missed its budget. A recall the daemon
+        # did not answer carries `no_answer`, a short code (`timeout`,
+        # `no_terms`, `not_installed`, `budget_spent`, `failed`), and
+        # `searched: false` when the fallback walk was cut short too. Only
+        # these keys are written, as codes, numbers and booleans: a reason's
+        # own words can quote a stderr line, and this file holds no raw text.
+        for key, cast in _ANSWER_FIELDS:
+            if answer.get(key) not in (None, ""):
+                row[key] = cast(answer[key])
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:

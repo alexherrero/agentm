@@ -149,7 +149,7 @@ func (r SweepReport) String() string {
 // Called from `Reconcile` — the daemon's startup pass, its five-minute pass and
 // `agentmd reindex` — and not from `Open`. The check is cheap enough for Open;
 // the work behind it is not, and every one-shot read opens the index too. A
-// `agentmd search` on the prompt-submit hook's 300ms budget would have taken the
+// `agentmd search` on the prompt-submit hook's 600ms budget would have taken the
 // write lock and deleted forty thousand rows on its way to answering a query,
 // the first time anyone searched after an upgrade.
 func (x *Index) SweepOrphans() (SweepReport, error) {

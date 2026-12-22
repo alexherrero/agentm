@@ -501,12 +501,29 @@ def nothing_new(row: dict) -> bool:
             and int((row.get("drops") or {}).get("already_sent", 0) or 0) > 0)
 
 
+# The ledger's `no_answer` codes that mean the search did not run to an answer.
+# `no_terms` is left out: a prompt with nothing to search for was never a
+# question. Kept equal to `recall_counter.UNANSWERED_CODES` by a test.
+UNANSWERED_CODES = frozenset({"timeout", "not_installed", "budget_spent", "failed"})
+
+
+def unanswered(row: dict) -> bool:
+    """A recall that sent nothing because the search was cut off or never ran.
+    Nothing was looked for, so it says nothing about what the vault holds, and
+    counting it as a miss blames the ranking for a deadline. A row from before
+    2026-12-21 carries no reason and cannot be told apart from a miss."""
+    return not row.get("hit_count") and row.get("no_answer") in UNANSWERED_CODES
+
+
 def summarize(ledger_rows: list, injections: list) -> dict:
     hit_counts = [r.get("hit_count", 0) for r in ledger_rows]
-    # Empty rate net of `drops.already_sent`: only a recall that matched nothing
-    # (or whose matches were all filtered for another reason) is a miss.
+    # Empty rate net of `drops.already_sent` and of the recalls nobody answered:
+    # only a recall that searched and matched nothing (or whose matches were all
+    # filtered for another reason) is a miss.
     held_back = sum(1 for r in ledger_rows if nothing_new(r))
-    zero = sum(1 for r in ledger_rows if r.get("hit_count", 0) == 0 and not nothing_new(r))
+    cut_off = [r for r in ledger_rows if unanswered(r)]
+    zero = sum(1 for r in ledger_rows
+               if r.get("hit_count", 0) == 0 and not nothing_new(r) and not unanswered(r))
     ranks = [h.get("rank") for r in ledger_rows for h in (r.get("hits") or [])
              if h.get("rank")]
     stamps = sorted(r["ts"] for r in ledger_rows if r.get("ts"))
@@ -519,6 +536,14 @@ def summarize(ledger_rows: list, injections: list) -> dict:
         "zero_hit": zero,
         "zero_hit_rate": round(zero / len(ledger_rows), 4) if ledger_rows else None,
         "nothing_new": held_back,
+        # Recalls the search never answered, and why. Counted apart from
+        # `zero_hit`, which they used to inflate.
+        "unanswered": len(cut_off),
+        "unanswered_rate": round(len(cut_off) / len(ledger_rows), 4) if ledger_rows else None,
+        "no_answer": dict(sorted(collections.Counter(
+            r["no_answer"] for r in ledger_rows if r.get("no_answer")).items())),
+        # Answered from the words alone because the query vector was late.
+        "vector_late": sum(1 for r in ledger_rows if r.get("vector_late")),
         "hit_count_median": statistics.median(hit_counts) if hit_counts else None,
         "rank_distribution": dict(sorted(collections.Counter(ranks).items())),
         "injections": len(injections),
@@ -565,6 +590,10 @@ def main(argv: list = None) -> int:
     print(f"\nthe ledger ({s['ledger_rows']} recalls)")
     print(f"  surfaced nothing   : {s['zero_hit']} ({s['zero_hit_rate']:.1%})"
           f"  (net of {s['nothing_new']} with nothing new to send)")
+    print(f"  got no answer      : {s['unanswered']} ({s['unanswered_rate']:.1%})"
+          + (f"  ({', '.join(f'{k} {v}' for k, v in s['no_answer'].items())})"
+             if s["no_answer"] else ""))
+    print(f"  words only, vector late: {s['vector_late']}")
     print(f"  median hit count   : {s['hit_count_median']}")
     if s["rank_distribution"]:
         shown = list(s["rank_distribution"].items())[:6]

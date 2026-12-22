@@ -298,7 +298,7 @@ def record_recall_accesses(vault: Path, served, *, today: str | None = None) -> 
 
     Batched because the sidecar is one file: recording five hits one at a time
     read and rewrote it five times, under the vault mutex each time, on a path
-    with a 300ms budget.
+    with a 600ms budget.
 
     **Served, not merely found.** The design's words are "the clock resets on
     any hit served to any surface", and a hit the token budget dropped before

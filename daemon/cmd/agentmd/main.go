@@ -460,6 +460,23 @@ func isAddrInUse(err error) bool {
 // one-shot commands
 // ---------------------------------------------------------------------------
 
+// noteVectorLate is appended to a hybrid search's note when -embed-budget-ms
+// ran out before the query vector arrived. The prompt hook reads the words
+// "was not ready within" to record that the dense arm was late, so they are a
+// contract with recall.py's _DAEMON_VECTOR_LATE_MARK, not prose to reword.
+const noteVectorLate = "the query vector was not ready within %dms"
+
+// joinSearchNotes joins two notes the way the index joins its own.
+func joinSearchNotes(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + "; " + b
+}
+
 func cmdSearch(args []string) error {
 	fs := newFlagSet("search")
 	opts := bindCommon(fs)
@@ -491,6 +508,11 @@ func cmdSearch(args []string) error {
 			"`cli` (the default) is a person searching. `measure` is a pass grading the ranker — the retrieval "+
 			"gate, the scorecards, the verify scripts, the probe — and never touches a clock; without it the "+
 			"gate's 64 nightly questions would hold three hundred notes at day zero forever")
+	embedBudget := fs.Int("embed-budget-ms", 0,
+		"how long `hybrid`'s dense arm may take to produce the query vector, in milliseconds. "+
+			"When the vector is late the search answers from its lexical arm alone and says so in the note, "+
+			"so a caller with a deadline gets the words' answer rather than none. "+
+			"0 (the default) waits as long as it takes")
 	ef := bindEmbedderFlags(fs)
 	rf := bindRerankerFlags(fs)
 	asJSON := fs.Bool("json", false, "emit JSON")
@@ -500,6 +522,9 @@ func cmdSearch(args []string) error {
 	query := strings.Join(fs.Args(), " ")
 	if strings.TrimSpace(query) == "" {
 		return errors.New("usage: agentmd search [flags] <query terms>")
+	}
+	if *embedBudget < 0 {
+		return errors.New("-embed-budget-ms must not be negative")
 	}
 
 	cfg, idx, err := openReadOnly(opts)
@@ -542,6 +567,7 @@ func cmdSearch(args []string) error {
 		Surface: note.NormalizeSurface(*surface)}
 	var ctx context.Context
 	var cancel context.CancelFunc
+	vectorLate := false
 	if innerMode == index.ModeHybrid {
 		ctx, cancel = context.WithCancel(context.Background())
 		defer cancel()
@@ -554,18 +580,41 @@ func cmdSearch(args []string) error {
 		if u := embedderAttachDefault(*ef, cfg); u != "" {
 			ef.url = u
 		}
-		sup, err := startEmbedder(ctx, cfg, *ef, quietLogger(), 3*time.Minute)
-		if err != nil {
+		// A caller with a deadline (the prompt hook) names how long the vector
+		// may take. The clock covers the wait for a warm model and the embedding
+		// both: a model still loading and a model busy with another session's
+		// prompt are the same thing to a caller that has to answer now.
+		wait := 3 * time.Minute
+		embedCtx := ctx
+		if *embedBudget > 0 {
+			wait = time.Duration(*embedBudget) * time.Millisecond
+			var stop context.CancelFunc
+			embedCtx, stop = context.WithTimeout(ctx, wait)
+			defer stop()
+		}
+		sup, err := startEmbedder(ctx, cfg, *ef, quietLogger(), wait)
+		if err != nil && (sup == nil || *embedBudget == 0) {
 			return err
 		}
 		defer sup.Close()
-		q.Vector = embedQuery(ctx, sup, queryEmbedText(query, *question, sup.Model().CtxTokens))
+		if err != nil {
+			// The model was not warm inside the budget.
+			vectorLate = true
+		} else {
+			q.Vector = embedQuery(embedCtx, sup, queryEmbedText(query, *question, sup.Model().CtxTokens))
+			vectorLate = len(q.Vector) == 0 && errors.Is(embedCtx.Err(), context.DeadlineExceeded)
+		}
 		q.EmbedModel = sup.Model().Name
 	}
 
 	out, err := idx.Search(q)
 	if err != nil {
 		return err
+	}
+	if vectorLate {
+		// Search has already said this is the lexical arm alone. This says why,
+		// which is what tells "the model was slow" from "there is no model".
+		out.Note = joinSearchNotes(out.Note, fmt.Sprintf(noteVectorLate, *embedBudget))
 	}
 
 	if rerankRequested {
