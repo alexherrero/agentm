@@ -334,6 +334,20 @@ class TheReading(_Vault):
         self.assertIn("sank 1", lt.describe(s))
         self.assertEqual(self._state(old), "dormant")
 
+    def test_the_operators_own_moves_are_not_the_nights_sinks_or_revivals(self):
+        # #878: a hand edit the night journals as the operator's is not a note
+        # the night sank or lifted.
+        for name, frm, to, actor in (("night-sank", "active", "dormant", "policy"),
+                                     ("hand-sank", "active", "dormant", "operator"),
+                                     ("hand-lifted", "dormant", "active", "operator")):
+            lt.journal_append({"ts": _ago(1) + "T00:00:00+00:00", "rel": f"memory/semantic/{name}.md",
+                               "from": frm, "to": to, "actor": actor, "reason": "r", "run_id": None})
+        s = lt.summarize(self.vault, now=TODAY, rules=self.rules)
+        self.assertEqual([e["rel"] for e in s["entries"]["sank"]], ["memory/semantic/night-sank.md"])
+        self.assertEqual(s["moves"]["revived"], 0)
+        self.assertEqual(s["moves"]["by_operator"], 2)
+        self.assertIn("sank 1, revived 0", lt.describe(s))
+
     def test_the_scorecard_carries_the_line(self):
         self._note("a"); self._note("d", lifecycle="dormant", created=_ago(500))
         reading = corpus_scorecard._lifecycle_reading(self.vault, today=TODAY)
