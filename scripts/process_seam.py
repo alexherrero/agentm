@@ -13,9 +13,9 @@ functions over the DC-7-frozen public memory API:
 R0.9 (agentmEngine#2): a third function, recall_here, was retired — it
 delegated to harness_memory.phase_recall(), which has returned "" for every
 call since the V5-3 vault-backend removal. No live crickets consumer called
-it (crickets' documenter sub-agent uses harness_memory.py's own
-documenter-context CLI verb instead, a separate live surface this retirement
-does not touch).
+it. harness_memory.py's documenter-context verb, dead the same way, followed
+(agentm#814): crickets' wiki plugin finds that context with its own
+wiki_context.py.
 
 Design contract (parent design `v5-4-process-seam`, Locked design calls):
 

@@ -25,9 +25,6 @@ Sub-commands:
                           contract, the CLI verb is the shell shim over it
     append-progress     — append to the active plan's progress log (backend-aware:
                           a task's log in the vault, else the repo-local pair's)
-    documenter-context  — V4 #35: doc-write-time recall bundle (operator conventions
-                          + project decisions + wiki-style) for the documenter
-                          sub-agent + wiki-author skills
 
 Stdlib-only. Cross-platform via pathlib + subprocess. No third-party deps.
 
@@ -51,8 +48,6 @@ Default recall budgets (tokens, approximate by chars/4):
     review     = 4000
     release    = 6000
     bugfix     = 6000
-    documenter = 10000  (V4 #35; raised from 4k after task-5 dogfood +
-                         project-first ordering; HARNESS_RECALL_BUDGET_DOCUMENTER override)
 
 Per-phase recall query templates live in `_RECALL_QUERIES`. Per-phase
 permanence rules live in `_PERMANENT_ONLY_DIRS`.
@@ -101,15 +96,9 @@ class StorageBackendNotInstalledError(RuntimeError):
 # Constants
 # -----------------------------------------------------------------------------
 
-# The six lifecycle phases plus `documenter` — a recall-context pseudo-phase
-# (V4 #35). `documenter` is NOT a lifecycle phase the operator invokes; it's the
-# context-load surface the documenter sub-agent + wiki-author
-# skills consume at doc-write time so they don't re-litigate settled style calls.
-# It rides the same recall machinery (budget env, project-dir scope) as the real
-# phases, which is why it lives in this tuple — `phase_recall("documenter", ...)`
-# must validate.
+# The six lifecycle phases.
 _VALID_PHASES = (
-    "setup", "plan", "work", "review", "release", "bugfix", "documenter",
+    "setup", "plan", "work", "review", "release", "bugfix",
 )
 
 _DEFAULT_BUDGETS = {
@@ -119,14 +108,6 @@ _DEFAULT_BUDGETS = {
     "review": 4000,
     "release": 6000,
     "bugfix": 6000,
-    # V4 #35: documenter-time context budget. Originally 4k (locked DC-3), but
-    # the task-5 dogfood showed 4k truncated away the project decisions + the
-    # doc-relevant conventions (31 always-load entries total ~27k tokens). Raised
-    # to 10k (DC-3 revised 2026-05-28) + the documenter recall now emits project
-    # context FIRST (see phase_recall `project_first`), so the project decisions
-    # always survive the budget and the conventions fill the remainder.
-    # Overrideable via HARNESS_RECALL_BUDGET_DOCUMENTER.
-    "documenter": 10000,
 }
 
 # Phase-specific subdirectory mappings under `projects/<slug>/` (or legacy
@@ -139,13 +120,6 @@ _PHASE_PROJECT_DIRS = {
     "review": (),  # review reads global conventions, not per-project
     "release": ("decisions",),
     "bugfix": ("known-issues",),
-    # V4 #35: documenter-time context. `_index.md` anchors the project; settled
-    # `decisions/` keep the documenter from re-litigating ADR-recorded calls;
-    # `wiki-style/` (optional — graceful-skip if absent) carries per-project doc
-    # conventions (heading shape, page-length norms, mode preferences). Operator
-    # globals from `personal/_always-load/` are not listed here (V5-3: direct
-    # vault reads removed; context via V5-9 MCP memory server).
-    "documenter": ("_index.md", "decisions", "wiki-style"),
 }
 
 # Per-phase recall query templates. Used for the toolkit-side `recall.py query`
@@ -157,7 +131,6 @@ _RECALL_QUERIES = {
     "review": "conventions code review patterns",
     "release": "decisions changelog what-shipped",
     "bugfix": "known-issues gotchas recurring root-cause",
-    "documenter": "documentation conventions decisions wiki style mode",
 }
 
 # Always-load conventions live at personal/_always-load/.
@@ -2087,66 +2060,6 @@ def phase_recall(
 
 
 # -----------------------------------------------------------------------------
-# documenter-context (V4 #35)
-# -----------------------------------------------------------------------------
-
-def _load_md_dir(directory: Path) -> list[dict]:
-    """Return `[{"name": <stem>, "body": <text>}]` for every readable `*.md`
-    under `directory`, sorted by name. Empty list if the dir is absent.
-    Unreadable files are skipped silently (graceful — never raises)."""
-    out: list[dict] = []
-    if not directory.is_dir():
-        return out
-    for path in sorted(directory.glob("*.md")):
-        try:
-            body = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        out.append({"name": path.stem, "body": body})
-    return out
-
-
-def resolve_documenter_context(slug: str) -> Optional[dict]:
-    """Structured documenter-time recall bundle for `slug` (V4 #35).
-
-    V5-3: vault backend removed. Always returns None (vault-unavailable signal)
-    so callers fall back to repo-local context. Context is provided by the
-    V5-9 MCP memory server.
-    """
-    return None
-
-
-def documenter_context(slug: str, *, budget: Optional[int] = None, fmt: str = "text") -> tuple[str, int]:
-    """Render the documenter-context bundle for `slug`; return `(output, exit_code)`.
-
-    Exit-code contract (per V4 #35 plan task 2):
-
-    - ``1`` — vault unavailable. Output is empty.
-    - ``2`` — vault reachable but `slug` not registered. Output still carries any
-      operator-global conventions (text via `phase_recall`, or the JSON bundle);
-      the non-zero code tells the caller the *project-specific* context was absent
-      so it can layer repo-local fallback on top.
-    - ``0`` — success; bundle rendered.
-
-    `fmt="text"` reuses `phase_recall("documenter", ...)` for the flat markdown
-    rendering (so the documenter sub-agent gets the same shape every other phase
-    emits). `fmt="json"` emits `resolve_documenter_context()`'s structured dict.
-    """
-    bundle = resolve_documenter_context(slug)
-    if bundle is None:
-        return "", 1
-
-    if fmt == "json":
-        output = json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"
-    else:
-        # project_first=True (V4 #35 task-5 dogfood fix): emit project decisions
-        # before always-load so they survive the budget when conventions are many.
-        output = phase_recall("documenter", slug, budget=budget, project_first=True)
-
-    return output, (0 if bundle["registered"] else 2)
-
-
-# -----------------------------------------------------------------------------
 # offer-save
 # -----------------------------------------------------------------------------
 
@@ -2555,23 +2468,6 @@ def _build_parser() -> argparse.ArgumentParser:
              "active-plan binding is printed, since a binding lives in a checkout",
     )
 
-    # documenter-context (V4 #35): doc-write-time recall bundle for the
-    # documenter sub-agent + wiki-author skills. Composes
-    # `recall` under the hood with phase=documenter; one subcommand for all
-    # three primitives (locked design call #2 — not three separate verbs).
-    p_dc = sub.add_parser(
-        "documenter-context",
-        help="emit doc-write-time recall bundle (operator conventions + project decisions)",
-    )
-    p_dc.add_argument("--slug", required=True,
-                      help="project slug whose context to load")
-    p_dc.add_argument("--budget", type=int, default=None,
-                      help="recall budget in tokens (default: "
-                           "HARNESS_RECALL_BUDGET_DOCUMENTER env or 4000)")
-    p_dc.add_argument("--format", dest="fmt", choices=("text", "json"), default="text",
-                      help="output format: flat markdown (text, default) or "
-                           "structured JSON for programmatic callers")
-
     return parser
 
 
@@ -2839,13 +2735,6 @@ def _main(argv: Optional[list[str]] = None) -> int:
         except ActivePlanError:
             pass  # graceful-skip: marker unreadable
         return 0
-
-    if args.cmd == "documenter-context":
-        # V4 #35: rc 0 = bundle; rc 1 = vault unavailable; rc 2 = slug not registered.
-        output, rc = documenter_context(args.slug, budget=args.budget, fmt=args.fmt)
-        if output:
-            sys.stdout.write(output)
-        return rc
 
     # argparse should prevent this branch.
     return 2
