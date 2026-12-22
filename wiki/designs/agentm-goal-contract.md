@@ -87,7 +87,7 @@ The host loop pursues the objective but is blind to whether the success check is
 - **The done-check is uneditable by the running agent.** The running agent reads the success criterion and cannot rewrite it — the same rule that forbids a runner editing a test to make it pass.
 - **Completion routes through `/review`.** A goal reports done only after a cold [Reviewer](agentm-personas) sub-agent confirms it.
 
-The done-check binds the runner; the cold `/review` rides the persona-activation sub-agent dispatch. Until that chain ships, both are a design contract the runner build must honor, not yet a runtime guard — except for the Decide step itself (loop step 7 below), which now enforces both invariants mechanically in isolation, and now has a real caller in the N1 overnight sequence (`scripts/control_plane/n1_run.py`): see the amendment log.
+The done-check binds the runner; the cold `/review` rides the persona-activation sub-agent dispatch. Until that chain ships, both are a design contract the runner build must honor, not yet a runtime guard — except for the Decide step itself (loop step 7 below), which `scripts/goal_contract.py` enforces mechanically in isolation. Nothing calls it today: see the amendment log.
 
 ### The boundary
 
@@ -149,6 +149,8 @@ The done-check binds the runner; the cold `/review` rides the persona-activation
 ## Amendment log
 
 *Newest first. Collapses to one ≤2-paragraph entry at finalization; git holds the granular history.*
+
+- **2026-12-22 — the Decide step has no caller again (agentm task 238, issue #838).** Its one caller, the N1 overnight sequence, is retired with the rest of the [control plane's dispatch half](agentm-autonomy.md). `scripts/goal_contract.py` and its tests stay as the engine of the parked `/goal` idea. *Why not remove it too:* it is this design's one built piece, and the ruling kept it. *Re-audit trigger:* a host loop or runner job that is about to decide `done` for itself wires it in.
 
 - **2026-07-14 — the Decide step gets its first real caller: the N1 overnight sequence (proving-ledger item 19).** `scripts/control_plane/n1_run.py`'s `run_n1_sequence()` now consults `goal_contract.decide()` for the run's own done determination instead of leaving it unstated. When `N1Config.done_check_path` is set, the done-check is fingerprinted before dispatch runs (goal start) and re-checked at decide time (after dispatch); dispatch returncodes stand in for `gates_green`; `cold_review_confirmed` defaults to `False` and must come from an actual external confirmation, never derived from the run itself. `report.decision` carries the result (`None` when no done-check is configured — no contract, no guess). A new CLI surface (`--done-check`, `--cold-review-confirmed`) makes this reachable from an unattended overnight invocation, not just from a test. Verified by six new tests in `scripts/control_plane/test_n1_run.py`, including one that simulates a running dispatcher weakening its own done-check mid-run and confirms `decide()` still refuses it (`needs-operator-decision`, not `done`) even with green dispatch and `cold_review_confirmed=True`. **Still not wired:** the other six loop steps (limit check, safety pre-check, plan/act, verify, persist) and the actual cold-`/review` sub-agent dispatch that would produce a real `cold_review_confirmed` signal — this closes the "no caller" gap only, not the full seven-step loop.
 

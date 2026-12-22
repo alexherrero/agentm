@@ -8,9 +8,9 @@ out — with the spend attached.").
 Spend attached is the rollup's per-plan total (`by_plan.cost_usd`) -- there
 is no narrower per-run-instance spend slice at this layer today (a plan can
 span more than one run/session, and nothing yet stamps a shared run
-identifier across a single overnight stretch's events). If
-`PLAN-autonomy-control-plane` introduces such an identifier, this module's
-`spend_usd` field is the one to repoint at it.
+identifier across a single overnight stretch's events). If such an
+identifier arrives, this module's `spend_usd` field is the one to repoint
+at it.
 """
 from __future__ import annotations
 

@@ -205,8 +205,7 @@ class TheCallers(Hosts):
         root = HERE.parent
         files = ["scripts/backend_selection.py", "scripts/docs_drift_job.py",
                  "scripts/machinery_doctor.py", "scripts/runner/aggregator.py",
-                 "harness/skills/console/scripts/console.py",
-                 *(f"scripts/control_plane/{n}.py" for n in ("board_sync", "dispatch", "grade", "handoff"))]
+                 "harness/skills/console/scripts/console.py"]
         for rel in files:
             text = (root / rel).read_text(encoding="utf-8")
             with self.subTest(file=rel):
