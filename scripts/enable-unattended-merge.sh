@@ -9,8 +9,7 @@
 #   `Bash(gh pr merge:*)` from your `ask`/`deny` lists and adds it to `allow`.
 #   That's a deliberate, informed choice about your own machine, so it only
 #   happens when you run it yourself. agentm's installer deliberately never
-#   touches the global permission surface, and its doctor only *detects* the
-#   gap (machinery_doctor.py's unattended-merge-gate check) and points here.
+#   touches the global permission surface.
 #
 #   The mechanical reason it's a *move*, not just an append: Claude Code
 #   resolves permissions deny > ask > allow, so an `ask` entry beats any

@@ -5,9 +5,8 @@
 
 This module only produces the tidy stop -- it never resumes a run itself
 ("a loop that ate one window would simply eat the next one at reset"). The
-rate-limit *detection* that triggers a park is the caller's concern (an
-overnight-run driver, built by `PLAN-autonomy-control-plane`); this module
-is what that caller invokes once it has detected one.
+rate-limit *detection* that triggers a park is the caller's concern; this
+module is what a caller invokes once it has detected one.
 
 Writes two things:
   - a JSON state file on disk (`<park_dir>/<plan>-park-state.json`) --

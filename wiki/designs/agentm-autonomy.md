@@ -23,7 +23,9 @@ Multi-session autonomy only works if you can see what it cost and what it produc
 
 This design evolves the budget-governor draft from the Autonomy arc's front-load. The governor paired a spend ledger with enforcement — budget envelopes, spawn denial, an automatic kill path. At review the design kept the ledger and let the host carry the enforcement: on a subscription plan the window rate limit already bounds a runaway, it resets on its own, and the harness's recoverability doctrine files recoverable outcomes under proceed-with-announcement. The arc's standing lock — an orchestrator blind to cost repeats the runaway-token incident at machine speed — is retired by making cost visible: the Mythos fleet failed because no estimate was ever put in front of the operator, and the ledger, the announcements, and the console close exactly that gap.
 
-The evolution also re-formed the ledger's home. The session-cost capture that shipped in crickets' Wave D writes markdown into the Obsidian vault; this design moves telemetry to a device-local event log built for machine records, and the vault keeps the human-facing digest notes. The capability audit's findings carry forward: the substrate decision (resolved to Agent View by `PLAN-autonomy-control-plane`'s opening task — see Risks) and attribution tags are stamped by the harness itself, since the audit confirmed no host carries a plan field for us.
+The evolution also re-formed the ledger's home. The session-cost capture that shipped in crickets' Wave D writes markdown into the Obsidian vault; this design moves telemetry to a device-local event log built for machine records, and the vault keeps the human-facing digest notes. The capability audit's findings carry forward: the harness stamps attribution tags itself, since the audit confirmed no host carries a plan field for us.
+
+The arc also built a dispatch half: a control plane that started unattended work as Agent View background sessions (`claude --bg`), driven by a nightly job, N1. It is retired (2026-12-22, see the amendment log). Unattended work runs as scheduled local Claude Code sessions, the ordinary session kind, and agentm dispatches nothing of its own.
 
 ## Overview
 
@@ -31,7 +33,7 @@ Sessions and hooks append small JSON records to a monthly log file on the device
 
 The whole read path is deterministic. The one AI touch is a scheduled analysis pass that writes its findings into the store as another dated artifact; the page renders whatever the store holds, the same way every time.
 
-An unattended run announces its spawns with cost estimates, parks tidily if the window runs out, and ends with a morning report naming what it did, what it spent, and why it ended. The launch-time authorization grade a run states is a control-plane concern (below), recorded here only as one field on its `run-start` event.
+An unattended run announces its spawns with cost estimates. Two tools, run by hand, cover a run that stops: one parks it tidily when the window runs out, and one reports what it spent and why it ended.
 
 ## Design
 
@@ -48,7 +50,7 @@ One JSON line per event, appended to `~/.agentm/telemetry/events-YYYYMM.jsonl` �
 
 A `session-cost` event is one session's lifetime snapshot for one model, re-emitted on each turn. Since crickets `tokens` 0.11.0 it also carries `by_day` (its cost split by the day of each message's own timestamp), and a sub-agent has its own event: `session_id` the agent, `parent_id` the session it ran under, plus `agent_type`. Events written earlier have none of these, and every reader treats them as optional.
 
-Every line carries `device` and `schema_version` from day one — if a second machine ever joins, the aggregator merges logs by device id, and a cheap field now saves a migration later. The harness stamps the plan and task tags at write time from its own active-plan marker and dispatch context. A `run-start` line also records the authorization grade the run was launched under, so the console and the morning report can show what authority it claimed — the grade policy itself lives with the control-plane plan.
+Every line carries `device` and `schema_version` from day one — if a second machine ever joins, the aggregator merges logs by device id, and a cheap field now saves a migration later. The harness stamps the plan and task tags at write time from the worktree's `.harness/active-plan` and `.harness/active-task` markers. Only the retired dispatcher wrote the task marker, so a new event carries a task tag only if something else writes it. The `run-start` event and its authorization grade went with the dispatcher; older lines in the log keep theirs.
 
 ### The rollup
 
@@ -87,7 +89,7 @@ Together these channels make the delivery-discipline value-gate real: notify-wor
 
 ### When the window runs out
 
-The window is the backstop, so hitting it should be tidy. When rate-limit errors arrive mid-run, the run parks: state written to disk, progress recorded, and a park note saying where it stopped, when, and the exact command to resume. Morning resume is one paste, by the operator — a run never resumes itself, because a loop that ate one window would simply eat the next one at reset. The morning report names why the run ended — plan finished, gates green, an escalation parked, or the window ran out — with the spend attached.
+The window is the backstop, so hitting it should be tidy. When rate-limit errors arrive mid-run, the run can park (`window_park.py`; nothing calls it on its own): state written to disk, progress recorded, and a park note saying where it stopped, when, and the exact command to resume. Morning resume is one paste, by the operator — a run never resumes itself, because a loop that ate one window would simply eat the next one at reset. The morning report (`morning_report.py`) names why a run ended — plan finished, gates green, an escalation parked, or the window ran out — with the spend attached.
 
 ### The fan-out gate's advisory role
 
@@ -108,7 +110,7 @@ In an interactive session the gate keeps its shipped behavior: it asks the opera
 - **The runner** — hosts the aggregator and digest jobs as scheduled tasks.
 - **The health dashboard** — the pattern (and scorecard machinery) the console page reuses.
 - **The harness's active-plan marker** — the attribution source the event writer stamps tags from.
-- **The capability audit** (`agent-teams-audit.md`, vault `_harness/designs/post-ag-frontload/`) — the substrate decision it reserved stays with the control-plane plan; its plan-binding finding is answered here by harness-side stamping.
+- **The capability audit** (`agent-teams-audit.md`, vault `_harness/designs/post-ag-frontload/`) — its plan-binding finding is answered here by harness-side stamping.
 
 ## Migrations
 
@@ -124,20 +126,22 @@ In an interactive session the gate keeps its shipped behavior: it asks the opera
 - **The ledger is an estimate.** The hosts expose no quota API, so accounting works from local transcripts and dispatch announcements, and undercounts mid-session burn. Re-audit trigger: undercount beyond 15% of observable reality moves estimation to transcript-tail sampling.
 - **An overnight loop can burn the rest of a window before anyone sees it.** Accepted at review: the loss is bounded, the window resets, and the morning report shows what happened.
 - **Enforcement reopens if auto-refilling metered spend ever arrives** — a plan change or an API-keyed fleet. The question reopens from this design's record; until then it stays closed.
-- **The substrate choice is resolved: Agent View.** Decided at `PLAN-autonomy-control-plane`'s opening task (2026-07-08), live-verified against Claude Code 2.1.193 (no drift from the capability audit's own baseline). Agent Teams was rejected — one team per session, no nested teams, and no session resumption at all for in-process teammates, all disqualifying for an unattended overnight fleet. Agent View's background sessions (`claude --bg` / `claude agents`) are process-supervised, survive machine sleep and restart, auto-isolate into worktrees, and (as of v2.1.198) auto-commit/push/open a draft PR on completion. See the amendment log for the full record.
+- **agentm has no dispatcher.** The substrate choice (Agent View over Agent Teams, 2026-07-08) was retired with the dispatcher it served. Work that needs to run unattended uses the host's scheduled sessions. A future dispatcher would make that choice again against the host as it then stands.
 - **The Antigravity half of the capability audit rests on third-party coverage.** Re-run it when Google's own docs come up.
 - **The shared dashboard needs a publish gate designed at pickup**: aggregates only, personal detail scrubbed, access locked down.
 - **Email delivery is decided: a once-daily, opt-in, first-party mail path** (see Design → Delivery), resolving the earlier deferral. The connector is the operator's own SMTP or on-device mail agent, never a third-party push relay; unconfigured, it graceful-skips.
-- **The Design section is now as-built, not pending.** The event log, the rollup, the console, and the digest ladder all shipped — `PLAN-observability-ledger` (the aggregator) and `PLAN-observability-console` (the dashboard, digest ladder, park artifact, morning report) both landed, and the control-plane plan wired dispatch + the launch-time grade statement on top. See the amendment log for the shipped detail and the real N1 acceptance run. What's still genuinely open is narrower: the shared/published dashboard (named above), email delivery (named above), and the Antigravity half of the capability audit.
+- **The Design section is now as-built, not pending.** The event log, the rollup, the console, and the digest ladder all shipped — `PLAN-observability-ledger` (the aggregator) and `PLAN-observability-console` (the dashboard, digest ladder, park artifact, morning report) both landed. The control plane's dispatch half that was built on top is retired. What's still genuinely open is narrower: the shared/published dashboard (named above), email delivery (named above), and the Antigravity half of the capability audit.
 
 ## References
 
 - Code: `session_cost_writer.py` · `session_cost_reader.py` · `analyzer.py` · `fanout_cost_gate.py` (crickets `src/tokens/`) · the health dashboard (`scripts/health/`)
 - Designs: [token-audit](https://github.com/alexherrero/crickets/wiki/crickets-token-audit) · [memory index](agentm-memory-index.md) · [model + effort routing](agentm-model-effort-routing.md) · the [HLD](agentm-hld.md) this seeds under
 - Predecessor: `BUDGET-GOVERNOR-DESIGN-DRAFT.md` (v1 + v2, both superseded 2026-07-07, vault `_harness/designs/post-ag-frontload/`) · `agent-teams-audit.md` (the capability audit, same directory)
-- Built by: `PLAN-observability-ledger` → `PLAN-observability-console` → `PLAN-autonomy-control-plane` (carries the launch-time grade statement + substrate decision) → `PLAN-board-tracking-model` (gated on the control-plane plan's first real team run) — staged in the vault `_harness/queued-plans/`
+- Built by: `PLAN-observability-ledger` → `PLAN-observability-console` → `PLAN-autonomy-control-plane` (its dispatch half since retired) → `PLAN-board-tracking-model` (gated on the control-plane plan's first real team run) — staged in the vault `_harness/queued-plans/`
 
 ## Amendment log
+
+**2026-12-22 — the control plane's dispatch half is retired (agentm task 238, issue #838; the operator's ruling of 2026-10-02).** *What changed:* `scripts/control_plane/` (`n1_run`, `dispatch`, `board_sync`, `handoff`, `grade`; `n1_run` was the only caller of the last four), the `n1-overnight` job template, the doctor's `unattended-merge-gate` row, the dark-checks entry and the Agent View tutorial are removed. With them go the Agent View substrate choice, the `run-start` event and its authorization grade, and the one writer of the active-task marker. The telemetry ledger, rollup, console, digests, park note and morning report stay. `goal_contract.py` stays for the parked `/goal` idea ([goal contract](agentm-goal-contract.md)). `scripts/enable-unattended-merge.sh` stays as an opt-in the user runs by hand; the doctor no longer points to it. *Why:* N1 was proven only for prompts with no sub-agents (a `--bg` session hung when a sub-agent finished, proving-ledger item 19), its work-items file stayed empty, and it fired 68 nights at $0. Unattended work now runs as scheduled local Claude Code sessions. *Why not keep it parked:* a dispatcher nobody uses still shipped a template, a doctor row, a tutorial and a design section that read as live, and every nightly report carried a $0 line for it. *Re-audit trigger:* unattended work that scheduled sessions cannot do, such as a fan-out across many sessions from one job.
 
 **2026-12-11 — spend by period, and sub-agents counted (agentm task 222, finding U4).** `parent_id` was null in all 22,466 events, so sub-agent spend was missing (8.07% of the 14 days to 2026-12-11), and "$6,740" summed each session's latest lifetime snapshot, booking spend back to September into a session's last month; snapshots before 2026-11-28 also counted streamed lines more than once. crickets `tokens` 0.11.0 now writes sub-agent events and `by_day`; the aggregator builds a `by_day` table from them and the digests show the sub-agent share; the console labels its total as lifetime. Reading transcripts, Nov 1 to Dec 11 comes to $5,306 ($4,789 main, $517 sub-agents) against the audit's $5,251. *Why not a backfill of the old events:* it rewrites live history, left as a follow-up. *Why not split a legacy event's lifetime total across days:* any split is a guess; it stays out of `by_day`. *Re-audit trigger:* `by_day` still empty a week after the tokens release, or a backfill run.
 

@@ -145,7 +145,7 @@ class TestNothingIsMissing(_Package):
 
     def test_every_import_of_ours_is_packaged(self) -> None:
         ours = {PurePosixPath(p).stem for ps in self.repo_files().values() for p in ps if p.endswith(".py")}
-        have = {PurePosixPath(n).stem for n in self.names if n.endswith(".py")} | {"runner", "health", "control_plane"}
+        have = {PurePosixPath(n).stem for n in self.names if n.endswith(".py")} | {"runner", "health"}
         for n in sorted(n for n in self.names if n.endswith(".py")):
             tree = ast.parse((self.tree / n).read_text(encoding="utf-8"))
             for node in ast.walk(tree):
@@ -221,7 +221,7 @@ class TestNothingIsMissing(_Package):
         def load(n: str) -> str:
             path = PurePosixPath(n)
             # A package's module is imported by the dotted name it runs under.
-            name = f"{path.parent.name}.{path.stem}" if path.parent.name in ("runner", "control_plane") else path.stem
+            name = f"{path.parent.name}.{path.stem}" if path.parent.name == "runner" else path.stem
             r = subprocess.run([sys.executable, "-c", script, str(self.tree / n), name], capture_output=True, text=True,
                                env=env, cwd=home, timeout=120)
             return "" if r.returncode == 0 else f"{n}: {r.stderr.strip().splitlines()[-1]}"

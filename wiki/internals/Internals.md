@@ -64,7 +64,6 @@ The publish step drops `wiki/designs/` and `wiki/internals/` before it writes th
 | [Try a change before it is released](Develop-And-Release.md) | A dev session in one folder, then a release candidate, before the installed copy changes. |
 | [Tune auto-orchestration](Tune-Auto-Orchestration.md) | Toggles and thresholds behind the session-start briefing and the post-phase dispatch. |
 | [Tune the archive](Tune-The-Archive.md) | Understand what ages a memory, where the thresholds and the cap live, and how to archive or revive one. |
-| [Tutorial 2 — Your first Agent View dispatch](02-First-Agent-View-Dispatch.md) | The one-time auth setup a new machine needs before background dispatch works. |
 | [Use AgentMemory in any agent](Use-AgentMemory-In-Any-Agent.md) | Read the vault from Claude.ai, Gemini, or Antigravity. |
 | [Use auto-context in harness phases](Use-Auto-Context-In-Harness-Phases.md) | Recall budgets, save modes, thresholds per phase. |
 | [Use the daily calendar](Use-The-Daily-Calendar.md) | Record a diary line or facet entry for today, and correct one logged wrong on a closed day. |

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - **`harness_memory.py documenter-context`**, which has failed on every call since V5-3 (#814). Its only callers, crickets' `wiki-author` and documenter, now find the voice lessons and project designs themselves, from crickets' `wiki` 1.2.6. An older crickets still calls it, gets a usage error, and carries on with the repo's own conventions as it did before. The `documenter` recall phase and `HARNESS_RECALL_BUDGET_DOCUMENTER` go with it.
+- **The N1 night shift is gone** (#838). The `claude --bg` dispatcher (`scripts/control_plane/`), the `n1-overnight` job template, the doctor's `unattended-merge-gate` row and the Agent View tutorial are removed. Unattended work runs as scheduled local Claude Code sessions. `scripts/enable-unattended-merge.sh` stays as an opt-in you run by hand. If you registered `n1-overnight` yourself, remove its manifest from your runner's jobs folder.
 
 ## [10.25.0] - 2026-12-22
 

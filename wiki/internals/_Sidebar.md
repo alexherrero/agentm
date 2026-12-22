@@ -43,7 +43,6 @@
 - [Use AgentMemory in any agent](Use-AgentMemory-In-Any-Agent)
 - [Use auto-context in harness phases](Use-Auto-Context-In-Harness-Phases)
 - [Use the daily calendar](Use-The-Daily-Calendar)
-- [Tutorial 2 — Your first Agent View dispatch](02-First-Agent-View-Dispatch)
 
 #### Reference
 - [AgentMemory context payload reference](AgentMemory-Context-Payload)
