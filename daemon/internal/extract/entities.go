@@ -323,6 +323,11 @@ func releaseRepo(line string, start, end int, lineRepos map[string]bool, foreign
 	at := start
 	for i := 0; i < 2; i++ {
 		raw, from := wordBeforeAt(line, at)
+		// A full stop after the word ends its sentence: what comes before it
+		// says nothing about whose version this is (#887).
+		if strings.HasSuffix(strings.TrimRight(line[from:at], " \t[(*`\""), ".") {
+			break
+		}
 		at = from
 		word := possessive(strings.ToLower(strings.Trim(raw, "-_")))
 		switch {

@@ -242,3 +242,20 @@ func TestThePromptOffersTheProblemFieldOutsideTheHash(t *testing.T) {
 			"re-owes the deep pass to every card")
 	}
 }
+
+// A project record is never renamed, so the shape of the slug a model proposes
+// for one is nothing to refuse the judgment over (#824). Anywhere else the
+// shape still holds.
+func TestAProjectRecordsSlugIsNotHeldToTheFilenameShape(t *testing.T) {
+	r := good()
+	r.Slug = "roadmap-research-R01-retrieval-and-knowledge-graph"
+	body := encode(t, r)
+	rec := Request{Rel: "projects/agentm/research/R01-retrieval.md"}
+	if err := testSchema().Check(context.Background(), rec, body); err != nil {
+		t.Errorf("a record's judgment was refused over its unused slug: %v", err)
+	}
+	card := Request{Rel: "memory/semantic/a.md"}
+	if err := testSchema().Check(context.Background(), card, body); !errors.Is(err, ErrNotEligible) {
+		t.Errorf("a card's malformed slug passed: %v", err)
+	}
+}

@@ -426,7 +426,9 @@ def policy_pass(vault: "Path | str", *, now=None, rules=None, cap: int = DEMOTIO
 def summarize(vault: "Path | str", *, now: "str | None" = None, window_days: int = 7, rules=None,
               journal: "Path | str | None" = None) -> dict:
     """Populations per state, and the journal's last `window_days`: sank,
-    revived, archived, purged — the digest's section and the scorecard's line."""
+    revived, archived, purged — the digest's section and the scorecard's line.
+    A sink or a revival the operator made is theirs, not the night's, and is
+    counted apart under `by_operator` (#878)."""
     vault = Path(vault)
     if isinstance(now, _dt.datetime):
         today = now.date()
@@ -439,12 +441,15 @@ def summarize(vault: "Path | str", *, now: "str | None" = None, window_days: int
         pops[state] = pops.get(state, 0) + 1
     since = (today - _dt.timedelta(days=window_days)).isoformat()
     recent = journal_entries(since=since, path=journal)
-    moves = {"sank": [], "revived": [], "archived": [], "purged": [], "other": []}
+    moves = {"sank": [], "revived": [], "archived": [], "purged": [], "by_operator": [], "other": []}
     for e in recent:
         to, frm = e.get("to"), e.get("from")
-        if to == "dormant":
+        sink, revival = to == "dormant", to == "active" and frm == "dormant"
+        if (sink or revival) and e.get("actor") == "operator":
+            moves["by_operator"].append(e)
+        elif sink:
             moves["sank"].append(e)
-        elif to == "active" and frm == "dormant":
+        elif revival:
             moves["revived"].append(e)
         elif to == "archived":
             moves["archived"].append(e)
