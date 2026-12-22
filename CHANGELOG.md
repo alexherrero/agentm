@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The nightly lesson compile finds its Antigravity model again, and a night when Antigravity fails no longer puts your Claude lessons at risk.
+
+### Added
+
+- **The doctor and the morning headline say when Antigravity digests fail.** A new doctor row, `antigravity-digests`, warns from the first failed night and gives the number of nights in a row and the reason. The morning headline carries the same count.
+- **The doctor warns before a job is parked.** A scheduled job that has failed five times in a row now shows as a warning, with how many more failures will stop it. Before, the row said nothing until the job had stopped.
+
+### Changed
+
+- **A failed Antigravity half no longer fails the whole lesson compile.** The job exits 0 when its Claude half ran, so the runner can't stop your Claude lessons because of an Antigravity fault.
+- **Antigravity digests use Gemini Helium first,** then Hydrogen, then Flash. The digest prompt now says to use no tools and how long the model has.
+
+### Fixed
+
+- **Antigravity digests stopped when Antigravity dropped version numbers from its model names.** "Gemini 4 Hydrogen (Medium)" became "Gemini Hydrogen (Medium)", and the compile no longer recognised it. It reads both forms now, and when it finds no model it fits, the reason names the ones Antigravity does offer.
+
 ## [10.24.1] - 2026-12-20
 
 The nightly canary now gives its test card an embedding before it asks for it, so a healthy night passes instead of stopping at the ask.

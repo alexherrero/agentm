@@ -35,7 +35,9 @@ enabled: true
 # Runs from `scripts/` as cwd, with MEMORY_ROOT exported by the runner. Sonnet
 # through `claude -p` from a scratch folder, hooks off, no tools; Antigravity
 # slices are digested through `agy -p` by a model `agy models` serves (the
-# newest medium Hydrogen, else Flash; none is the night's `agy_error`) and
+# newest medium Helium, else Hydrogen, else Flash; none is the night's
+# `agy_error`, which leaves the exit 0 so it cannot park the Claude half: the
+# doctor's `antigravity-digests` row and the morning headline say it) and
 # stay in a dry report until `agentm_config.py --lesson-compile-agy-enabled true`. The last
 # line printed is a JSON object carrying `total_cost_usd`. To see what it would
 # write without writing anything:

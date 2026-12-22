@@ -1458,14 +1458,56 @@ class TestAntigravity(_Base):
     def test_the_digest_model_is_the_newest_hydrogen_at_medium(self) -> None:
         self.assertEqual(lc.choose_agy_model(self.models(self.SERVED)), ("Gemini 4 Hydrogen (Medium)", ""))
 
-    def test_flash_is_the_second_choice(self) -> None:
+    # What agy 1.6.1 prints: no version in the display name.
+    UNVERSIONED = ("gemini-4-neon-medium\tGemini Neon (Medium)\n"
+                   "gemini-helium-high\tGemini Helium (High)\n"
+                   "gemini-helium-medium\tGemini Helium (Medium)\n"
+                   "gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)\n"
+                   "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n")
+
+    def test_names_without_a_version_pick_helium(self) -> None:
+        self.assertEqual(lc.choose_agy_model(self.models(self.UNVERSIONED)), ("Gemini Helium (Medium)", ""))
+
+    def test_a_name_without_a_version_is_newer_than_one_with(self) -> None:
+        old, new = "old\tGemini 4 Hydrogen (Medium)\n", "new\tGemini Hydrogen (Medium)\n"
+        for listing in (old + new, new + old):
+            self.assertEqual(lc.choose_agy_model(self.models(listing)), ("Gemini Hydrogen (Medium)", ""))
+
+    def test_a_renamed_list_still_says_what_agy_serves(self) -> None:
+        """The next rename: no row fits the pattern, and the reason shows the new names."""
+        model, why = lc.choose_agy_model(self.models("x\tGemini-Helium, medium effort\ny\tGemini-Helium, high\n"))
+        self.assertEqual(model, "")
+        self.assertIn("one it serves: Gemini-Helium, medium effort", why)
+        self.assertNotIn("high", why)
+
+    def test_the_digest_prompt_states_its_limits(self) -> None:
+        self.assertIn("Use no tools", lc.AGY_DIGEST_PROMPT)
+        self.assertIn(f"You have {lc.AGY_TIMEOUT_SEC} seconds", lc.AGY_DIGEST_PROMPT)
+
+    # ── the Antigravity half's own streak (task 235) ──
+
+    def test_failed_nights_count_back_to_the_last_digest(self) -> None:
+        def run(day, error="", digests=0):
+            return {"at": f"{day}T10:00:00+00:00", "backlog": {"day": day}, "agy_error": error,
+                    "agy_digests": digests}
+        runs = [run("2026-12-16", "old outage"), run("2026-12-17", digests=2),
+                run("2026-12-18", "first"), run("2026-12-19"), run("2026-12-20", "again"),
+                run("2026-12-20", "newest")]
+        self.assertEqual(lc.agy_failed_nights(runs), {
+            "nights": 2, "reason": "newest", "since": "2026-12-18", "last_digest": "2026-12-17"},
+            "a quiet night neither ends nor adds to the streak, and one day is one night")
+        self.assertEqual(lc.agy_failed_nights(runs + [run("2026-12-21", digests=13)])["nights"], 0)
+        self.assertEqual(lc.agy_failed_nights([]), {"nights": 0, "reason": "", "since": "", "last_digest": ""})
+
+    def test_flash_is_the_last_choice(self) -> None:
         listing = "gemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-3.9-flash-medium\tGemini 3.9 Flash (Medium)\n"
         self.assertEqual(lc.choose_agy_model(self.models(listing)), ("Gemini 3.9 Flash (Medium)", ""))
 
     def test_no_fitting_model_is_a_reason_not_a_fallback(self) -> None:
         model, why = lc.choose_agy_model(self.models("gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"))
         self.assertEqual(model, "")
-        self.assertIn("serves no Hydrogen or Flash model", why)
+        self.assertIn("serves no Helium, Hydrogen or Flash model", why)
+        self.assertIn("Gemini 4 Neon (Medium)", why, "the reason names what agy does serve")
         model, why = lc.choose_agy_model(self.models("", code=1))
         self.assertEqual(model, "")
         self.assertIn("not signed in", why)
@@ -1498,7 +1540,7 @@ class TestAntigravity(_Base):
         out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
         self.assertEqual(out["agy_digests"], 0)
         self.assertEqual([a for a, _ in runner.calls if a[:2] == ["agy", "-p"]], [])
-        self.assertIn("serves no Hydrogen or Flash model", out["agy_error"])
+        self.assertIn("serves no Helium, Hydrogen or Flash model", out["agy_error"])
         (left,) = self.pending("alpha")
         self.assertEqual(int(left.get("attempts") or 0), 0, "a setup fault spends no attempt")
         self.assertEqual(lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]["agy_error"], out["agy_error"])
@@ -1566,11 +1608,11 @@ class TestAntigravity(_Base):
                                            "error: print timeout after 3m0s")
         self.assertEqual(self.pending("alpha")[0]["attempts"], 1, "an ordinary failure still counts")
 
-    def test_a_failed_agy_night_exits_non_zero_after_the_claude_half_writes(self) -> None:
+    def test_a_failed_agy_night_leaves_the_job_green_and_is_said_everywhere_else(self) -> None:
         """The forced failure: agy serves no fitting model. The Claude half
-        still compiles and the record is written, the exit is 1 so the
-        runner's watchdog counts a failure, and the reason reaches the
-        morning note's Lessons line."""
+        still compiles and the record is written; the exit is 0, so the
+        watchdog cannot park the Claude half for it (task 235); and the reason
+        reaches stderr, the record, the morning note and the doctor."""
         self.stage("alpha", "t1", _NOW)
         lc._append_jsonl(lc.pending_dir() / "alpha.jsonl", {
             "host": lc.CLAUDE, "session": "s-alpha", "project": "alpha", "cwd": "",
@@ -1594,16 +1636,21 @@ class TestAntigravity(_Base):
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
                 mock.patch("sys.stderr", new_callable=io.StringIO) as err:
             code = lc.main(["night", "--vault-path", str(self.vault)])
-        self.assertEqual(code, 1)
-        self.assertIn("serves no Hydrogen or Flash model", err.getvalue())
+        self.assertEqual(code, 0)
+        self.assertIn("serves no Helium, Hydrogen or Flash model", err.getvalue())
         printed = json.loads(out.getvalue().strip().splitlines()[-1])
         self.assertIn("total_cost_usd", printed, "the runner still reads the night's cost")
         self.assertTrue(runner.prompts("Draft the durable lessons"), "the Claude half still compiled")
         last = lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]
-        self.assertIn("serves no Hydrogen or Flash model", last["agy_error"])
+        self.assertIn("serves no Helium, Hydrogen or Flash model", last["agy_error"])
         import morning_note
         line = morning_note.lessons_line(morning_note.Night(now=0.0, start=0.0, lessons=last))
-        self.assertIn("⚠ Antigravity digests failed: agy serves no Hydrogen or Flash model", line[0])
+        self.assertIn("⚠ Antigravity digests failed: agy serves no Helium, Hydrogen or Flash model", line[0])
+        import machinery_doctor
+        row = machinery_doctor.check_antigravity_digests(engine_dir=lc.state_dir().parent)
+        self.assertEqual(row.status, "WARN", row.detail)
+        self.assertIn("failed 1 night in a row", row.detail)
+        self.assertIn("serves no Helium, Hydrogen or Flash model", row.detail)
 
     def test_a_good_night_has_no_agy_error(self) -> None:
         self.stage("alpha", "t1", _NOW)
