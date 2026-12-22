@@ -20,7 +20,9 @@ road a real lesson takes, and the record says how far it got:
      and no embedding loses to older notes that have both: a real card meets
      its first question after that run, and the canary's ask has to as well.
   6. **ask** — a new session asks for the fact through the recall hook's own
-     code, and the card is among what it is handed.
+     code, and the card is among what it is handed. It has the time any session
+     has; if that misses the card it asks again with longer, and a card only the
+     second ask was handed passes with a note that a real session missed it.
   7. **hidden** — the same question from an ordinary session is not handed the
      card. The recall hook serves a canary card only to a process naming its
      word. The daemon's own search tool knows no such wall: a session that
@@ -97,10 +99,15 @@ POLL_SECONDS = 2.0
 # How long the embed may take: its embedder's cold start (the daemon gives it
 # three minutes) and one note.
 EMBED_TIMEOUT_S = 600
-# The recall hook's own time budget is 300ms; the ask is given this much so a
-# cold embedder at 3 a.m. is not read as a broken recall. A slow answer is
-# still noted in the record.
+# The canary asks first with exactly the time a session has. If that misses the
+# card it asks once more with this much, so a busy machine at 2 a.m. is not read
+# as a broken recall. A card only the second ask was handed still passes, and
+# the record says so (`ask_needed_longer`), with what answered the first: a real
+# session would have missed the card.
 ASK_BUDGET_MS = 5000
+# What answered, from the hook's closing line. It stops before the terms it
+# searched for, which hold the night's word.
+_ANSWER = re.compile(r"\(engine: (.*?)(?:, scope=|\)(?=\s|$)|$)", re.M)
 # A word of this shape is nobody's: "canary" and eight letters drawn at random.
 WORD_PREFIX = "canary"
 _LETTERS = "bcdfghjklmnpqrstvwxz"
@@ -109,6 +116,8 @@ _WORD = re.compile(rf"\b{WORD_PREFIX}[{_LETTERS}]{{8}}\b")
 
 # The line the recall hook always ends on, matched or not.
 LOADED_LINE = "[memory-recall-prompt-submit] Loaded"
+# What that line says when no search finished.
+UNSEARCHED = "NOTHING WAS SEARCHED"
 
 
 _FRONT_LINE = re.compile(r"^(?:[A-Za-z_][\w.-]*\s*:|\s|- |#)")
@@ -232,6 +241,8 @@ class Canary:
         self.transcript: Optional[pathlib.Path] = None
         self.slice: Optional[dict] = None
         self.trace_lines: list = []
+        # True when only the longer ask was handed the card, None when neither was.
+        self.ask_needed_longer: Optional[bool] = None
 
     # each stage returns (ok, detail)
 
@@ -423,17 +434,20 @@ class Canary:
             return False, "the embed found no card to embed (it left the index, or was never in it)"
         return True, "the card was embedded"
 
-    def ask(self, *, as_canary: bool) -> tuple:
+    def ask(self, *, as_canary: bool, patient: bool) -> tuple:
         """The recall hook's prompt-submit, run as a new session would run it:
-        `(stdout, stderr)`. The canary's own ask names the word; an ordinary
-        session's does not."""
+        `(exit code, stdout, stderr)`. The canary's own ask names the word; an
+        ordinary session's does not. A `patient` ask has `ASK_BUDGET_MS`; any
+        other has the hook's own limits, whatever this process inherited."""
         env = dict(os.environ)
         env["MEMORY_ROOT"] = str(self.memory_root)
         env.pop(ASK_ENV, None)
         # The ask records nothing (recall.canary_asking); the history is
         # pointed at scratch as well, in case an older recall.py runs it.
         env["AGENTM_RECALL_HISTORY"] = str(self.work / "recall-history.jsonl")
-        env["RECALL_BUDGET_MS"] = str(ASK_BUDGET_MS)
+        env.pop("RECALL_BUDGET_MS", None)
+        if patient:
+            env["RECALL_BUDGET_MS"] = str(ASK_BUDGET_MS)
         # Set at all, the variable makes the ask a measurement that records
         # nothing; only the night's word lifts the card's wall. The ordinary
         # session's ask names no word, so it sees what any session sees.
@@ -452,17 +466,23 @@ class Canary:
                    or pathlib.PurePosixPath(r).name in out for r in self.cards)
 
     def stage_ask(self) -> tuple:
-        _code, out, err = self.ask(as_canary=True)
-        engine = re.search(r"\(engine: ([^,)]+)", err or "")
+        _code, out, err = self.ask(as_canary=True, patient=False)
+        found = _ANSWER.search(err or "")
+        first = found.group(1)[:160] if found else "it named no engine"
         if self._served(out):
-            return True, "recall handed the card to a new session" + (
-                f" (engine: {engine.group(1)})" if engine else "")
+            self.ask_needed_longer = False
+            return True, f"recall handed the card to a new session (engine: {first})"
+        _code, out, err = self.ask(as_canary=True, patient=True)
+        if self._served(out):
+            self.ask_needed_longer = True
+            return True, (f"recall handed over the card only when given {ASK_BUDGET_MS // 1000}s, so a real "
+                          f"session would have missed it (what a session got: {first})")
         why = (err or "").strip().splitlines()
-        return False, "recall did not hand the card to the canary's session" + (
-            f" ({why[-1][:240]})" if why else "")
+        return False, f"recall did not hand the card to the canary's session (first ask: {first}" + (
+            f"; second: {why[-1][:240]})" if why else ")")
 
     def stage_hidden(self) -> tuple:
-        code, out, err = self.ask(as_canary=False)
+        code, out, err = self.ask(as_canary=False, patient=True)
         if self._served(out):
             return False, "recall handed the test card to an ordinary session"
         # An empty answer proves nothing unless recall ran to its end: the hook
@@ -471,6 +491,8 @@ class Canary:
             why = (err or "").strip().splitlines()
             return False, f"the ordinary session's recall did not run to its end (exit {code})" + (
                 f": {why[-1][:240]}" if why else "")
+        if UNSEARCHED in err:
+            return False, "the ordinary session's recall searched nothing, so it proves nothing about the card"
         return True, "an ordinary session was not handed the card"
 
     def remove(self, rels: list) -> list:
@@ -603,6 +625,7 @@ class Canary:
             "passed": stopped is None, "stopped_at": stopped,
             "stages": self.stages, "cards": self.cards,
             "removed": ok and not left_before, "swept": self.swept,
+            "ask_needed_longer": self.ask_needed_longer,
             "cost_usd": round(self.cost_usd, 4),
         }
         self.save(rec)
@@ -637,6 +660,9 @@ def last_record(state: Optional[pathlib.Path] = None) -> Optional[dict]:
 def describe(rec: dict) -> str:
     if rec.get("passed"):
         head = f"canary {rec.get('night')}: passed every stage"
+        if rec.get("ask_needed_longer"):
+            ask = next((s for s in rec.get("stages") or [] if s.get("stage") == "ask"), {})
+            head += f", but {ask.get('detail', '')}"
     else:
         stage = next((s for s in rec.get("stages") or [] if s.get("stage") == rec.get("stopped_at")), {})
         head = f"canary {rec.get('night')}: stopped at {rec.get('stopped_at')} — {stage.get('detail', '')}"

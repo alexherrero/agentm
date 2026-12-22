@@ -3551,6 +3551,11 @@ def prompt_submit(
         # before, with whatever budget the attempt did not spend.
         daemon_results: list[dict] | None = None
         remaining_ms = int((deadline - time.monotonic()) * 1000)
+        # The canary's second ask brings a longer budget than any session has,
+        # and the daemon gets all of it. Every other prompt keeps the limit,
+        # the canary's first ask included: that one stands in for a session.
+        patient = canary_asking() and budget_ms > PROMPT_SUBMIT_BUDGET_MS
+        daemon_ms = remaining_ms if patient else min(DAEMON_BUDGET_MS, remaining_ms)
         if remaining_ms > 0:
             try:
                 daemon_results = _daemon_search(
@@ -3561,7 +3566,7 @@ def prompt_submit(
                     sent_paths=sent_this_session,
                     include_inbox=include_inbox,
                     include_archive=include_archive,
-                    budget_ms=min(DAEMON_BUDGET_MS, remaining_ms),
+                    budget_ms=daemon_ms,
                     status=daemon_status,
                     drops=daemon_drops,
                     project=project,
