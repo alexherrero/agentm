@@ -74,6 +74,8 @@ Google Drive keeps the same vault on more than one machine. M needs nothing spec
 
 The search index stays outside the vault on each machine, so Drive never copies it.
 
+Turn on the [background jobs](Run-The-Background-Jobs) on one machine only.
+
 Edit from one machine at a time. If the same note changes on two machines before Drive catches up, you can end up with two copies of it. Merge them by hand and delete the extra one.
 
 ## Keep a history with Git
