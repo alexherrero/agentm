@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Two new nightly checks watch what the memory holds. One grades cards and looks for facts that have gone out of date. The other asks the same questions before and after the night's changes, and fails the night if an answer was lost. Both ship off.
+## [10.26.0] - 2026-12-22
+
+Two new nightly checks watch what the memory holds. One grades cards and looks for facts that have gone out of date. The other asks the same questions before and after the night's changes, and fails the night if an answer was lost. Both ship off. The N1 night shift is gone, and four filing bugs are fixed.
 
 ### Added
 
@@ -29,6 +31,10 @@ Two new nightly checks watch what the memory holds. One grades cards and looks f
 
 - **Prompts with unusual characters reach the model on Windows.** The lesson compile and the canary now talk to other programs in UTF-8. Before, a character outside the Windows code page stopped the call before it was made.
 - **A link to `_Sidebar` on a published wiki page stays on the wiki.** The publish step could point it at a hidden folder's sidebar in the repository.
+- **Crystallize no longer reads a trace's `not filed:` lines as sources** (#901).
+- **The filing check no longer refuses a project record over a slug the record never uses** (#824).
+- **A release tag written after an earlier sentence on the same line is now picked up** (#887). Notes are read again for tags and names after you install this version.
+- **The lifecycle digest counts your own sinks and revivals apart from the night's,** under `by_operator` (#878).
 
 ## [10.25.0] - 2026-12-22
 
