@@ -4,7 +4,7 @@
 The memory↔process client seam ([`scripts/process_seam.py`](https://github.com/alexherrero/agentm/blob/main/scripts/process_seam.py)) gives you a small, **read-only**, **graceful-no-op** view. You call this seam from a *process* (like the crickets development-lifecycle phases today, or the V5-9 MCP server tomorrow). You use it instead of reaching into the memory engine's internals. It exports three functions. It composes these functions only from the DC-7-frozen public memory readers (`resolve_project`, `resolve_active_plan`, `active_plan_paths`, `project_state_root`, `is_available` — `harness_state_dir` retired under agentm-vault plan 15). It never uses a write path. The importable Python module forms the contract ([LC-1]). The `python -m` entrypoint gives you a convenience shim for non-Python shell callers.
 
 > [!NOTE]
-> **R0.9 (agentmEngine#2):** A third function, `recall_here`, was retired. It went dead when the V5-3 vault-backend removal made it always return `""`. It has no live caller. The crickets' documenter sub-agent uses `harness_memory.py`'s own `documenter-context` CLI verb instead.
+> **R0.9 (agentmEngine#2):** A third function, `recall_here`, was retired. It went dead when the V5-3 vault-backend removal made it always return `""`. It has no live caller. The `documenter-context` verb in `harness_memory.py`, dead the same way, followed ([#814](https://github.com/alexherrero/agentm/issues/814)); crickets' wiki plugin finds that context with its own `wiki_context.py`.
 
 ## ⚡ Quick Reference
 

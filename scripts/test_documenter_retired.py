@@ -29,12 +29,11 @@ local copy or a dangling path dependency on one:
   3. The sub-agent is categorized as crickets-shipped (graceful-skip if
      crickets is not paired), not as a harness-required sub-agent, in both
      doctor surfaces.
-  4. KEEP boundary — the doc-write-time recall ENGINE stays in agentm. It is
-     an integration point crickets' documenter calls into via preflight
-     (`python3 scripts/harness_memory.py documenter-context --slug ...`), not a
-     duplicate of the sub-agent. So `harness_memory.py` must still define the
-     `documenter-context` subcommand + the `"documenter"` recall pseudo-phase,
-     and `scripts/test_harness_memory_documenter.py` must still exist.
+  4. The `documenter-context` verb is gone too. It always exited 1 once the
+     V5-3 storage cutover left it a stub (agentm#814), and crickets' wiki
+     plugin now finds the voice lessons, project designs and registered repos
+     itself (`wiki_context.py`, through `process_seam.py project-path` and
+     `repo_registry.py list`).
 
 `CHANGELOG.md` and `wiki/` are excluded from the path scan: they are
 append-only historical / decision records that legitimately describe the old
@@ -54,6 +53,7 @@ v5.14.0 release; see test_diataxis_author_retired.py).
 from __future__ import annotations
 
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -245,34 +245,24 @@ class TestDocumenterRetired(unittest.TestCase):
                 "harness-required sub-agent list.",
             )
 
-    def test_keep_documenter_context_engine(self):
-        """The doc-write-time recall ENGINE stays in agentm.
+    def test_the_dead_context_verb_is_gone(self):
+        """agentm#814: a verb that can only fail must not come back as a stub."""
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "harness_memory.py"),
+             "documenter-context", "--slug", "agentm"],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid choice", result.stderr)
 
-        It's the integration point crickets' documenter calls into via
-        preflight — NOT a duplicate of the sub-agent. So `harness_memory.py`
-        must still define the `documenter-context` subcommand + the
-        `"documenter"` recall pseudo-phase, and its test must still exist.
-        """
-        mem = (ROOT / "scripts" / "harness_memory.py").read_text(encoding="utf-8")
-        self.assertIn(
-            "documenter-context",
-            mem,
-            "harness_memory.py must keep the `documenter-context` subcommand — "
-            "it is crickets' documenter preflight recall engine, not a "
-            "duplicate of the sub-agent.",
-        )
-        # The PHASES tuple must still carry the `documenter` recall pseudo-phase.
-        self.assertIn(
-            '"bugfix", "documenter"',
-            mem,
-            "harness_memory.py must keep `documenter` in its recall-phase "
-            "tuple — the context-load surface the documenter sub-agent reads.",
-        )
-        self.assertTrue(
-            (ROOT / "scripts" / "test_harness_memory_documenter.py").exists(),
-            "scripts/test_harness_memory_documenter.py must still exist — it "
-            "guards the recall engine that stays in agentm.",
-        )
+    def test_what_crickets_calls_instead_is_still_here(self):
+        """The two verbs crickets' wiki_context.py asks."""
+        for script, args in (("process_seam.py", ["project-path", "--help"]),
+                             ("repo_registry.py", ["list", "--help"])):
+            with self.subTest(script=script):
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / script), *args],
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

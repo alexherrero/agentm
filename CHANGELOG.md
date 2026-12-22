@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`harness_memory.py documenter-context`**, which has failed on every call since V5-3 (#814). Its only callers, crickets' `wiki-author` and documenter, now find the voice lessons and project designs themselves, from crickets' `wiki` 1.2.6. An older crickets still calls it, gets a usage error, and carries on with the repo's own conventions as it did before. The `documenter` recall phase and `HARNESS_RECALL_BUDGET_DOCUMENTER` go with it.
+
 ## [10.25.0] - 2026-12-22
 
 Recall no longer comes back empty when the memory daemon answers late, and its log says who answered. The nightly canary asks the way a real session does, and says when a real session would have missed the card. The nightly lesson compile finds its Antigravity model again, and a night when Antigravity fails no longer puts your Claude lessons at risk.
