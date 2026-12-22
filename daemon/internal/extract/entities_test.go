@@ -179,6 +179,19 @@ func TestAReleaseFromTheNotesOrTheLinesRepository(t *testing.T) {
 		[]string{"release:alexherrero/nottingham@v0.9.1", "repo:alexherrero/nottingham"})
 }
 
+// The words before a tag stop at the end of a sentence: what the sentence
+// before was about does not own this one's version (#887).
+func TestAReleaseAfterAnotherSentence(t *testing.T) {
+	ctx := Context{Repo: "alexherrero/agentm", Known: known}
+	for _, line := range []string{
+		"Closed the last gap. Shipped v10.3.0.\n",
+		"**Every check is green.** Released v10.3.0 today.\n",
+		"That was the last of the work. v10.3.0 is out.\n",
+	} {
+		eq(t, EntitiesIn(line, ctx), []string{"release:alexherrero/agentm@v10.3.0"})
+	}
+}
+
 // A stray version with no repository anywhere near it is no release.
 func TestAStrayVersionIsNoRelease(t *testing.T) {
 	if got := EntitiesIn("Upgraded to v1.2.3 yesterday.\n", Context{Known: known}); len(got) != 0 {
