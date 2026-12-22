@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,6 +80,35 @@ func TestADeadHoldersLockIsTakenOverAtOnceByItsPid(t *testing.T) {
 	blob, _ := os.ReadFile(filepath.Join(dir, "pid"))
 	if strings.TrimSpace(string(blob)) != strconv.Itoa(os.Getpid()) {
 		t.Errorf("the new holder should write its own pid, got %q", blob)
+	}
+}
+
+// A Python holder's release removes the vault's key folder once it is empty, so
+// the folder can vanish between Acquire making it and Acquire making the lock.
+func TestAcquireSurvivesItsParentFolderBeingRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows answers a folder mid-removal with access denied, a separate race")
+	}
+	key := filepath.Join(t.TempDir(), "key")
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = os.Remove(key) // refuses while the lock is held
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := 0; i < 200; i++ {
+		l, err := Acquire(filepath.Join(key, "lock"), 30*time.Second, 10*time.Second)
+		if err != nil {
+			t.Fatalf("acquire %d: %v", i, err)
+		}
+		l.Release()
 	}
 }
 

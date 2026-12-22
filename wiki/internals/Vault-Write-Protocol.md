@@ -9,6 +9,7 @@ The memory engine writes a Drive-synced vault safely when two or more agent sess
 |---|---|---|
 | Lock location | `~/.cache/agentm/locks/<sha256(realpath vault)>/lock` | **Outside** the synced vault — a lock inside Drive would itself sync/conflict (R4 rule 1) |
 | Lock mechanism | `mkdir`/`O_EXCL` dir + mtime heartbeat (no PID) | `fcntl` is undefined over synced FS; no PID survives a crash/another machine (R4 rule 3) |
+| Clean-up | the release removes `lock`, then the `<sha256>` folder above it if that is now empty | a lock on a short-lived vault leaves nothing behind; a waiter that finds the folder gone makes it again |
 | Heartbeat / stale / timeout | touch every 5 s · stale at 10 s · acquire-timeout ≈10 s | short/rare writes block briefly; stale-takeover recovers a crashed writer (DC-6) |
 | CAS currency | **content hash (sha256)**, not mtime | Drive re-downloads rewrite mtimes (R4 rule 4) |
 | Atomic write | bytes → `<path>.<pid>.<uuid4>.tmp` (same dir) → `fsync` → `os.replace` | the sync layer never sees a torn file; bytes-mode keeps LF byte-exact; the temp name is unique per writer so concurrent writers of one target never rename the same name |

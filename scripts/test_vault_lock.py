@@ -16,6 +16,7 @@ Covers (V5-0 task 1 verification):
 """
 from __future__ import annotations
 
+import errno
 import os
 import platform
 import shutil
@@ -616,6 +617,142 @@ class VaultMutexTests(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5.0)
+
+
+class KeyFolderTests(unittest.TestCase):
+    """The per-vault folder that holds `lock` goes when the lock does.
+
+    Until 2026-12-22 nothing removed it, so every scratch vault that ever took
+    a lock left an empty folder for good (188,000 on one machine). Removing it
+    means an acquirer can find it gone at any moment, which is what the race
+    tests here cover."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="vault-lock-key-root-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.vault = self.root.parent / (self.root.name + "-vault")
+        self.lockdir = vl._lockdir_for(self.vault, self.root)
+
+    def _fail_lock_mkdir(self, code: int, times: int | None = None):
+        """os.mkdir(lockdir) fails with `code`, its key folder removed first."""
+        real = os.mkdir
+        self.calls = 0
+
+        def _mkdir(path, *args, **kwargs):
+            if Path(path) == self.lockdir:
+                self.calls += 1
+                if times is None or self.calls <= times:
+                    os.rmdir(self.lockdir.parent)
+                    raise OSError(code, os.strerror(code), str(path))
+            return real(path, *args, **kwargs)
+
+        return mock.patch("os.mkdir", side_effect=_mkdir)
+
+    def test_many_vaults_leave_nothing_in_the_lock_root(self) -> None:
+        for i in range(10):
+            with vl.vault_mutex(self.root / f"vault-{i}", lock_root=self.root) as held:
+                self.assertTrue(held.is_dir())
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_cleanup_at_exit_removes_the_key_folder_too(self) -> None:
+        vl._acquire(self.lockdir, timeout=5.0, stale=10.0)
+        vl._cleanup_all()
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_a_waiter_that_gives_up_leaves_the_holders_lock_alone(self) -> None:
+        with vl.vault_mutex(self.vault, lock_root=self.root):
+            with self.assertRaises(vl.LockTimeout):
+                with vl.vault_mutex(self.vault, lock_root=self.root, timeout=0.05):
+                    pass
+            self.assertTrue(self.lockdir.is_dir())
+
+    def test_a_key_folder_removed_before_the_lock_is_made_is_made_again(self) -> None:
+        # macOS answers EINVAL when the folder goes while the mkdir is running.
+        for code in (errno.ENOENT, errno.EINVAL):
+            with self.subTest(errno.errorcode[code]):
+                with self._fail_lock_mkdir(code, times=1):
+                    # A zero timeout still gets its one honest attempt.
+                    with vl.vault_mutex(self.vault, lock_root=self.root, timeout=0.0):
+                        self.assertTrue(self.lockdir.is_dir())
+                self.assertEqual(self.calls, 2)
+
+    def test_a_key_folder_that_keeps_going_ends_in_a_lock_timeout(self) -> None:
+        with self._fail_lock_mkdir(errno.ENOENT):
+            with self.assertRaises(vl.LockTimeout):
+                with vl.vault_mutex(self.vault, lock_root=self.root, timeout=0.2):
+                    pass
+        self.assertEqual(os.listdir(self.root), [])
+
+    def _fail_key_mkdir(self, exc: OSError):
+        """The first Path.mkdir of the key folder raises `exc`."""
+        real = Path.mkdir
+        key = self.lockdir.parent
+        self.calls = 0
+
+        def _mkdir(path, *args, **kwargs):
+            if path == key:
+                self.calls += 1
+                if self.calls == 1:
+                    raise exc
+            return real(path, *args, **kwargs)
+
+        return mock.patch.object(Path, "mkdir", _mkdir)
+
+    def test_a_key_folder_that_goes_during_its_own_mkdir_is_retried(self) -> None:
+        # Path.mkdir(exist_ok=True) raises FileExistsError when the folder was
+        # there for the mkdir and gone for the is_dir() check after it.
+        with self._fail_key_mkdir(FileExistsError(errno.EEXIST, "File exists")):
+            with vl.vault_mutex(self.vault, lock_root=self.root, timeout=2.0):
+                self.assertTrue(self.lockdir.is_dir())
+        self.assertEqual(self.calls, 2)
+
+    def test_a_file_where_the_key_folder_should_be_raises_at_once(self) -> None:
+        self.lockdir.parent.write_text("in the way", encoding="utf-8")
+        t0 = time.monotonic()
+        with self.assertRaises(FileExistsError):
+            with vl.vault_mutex(self.vault, lock_root=self.root, timeout=10.0):
+                pass
+        self.assertLess(time.monotonic() - t0, 2.0)
+
+    def test_permission_denied_on_the_key_folder_is_retried_only_on_windows(self) -> None:
+        for windows in (True, False):
+            with self.subTest(windows=windows), mock.patch.object(vl, "_WINDOWS", windows), \
+                    self._fail_key_mkdir(PermissionError(errno.EACCES, "Access is denied")):
+                mutex = vl.vault_mutex(self.vault, lock_root=self.root, timeout=2.0)
+                if windows:
+                    with mutex:
+                        self.assertTrue(self.lockdir.is_dir())
+                else:
+                    with self.assertRaises(PermissionError):
+                        mutex.__enter__()
+
+    def test_contention_loses_no_lock_and_leaves_nothing(self) -> None:
+        # Every release removes the folder the other threads are about to use.
+        errors: list[str] = []
+        inside = 0
+        taken = 0
+
+        def worker() -> None:
+            nonlocal inside, taken
+            try:
+                for _ in range(60):
+                    with vl.vault_mutex(self.vault, lock_root=self.root, timeout=60.0, stale=60.0):
+                        inside += 1
+                        if inside != 1:
+                            errors.append("two holders at once")
+                        taken += 1
+                        inside -= 1
+            except Exception as e:  # noqa: BLE001 — reported below
+                errors.append(repr(e))
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(taken, 8 * 60)
+        self.assertEqual(os.listdir(self.root), [])
 
 
 if __name__ == "__main__":

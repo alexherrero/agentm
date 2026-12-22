@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -55,7 +56,9 @@ type Lock struct {
 
 // VaultLockDir is `<XDG_CACHE_HOME or ~/.cache>/agentm/locks/<sha256(realpath(vault))>/lock`
 // — byte for byte what vault_lock.py's `_lockdir_for` derives, so the two
-// implementations contend on the same directory.
+// implementations contend on the same directory. Python removes the key folder
+// above `lock` when it releases; Release here removes only `lock`, so the first
+// Go code to take this lock must drop that folder too, or it leaves one behind.
 func VaultLockDir(vault string) (string, error) {
 	abs, err := filepath.Abs(vault)
 	if err != nil {
@@ -90,11 +93,12 @@ func Acquire(dir string, stale, wait time.Duration) (*Lock, error) {
 	if stale <= 0 {
 		stale = 30 * time.Second
 	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil && !parentVanished(err) {
 		return nil, err
 	}
 	deadline := time.Now().Add(wait)
 	backoff := 25 * time.Millisecond
+	misses := 0
 	for {
 		err := os.Mkdir(dir, 0o755)
 		if err == nil {
@@ -108,6 +112,23 @@ func Acquire(dir string, stale, wait time.Duration) (*Lock, error) {
 			_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o644)
 			go l.heartbeat()
 			return l, nil
+		}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.EINVAL) {
+			// The parent went away: a Python holder's release removes the
+			// vault's key folder once it is empty (vault_lock.py's
+			// `_drop_key_dir`). Make it again and go round; the first miss
+			// is always retried, then the wait bounds it.
+			misses++
+			if misses > 1 {
+				if time.Now().After(deadline) {
+					return nil, &ErrHeld{Dir: dir}
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil && !parentVanished(err) {
+				return nil, err
+			}
+			continue
 		}
 		if !errors.Is(err, os.ErrExist) {
 			return nil, err
@@ -130,6 +151,13 @@ func Acquire(dir string, stale, wait time.Duration) (*Lock, error) {
 			backoff *= 2
 		}
 	}
+}
+
+// parentVanished reports whether a MkdirAll error only says that the folder was
+// removed while it was being made. MkdirAll answers "exists" when its mkdir
+// found the folder and its next look did not; a file in the way is ENOTDIR.
+func parentVanished(err error) bool {
+	return errors.Is(err, os.ErrExist)
 }
 
 // holderDead reports whether the pid the lock names is gone. A lock with

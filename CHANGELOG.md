@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The vault lock leaves no empty folder behind.** Each vault path that took a lock left one empty folder in `~/.cache/agentm/locks` for good, and every scratch vault a test makes is a new path; one machine had collected 188,000. Releasing the lock now removes the folder too, and a waiter that finds it gone makes it again. Folders left by earlier versions stay until you remove them.
+
 ## [10.27.0] - 2026-12-22
 
 The daily model check says when a model you rely on goes away. The nightly card grades no longer count a card that isn't a memory, and the night no longer skips archiving a note whose name is taken.
