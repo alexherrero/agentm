@@ -385,6 +385,16 @@ def _seed_default_ledger(case: unittest.TestCase, env: dict, home: str) -> Path:
     return ledger.parent
 
 
+# The tests in `test_recall_exclusion.py` that write. The second drives the bash
+# hook, so it is skipped on Windows, and a skipped test fails the plain-OK check
+# a named run makes.
+_RECALL_EXCLUSION_WRITERS = (
+    "TheInProcessEngine.test_the_daemon_fallback_prompt_path_holds_the_rule",
+) + (() if os.name == "nt" else (
+    "TheDaemonIsToldTheFolder.test_it_gets_the_payloads_folder_whichever_the_process_is_in",
+))
+
+
 def _run_by_hand(case: unittest.TestCase, suite: str, names: tuple, seed, place: str) -> None:
     """Run `suite` by hand, or only the tests `names` in it, under a home of its own.
 
@@ -530,10 +540,7 @@ class TheStateWritingSuitesRunByHand(unittest.TestCase):
         "test_recall_trace.py": (
             "TestPackedCaptureAlignment.test_hits_carry_the_same_evidence_query_already_computed",
         ),
-        "test_recall_exclusion.py": (
-            "TheInProcessEngine.test_the_daemon_fallback_prompt_path_holds_the_rule",
-            "TheDaemonIsToldTheFolder.test_it_gets_the_payloads_folder_whichever_the_process_is_in",
-        ),
+        "test_recall_exclusion.py": _RECALL_EXCLUSION_WRITERS,
         "test_always_load_priority.py": (
             "StandardsUnionTests.test_standards_files_load_beside_legacy_entries",
             "TestAlwaysLoadPriorityOrdering.test_truncation_note_names_omitted_slugs",
@@ -599,10 +606,7 @@ class TheLedgerWritingSuitesRunByHand(unittest.TestCase):
             "TransparencyLineTests.test_a_resolved_bound_is_named_on_the_transparency_line",
             "TransparencyLineTests.test_no_match_leaves_the_transparency_line_unchanged",
         ),
-        "test_recall_exclusion.py": (
-            "TheInProcessEngine.test_the_daemon_fallback_prompt_path_holds_the_rule",
-            "TheDaemonIsToldTheFolder.test_it_gets_the_payloads_folder_whichever_the_process_is_in",
-        ),
+        "test_recall_exclusion.py": _RECALL_EXCLUSION_WRITERS,
     }
 
     def test_each_leaves_the_default_ledger_as_it_found_it(self):
