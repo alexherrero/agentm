@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A link shown inside a code sample is no longer checked as a link.** `check-wiki.py` skips code spans and blocks, as crickets' copy already did. crickets now runs both copies on the same small wikis and fails when they disagree.
 
+### Removed
+
+- **`scripts/enable-unattended-merge.sh`**, which let `gh pr merge` run without a prompt. It served the N1 night shift, retired in v10.26.0, and nothing pointed to it any more. If you ran it, your `~/.claude/settings.json` still allows `gh pr merge`: move `Bash(gh pr merge:*)` from `allow` back to `ask` to get the prompt back.
+
 ### Internal
 
 - **Six more test files stay off live state when run by hand.** A hand run of `test_recall_exclusion.py` added two made-up rows to the machine's recall ledger and wrote its heat and last-access sidecars. Four files that drive the session-start loader appended to the hook-delivery log, and `test_field_brief.py` booked $1.08 of made-up spend against the night's cap. Each now isolates itself, and the leak guard runs all six by hand under a throwaway home. The battery's runner already kept them off live state. Tests only; no behaviour changes.

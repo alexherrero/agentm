@@ -53,7 +53,7 @@ INCLUDE = (
     "scripts/backend_selection.py", "scripts/capability_resolver.py", "scripts/capability_version_match.py",
     "scripts/corpus_gate.py", "scripts/crickets_plugins.py",
     "scripts/detect_project.py",
-    "scripts/docs_drift_job.py", "scripts/emit_agy_hooks.py", "scripts/enable-unattended-merge.sh",
+    "scripts/docs_drift_job.py", "scripts/emit_agy_hooks.py",
     "scripts/goal_contract.py", "scripts/governs_resolver.py", "scripts/harness_memory.py",
     "scripts/machinery_doctor.py", "scripts/merge-managed-section.py", "scripts/opinion_resolver.py",
     "scripts/payload_render.py",
