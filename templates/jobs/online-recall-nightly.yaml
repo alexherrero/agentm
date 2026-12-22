@@ -42,8 +42,8 @@
 # the offline gold-set ladder already governs every retrieval change.
 #
 # The replacement is `health/online_recall_ab.py`: when retrieval actually
-# changes, judge turns from either side of the change in one interleaved run.
-# That is cheaper (~$20 a change) and *better resolved*, because the judge's
+# changes, put the same typed prompts through the old and the new retrieval in
+# one run. That is cheaper (at most ~$30 a change) and *better resolved*, because the judge's
 # five-point drift is common-mode and largely cancels in a paired difference —
 # which it does not for two rates measured a month apart.
 #

@@ -163,7 +163,9 @@ Each one exists because breaking it produced a wrong number once.
 | **Suppress the comparison when the floor never fires** | the disagreement then equals the judged rate exactly | one number printed twice as though two signals agreed |
 | **No rate without the instrument's resolution beside it** | the judge drifts ~5 points across identical runs | a precision claim the instrument cannot support |
 | **Always-valid interval, not fixed-horizon** | the number is read whenever someone wonders | over 800 peeked streams, a Wald interval was wrong on 43–46% against a sequence's 0.0% |
-| **Measure at the change, paired and interleaved** | the judge's ~5-point drift is common-mode and cancels in a difference | two rates a month apart, each carrying the full drift |
+| **Measure at the change, the same prompts through both retrievals** | the judge's ~5-point drift is common-mode and cancels in a difference | two rates a month apart, each carrying the full drift |
+| **Draw only what a person typed** | most prompt records are scheduled tasks, other sessions and scripts | 233 of 688 recalls counted as real use were for text nobody wrote |
+| **Set aside a pair when either search was cut short** | a late search returns fewer notes whatever the ranking | 900 recalls that got no answer in time were counted as finding nothing |
 | **A sample too small says so** | ~45 judged turns clear the bar, 274 reach ±0.10 | `[0%, 54%]` rendered as if it were a range |
 
 **κ before publication does not apply here**, and the exemption is recorded
@@ -171,6 +173,37 @@ rather than waived. No independent human labels are obtainable from this data �
 unaided ones proved error-prone, aided ones are not independent — so the online
 row carries a permanent `UNVALIDATED` marker with its reason attached, instead
 of a κ it cannot compute.
+
+### Run it when retrieval changes
+
+`scripts/health/online_recall_ab.py` compares two agentm trees, each a release
+folder or a checkout, from v10.25.0 on. Run it by hand from the checkout that
+holds the change. A checkout has no built `agentmd`, so name one. When the change
+is in the daemon, build it first and name that build. When it isn't, name the
+installed one:
+
+```bash
+python3 scripts/health/online_recall_ab.py --old ~/.local/share/agentm/current --new . --new-agentmd ~/.local/share/agentm/current/bin/agentmd
+```
+
+That calls no model. It draws the sample, asks both sides and prints
+`price_at_most_usd`. Add `--judge` to spend the money, and `--out <file>` to keep
+the result. `--max-spend` stops it early, at $30 unless you say otherwise.
+
+- **Each side searches its own copy of the index.** `agentmd` deletes an index whose
+  schema it doesn't know, so it is never pointed at the live one. A change that
+  needs a rebuilt index gets it with `--new-index`.
+- **Read `reading` first.** It says better, worse or "no difference shown". A net
+  gain with a `p` of 0.05 or more is not an improvement.
+- **Check `answered_by` and `set_aside`.** They say what answered on each side and
+  how many pairs were left out because a search was cut short. Past one in ten the
+  run stops before it spends anything.
+- **Check the flips against a side that sent nothing.**
+  `enough_only_because_the_other_side_sent_nothing` counts them. A side with no
+  notes can't win a prompt, so a change that rightly sends fewer notes can look
+  worse here than it is.
+- **Keep the seed and `until` it prints** to draw the same prompts again. Old
+  transcripts are pruned, so a sample can't be drawn again forever.
 
 ## Related
 

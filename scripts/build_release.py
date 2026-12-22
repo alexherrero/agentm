@@ -79,7 +79,7 @@ INCLUDE = (
     "scripts/health/observability_console.py", "scripts/health/online_recall_*.py", "scripts/health/panel.py",
     "scripts/health/recall_traffic.py", "scripts/health/retrieval_gate_job.py", "scripts/health/run-fast-tier.sh",
     "scripts/health/scorecard_delivery.py", "scripts/health/session_*.py", "scripts/health/spend_ledger.py",
-    "scripts/health/sufficient_context.py",
+    "scripts/health/sufficient_context.py", "scripts/health/typed_prompts.py",
     "scripts/health/verify-efficiency.py",
     "scripts/health/fixtures/completeness-v1/*", "scripts/health/fixtures/online-recall-v1/*",
     "scripts/health/fixtures/slop-sample*", "scripts/health/fixtures/v6-eval/*",
