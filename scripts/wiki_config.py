@@ -6,7 +6,13 @@
         "how-to": "user",
         "contributing": {"audience": "contributor", "mode": "how-to"},
         "internals": "unpublished"
-      }
+      },
+      "insider_words": {
+        "arcs": ["Phase R"],
+        "work_item_ids": ["LC-\\d+"],
+        "internal_names": ["Project Kestrel"]
+      },
+      "terms": ["vault", "MCP"]
     }
 
 `folders` names every top-level folder the wiki has and who reads it:
@@ -18,6 +24,10 @@
 A folder may also state the `mode` its pages have by default (tutorial, how-to,
 reference, explanation or index). Without one, a folder this file knows keeps
 its usual mode and any other folder is `explanation`, the least strict.
+
+`insider_words` holds what only the project's own people would recognise, as
+regular expressions, and `terms` the plain words a page must explain the first
+time it uses them. check-insider-words.py reads both.
 
 No file, or no `folders` key, means the six sections plus `internals/`, all
 published: a repo that never wrote a wiki.json sees no change.
@@ -40,7 +50,8 @@ from pathlib import Path
 CONFIG_NAME = "wiki.json"
 AUDIENCES = ("user", "contributor", "unpublished")
 MODES = ("tutorial", "how-to", "reference", "explanation", "index")
-KEYS = ("folders",)
+KEYS = ("folders", "insider_words", "terms")
+WORD_LISTS = ("arcs", "work_item_ids", "internal_names")
 
 # The layout of a wiki with no wiki.json, and the usual mode of each folder.
 DEFAULT_MODES = {
@@ -102,7 +113,25 @@ def load(wiki_root: Path) -> dict:
             "with /wiki-init --resync-gate")
     if "folders" in data:
         _parse_folders(data["folders"], path)
+    _check_words(data, path)
     return data
+
+
+def _check_words(data: dict, path: Path) -> None:
+    words = data.get("insider_words", {})
+    if not isinstance(words, dict) or set(words) - set(WORD_LISTS):
+        raise ConfigError(f"{path}: `insider_words` must be an object holding any of "
+                          f"{', '.join(WORD_LISTS)}")
+    for key, values in [*words.items(), ("terms", data.get("terms", []))]:
+        if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+            raise ConfigError(f"{path}: `{key}` must be a list of words, none empty")
+    for key, values in words.items():
+        for value in values:
+            try:
+                re.compile(value)
+            except re.error as exc:
+                raise ConfigError(f"{path}: `{key}` holds {value!r}, which is not a "
+                                  f"valid pattern: {exc}") from exc
 
 
 def _parse_folders(raw: object, path: Path) -> "tuple[Folder, ...]":
@@ -153,3 +182,14 @@ def unpublished(wiki_root: Path, override: "str | None" = None) -> "tuple[str, .
         return tuple(check_name(part.strip().strip("/"))
                      for part in override.split(",") if part.strip())
     return tuple(f.name for f in declared or () if f.audience == "unpublished")
+
+
+def insider_words(wiki_root: Path) -> "dict[str, list[str]]":
+    """The repo's own insider words: a list of patterns under each of WORD_LISTS."""
+    words = load(wiki_root).get("insider_words", {})
+    return {key: list(words.get(key, [])) for key in WORD_LISTS}
+
+
+def terms(wiki_root: Path) -> "tuple[str, ...]":
+    """The words a page must explain on first use."""
+    return tuple(load(wiki_root).get("terms", []))

@@ -161,9 +161,9 @@ gate "check-crickets-plugin-refs (no dead crickets link / stale plugin qualifier
 gate "check-no-pii (--all)"                    bash scripts/check-no-pii.sh --all
 gate "check-wiki (--strict)"                   "$PY" scripts/check-wiki.py --strict
 gate "check-slop (--strict)"                    "$PY" scripts/check-slop.py --strict --wiki-root wiki wiki
-# Report-only until the user-facing pages are rewritten; then it runs with
-# --strict and blocks. It reads the README and every wiki page outside
-# designs/ and internals/.
+# Blocks on an insider word. It reads the README and every wiki page outside the
+# folders wiki/wiki.json keeps for maintainers, where the word lists are too.
+# Its reading warnings are counted, never blocking.
 gate_count "check-insider-words (no internal vocabulary on user-facing pages)" "$PY" scripts/check-insider-words.py --strict
 gate "verify-v4 (push-surface integration)"    bash scripts/verify-v4.sh
 gate "verify-orchestration-briefing (PM-half · briefing + nudge signals)" bash scripts/verify-orchestration-briefing.sh

@@ -6,5 +6,35 @@
     "explanation": "user",
     "designs": "unpublished",
     "internals": "unpublished"
-  }
+  },
+  "insider_words": {
+    "arcs": [
+      "V\\d+(?:-\\d+)*",
+      "AG(?:-\\d+)?",
+      "Loose Ends",
+      "Consolidation arc",
+      "Autonomy arc",
+      "P\\d+ arc",
+      "Wave [A-Z]"
+    ],
+    "work_item_ids": [
+      "(?:LC|DC|CONS|(?<!CC-)BY)-\\d+",
+      "R\\d+\\.\\d+",
+      "R\\d+ rules?(?: \\d+)?",
+      "agentm[A-Z]\\w*#\\d+",
+      "(?i:roadmap item) #?\\d+",
+      "AA\\d+"
+    ],
+    "internal_names": [
+      "ROADMAP(?:-[A-Z]+)*\\.md",
+      "(?i:vault-perfection)",
+      "Phase R",
+      "FRIDAY ladder"
+    ]
+  },
+  "terms": [
+    "vault",
+    "recall",
+    "dreaming"
+  ]
 }
