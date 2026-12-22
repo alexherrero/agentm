@@ -1349,6 +1349,64 @@ class TheModelRelease(_Night):
         self.assertNotIn("hobbling audit", text)
 
 
+class TheModelLists(_Night):
+    """Crickets task 113: a model that left the lists, and a preference agy no
+    longer serves, from the daily check's state."""
+
+    def state(self, removed=None, checks=()):
+        d = self.engine / "model-releases"
+        d.mkdir(parents=True, exist_ok=True)
+        entry = {"name": "Gemini Hydrogen", "key": "gemini-4-hydrogen", "first_seen": "2026-09-01"}
+        if removed:
+            entry["removed"] = removed
+        (d / "seen.json").write_text(json.dumps({"version": 1, "providers": {
+            "gemini": {"models": {}, "lineup": {"gemini hydrogen": {"4": entry}}, "last": {}}}}), encoding="utf-8")
+        (d / "status.json").write_text(json.dumps({"pins": {"ok": True, "error": "", "checks": list(checks)}}),
+                                       encoding="utf-8")
+
+    WORDING = {"use": "wording reviews", "families": ["Gemini Helium", "Gemini Hydrogen"], "effort": "High",
+               "unserved": []}
+
+    def test_a_removal_is_a_line_under_what_ran_for_two_days(self):
+        for removed, said in (("2026-09-12", True), ("2026-09-11", True), ("2026-09-10", False), (None, False)):
+            with self.subTest(removed=removed):
+                self.state(removed, [{**self.WORDING, "state": "ok", "using": "Gemini Helium (High)",
+                                      "unserved": ["Gemini Hydrogen"]}])
+                text, *_ = self.build()
+                line = (f"- **Models that left the list** (1): Gemini Hydrogen (version 4) is no longer listed (gone {removed}); "
+                        "asked for by wording reviews.")
+                self.assertEqual(line in text, said, text)
+                self.assertNotIn("A preferred model", text)
+
+    def test_a_preference_with_nothing_served_needs_you_until_it_clears(self):
+        self.state(checks=[{**self.WORDING, "state": "missing", "using": ""}])
+        text, *_ = self.build()
+        self.assertIn("- **A preferred model is gone:** agy serves no Gemini Helium (High) or Gemini Hydrogen (High), "
+                      "which wording reviews ask for.", text)
+        self.state(checks=[{**self.WORDING, "state": "fallback", "using": "Gemini Hydrogen (High)"}])
+        text, *_ = self.build()
+        self.assertIn("- **A preferred model is on its fallback:** agy serves no Gemini Helium (High); wording reviews "
+                      "use Gemini Hydrogen (High) instead.", text)
+        self.state(checks=[{**self.WORDING, "state": "ok", "using": "Gemini Helium (High)"}])
+        text, *_ = self.build()
+        self.assertNotIn("A preferred model", text)
+
+    def test_unreadable_state_costs_the_note_nothing(self):
+        self.state()
+        for name in ("seen.json", "status.json"):
+            (self.engine / "model-releases" / name).write_text("[{not json", encoding="utf-8")
+        text, *_ = self.build()
+        self.assertNotIn("left the list", text)
+
+    def test_a_damaged_removal_does_not_hide_the_missing_preference(self):
+        self.state(checks=[{**self.WORDING, "state": "missing", "using": ""}, {"families": "x"}, None])
+        (self.engine / "model-releases" / "seen.json").write_text(
+            json.dumps({"providers": {"gemini": {"models": {"a": None}, "last": {}, "lineup": {
+                "b": {"": {"name": "B", "key": "b", "removed": 7}}}}}}), encoding="utf-8")
+        text, *_ = self.build()
+        self.assertIn("A preferred model is gone", text)
+
+
 class TheDeliveryRows(_Night):
     """Task 230: the note names the two health rows only when they WARN."""
 

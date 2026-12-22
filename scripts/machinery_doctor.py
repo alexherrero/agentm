@@ -1317,8 +1317,11 @@ def check_model_release_watch(*, state_dir: Optional[Path] = None, now: Optional
 
     The job `model-release-watch` reads `agy models` and Anthropic's public
     models page. This row is how an unreadable source shows: UNVERIFIED, never a
-    failure, because a missed read only delays a reminder. OK says what is known
-    and what is waiting on the operator."""
+    failure, because a missed read only delays a reminder. WARN means a model
+    family agentm or crickets asks for has nothing served, so those calls fail
+    (crickets task 113); an unreadable source beside it is named too. Any row from
+    a check that is still running says what left the lists this week and which
+    preferences are on a later choice."""
     name = "model-release-watch"
     try:
         _skill_dir()
@@ -1335,12 +1338,9 @@ def check_model_release_watch(*, state_dir: Optional[Path] = None, now: Optional
            if isinstance(status.get(p), dict) and not status[p].get("ok", True)]
     note = [f"{p}: {status[p]['error']}" for p in mrw.PROVIDERS
             if isinstance(status.get(p), dict) and status[p].get("ok", True) and status[p].get("error")]
-    known = ", ".join(f"{len(seen.get(p, {}).get('models', {}))} {p}" for p in mrw.PROVIDERS)
-    if bad:
-        return Check(name, "UNVERIFIED", "a source could not be read, so a new model there would go "
-                                         "unnoticed: " + "; ".join(bad))
-    if note:
-        return Check(name, "UNVERIFIED", "; ".join(note))
+    known = ", ".join(f"{mrw.listed_count(seen[p]) if p in seen else 0} {p}" for p in mrw.PROVIDERS)
+    unread = (["a source could not be read, so a new model there would go unnoticed: " + "; ".join(bad)]
+              if bad else note)
     now_dt = time.time() if now is None else now
     stamps = [status[p].get("at") for p in mrw.PROVIDERS if isinstance(status.get(p), dict)]
     try:
@@ -1351,7 +1351,21 @@ def check_model_release_watch(*, state_dir: Optional[Path] = None, now: Optional
         return Check(name, "UNVERIFIED", f"the check last ran {int((now_dt - last) // 86400)} days ago "
                                          "(it should run daily)")
     waiting = len(mrw.read_releases(state_dir))
-    return Check(name, "OK", f"both sources read; {known} models known; {waiting} release(s) recorded")
+    parts = [*unread] or ["both sources read", f"{known} models known", f"{waiting} release(s) recorded"]
+    try:
+        checks = mrw.read_pins(state_dir)
+        problems = mrw.pin_problems(checks)
+        news = [p["line"] for p in problems] + [mrw.removal_line(r, checks) for r in mrw.recent_removals(
+            state_dir, datetime.fromtimestamp(now_dt).date(), mrw.REMOVED_DOCTOR_DAYS)]
+        if any(p["state"] == "missing" for p in problems):
+            return Check(name, "WARN", "; ".join(news + unread))
+        parts += news
+    except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
+        return Check(name, "UNVERIFIED", "; ".join([*unread, f"the preferences and removals did not read: {exc}"]))
+    pins = status.get("pins")
+    if isinstance(pins, dict) and pins.get("error"):
+        parts.append(f"preferences: {pins['error']}")
+    return Check(name, "UNVERIFIED" if unread else "OK", "; ".join(parts))
 
 
 def check_vault_worktrees(*, vault: Optional[Path] = None) -> Check:

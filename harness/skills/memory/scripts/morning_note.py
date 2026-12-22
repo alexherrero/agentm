@@ -368,6 +368,8 @@ class Night:
     quota: Optional[dict] = None    # the dreaming run's share of each weekly quota
     ledger_night: Optional[dict] = None  # the spend ledger's record of the night (task 229)
     model_releases: list = field(default_factory=list)  # new models whose re-audit task is still queued (task 230)
+    model_removals: list = field(default_factory=list)  # models that left the list lately, one line each (crickets task 113)
+    model_pins: list = field(default_factory=list)      # preferred models agy does not serve (crickets task 113)
     memory_reached: Optional[tuple] = None  # (status, detail): did memory reach the model (task 230)
     cross_review: Optional[tuple] = None    # (status, detail): the cross-review fallback rate (task 230)
 
@@ -549,6 +551,21 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
             datetime.fromtimestamp(now).date())
     except Exception:
         night.model_releases = []
+    # What left the model lists, and the preferences agy no longer serves as
+    # asked (crickets task 113). From the same daily check, on the same terms.
+    watch_dir, checks = Path(engine_dir) / model_release_watch.STATE_SUBDIR, []
+    try:
+        checks = model_release_watch.read_pins(watch_dir)
+        night.model_pins = model_release_watch.pin_problems(checks)
+    except Exception:
+        night.model_pins = []
+    try:
+        night.model_removals = [model_release_watch.removal_line(r, checks) for r in
+                                model_release_watch.recent_removals(
+                                    watch_dir, datetime.fromtimestamp(now).date(),
+                                    model_release_watch.REMOVED_NOTE_DAYS)]
+    except Exception:
+        night.model_removals = []
     # The two health rows the doctor shares (task 230), named in the note only
     # when they WARN. Read from the same engine state the doctor reads.
     try:
@@ -827,6 +844,9 @@ def what_ran(night: Night) -> list:
                if not night.ran.get(job)]
     if skipped:
         lines.append(f"- Did not run last night: {' · '.join(skipped)}.")
+    if night.model_removals:
+        lines.append(f"- **Models that left the list** ({len(night.model_removals)}): "
+                     + "; ".join(night.model_removals) + ".")
     return lines
 
 
@@ -864,6 +884,19 @@ def model_release_lines(night: Night) -> list:
     return lines
 
 
+def model_pin_lines(night: Night) -> list:
+    """One line when a preferred model is not served as asked (crickets task 113).
+
+    It stays until the daily check finds the preference served again, or the
+    preference changes: until then every such call fails or takes a later choice."""
+    if not night.model_pins:
+        return []
+    title = ("A preferred model is gone" if any(p["state"] == "missing" for p in night.model_pins)
+             else "A preferred model is on its fallback")
+    return [f"- **{title}:** " + "; ".join(p["line"] for p in night.model_pins)
+            + ". The doctor's `model-release-watch` row has the detail."]
+
+
 def delivery_lines(night: Night) -> list:
     """The two health rows, each only when it WARNs (task 230).
 
@@ -892,6 +925,7 @@ def needs_you(night: Night) -> list:
     if behind:
         lines.append(f"- **{behind[0]}:** {behind[1]}")
     lines.extend(model_release_lines(night))
+    lines.extend(model_pin_lines(night))
     lines.extend(delivery_lines(night))
     if night.pulse is not None and night.pulse.level in ("WARN", "FAIL"):
         lines.append(f"- **The runner {'has stopped' if night.pulse.level == 'FAIL' else 'is late'}:** "

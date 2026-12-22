@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The daily model check says when a model is removed.** It only ever reported new models, so when Antigravity stopped listing one, nothing said so. A model that leaves the list is now a line in the morning note for two days and in the doctor's `model-release-watch` row for a week.
+- **You hear when a model family you rely on is no longer served.** The check compares the families the Antigravity digests and crickets' reviews ask for with what `agy models` lists. A model named in `lesson_compile.flash_model` is checked by that exact name. When none of a preference's families is served, the morning note says so under "What needs you" and the doctor warns. When only a later choice is, both name it. Crickets' preferences come from the installed code-review plugin, 2.6.0 or later.
+
+### Changed
+
+- **A new id for a model already seen is no longer reported as a release.** If `gemini-4-neon` becomes `gemini-neon`, no re-audit task is staged. `Gemini 5 Neon` still counts as new.
+
 ### Fixed
 
 - **The recall health report reads today's recall line again.** Since 14 August the line names the search mode, and `scripts/health/recall_traffic.py` could not read past it. The engine count, the daemon latency and the searched words were missing for almost every recall.

@@ -11,7 +11,12 @@
 # prompt, and puts a line in the morning note's "what needs you": the model, the
 # date, and the date to re-run the audit by. The first run seeds the lists and
 # fires nothing. It never runs the audit, which is a large multi-agent review the
-# operator starts, and it makes no model call. See
+# operator starts, and it makes no model call.
+#
+# It reports what leaves the lists too: a model that is no longer listed is a line
+# in the note's "What ran", and a model family agentm's digests or crickets'
+# reviews ask for that `agy` no longer serves is a line in "what needs you". A
+# model that only gets a new id is neither a release nor a removal. See
 # harness/skills/memory/scripts/model_release_watch.py.
 #
 # A source it cannot read is a doctor row (`model-release-watch`, UNVERIFIED),

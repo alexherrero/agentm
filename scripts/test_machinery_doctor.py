@@ -1315,6 +1315,65 @@ class ModelReleaseWatchRow(unittest.TestCase):
         self.assertEqual(row.status, "OK")
         self.assertIn("2 claude, 1 gemini models known", row.detail)
 
+    def pins(self, d, **pin):
+        status = json.loads((d / "status.json").read_text(encoding="utf-8"))
+        status["pins"] = {"ok": True, "error": "", "checks": [
+            {"use": "wording reviews", "families": ["Gemini Helium", "Gemini Hydrogen"], "effort": "High", "unserved": [],
+             **pin}]}
+        (d / "status.json").write_text(json.dumps(status), encoding="utf-8")
+
+    def test_a_preference_with_nothing_served_is_a_warn(self):
+        d = self.state(claude={})
+        self.pins(d, state="missing", using="")
+        row = md.check_model_release_watch(state_dir=d, now=self.NOW)
+        self.assertEqual(row.status, "WARN")
+        self.assertIn("agy serves no Gemini Helium (High) or Gemini Hydrogen (High)", row.detail)
+
+    def test_a_fallback_and_a_recent_removal_are_named_and_stay_ok(self):
+        d = self.state(claude={})
+        self.pins(d, state="fallback", using="Gemini Hydrogen (High)", unserved=["Gemini Helium"])
+        seen = json.loads((d / "seen.json").read_text(encoding="utf-8"))
+        def left(name, day):
+            return {"": {"name": name, "key": name.lower().replace(" ", "-"), "first_seen": "2026-11-01", "removed": day}}
+        seen["providers"]["gemini"].update(last={}, lineup={
+            "gemini neon": {"4": {"name": "Gemini Neon", "key": "gemini-4-neon", "first_seen": "2026-11-01"}},
+            "gemini helium": left("Gemini Helium", "2026-12-08"), "gemini old": left("Gemini Old", "2026-12-01")})
+        (d / "seen.json").write_text(json.dumps(seen), encoding="utf-8")
+        row = md.check_model_release_watch(state_dir=d, now=self.NOW)
+        self.assertEqual(row.status, "OK")
+        self.assertIn("wording reviews use Gemini Hydrogen (High) instead", row.detail)
+        self.assertIn("Gemini Helium is no longer listed (gone 2026-12-08); asked for by wording reviews", row.detail)
+        self.assertNotIn("Gemini Old", row.detail)
+        self.assertIn("1 gemini models known", row.detail)      # the two that left are not counted
+
+    def test_an_unreadable_source_does_not_hide_a_missing_preference_or_a_removal(self):
+        page_down = {"claude": {"ok": False, "error": "the page did not load"}}
+        flood = {"claude": {}, "gemini": {"ok": True, "error": "9 models gone at once"}}
+        for sources, why in ((page_down, "the page did not load"), (flood, "9 models gone at once")):
+            with self.subTest(why=why):
+                d = self.state(**sources)
+                (d / "seen.json").write_text(json.dumps({"providers": {"gemini": {"models": {}, "last": {}, "lineup": {
+                    "gemini old": {"": {"name": "Gemini Old", "key": "gemini-old", "removed": "2026-12-08"}}}}}}),
+                    encoding="utf-8")
+                for state, using, want in (("missing", "", "WARN"), ("ok", "Gemini Helium (High)", "UNVERIFIED")):
+                    self.pins(d, state=state, using=using)
+                    row = md.check_model_release_watch(state_dir=d, now=self.NOW)
+                    self.assertEqual(row.status, want)
+                    self.assertIn(why, row.detail)
+                    self.assertIn("Gemini Old is no longer listed", row.detail)
+                    self.assertEqual("agy serves no Gemini Helium (High)" in row.detail, want == "WARN")
+
+    def test_damaged_state_is_a_row_and_never_raises(self):
+        for seen, pins in ((None, "x"), ({}, {"checks": [{"families": ["A"]}]}), ({"removed": 7}, {"checks": "x"})):
+            with self.subTest(seen=seen, pins=pins):
+                d = self.state(claude={})
+                status = json.loads((d / "status.json").read_text(encoding="utf-8"))
+                (d / "status.json").write_text(json.dumps({**status, "pins": pins}), encoding="utf-8")
+                (d / "seen.json").write_text(json.dumps({"providers": {"gemini": {
+                    "models": {"a": seen}, "lineup": {"a": {"x": seen}}, "last": pins}}}),
+                                             encoding="utf-8")
+                self.assertIn(md.check_model_release_watch(state_dir=d, now=self.NOW).status, ("OK", "UNVERIFIED"))
+
     def test_an_unreadable_claude_page_is_unverified_and_says_which(self):
         d = self.state(claude={"ok": False, "error": "no 'Claude API ID' row in the models overview page"})
         row = md.check_model_release_watch(state_dir=d, now=self.NOW)

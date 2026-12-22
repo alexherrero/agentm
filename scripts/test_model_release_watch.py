@@ -7,12 +7,14 @@ trimmed copies of what the live sources print.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "scripts"))
@@ -61,11 +63,18 @@ class Scratch(unittest.TestCase):
         (self.tasks / "218-an-old-task").mkdir(parents=True)
         (root / "vault" / "projects" / "agentm" / "completed" / "tasks" / "229-a-done-task").mkdir(parents=True)
         self.page, self.agy = PAGE, AGY
+        self.pins, self.pins_note = [], ""
 
     def run_check(self, now=DAY1, **kw):
         return mrw.run_check(
             now=now, state_dir=self.state, tasks_dir=kw.pop("tasks_dir", self.tasks),
-            fetch=lambda url: self.page, agy=lambda: self.agy, **kw)
+            fetch=lambda url: self.page, agy=lambda: self.agy,
+            preferences=lambda: (self.pins, self.pins_note), **kw)
+
+    def lineup(self) -> dict:
+        """`{(family, version): (first seen, removed)}` for the Gemini models."""
+        return {(family, version): (e["first_seen"], e.get("removed")) for family, versions in
+                mrw.read_seen(self.state)["gemini"]["lineup"].items() for version, e in versions.items()}
 
 
 class KeyAndDiff(unittest.TestCase):
@@ -197,7 +206,8 @@ class TheCheck(Scratch):
     def test_a_source_that_raises_does_not_raise_out_of_the_check(self):
         def boom(*_a, **_k):
             raise OSError("network is down")
-        report = mrw.run_check(now=DAY1, state_dir=self.state, tasks_dir=self.tasks, fetch=boom, agy=boom)
+        report = mrw.run_check(now=DAY1, state_dir=self.state, tasks_dir=self.tasks, fetch=boom, agy=boom,
+                               preferences=lambda: ([], ""))
         self.assertFalse(report["status"]["claude"]["ok"])
         self.assertFalse(report["status"]["gemini"]["ok"])
         self.assertEqual(report["seeded"], [])
@@ -206,7 +216,7 @@ class TheCheck(Scratch):
         def missing():
             raise FileNotFoundError("agy")
         report = mrw.run_check(now=DAY1, state_dir=self.state, tasks_dir=self.tasks,
-                               fetch=lambda u: PAGE, agy=missing)
+                               fetch=lambda u: PAGE, agy=missing, preferences=lambda: ([], ""))
         self.assertEqual(report["status"]["gemini"]["error"], "agy is not installed")
         self.assertEqual(report["seeded"], ["claude"])
 
@@ -254,6 +264,538 @@ class TheCheck(Scratch):
             self.assertIn(field, text)
         for heading in ("## Objective", "## State", "## Next", "## Outcome"):
             self.assertIn(heading, text)
+
+
+DAY3 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+NEON = "gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\n"
+
+
+class ARename(Scratch):
+    """Crickets task 113: a new id for a model already seen is not a release."""
+
+    def quiet(self, report):
+        self.assertEqual((report["new"], report["removed"], report["source_change"]), ([], [], []))
+
+    def test_an_id_that_drops_its_version_is_neither_a_release_nor_a_removal(self):
+        self.run_check()
+        self.agy = AGY.replace(NEON, "gemini-neon-high\tGemini Neon (High)\n")
+        self.quiet(self.run_check(now=DAY2))
+        self.quiet(self.run_check(now=DAY3))
+        self.assertEqual(self.lineup()[("gemini neon", "4")], ("2026-12-12", None))
+        self.assertNotIn(("gemini neon", ""), self.lineup())
+        self.assertEqual(mrw.read_releases(self.state), [])
+        self.assertEqual(sorted(p.name for p in self.tasks.iterdir()), ["218-an-old-task"])
+
+    def test_the_next_version_after_a_rename_is_still_a_release(self):
+        # The rename drops the 4; the entry has to remember it, or 5 looks like the same model.
+        self.run_check()
+        self.agy = AGY.replace(NEON, "gemini-neon-high\tGemini Neon (High)\n")
+        self.run_check(now=DAY2)
+        self.agy = AGY.replace(NEON, "gemini-5-neon-high\tGemini 5 Neon (High)\n")
+        report = self.run_check(now=DAY3)
+        self.assertEqual([r["name"] for r in report["new"]], ["Gemini 5 Neon"])
+        self.assertEqual([r["key"] for r in report["removed"]], ["gemini-neon"])
+        self.assertTrue(report["new"][0]["task_dir"])
+
+    def test_a_new_version_beside_or_instead_of_the_old_one_is_a_release(self):
+        for left in (NEON, ""):
+            with self.subTest(old_still_listed=bool(left)):
+                self.setUp()
+                self.run_check()
+                self.agy = AGY.replace(NEON, left + "gemini-5-neon-high\tGemini 5 Neon (High)\n")
+                self.assertEqual([r["name"] for r in self.run_check(now=DAY2)["new"]], ["Gemini 5 Neon"])
+
+    def test_a_version_on_a_model_that_never_had_one_is_a_release(self):
+        self.agy = AGY + "gemini-helium-high\tGemini Helium (High)\n"
+        self.run_check()
+        self.agy = AGY + "gemini-5-helium-high\tGemini 5 Helium (High)\n"
+        self.assertEqual([r["name"] for r in self.run_check(now=DAY2)["new"]], ["Gemini 5 Helium"])
+
+    def test_a_name_that_drops_its_version_under_the_same_id_fires_nothing(self):
+        # What agy 1.6.1 did. The later id change is still the same model, and the version is kept.
+        self.run_check()
+        self.agy = AGY.replace("Gemini 4 Neon", "Gemini Neon")
+        self.quiet(self.run_check(now=DAY2))
+        self.agy = AGY.replace(NEON, "gemini-neon-high\tGemini Neon (High)\n")
+        self.quiet(self.run_check(now=DAY3))
+
+    def test_a_second_id_for_a_live_model_and_the_first_one_leaving_later_fire_nothing(self):
+        self.agy = AGY.replace("Gemini 4 Neon", "Gemini Neon")
+        self.run_check()
+        self.agy += "gemini-neon-high\tGemini Neon (High)\n"
+        self.quiet(self.run_check(now=DAY2))
+        self.agy = AGY.replace(NEON, "gemini-neon-high\tGemini Neon (High)\n")
+        self.quiet(self.run_check(now=DAY3))
+        self.assertEqual(self.lineup()[("gemini neon", "4")], ("2026-12-12", None))
+
+    def test_the_newest_of_two_versions_is_the_one_renamed(self):
+        self.agy = AGY + "gemini-3-neon-high\tGemini 3 Neon (High)\n"
+        self.run_check()
+        self.agy = AGY.replace(NEON, "gemini-neon-high\tGemini Neon (High)\n")
+        report = self.run_check(now=DAY2)
+        self.assertEqual((report["new"], [r["key"] for r in report["removed"]]), ([], ["gemini-3-neon"]))
+
+    def test_a_model_with_no_version_beside_the_newest_one_is_a_release(self):
+        # An older version leaving in the same read is a removal, not what the new id was.
+        self.agy = AGY + "gemini-3-neon-high\tGemini 3 Neon (High)\n"
+        self.run_check()
+        self.agy = AGY + "gemini-neon-high\tGemini Neon (High)\n"
+        report = self.run_check(now=DAY2)
+        self.assertEqual(([r["name"] for r in report["new"]], [r["key"] for r in report["removed"]]),
+                         (["Gemini Neon"], ["gemini-3-neon"]))
+
+    def test_a_model_with_no_version_is_newer_than_one_with_a_version(self):
+        old3, plain = "gemini-3-neon-high\tGemini 3 Neon (High)\n", "gemini-neon-high\tGemini Neon (High)\n"
+        again = "gemini-next-neon-high\tGemini Neon (High)\n"
+        for after, gone in ((old3 + again, []), (plain + again, ["gemini-3-neon"])):
+            with self.subTest(after=after):
+                self.setUp()
+                self.agy = AGY.replace(NEON, old3 + plain)
+                self.run_check()
+                self.agy = AGY.replace(NEON, after)
+                report = self.run_check(now=DAY2)
+                self.assertEqual((report["new"], [r["key"] for r in report["removed"]]), ([], gone))
+
+    def test_a_new_version_and_a_model_with_no_version_together_are_two_releases(self):
+        self.run_check()
+        self.agy = AGY.replace(NEON, "gemini-5-neon-high\tGemini 5 Neon (High)\ngemini-neon-high\tGemini Neon (High)\n")
+        report = self.run_check(now=DAY2)
+        self.assertEqual([m["name"] for m in report["new"][0]["models"]], ["Gemini 5 Neon", "Gemini Neon"])
+        self.assertEqual([r["key"] for r in report["removed"]], ["gemini-4-neon"])
+
+    def test_a_version_that_returns_counts_as_the_newest_again(self):
+        old3 = "gemini-3-neon-high\tGemini 3 Neon (High)\n"
+        self.agy = AGY + old3
+        self.run_check()
+        self.agy = AGY.replace(NEON, old3)
+        self.run_check(now=DAY2)
+        self.agy = AGY + "gemini-neon-high\tGemini Neon (High)\n"
+        report = self.run_check(now=DAY3)
+        self.assertEqual(([r["name"] for r in report["new"]], [r["key"] for r in report["removed"]]),
+                         (["Gemini Neon"], ["gemini-3-neon"]))
+
+    def test_a_version_that_left_long_ago_is_not_the_one_renamed(self):
+        self.agy = AGY + "gemini-3-neon-high\tGemini 3 Neon (High)\n"
+        self.run_check()
+        self.agy = AGY
+        self.assertEqual(len(self.run_check(now=DAY2)["removed"]), 1)
+        self.agy = AGY.replace(NEON, "gemini-neon-high\tGemini Neon (High)\n")
+        self.quiet(self.run_check(now=DAY3))
+        self.assertEqual(self.lineup()[("gemini neon", "4")], ("2026-12-12", None))
+        self.assertEqual(self.lineup()[("gemini neon", "3")], ("2026-12-12", "2026-12-13"))
+
+    # The next nine came from the review's brute force over sequences of listings.
+    def days(self, *neons):
+        """One check per day, each day listing the rest of AGY and that day's Neon rows."""
+        out = []
+        for day, rows in enumerate(neons):
+            self.agy = AGY.replace(NEON, "".join(f"{i}-high\t{n} (High)\n" for i, n in rows))
+            out.append(self.run_check(now=DAY1 + timedelta(days=day)))
+        return out
+
+    V4, NAMED4 = ("gemini-4-neon", "Gemini Neon"), ("gemini-4-neon", "Gemini 4 Neon")
+    PLAIN, V5 = ("gemini-neon", "Gemini Neon"), ("gemini-5-neon", "Gemini Neon")
+
+    def test_one_of_two_ids_leaving_is_no_removal_whichever_came_first(self):
+        for days in (([self.V4], [self.V4, self.PLAIN], [self.V4]), ([self.V4, self.PLAIN], [self.PLAIN]),
+                     ([self.V4, self.PLAIN], [self.V4])):
+            with self.subTest(days=days):
+                self.setUp()
+                self.quiet(self.days(*days)[-1])
+
+    def test_a_new_version_under_two_ids_is_one_release_and_the_old_one_leaves(self):
+        for old in (self.V4, self.NAMED4):
+            with self.subTest(old=old):
+                self.setUp()
+                _, report, later = self.days([old], [self.V5, self.PLAIN], [self.PLAIN])
+                self.assertEqual([m["key"] for m in report["new"][0]["models"]], ["gemini-5-neon"])
+                self.assertEqual([(r["key"], r["version"]) for r in report["removed"]], [("gemini-4-neon", "4")])
+                self.quiet(later)
+
+    def test_a_version_listed_again_beside_its_rename_is_no_release(self):
+        for report in self.days([self.NAMED4], [self.PLAIN], [self.NAMED4, self.PLAIN], [self.PLAIN],
+                                [self.NAMED4, self.PLAIN]):
+            self.quiet(report)
+
+    def test_a_new_version_under_an_id_already_seen_is_a_release(self):
+        report = self.days([self.V4], [self.PLAIN], [("gemini-neon", "Gemini 5 Neon")])[-1]
+        self.assertEqual([r["name"] for r in report["new"]], ["Gemini 5 Neon"])
+
+    def test_the_newest_drops_its_number_beside_an_older_version_of_the_same_name(self):
+        # The plain id is the 5, though it now shares its name with the 4 alone.
+        self.quiet(self.days([self.V4, self.V5], [self.V4, self.PLAIN])[-1])
+        self.assertEqual(self.lineup()[("gemini neon", "5")][1], None)
+
+    def test_two_ids_of_one_model_leaving_are_one_line(self):
+        self.days([self.V4, self.PLAIN], [])
+        self.assertEqual(len(mrw.recent_removals(self.state, date(2026, 12, 13), 2)), 1)
+
+    def test_a_version_behind_an_id_that_moved_on_is_remembered(self):
+        moved, back = self.days([self.V4], [self.PLAIN], [self.PLAIN, self.V5], [self.V4, self.PLAIN, self.V5])[-2:]
+        self.assertEqual([r["version"] for r in moved["removed"]], ["4"])
+        self.quiet(back)
+
+    def test_a_number_a_family_never_had_is_a_release_even_under_a_known_name(self):
+        for after in ([self.PLAIN, self.V5], [self.V5]):
+            with self.subTest(after=after):
+                self.setUp()
+                report = self.days([self.PLAIN], after)[-1]
+                self.assertEqual([m["key"] for m in report["new"][0]["models"]], ["gemini-5-neon"])
+                self.assertEqual(report["removed"], [])       # "Gemini Neon" is still listed
+                self.assertEqual(mrw.recent_removals(self.state, date(2026, 12, 13), 2), [])
+
+    def test_a_number_that_appears_in_the_name_of_a_known_id_is_a_release_and_no_removal(self):
+        report = self.days([self.PLAIN], [("gemini-neon", "Gemini 5 Neon")])[-1]
+        self.assertEqual(([r["name"] for r in report["new"]], report["removed"]), (["Gemini 5 Neon"], []))
+
+    def test_an_id_whose_name_changes_stays_the_same_model(self):
+        self.quiet(self.days([self.V4], [("gemini-4-neon", "Gemini Neon Ultra")])[-1])
+        self.assertEqual(self.lineup()[("gemini neon ultra", "4")], ("2026-12-12", None))
+
+    def test_a_name_that_changes_on_one_of_two_ids_leaves_the_other_model_alone(self):
+        ultra = ("gemini-neon", "Gemini Neon Ultra")
+        self.assertEqual(self.days([self.V4, self.PLAIN], [self.V4, ultra])[-1]["removed"], [])
+        self.assertEqual(self.lineup()[("gemini neon", "4")], ("2026-12-12", None))
+        # both change at once: one entry moves, and nothing raises
+        self.setUp()
+        self.days([self.V4, self.PLAIN], [("gemini-4-neon", "Gemini Neon Pro"), ultra])
+        self.assertEqual(self.lineup()[("gemini neon pro", "4")], ("2026-12-12", None))
+
+    def test_an_id_renamed_to_another_listed_model_leaves_a_removal(self):
+        ultra = ("gemini-4-ultra", "Gemini Ultra")
+        report = self.days([self.V4, ultra], [self.V4, ("gemini-4-ultra", "Gemini Neon")])[-1]
+        self.assertEqual((report["new"], [r["name"] for r in report["removed"]]), ([], ["Gemini Ultra"]))
+
+    def test_every_sequence_of_listings_reports_what_really_came_and_went(self):
+        """Two and three days of 3, 4 and 5, today's names or numbered ones, the
+        newest listed by its own id, by one with no number, or by both."""
+        def listings(numbered):
+            yield (), []
+            for r in range(1, 4):
+                for up in itertools.combinations("345", r):
+                    top = up[-1]
+                    rows = [(f"gemini-{v}-neon", f"Gemini {v} Neon" if numbered and v != top else "Gemini Neon")
+                            for v in up]
+                    yield up, rows
+                    yield up, rows + [self.PLAIN]
+                    yield up, rows[:-1] + [self.PLAIN]
+
+        checked = 0
+        for numbered in (False, True):
+            every = list(listings(numbered))
+            for days in itertools.chain(itertools.product(every, repeat=2), itertools.product(every, repeat=3)):
+                have, ever, before, plain, listed, told = {"models": {}}, set(), set(), "", False, True
+                for up, rows in days:
+                    ids = [k for k, _ in rows]
+                    # What a listing cannot say: that the plain id now stands for an older model than
+                    # the newest there was, or for a newer one with no number listed beside it.
+                    newest = plain if listed else max(before | {plain})
+                    if "gemini-neon" in ids and (up[-1] < newest or (
+                            up[-1] != newest and f"gemini-{up[-1]}-neon" not in ids)):
+                        told = False
+                        break
+                    now = set(up)
+                    new, gone = mrw.note_read(have, dict(rows), date(2026, 12, 12), complete=True)
+                    self.assertEqual((new, sorted(v for _, v in gone)),
+                                     (sorted(k for k in ids if k[7:8] in now - ever and k != "gemini-neon"),
+                                      sorted(before - now)), days)
+                    listed = "gemini-neon" in ids
+                    plain = up[-1] if listed else plain
+                    ever, before = ever | now, now
+                checked += told
+        self.assertGreater(checked, 4000)
+
+    # From the last review, which walked both sources and days one was unread.
+    CARBON, ONEON = ("gemini-pro-orchestrator", "Orchestrator (Carbon)"), ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)")
+    OPUS, SONNET = ("claude-opus-5-6", "Claude Opus 5.6"), ("claude-sonnet-5-6", "Claude Sonnet 5.6")
+
+    def both(self, *days, show=lambda name, version: name):
+        """`(names released, names gone)` for each day of `(agy rows, page models)`;
+        None is a source that did not read. Every read lists Gemini 4 Neon too."""
+        out = []
+        with tempfile.TemporaryDirectory() as state:
+            for day, (rows, models) in enumerate(days):
+                agy = "" if rows is None else "gemini-4-neon-high\tGemini Neon (High)\n" + "".join(
+                    f"{i}\t{n}\n" for i, n in rows)
+                page = "no table" if models is None else (
+                    "| Feature | " + " | ".join(n for _, n in models) + " |\n| Claude API ID | "
+                    + " | ".join(f"`{i}`" for i, _ in models) + " |\n")
+                r = mrw.run_check(now=DAY1 + timedelta(days=day), state_dir=Path(state), fetch=lambda url: page,
+                                  agy=lambda: agy, preferences=lambda: ([], ""))
+                out.append(([show(m["name"], mrw.version_of(m["key"], m["name"])) for rel in r["new"] for m in rel["models"]],
+                            [show(g["name"], g["version"]) for g in r["removed"]]))
+        return out
+
+    def test_a_model_with_no_number_whose_id_now_names_another_model_is_gone(self):
+        moved = (self.CARBON[0], "Orchestrator (Neon)")
+        self.assertEqual(self.both(([self.CARBON, self.ONEON], [self.OPUS]), ([moved, self.ONEON], [self.OPUS]))[1],
+                         ([], ["Orchestrator (Carbon)"]))
+
+    def test_an_agy_id_that_drops_its_number_beside_the_page_is_no_release(self):
+        page = [self.OPUS, self.SONNET]
+        numbered, plain = [("claude-sonnet-5-6-low", "Claude Sonnet (Low)")], [("claude-sonnet-low", "Claude Sonnet (Low)")]
+        self.assertEqual(self.both((numbered, page), (plain, page), (plain, None), (plain, page))[1:], [([], [])] * 3)
+        # and it follows the page to the next version, so the old one can leave
+        newer = [self.OPUS, ("claude-sonnet-5-7", "Claude Sonnet 5.7")]
+        self.assertEqual(self.both((numbered, page), (plain, page), (plain, page + newer[1:]), (plain, newer))[2:],
+                         [(["Claude Sonnet 5.7"], []), ([], ["Claude Sonnet 5.6"])])
+
+    def test_a_day_a_source_was_unread_changes_nothing_that_is_reported_later(self):
+        gemini = [[self.CARBON], [(self.CARBON[0], "Orchestrator (Carbon Pro)")], [self.CARBON, self.ONEON],
+                  [(self.CARBON[0], "Orchestrator (Neon)"), self.ONEON], [("gemini-pro-orchestrator", "Orchestrator 5 (Carbon)")],
+                  [self.V5], [self.PLAIN], [self.V4, self.PLAIN], [self.V4, self.V5]]
+        rows = [[], [("claude-sonnet-5-6", "Claude Sonnet 5.6")], [("claude-sonnet-5-6", "Claude Sonnet")],
+                [("claude-sonnet", "Claude Sonnet")]]
+        pages = [[self.OPUS, self.SONNET], [self.OPUS, ("claude-sonnet-5-7", "Claude Sonnet 5.7")], [self.OPUS]]
+        relabelled = [self.OPUS, (self.SONNET[0], "Claude Sonnet 5.6 (latest)")]
+        cases = [((a, [self.OPUS]), (None, [self.OPUS]), (b, [self.OPUS])) for a in gemini for b in gemini]
+        cases += [((a, p), (a, None), (b, q)) for a in rows for b in rows for p in pages for q in pages]
+        cases += [((a, p), (None, p), (b, q)) for a in rows for b in rows for p in pages for q in pages]
+        cases += [(([], p), ([], None), ([], q)) for p in pages + [relabelled] for q in pages + [relabelled]]
+
+        def model(name, version):       # the two sources label one model differently
+            return mrw.family_of(name), version
+        for before, unread, after in cases:
+            with self.subTest(before=before, unread=unread, after=after):
+                self.assertEqual(self.both(before, unread, after, show=model)[1:],
+                                 [([], []), self.both(before, after, show=model)[1]])
+
+    def test_a_plain_id_back_beside_a_newer_numbered_name_is_the_version_it_had(self):
+        self.quiet(self.days([self.V4], [self.PLAIN], [("gemini-5-neon", "Gemini 5 Neon")],
+                             [("gemini-5-neon", "Gemini 5 Neon"), self.PLAIN])[-1])
+
+    def test_the_line_for_an_old_version_does_not_read_as_the_served_one(self):
+        self.pins = [{"use": "high reviews", "families": ["Gemini Neon"], "effort": "High"}]
+        report = self.days([self.V4], [self.V5])[-1]
+        self.assertEqual(mrw.removal_line(report["removed"][0], report["status"]["pins"]["checks"]),
+                         "Gemini Neon (version 4) is no longer listed (gone 2026-12-13)")
+
+    def test_a_model_with_no_version_after_its_family_had_left_is_a_release(self):
+        self.run_check()
+        self.agy = AGY.replace(NEON, "")
+        self.run_check(now=DAY2)
+        self.agy = AGY.replace(NEON, "gemini-neon-high\tGemini Neon (High)\n")
+        self.assertEqual([r["name"] for r in self.run_check(now=DAY3)["new"]], ["Gemini Neon"])
+
+
+class ARemoval(Scratch):
+    """Crickets task 113: a model that leaves the list is reported, once."""
+
+    def test_a_model_that_leaves_is_reported_once_and_is_no_release_when_it_returns(self):
+        self.run_check()
+        self.agy = AGY.replace("gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n", "")
+        (gone,) = self.run_check(now=DAY2)["removed"]
+        self.assertEqual(gone, {"provider": "gemini", "key": "gemini-4-carbon", "name": "Gemini 4 Carbon",
+                                "version": "4", "removed": "2026-12-13"})
+        self.assertEqual(self.run_check(now=DAY3)["removed"], [])
+        self.assertEqual(self.lineup()[("gemini carbon", "4")][1], "2026-12-13")
+        self.agy = AGY
+        back = self.run_check(now=DAY3)
+        self.assertEqual((back["new"], back["removed"]), ([], []))
+        self.assertIsNone(self.lineup()[("gemini carbon", "4")][1])
+
+    def test_a_claude_model_is_gone_only_when_both_sources_were_read(self):
+        self.page = page_with("claude-opus-4-8")
+        self.run_check()
+        self.page = PAGE
+        agy = self.agy
+        self.agy = ""            # agy lists nothing: it might still serve the model
+        self.assertEqual(self.run_check(now=DAY2)["removed"], [])
+        self.agy, self.page = agy, "<html>no table</html>"
+        self.assertEqual(self.run_check(now=DAY2)["removed"], [])
+        self.page = PAGE
+        self.assertEqual([r["name"] for r in self.run_check(now=DAY2)["removed"]], ["Claude Opus 4.8"])
+
+    def test_an_unreadable_agy_removes_nothing(self):
+        self.run_check()
+        self.agy = "Fetching available models...\n"
+        report = self.run_check(now=DAY2)
+        self.assertEqual(report["removed"], [])
+        self.assertIsNone(self.lineup()[("gemini neon", "4")][1])
+
+    def test_a_flood_of_removals_is_a_changed_source(self):
+        many = "".join(f"gemini-4-old{i}-high\tGemini 4 Old{i} (High)\n" for i in range(mrw.MAX_AT_ONCE + 1))
+        self.agy = AGY + many
+        self.run_check()
+        self.agy = AGY
+        report = self.run_check(now=DAY2)
+        self.assertEqual((report["removed"], report["source_change"]), ([], ["gemini"]))
+        self.assertIn("9 models gone at once", report["status"]["gemini"]["error"])
+        self.assertEqual(mrw.recent_removals(self.state, date(2026, 12, 13), 7), [])
+        self.assertEqual(self.run_check(now=DAY3)["source_change"], [])
+        # one of them returns and leaves by itself: that is news
+        self.agy = AGY + many.splitlines(keepends=True)[0]
+        self.assertEqual(self.run_check(now=DAY3)["new"], [])
+        self.agy = AGY
+        self.assertEqual(len(self.run_check(now=DAY3)["removed"]), 1)
+        self.assertEqual(len(mrw.recent_removals(self.state, date(2026, 12, 14), 1)), 1)
+
+    def test_the_limit_is_more_than_max_and_new_models_over_it_silence_the_removals(self):
+        def rows(n):
+            return "".join(f"gemini-4-more{i}-high\tGemini 4 More{i} (High)\n" for i in range(n))
+        self.run_check()
+        self.agy = AGY + rows(mrw.MAX_AT_ONCE)
+        self.assertEqual(len(self.run_check(now=DAY2)["new"][0]["models"]), mrw.MAX_AT_ONCE)
+        self.agy = AGY
+        self.assertEqual(len(self.run_check(now=DAY3)["removed"]), mrw.MAX_AT_ONCE)
+        self.setUp()
+        self.agy = AGY + "gemini-4-old-high\tGemini 4 Old (High)\n"
+        self.run_check()
+        self.agy = AGY + rows(mrw.MAX_AT_ONCE + 1)
+        report = self.run_check(now=DAY2)
+        self.assertEqual((report["new"], report["removed"], report["source_change"]), ([], [], ["gemini"]))
+
+    def test_a_flood_of_removals_does_not_swallow_a_release(self):
+        many = "".join(f"gemini-4-old{i}-high\tGemini 4 Old{i} (High)\n" for i in range(mrw.MAX_AT_ONCE + 1))
+        self.agy = AGY + many
+        self.run_check()
+        self.agy = AGY + "gemini-5-neon-high\tGemini 5 Neon (High)\n"
+        report = self.run_check(now=DAY2)
+        self.assertEqual(([r["name"] for r in report["new"]], report["removed"]), (["Gemini 5 Neon"], []))
+
+    def test_a_damaged_seen_file_does_not_stop_the_check(self):
+        self.state.mkdir(parents=True)
+        (self.state / mrw.SEEN).write_text(json.dumps({"providers": {"claude": None, "gemini": {"models": {
+            "gemini-4-neon": None, "gemini-4-carbon": {"name": 7, "version": 4}, "gemini-4-old": []}}}}), encoding="utf-8")
+        report = self.run_check()
+        self.assertEqual([m["key"] for m in report["new"][0]["models"]], ["gemini-pro-orchestrator-neon"])
+        self.assertEqual([r["key"] for r in report["removed"]], ["gemini-4-old"])
+
+    def test_recent_removals_are_the_last_days_only(self):
+        self.run_check()
+        self.agy = AGY.replace(NEON, "")
+        self.run_check(now=DAY2)
+        on = lambda day: [r["name"] for r in mrw.recent_removals(self.state, date(2026, 12, day), 2)]  # noqa: E731
+        self.assertEqual((on(12), on(13), on(14), on(15)), ([], ["Gemini 4 Neon"], ["Gemini 4 Neon"], []))
+
+    def test_a_dry_run_reports_a_removal_and_writes_nothing(self):
+        self.run_check()
+        before = (self.state / mrw.SEEN).read_text(encoding="utf-8")
+        self.agy = AGY.replace(NEON, "")
+        self.assertEqual(len(self.run_check(now=DAY2, dry_run=True)["removed"]), 1)
+        self.assertEqual((self.state / mrw.SEEN).read_text(encoding="utf-8"), before)
+
+    def test_a_seen_file_from_before_removals_were_kept_reads_on(self):
+        self.state.mkdir(parents=True)
+        (self.state / mrw.SEEN).write_text(json.dumps({"version": 1, "providers": {"gemini": {"models": {
+            "gemini-4-neon": {"name": "Gemini 4 Neon", "first_seen": "2026-12-01"},
+            "gemini-4-carbon": {"name": "Gemini 4 Carbon", "first_seen": "2026-12-01"},
+            "gemini-pro-orchestrator-neon": {"name": "Orchestrator (Neon)", "first_seen": "2026-12-01"},
+            "gemini-pro-orchestrator-argon": {"name": "Orchestrator (Argon)", "first_seen": "2026-12-01"}}}}}),
+            encoding="utf-8")
+        self.agy = AGY.replace(NEON, "gemini-neon-high\tGemini Neon (High)\n")
+        report = self.run_check()
+        self.assertEqual((report["new"], [r["name"] for r in report["removed"]]), ([], ["Orchestrator (Argon)"]))
+
+
+class ThePreferences(Scratch):
+    """Crickets task 113: the families agentm and crickets ask for, against what agy serves."""
+
+    TIERS = ("default\tGemini Neon\tMedium\nhigh\tGemini Neon\tHigh\nwording\tGemini Helium,Gemini Hydrogen\tHigh\n"
+             "antigravity default\tClaude Sonnet\tMedium\n")
+
+    def states(self, *served, tiers=None):
+        return {c["use"]: (c["state"], c["using"]) for c in (
+            mrw.check_pin(p, list(served)) for p in mrw.parse_tiers(tiers or self.TIERS))}
+
+    def test_the_tier_rows_read_and_anything_else_is_skipped(self):
+        self.assertEqual(mrw.parse_tiers("cross-review: unknown argument\n\ndefault\t\tHigh\n"), [])
+        self.assertEqual([p["use"] for p in mrw.parse_tiers(self.TIERS)], [
+            "default reviews", "high reviews", "wording reviews and prose passes", "default reviews from Antigravity"])
+        self.assertEqual(mrw.parse_tiers(self.TIERS)[2]["families"], ["Gemini Helium", "Gemini Hydrogen"])
+
+    def test_a_preference_is_ok_on_a_later_choice_or_missing_by_family_and_effort(self):
+        got = self.states("Gemini Neon (Medium)", "Gemini 4 Hydrogen (High)", "Gemini Helium (Medium)",
+                          "Claude Sonnet 5.5 (Medium)")
+        self.assertEqual(got, {
+            "default reviews": ("ok", "Gemini Neon (Medium)"),
+            "high reviews": ("missing", ""),
+            "wording reviews and prose passes": ("fallback", "Gemini Hydrogen (High)"),
+            "default reviews from Antigravity": ("ok", "Claude Sonnet (Medium)")})
+
+    def test_the_problems_read_as_sentences_and_uses_with_one_wish_share_a_line(self):
+        checks = [mrw.check_pin({"use": u, "families": f, "effort": "High"}, ["Gemini Hydrogen (High)"])
+                  for u, f in (("a", ["Gemini Helium", "Gemini Hydrogen"]), ("b", ["Gemini Helium", "Gemini Hydrogen"]),
+                               ("c", ["Gemini Neon"]))]
+        self.assertEqual(mrw.pin_problems(checks), [
+            {"state": "fallback", "line": "agy serves no Gemini Helium (High); a and b use Gemini Hydrogen (High) instead"},
+            {"state": "missing", "line": "agy serves no Gemini Neon (High), which c ask for"}])
+
+    def test_the_check_records_them_and_a_removal_names_who_asks_for_the_model(self):
+        self.pins = [{"use": "high reviews", "families": ["Gemini Neon"], "effort": "High"}]
+        report = self.run_check()
+        self.assertTrue(report["status"]["pins"]["ok"])
+        # a second choice that goes is worth a word too, though the preference is still met
+        second = mrw.check_pin({"use": "wording", "families": ["Gemini Helium", "Gemini Neon"], "effort": "High"},
+                               ["Gemini Helium (High)"])
+        self.assertEqual((second["state"], second["unserved"]), ("ok", ["Gemini Neon"]))
+        self.agy = AGY.replace(NEON, "")
+        report = self.run_check(now=DAY2)
+        self.assertFalse(report["status"]["pins"]["ok"])
+        checks = mrw.read_pins(self.state)
+        self.assertEqual([c["state"] for c in checks], ["missing"])
+        self.assertEqual(mrw.removal_line(report["removed"][0], checks),
+                         "Gemini 4 Neon is no longer listed (gone 2026-12-13); asked for by high reviews")
+        # agy cannot be read: the last answer stands, and says it was not checked again
+        self.agy = ""
+        report = self.run_check(now=DAY3)
+        self.assertEqual([c["state"] for c in mrw.read_pins(self.state)], ["missing"])
+        self.assertIn("not checked", report["status"]["pins"]["error"])
+
+    def read_with(self, script_body=None, flash_model=""):
+        """`read_preferences()` with a stand-in plugin script and digest setting."""
+        script = None
+        if script_body is not None:
+            script = Path(self._td.name) / "cross-review.sh"
+            script.write_bytes(script_body.encode("utf-8"))      # no \r\n on Windows: bash reads it
+        plugins = mock.Mock(find=lambda plugin, rel: script)
+        cfg = {"flash_model": flash_model}
+        import lesson_compile
+        with mock.patch.object(mrw, "_crickets_plugins", return_value=plugins), \
+                mock.patch.object(lesson_compile, "load_config", return_value=cfg):
+            return mrw.read_preferences()
+
+    def test_the_preferences_come_from_the_digest_and_the_installed_plugin(self):
+        pins, note = self.read_with('[ "$1" = --tiers ] || exit 2\n' + f"printf '{self.TIERS}'\n".replace("\n", "\\n", 4)
+                                    .replace("\t", "\\t"))
+        self.assertEqual(note, "")
+        self.assertEqual(pins[0], {"use": "the nightly Antigravity digests", "effort": "Medium",
+                                   "families": ["Gemini Helium", "Gemini Hydrogen", "Gemini Flash"]})
+        self.assertEqual([p["use"] for p in pins[1:]], [p["use"] for p in mrw.parse_tiers(self.TIERS)])
+
+    def test_windows_runs_gits_bash_and_not_the_one_that_starts_wsl(self):
+        root = Path(self._td.name) / "Git"
+        for d in ("bin", "cmd"):
+            (root / d).mkdir(parents=True)
+        (root / "bin" / "bash.exe").write_text("")
+        with mock.patch.object(mrw, "os", mock.Mock(name="os")) as fake, \
+                mock.patch.object(mrw.shutil, "which", return_value=str(root / "cmd" / "git.exe")):
+            fake.name = "nt"
+            self.assertEqual(mrw._bash(), str(root / "bin" / "bash.exe"))
+            fake.name = "posix"
+            self.assertEqual(mrw._bash(), "bash")
+
+    def test_a_missing_or_old_plugin_is_a_note(self):
+        pins, note = self.read_with(None)
+        self.assertEqual(len(pins), 1)
+        self.assertIn("not installed", note)
+        pins, note = self.read_with("echo 'unknown argument' >&2; exit 2\n")
+        self.assertEqual(len(pins), 1)
+        self.assertIn("does not print its tiers", note)
+
+    def test_a_digest_model_set_by_name_is_checked_by_that_exact_name_or_id(self):
+        (pin,), _ = self.read_with(None, flash_model="Gemini 4 Helium (Medium)")
+        self.assertEqual((pin["families"], pin["effort"]), (["Gemini 4 Helium (Medium)"], ""))
+        listed = mrw.served_names("gemini-helium-medium\tGemini Helium (Medium)\n")
+        self.assertEqual(mrw.pin_problems([mrw.check_pin(pin, listed)]), [{"state": "missing", "line":
+            "agy serves no Gemini 4 Helium (Medium), which the nightly Antigravity digests "
+            "(`lesson_compile.flash_model`) ask for"}])
+        for named in ("Gemini Helium (Medium)", "gemini-helium-medium"):
+            (pin,), _ = self.read_with(None, flash_model=named)
+            self.assertEqual(mrw.check_pin(pin, listed)["state"], "ok")
+        gone = {"name": "Gemini 4 Helium", "removed": "2026-12-13"}
+        (pin,), _ = self.read_with(None, flash_model="Gemini 4 Helium (Medium)")
+        self.assertIn("asked for by the nightly Antigravity digests", mrw.removal_line(gone, [mrw.check_pin(pin, listed)]))
 
 
 class TheReminder(Scratch):
