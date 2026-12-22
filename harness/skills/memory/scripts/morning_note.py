@@ -363,6 +363,7 @@ class Night:
     size_missing: str = ""
     lessons: Optional[dict] = None  # the lesson compile's run tonight (task 199)
     lessons_last: Optional[float] = None  # when it last ran, tonight or not
+    agy_failed_nights: int = 0  # nights in a row the Antigravity digests failed
     backlog: list = field(default_factory=list)  # the compile's nightly backlog records (task 227)
     quota: Optional[dict] = None    # the dreaming run's share of each weekly quota
     ledger_night: Optional[dict] = None  # the spend ledger's record of the night (task 229)
@@ -528,6 +529,7 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
     tonight = [r for r in lessons if r["_at"] >= start]
     night.lessons = tonight[-1] if tonight else None
     night.lessons_last = lessons[-1]["_at"] if lessons else None
+    night.agy_failed_nights = lesson_compile.agy_failed_nights(lessons)["nights"]
     # The dreaming run's backlog and its share of the weekly quotas (task 227).
     # A reader that will not run costs the note these lines, never the note.
     try:
@@ -1335,6 +1337,10 @@ def headline(night: Night, needs: list) -> str:
     if behind:
         waiting = int(night.backlog[-1].get("waiting") or 0)
         parts.append(f"dreaming is falling behind ({waiting} waiting)")
+    # The job itself stays green on such a night, so this is where it is said.
+    if night.agy_failed_nights:
+        n = night.agy_failed_nights
+        parts.append(f"Antigravity digests failed {n} night{'s' if n != 1 else ''}")
     # A model's audit moves up here from day 5, and says overdue after day 7.
     for r in night.model_releases:
         if r["headline"]:

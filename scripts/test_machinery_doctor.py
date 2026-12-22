@@ -288,6 +288,24 @@ class RunnerJobCheckTests(unittest.TestCase):
         self.assertEqual(c.status, "OK")
         self.assertEqual(c.last_fired, 1_700_000_000.0)
 
+    def test_warn_at_the_pause_rung_before_the_job_is_parked(self):
+        from runner import state as state_mod, watchdog
+
+        self._write_template("myjob")
+        jobs_dir = self.repo / ".harness" / "jobs"
+        jobs_dir.mkdir(parents=True)
+        (jobs_dir / "myjob.yaml").write_text(
+            (self.repo / "templates" / "jobs" / "myjob.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        state_root = self.repo / "state"
+        state_mod.mark_done("myjob", now=1_700_000_000.0, state_root=state_root)
+        seen = []
+        for _ in range(8):
+            watchdog.record_outcome("myjob", succeeded=False, now=1_700_000_000.0, state_root=state_root)
+            seen.append(md.check_runner_job(self.repo, "myjob", state_root=state_root))
+        self.assertEqual([c.status for c in seen], ["OK"] * 4 + ["WARN"] * 3 + ["FAIL"])
+        self.assertIn("failed 5 times in a row; 3 more and the watchdog parks it", seen[4].detail)
+
     def test_ok_registered_and_switched_off(self):
         # Registered with the runner's own off switch: a decision, not a job
         # that has yet to fire, so it does not warn.
@@ -1226,6 +1244,39 @@ class DreamingBacklogRow(unittest.TestCase):
     def test_the_row_is_in_the_inventory(self):
         names = [c.name for c in md.run_inventory()]
         self.assertIn("dreaming-backlog", names)
+
+
+class AntigravityDigestsRow(unittest.TestCase):
+    """Task 235: the job stays green when only its Antigravity half fails, so this row says it."""
+
+    def engine(self, *recs):
+        d = Path(tempfile.mkdtemp(prefix="doctor-agy-"))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        (d / "lesson-compile").mkdir()
+        (d / "lesson-compile" / "runs.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+        return d
+
+    def rec(self, day, error="", digests=0):
+        return {"at": f"{day}T10:00:00+00:00", "backlog": {"day": day}, "agy_error": error, "agy_digests": digests}
+
+    def test_nothing_tried_yet_is_unverified_and_never_ok(self):
+        self.assertEqual(md.check_antigravity_digests(engine_dir=self.engine()).status, "UNVERIFIED")
+        self.assertEqual(md.check_antigravity_digests(engine_dir=self.engine(self.rec("2026-12-10"))).status,
+                         "UNVERIFIED")
+
+    def test_a_streak_is_a_warn_with_its_length_and_reason(self):
+        row = md.check_antigravity_digests(engine_dir=self.engine(
+            self.rec("2026-12-18", digests=2), self.rec("2026-12-19", "no model"), self.rec("2026-12-20", "no model")))
+        self.assertEqual((row.status, row.detail), ("WARN", "failed 2 nights in a row since 2026-12-19: no model"))
+
+    def test_a_digest_ends_it(self):
+        row = md.check_antigravity_digests(engine_dir=self.engine(
+            self.rec("2026-12-20", "no model"), self.rec("2026-12-21", digests=13)))
+        self.assertEqual((row.status, row.detail), ("OK", "last digested on 2026-12-21"))
+
+    def test_the_row_is_in_the_inventory(self):
+        self.assertIn("antigravity-digests", [c.name for c in md.run_inventory()])
 
 
 class MemoryReachedModelRow(unittest.TestCase):

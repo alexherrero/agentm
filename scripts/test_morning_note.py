@@ -1056,6 +1056,14 @@ class TheLessonLine(_Night):
         text, *_ = self.build()
         self.assertIn(f"— ⚠ Antigravity digests failed: {why}", text)
 
+    def test_the_headline_counts_the_nights_the_antigravity_digests_failed(self):
+        self.lessons(self.night_run(THREE_DAYS_AGO, agy_error="no model"), self.night_run(agy_error="no model"))
+        *_, head = self.build()
+        self.assertIn("Antigravity digests failed 2 nights", head)
+        self.lessons(self.night_run(THREE_DAYS_AGO, agy_error="no model"), self.night_run(agy_digests=3))
+        *_, head = self.build()
+        self.assertNotIn("Antigravity digests failed", head)
+
     def test_a_good_night_gives_no_antigravity_warning(self):
         self.lessons(self.night_run(agy_error=""))
         text, *_ = self.build()

@@ -336,6 +336,17 @@ def check_runner_job(repo: Path, job_name: str, *, state_root: Optional[Path] = 
             f"(`agentm-runner.sh resume {job_name}`)",
             last_fired=last_run,
         )
+    # One rung below it the job still runs, and nothing said a streak was
+    # building until the job was already parked (task 235).
+    if job.enabled and health.get("rung") == "pause":
+        failures = health.get("consecutive_failures", 0)
+        left = watchdog_mod._RUNG_THRESHOLDS["stop"] - failures
+        return Check(
+            job_name, "WARN",
+            f"registered ({mode}) but failed {failures} times in a row; "
+            f"{left} more and the watchdog parks it",
+            last_fired=last_run,
+        )
     # `enabled: false` is the runner's own off switch: registered and
     # deliberately not run. It reads as a decision rather than a job that has
     # not fired yet; the only other way to turn a job off, leaving it
@@ -1341,6 +1352,31 @@ def check_dreaming_backlog(*, engine_dir: Optional[Path] = None) -> Check:
                              f"(as of {last.get('day')})")
 
 
+def check_antigravity_digests(*, engine_dir: Optional[Path] = None) -> Check:
+    """Did the lesson compile's Antigravity half work, the last night it tried
+    (task 235)? A failed half no longer fails the job, so that it cannot park
+    the Claude half with it, and the job's own row stays OK through it: this
+    row is where the failure shows. Reported, never repaired."""
+    name = "antigravity-digests"
+    try:
+        _skill_dir()
+        import lesson_compile  # noqa: PLC0415
+        import morning_note  # noqa: PLC0415
+        if engine_dir is None:
+            import engine_state  # noqa: PLC0415
+            engine_dir = engine_state.engine_state_dir()
+        streak = lesson_compile.agy_failed_nights(morning_note.lesson_runs(Path(engine_dir)))
+    except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
+        return Check(name, "UNVERIFIED", f"the compile's run records did not read: {exc}")
+    n = streak["nights"]
+    if n:
+        return Check(name, "WARN", f"failed {n} night{'s' if n != 1 else ''} in a row since "
+                                   f"{streak['since']}: {streak['reason']}")
+    if streak["last_digest"]:
+        return Check(name, "OK", f"last digested on {streak['last_digest']}")
+    return Check(name, "UNVERIFIED", "no Antigravity digest on record yet")
+
+
 def check_memory_reached_model(*, file: Optional[Path] = None, now: Optional[float] = None) -> Check:
     """Did memory reach the model? (task 230; the unhobbling audit's finding U28.)
 
@@ -1802,6 +1838,7 @@ def run_inventory(
     checks.append(check_harness_dirs())
     checks.append(check_vault_worktrees())
     checks.append(check_dreaming_backlog())
+    checks.append(check_antigravity_digests())
     checks.append(check_memory_reached_model())
     checks.append(check_cross_review_fallback_rate())
     checks.append(check_model_release_watch())

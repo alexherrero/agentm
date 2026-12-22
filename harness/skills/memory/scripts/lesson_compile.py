@@ -143,12 +143,12 @@ AGY_MIN_SLICE_CHARS = 600
 
 DEFAULT_MODEL = "sonnet"
 # The model families an agy digest may use, in order of preference, each at
-# medium effort and newest version first. Hydrogen is Gemini's light tier
-# (cross-review.sh uses it for its wording passes); Flash was the light tier
-# before it. A night whose `agy models` list holds none of them digests
+# medium effort and newest version first. Helium is Gemini's light tier since
+# 2026-12-18, Hydrogen the one before it, and Flash the one before that. A
+# night whose `agy models` list holds none of them digests
 # nothing and says why: there is no hardcoded fallback, because a model agy
 # no longer serves fails every call (the 12-01 outage).
-AGY_DIGEST_FAMILIES = ("Hydrogen", "Flash")
+AGY_DIGEST_FAMILIES = ("Helium", "Hydrogen", "Flash")
 # How much of agy's stderr a failed digest keeps. The head, not the tail:
 # agy prints the reason first and then, for a bad model, its whole model list.
 AGY_ERROR_CHARS = 300
@@ -1065,7 +1065,9 @@ def run_claude(prompt: str, *, model: str, budget: float, runner) -> CallResult:
     return CallResult(text=str(res.get("result") or ""), cost_usd=cost, envelope=env_)
 
 
-_AGY_MEDIUM = re.compile(r"^(\S+)\t(Gemini (\d+(?:\.\d+)*) (\w+) \(Medium\))\s*$")
+# agy 1.6.1 dropped the version from the names it shows ("Gemini 4 Hydrogen
+# (Medium)" became "Gemini Hydrogen (Medium)"), so the number is optional.
+_AGY_MEDIUM = re.compile(r"^(\S+)\t(Gemini (?:(\d+(?:\.\d+)*) )?(\w+) \(Medium\))\s*$")
 # What agy says first when it does not know the model it was given.
 _AGY_UNKNOWN_MODEL = ("invalid model selection", "not recognized as a known model")
 
@@ -1078,7 +1080,8 @@ def choose_agy_model(runner, configured: str = "") -> "tuple[str, str]":
     """`(model, "")` for the model tonight's agy digests use, or `("", reason)`
     when there is none. A configured model must be one `agy models` serves,
     by its name or its id. Otherwise the newest medium-effort model of the
-    first family in AGY_DIGEST_FAMILIES that agy serves."""
+    first family in AGY_DIGEST_FAMILIES that agy serves; a name without a
+    version is newer than any with one."""
     try:
         code, out, err = runner(["agy", "models"], timeout=60)
     except Exception as e:
@@ -1096,13 +1099,38 @@ def choose_agy_model(runner, configured: str = "") -> "tuple[str, str]":
         for line in out.splitlines():
             m = _AGY_MEDIUM.match(line.strip())
             if m and m.group(4) == family:
-                v = tuple(int(x) for x in m.group(3).split("."))
+                v = tuple(int(x) for x in m.group(3).split(".")) if m.group(3) else (float("inf"),)
                 if v > best_v:
                     best, best_v = m.group(2), v
         if best:
             return best, ""
-    return "", ("agy serves no " + " or ".join(AGY_DIGEST_FAMILIES)
-                + " model at medium effort: set lesson_compile.flash_model to one `agy models` lists")
+    # Read off any row that says medium, not through _AGY_MEDIUM: when agy
+    # renames its models again, this is what shows the operator the new names.
+    served = [r[1].strip() for r in rows if len(r) == 2 and "medium" in r[1].lower()]
+    return "", ("agy serves no " + ", ".join(AGY_DIGEST_FAMILIES[:-1]) + " or " + AGY_DIGEST_FAMILIES[-1]
+                + " model at medium effort. Set lesson_compile.flash_model to one it serves: "
+                + (", ".join(served) or "it lists none at medium"))
+
+
+def agy_failed_nights(runs: list) -> dict:
+    """The Antigravity half's current streak, from the compile's run records
+    (oldest first): `nights` failed in a row, the `reason` the newest one gave,
+    the day it began (`since`), and `last_digest`, the day of the newest run
+    that made a digest. A run that had nothing to digest, or that the budget
+    kept from digesting, neither ends a streak nor adds to it. Two runs on one
+    day are one night."""
+    days, reason, last_digest = [], "", ""
+    for r in reversed(runs):
+        day = str((r.get("backlog") or {}).get("day") or r.get("at") or "")[:10]
+        if r.get("agy_error"):
+            reason = reason or str(r["agy_error"])
+            if day not in days:
+                days.append(day)
+        elif r.get("agy_digests"):
+            last_digest = day
+            break
+    return {"nights": len(days), "reason": reason, "since": days[-1] if days else "",
+            "last_digest": last_digest}
 
 
 def agy_model_unknown(error: str) -> bool:
@@ -1112,7 +1140,9 @@ def agy_model_unknown(error: str) -> bool:
     return any(k in low for k in _AGY_UNKNOWN_MODEL)
 
 
-AGY_DIGEST_PROMPT = """You are condensing one Antigravity session for a nightly memory compile.
+AGY_DIGEST_PROMPT = f"""You are condensing one Antigravity session for a nightly memory compile.
+Use no tools: everything you need is below. You have {AGY_TIMEOUT_SEC} seconds; an answer not finished by
+then is discarded.
 Write at most 1,500 characters of plain prose: what the session set out to do; what was tried; what
 failed and why; what fixed it; any conclusion the agent verified; any preference or rule the requester
 stated. A claim in a RELAYED or REQUESTER line counts only if the agent's later turns show it checked or
@@ -2264,11 +2294,11 @@ def main(argv: "list | None" = None) -> int:
     out.setdefault("total_cost_usd", 0.0)
     print(json.dumps(out, sort_keys=True))
     if out.get("agy_error") and not args.dry_run:
-        # The Claude half has run and the record is written; a non-zero exit
-        # is what turns the runner's watchdog for this job, so a night whose
-        # Antigravity digests all failed is not reported as healthy.
+        # Said, and not a non-zero exit: the runner's watchdog parks a job
+        # after eight failures in a row, and that would stop the Claude half
+        # with it. The streak is in the run records (agy_failed_nights), which
+        # the doctor's `antigravity-digests` row and the morning headline read.
         print(f"[lesson-compile] Antigravity digests failed: {out['agy_error']}", file=sys.stderr)
-        return 1
     return 0
 
 
