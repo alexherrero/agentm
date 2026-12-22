@@ -123,9 +123,13 @@ class JobTemplatesLoad(unittest.TestCase):
         judged the same night, and before the binary, whose promote job then
         sees the night's lessons on disk. The hourly ingest sweep also sorts at
         order 0, and before it by name, when both are due in one cycle.
+
+        `dreaming-check-before` (task 212) is at `order: -1`, before anything
+        that changes a card, and `dreaming-check` at `order: 4`, after
+        everything that does: between them they are the whole night.
         """
-        night = ["dreaming-lessons", "enrich-nightly", "judge-ideas-nightly", "dreaming", "restated-nightly", "crystallize-weekly", "dream",
-                 "canary", "corpus-scorecard", "morning-note", "observability-email-daily"]
+        night = ["dreaming-check-before", "dreaming-lessons", "enrich-nightly", "judge-ideas-nightly", "dreaming", "restated-nightly", "crystallize-weekly", "dream",
+                 "canary", "card-grades", "corpus-scorecard", "dreaming-check", "morning-note", "observability-email-daily"]
         with tempfile.TemporaryDirectory() as td:
             jobs = Path(td) / "jobs"
             jobs.mkdir()

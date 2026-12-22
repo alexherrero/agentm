@@ -1,0 +1,26 @@
+# dreaming-check-before.yaml — the dreaming check's first asking (agentm task 212).
+#
+# Asks a fixed set of questions before the night's first writer runs and keeps
+# which ones were answered. `dreaming-check.yaml` asks them again after the last
+# writer, and an answer the night lost makes the night FAILED. The two belong
+# together: turn both on or neither. See scripts/health/dreaming_check.py.
+#
+# The questions are yours and live in your vault, in
+# diagnostics/health/dreaming-questions.json under the memory root. Without that
+# file the check fails and says so, which is why it ships off.
+schedule: daily
+lookback: 36h
+
+# Before the lesson compile (0), the first job of the night that changes a card.
+window: "02:00-06:00"
+order: -1
+
+enabled: false
+
+command: python3 health/dreaming_check.py before
+
+tier: T3
+
+# No budget: the check makes no model call. It searches, and brings the
+# embeddings up to date first, on this machine.
+dry_run: false

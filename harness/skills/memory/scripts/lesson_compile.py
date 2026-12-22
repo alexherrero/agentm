@@ -167,8 +167,9 @@ DREAMING_HEADING = "## Added by dreaming"
 # ── the runner ────────────────────────────────────────────────────────────────
 
 def subprocess_runner(argv, input_text=None, cwd=None, timeout=60, env=None):
-    """(returncode, stdout, stderr). The one door to every external program."""
-    proc = subprocess.run(argv, input=input_text, capture_output=True, text=True,
+    """(returncode, stdout, stderr). The one door to every external program.
+    Always UTF-8: Windows would pick a code page that can't carry every prompt."""
+    proc = subprocess.run(argv, input=input_text, capture_output=True, encoding="utf-8", errors="replace",
                           cwd=cwd, timeout=timeout, env=env)
     return proc.returncode, proc.stdout, proc.stderr
 
