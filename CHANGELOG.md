@@ -17,6 +17,7 @@ Two new nightly checks watch what the memory holds. One grades cards and looks f
 ### Changed
 
 - **The before-and-after check for a retrieval change now asks both retrievals the same prompts** (task 215 step 4). `scripts/health/online_recall_ab.py` used to judge turns from before a date against different turns from after it, and had never been run. It now draws about 300 prompts you typed, at random, and the same seed draws the same ones. It leaves out text you didn't type: scheduled tasks, other sessions' messages, scripted calls and briefs or suggested replies an agent wrote. Each prompt goes through the old and the new retrieval, asked as a measurement that records nothing, and each side searches its own copy of the index, so a trial build can't damage the live one. The judge reads the conversation before the prompt, and an exact paired test compares the two sides, so a small net gain reads as "no difference shown". Each side's result says who answered, and a pair in which either search was cut short is set aside. Without `--judge` it calls no model and prints the price, at most about $30 for a full run. It is still run by hand and never scheduled.
+- **The wiki's folders are listed in `wiki/wiki.json`.** It names each folder and who reads it: `user`, `contributor` or `unpublished`. The wiki check and the publish step both read it, where each used to carry its own fixed list. What AgentM publishes is unchanged. `wiki.json` itself is not published.
 
 ### Removed
 
@@ -26,6 +27,7 @@ Two new nightly checks watch what the memory holds. One grades cards and looks f
 ### Fixed
 
 - **Prompts with unusual characters reach the model on Windows.** The lesson compile and the canary now talk to other programs in UTF-8. Before, a character outside the Windows code page stopped the call before it was made.
+- **A link to `_Sidebar` on a published wiki page stays on the wiki.** The publish step could point it at a hidden folder's sidebar in the repository.
 
 ## [10.25.0] - 2026-12-22
 

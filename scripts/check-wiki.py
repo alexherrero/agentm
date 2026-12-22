@@ -7,11 +7,11 @@ Designs · Explanation · Operational).
 
 Rules (hard = blocking under --strict; soft = always warn-only):
 
-  (a) Every content .md lives under one of the taxonomy folders
-      (how-to/, reference/, architecture/, designs/, explanation/,
-      operational/) or the unpublished internals/ home for maintainer
-      pages. Structural pages (Home.md,
-      _Sidebar.md, _Footer.md, README.md) are exempt.         [hard]
+  (a) Every content .md lives under one of the wiki's folders: those
+      wiki.json declares (see wiki_config.py), or without one how-to/,
+      reference/, architecture/, designs/, explanation/, operational/ and
+      internals/. Structural pages (Home.md, _Sidebar.md, _Footer.md,
+      README.md) are exempt.                                  [hard]
   (b) Tutorials and how-tos have a `> [!NOTE]` mode-declaration block
       in the first 25 lines with the required fields:
         tutorial: Goal, Time, Prereqs
@@ -34,8 +34,8 @@ Rules (hard = blocking under --strict; soft = always warn-only):
       complete sitemap (and, being present on every wiki page, the orphan
       guarantee). Home.md is CURATED: it is NOT required to list every page;
       completeness lives in the sidebar. A user-facing sidebar (any
-      _Sidebar.md outside designs/ and internals/) links no page under
-      those unpublished folders; their own sidebars list them.  [hard]
+      _Sidebar.md outside the folders wiki.json marks unpublished) links no
+      page inside those folders; their own sidebars list them.  [hard]
   (l) The repo-root README.md, governed as a wiki-adjacent page when
       include_readme is on (the default): every relative-path markdown
       link resolves to an existing file under the repo root. Opt out
@@ -65,29 +65,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import wiki_config  # noqa: E402  (beside this script, wherever it was copied)
+
 # cwd-relative default: this gate is bundled in the wiki plugin and
 # runs from an arbitrary repo's root, so its own file location says nothing about
 # the repo under check. --root overrides; repo_root (for rule l) is wiki_root.parent.
 DEFAULT_WIKI = Path("wiki")
 
-_FOLDER_MODE = {
-    "how-to": "how-to",
-    "reference": "reference",
-    "architecture": "index",
-    "designs": "explanation",
-    "explanation": "explanation",
-    "operational": "how-to",
-    # The Internals home for maintainer pages. Its pages are mixed (a gate
-    # list, a migration runbook, governance prose), so the folder default is
-    # the least prescriptive mode and a page states its own with a
-    # `<!-- mode: X -->` hint.
-    "internals": "explanation",
-}
-MODE_DIRS = tuple(_FOLDER_MODE)
-# Folders kept in the repo but never published (wiki_publish_transform.py
-# carries the same list and drops them). A user-facing sidebar must not
-# link into them; their own sidebars may.
-UNPUBLISHED_DIRS = ("designs", "internals")
 STRUCTURAL_BASENAMES = {"Home", "_Sidebar", "_Footer", "README"}
 # Page-length ceilings were removed 2026-08-18 on the operator's ruling: they
 # fired on every substantial design in the corpus and never once identified a
@@ -136,15 +121,17 @@ def is_structural(path: Path) -> bool:
     return path.stem in STRUCTURAL_BASENAMES
 
 
-def _is_unpublished(path: Path, wiki_root: Path) -> bool:
+def _is_unpublished(path: Path, wiki_root: Path,
+                    unpublished: tuple[str, ...]) -> bool:
     try:
         rel = path.relative_to(wiki_root)
     except ValueError:
         return False
-    return len(rel.parts) > 1 and rel.parts[0] in UNPUBLISHED_DIRS
+    return len(rel.parts) > 1 and rel.parts[0] in unpublished
 
 
-def mode_for(path: Path, wiki_root: Path) -> str | None:
+def mode_for(path: Path, wiki_root: Path,
+             folder_modes: dict[str, str] = wiki_config.DEFAULT_MODES) -> str | None:
     """Return the page's Diátaxis mode, or None if structural / misfiled."""
     if is_structural(path):
         return None
@@ -154,10 +141,11 @@ def mode_for(path: Path, wiki_root: Path) -> str | None:
         return None
     if not rel.parts:
         return None
-    return _FOLDER_MODE.get(rel.parts[0])
+    return folder_modes.get(rel.parts[0])
 
 
-def resolve_mode(path: Path, wiki_root: Path) -> str | None:
+def resolve_mode(path: Path, wiki_root: Path,
+                 folder_modes: dict[str, str] = wiki_config.DEFAULT_MODES) -> str | None:
     """Page mode: an explicit `<!-- mode: X -->` hint wins (for a page whose folder
     default doesn't fit — a tutorial in how-to/, a reference table in explanation/);
     otherwise the folder default (mode_for)."""
@@ -166,9 +154,9 @@ def resolve_mode(path: Path, wiki_root: Path) -> str | None:
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return mode_for(path, wiki_root)
+        return mode_for(path, wiki_root, folder_modes)
     m = MODE_HINT_RE.search(text)
-    return m.group(1).lower() if m else mode_for(path, wiki_root)
+    return m.group(1).lower() if m else mode_for(path, wiki_root, folder_modes)
 
 
 # ── parsing helpers ────────────────────────────────────────────────────────
@@ -271,17 +259,18 @@ def word_count(text: str) -> int:
 
 # ── rules ──────────────────────────────────────────────────────────────────
 
-def rule_a_location(p: Path, wiki_root: Path, issues: list[Issue]) -> None:
+def rule_a_location(p: Path, wiki_root: Path, issues: list[Issue],
+                    folder_modes: dict[str, str] = wiki_config.DEFAULT_MODES) -> None:
     if is_structural(p):
         return
     try:
         rel = p.relative_to(wiki_root)
     except ValueError:
         return
-    if not rel.parts or rel.parts[0] not in MODE_DIRS:
+    if not rel.parts or rel.parts[0] not in folder_modes:
         top = rel.parts[0] if rel.parts else "(root)"
         emit(issues, p, 1, "a",
-             f"page is not under a mode dir ({'/'.join(MODE_DIRS)}); "
+             f"page is not under a mode dir ({'/'.join(folder_modes)}); "
              f"is under '{top}'")
 
 
@@ -446,7 +435,8 @@ def rule_i_orphan(modes: dict[Path, str | None],
 
 
 def rule_j_home_sidebar(wiki_root: Path, modes: dict[Path, str | None],
-                        issues: list[Issue]) -> None:
+                        issues: list[Issue],
+                        unpublished: tuple[str, ...] = ()) -> None:
     """Home.md and the root _Sidebar.md must exist. Every content page must be
     reachable within **2 levels** of the sitemap: listed in the root _Sidebar.md OR
     in a per-folder _Sidebar.md (GH Wiki renders the nearest one, so a section's own
@@ -461,18 +451,19 @@ def rule_j_home_sidebar(wiki_root: Path, modes: dict[Path, str | None],
         return
 
     unpublished_stems = {p.stem for p in modes
-                         if _is_unpublished(p, wiki_root) and not is_structural(p)}
+                         if _is_unpublished(p, wiki_root, unpublished)
+                         and not is_structural(p)}
     all_refs: set[str] = set()
     for sb in sorted(wiki_root.rglob("_Sidebar.md")):
         links = extract_wiki_links(sb.read_text(encoding="utf-8", errors="replace"))
         all_refs |= {page for _, _, page in links}
-        if _is_unpublished(sb, wiki_root):
+        if _is_unpublished(sb, wiki_root, unpublished):
             continue
         for line_no, _label, page in links:
             if page in unpublished_stems:
                 emit(issues, sb, line_no, "j",
                      f"user-facing sidebar links `{page}`, which sits in an unpublished "
-                     f"folder ({'/'.join(UNPUBLISHED_DIRS)}); list it in that folder's "
+                     f"folder ({'/'.join(unpublished)}); list it in that folder's "
                      f"own _Sidebar.md instead")
     for p, mode in modes.items():
         if mode is None:
@@ -617,10 +608,17 @@ def resolve_include_readme(repo_root: Path, cli_include: bool) -> bool:
 
 # ── driver ─────────────────────────────────────────────────────────────────
 
-def collect_issues(wiki_root: Path) -> list[Issue]:
+def collect_issues(wiki_root: Path,
+                   unpublished: tuple[str, ...] | None = None) -> list[Issue]:
+    """Every issue in the wiki. The folders it may have, their modes and which
+    are unpublished come from its wiki.json; `unpublished` overrides the last."""
+    folder_modes = wiki_config.folder_modes(wiki_root)
+    if unpublished is None:
+        unpublished = wiki_config.unpublished(wiki_root)
     issues: list[Issue] = []
     all_paths = sorted(wiki_root.rglob("*.md"))
-    modes: dict[Path, str | None] = {p: resolve_mode(p, wiki_root) for p in all_paths}
+    modes: dict[Path, str | None] = {p: resolve_mode(p, wiki_root, folder_modes)
+                                     for p in all_paths}
     stem_to_mode: dict[str, str] = {
         p.stem: m for p, m in modes.items() if m is not None
     }
@@ -633,7 +631,7 @@ def collect_issues(wiki_root: Path) -> list[Issue]:
         heads = parse_headings(lines)
         mode = modes[p]
 
-        rule_a_location(p, wiki_root, issues)
+        rule_a_location(p, wiki_root, issues, folder_modes)
         rule_g_filename(p, issues)
         rule_h_links_resolve(p, text, known_stems, issues)
         rule_r_images_resolve(p, text, issues)
@@ -651,7 +649,7 @@ def collect_issues(wiki_root: Path) -> list[Issue]:
 
     rule_g_unique(all_paths, wiki_root, issues)
     rule_i_orphan(modes, link_graph, stem_to_mode, issues)
-    rule_j_home_sidebar(wiki_root, modes, issues)
+    rule_j_home_sidebar(wiki_root, modes, issues, unpublished)
     return issues
 
 
@@ -674,6 +672,10 @@ def main() -> int:
                     default=True,
                     help="Skip governing the repo-root README.md (default: governed; "
                          "rule l checks its relative links resolve).")
+    ap.add_argument("--unpublished", default=None, metavar="DIRS",
+                    help="Comma-separated top-level wiki folders kept off the published "
+                         "wiki (e.g. designs,internals). A user-facing sidebar may not "
+                         "link into them. Default: the folders wiki.json marks unpublished.")
     ap.add_argument("--jsonl-out", default=None,
                     help="append a {suite,axis,check,pass,weight} record "
                          "(docs+voice health axis, AA5 C7)")
@@ -684,7 +686,12 @@ def main() -> int:
         return 2
 
     wiki_root = args.root.resolve()
-    issues = collect_issues(wiki_root)
+    try:
+        unpublished = wiki_config.unpublished(wiki_root, args.unpublished)
+        issues = collect_issues(wiki_root, unpublished)
+    except wiki_config.ConfigError as exc:
+        print(f"check-wiki: {exc}", file=sys.stderr)
+        return 2
     if resolve_include_readme(wiki_root.parent, args.include_readme):
         issues += collect_root_doc_issues(wiki_root.parent)
 
