@@ -289,10 +289,10 @@ func renderNightSections(rep *Report) (string, int) {
 		return fmt.Sprintf(" — recalled %.0f days ago", m.Days)
 	}))
 	section("Archived", moves(p.Archived, func(m Move) string {
-		return fmt.Sprintf(" — silent %.0f days, moved to `%s`", m.Days, ArchiveDestination(m.Rel))
+		return fmt.Sprintf(" — silent %.0f days, moved to `%s`", m.Days, archivedAt(p, m.Rel))
 	}))
 	section("Superseded lessons retired", moves(p.Retired, func(m Move) string {
-		return fmt.Sprintf(" — moved to `%s`", ArchiveDestination(m.Rel))
+		return fmt.Sprintf(" — moved to `%s`", archivedAt(p, m.Rel))
 	}))
 	deleted := moves(p.Deleted, silent)
 	if len(deleted) > 0 && rep.DeletionManifest != "" {
@@ -389,4 +389,13 @@ func renderNightSections(rep *Report) (string, int) {
 		return "", 0
 	}
 	return b.String(), acts
+}
+
+// archivedAt is where an archive move took rel: what the plan recorded, else
+// the mirrored path.
+func archivedAt(p LifecyclePlan, rel string) string {
+	if to := p.ArchivedTo[rel]; to != "" {
+		return to
+	}
+	return ArchiveDestination(rel)
 }

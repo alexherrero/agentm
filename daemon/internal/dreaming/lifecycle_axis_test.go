@@ -837,3 +837,110 @@ func TestAFreshLessonAtARetiredPathIsNotHeldAsAPutBack(t *testing.T) {
 	}
 	t.Errorf("the fresh lesson was held as a put-back and never retired")
 }
+
+// A retired lesson keeps its archive path, and a later lesson written at the
+// freed one still has to be able to follow it there (#897): under a free name,
+// with the first copy left as it was.
+func TestAnArchiveMoveTakesAFreeNameWhenTheSlotHoldsAnotherNote(t *testing.T) {
+	now := time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)
+	const old = "---\nlifecycle: archived\nlifecycle_since: 2026-09-01\n---\n\nThe retired lesson.\n"
+	cases := []struct {
+		name, rel, state string
+		silent           int
+		extra            string
+	}{
+		{"a superseded lesson", "memory/crystallized/a.md", "superseded", 20, "superseded_by: memory/crystallized/keep.md\n"},
+		{"a silent note", "memory/semantic/a.md", "dormant", 4000, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root, engine := t.TempDir(), t.TempDir()
+			writeNote(t, root, "memory/crystallized/keep.md", "pinned", 20, now, "")
+			slot := filepath.Join(root, ArchiveDestination(c.rel))
+			os.MkdirAll(filepath.Dir(slot), 0o755)
+			if err := os.WriteFile(slot, []byte(old), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// A live note already owns `a-2`, so the name has to pass it by.
+			writeNote(t, root, filepath.ToSlash(filepath.Join(filepath.Dir(c.rel), "a-2.md")), "pinned", 20, now, "")
+			writeNote(t, root, c.rel, c.state, c.silent, now, c.extra)
+
+			p := planAndApply(t, root, engine, now)
+
+			want := strings.TrimSuffix(ArchiveDestination(c.rel), ".md") + "-3.md"
+			moves := append(append([]Move(nil), p.Retired...), p.Archived...)
+			if len(moves) != 1 || p.ArchivedTo[c.rel] != want {
+				t.Fatalf("moves = %+v to %v, want %s → %s", moves, p.ArchivedTo, c.rel, want)
+			}
+			if _, err := os.Stat(filepath.Join(root, c.rel)); !os.IsNotExist(err) {
+				t.Errorf("%s did not move", c.rel)
+			}
+			if raw, err := os.ReadFile(filepath.Join(root, want)); err != nil || !strings.Contains(string(raw), "lifecycle: archived\n") {
+				t.Errorf("%s: %v\n%s", want, err, raw)
+			}
+			if raw, _ := os.ReadFile(slot); string(raw) != old {
+				t.Errorf("the first copy changed:\n%s", raw)
+			}
+		})
+	}
+}
+
+// The same note, already in the archive under the slot's name or a suffixed
+// one, is not filed there a second time.
+func TestAnArchiveMoveDoesNotFileASecondCopyOfTheSameNote(t *testing.T) {
+	now := time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)
+	const rel = "memory/crystallized/a.md"
+	// `a-3.md` sits past a free `a-2.md`.
+	for _, held := range []string{"a.md", "a-2.md", "a-3.md"} {
+		t.Run(held, func(t *testing.T) {
+			root, engine := t.TempDir(), t.TempDir()
+			writeNote(t, root, "memory/crystallized/keep.md", "pinned", 20, now, "")
+			writeNote(t, root, rel, "superseded", 20, now, "superseded_by: memory/crystallized/keep.md\n")
+			raw, _ := os.ReadFile(filepath.Join(root, rel))
+			dir := filepath.Join(root, "archive/memory/crystallized")
+			os.MkdirAll(dir, 0o755)
+			if held != "a.md" {
+				os.WriteFile(filepath.Join(dir, "a.md"), []byte("---\nlifecycle: archived\n---\n\nAnother.\n"), 0o644)
+			}
+			os.WriteFile(filepath.Join(dir, held), []byte(SetLifecycle(string(raw), "archived", "2026-09-01")), 0o644)
+
+			planAndApply(t, root, engine, now)
+
+			entries, _ := os.ReadDir(dir)
+			if want := map[string]int{"a.md": 1, "a-2.md": 2, "a-3.md": 2}[held]; len(entries) != want {
+				t.Errorf("the archive holds %d files, want %d", len(entries), want)
+			}
+			if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
+				t.Errorf("the note moved over its own copy: %v", err)
+			}
+		})
+	}
+}
+
+// The vault's disk ignores case, so a slot held as `A.md` is held.
+func TestAnArchiveSlotHeldUnderAnotherCaseIsHeld(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "archive", "memory", "crystallized")
+	os.MkdirAll(dir, 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "A.md"), []byte("---\nlifecycle: archived\n---\n\nThe retired lesson.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := archiveSlot(root, "memory/crystallized/a.md", "---\nlifecycle: superseded\n---\n\nA different lesson.\n", map[string]bool{"a": true})
+	if want := "archive/memory/crystallized/a-2.md"; got != want {
+		t.Errorf("archiveSlot = %q, want %q", got, want)
+	}
+}
+
+// The night's note names the path a note actually went to, suffix and all.
+func TestTheNightsNoteNamesASuffixedArchivePath(t *testing.T) {
+	const rel, to = "memory/crystallized/a.md", "archive/memory/crystallized/a-2.md"
+	p := LifecyclePlan{ArchivedTo: map[string]string{rel: to}}
+	if got := archivedAt(p, rel); got != to {
+		t.Errorf("archivedAt = %q, want %q", got, to)
+	}
+	p.Retired = []Move{{rel, 0}}
+	out, _ := renderNightSections(&Report{Plan: p})
+	if !strings.Contains(out, "moved to `"+to+"`") {
+		t.Errorf("the note does not name %s:\n%s", to, out)
+	}
+}

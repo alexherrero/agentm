@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -122,7 +123,10 @@ type LifecyclePlan struct {
 	// Retired is a lesson the crystallizer superseded, moved to the archive
 	// beside the silent ones once its successor is on disk (task 191).
 	Retired []Move `json:"retired_superseded,omitempty"`
-	Deleted []Move `json:"deleted"`
+	// ArchivedTo is where each note in Archived and Retired goes, by its path:
+	// usually its mirrored path, and a suffixed one when that is taken.
+	ArchivedTo map[string]string `json:"archived_to,omitempty"`
+	Deleted    []Move            `json:"deleted"`
 	// Returned is an archived note the operator moved back into its class. The
 	// night follows the move rather than undoing it: nothing the operator moves
 	// is moved back.
@@ -223,6 +227,43 @@ func InArchive(rel string) bool {
 // `archive/memory/semantic/a.md`.
 func ArchiveDestination(rel string) string {
 	return ArchiveDir + "/" + rel
+}
+
+// archiveSlot is where tonight's archive move takes a note: its mirrored path,
+// unless another note already holds it — a retired lesson keeps its slot when a
+// new one is written at the freed path, and the journal never overwrites, so
+// the move was skipped every night (#897). Then the first `-2`, `-3` … name
+// free on disk and among `taken`, the stems of every memory note. When any of
+// those names already holds this same note, apart from its lifecycle stamp,
+// that path is returned: the journal skips the move rather than filing it twice.
+func archiveSlot(root, rel, text string, taken map[string]bool) string {
+	want := ArchiveDestination(rel)
+	stem := strings.TrimSuffix(path.Base(want), ".md")
+	sibling := regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(stem) + `(-[0-9]+)?\.md$`)
+	entries, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(path.Dir(want))))
+	held := map[string]bool{}
+	same := SetLifecycle(text, "archived", "")
+	for _, e := range entries {
+		if !sibling.MatchString(e.Name()) {
+			continue
+		}
+		dst := path.Join(path.Dir(want), e.Name())
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dst)))
+		if err == nil && SetLifecycle(string(raw), "archived", "") == same {
+			return dst
+		}
+		held[strings.ToLower(e.Name())] = true
+	}
+	if !held[strings.ToLower(stem+".md")] {
+		return want
+	}
+	for i := 2; ; i++ {
+		name := fmt.Sprintf("%s-%d", stem, i)
+		if key := strings.ToLower(name); !taken[key] && !held[key+".md"] {
+			taken[key] = true
+			return path.Join(path.Dir(want), name+".md")
+		}
+	}
 }
 
 // ClassDestination is the reverse: where an archived note came from. Used to
@@ -421,6 +462,11 @@ func PlanLifecycle(root, sidecarDir string, r *rules.Rules, now time.Time, cap i
 	if err != nil {
 		return plan, err
 	}
+	plan.ArchivedTo = map[string]string{}
+	stems := map[string]bool{}
+	for _, rel := range rels {
+		stems[strings.ToLower(strings.TrimSuffix(path.Base(rel), ".md"))] = true
+	}
 	log := note.NewAccessLog(sidecarDir, root)
 	// What the journal last recorded, so the pass can tell its own last move
 	// from the operator's hand.
@@ -509,10 +555,12 @@ func PlanLifecycle(root, sidecarDir string, r *rules.Rules, now time.Time, cap i
 					continue
 				}
 				summary := "superseded by " + succ + " → archived"
-				plan.Intents = append(plan.Intents, Intent{Job: JobLifecycle, Rel: rel, To: ArchiveDestination(rel),
+				dst := archiveSlot(root, rel, text, stems)
+				plan.Intents = append(plan.Intents, Intent{Job: JobLifecycle, Rel: rel, To: dst,
 					Before: raw, After: []byte(SetLifecycle(text, "archived", since)), Summary: summary,
 					Meta: map[string]string{"from": state, "to": "archived", "reason": summary}})
 				plan.Retired = append(plan.Retired, Move{rel, 0})
+				plan.ArchivedTo[rel] = dst
 				continue
 			}
 		}
@@ -617,12 +665,13 @@ func PlanLifecycle(root, sidecarDir string, r *rules.Rules, now time.Time, cap i
 				continue
 			}
 			after := SetLifecycle(text, "archived", since)
-			dst := ArchiveDestination(rel)
+			dst := archiveSlot(root, rel, text, stems)
 			summary := fmt.Sprintf("silent %.0f days, past %s %.0f → archived", days, lifecycleKeyArchive, archiveAfter)
 			plan.Intents = append(plan.Intents, Intent{Job: JobLifecycle, Rel: rel, To: dst,
 				Before: raw, After: []byte(after), Summary: summary,
 				Meta: map[string]string{"from": state, "to": "archived", "reason": summary}})
 			plan.Archived = append(plan.Archived, Move{rel, days})
+			plan.ArchivedTo[rel] = dst
 		case state == "dormant" && days > archiveAfter*PreviewFraction:
 			plan.Previews = append(plan.Previews, Move{rel, days})
 		}

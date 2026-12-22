@@ -413,10 +413,10 @@ func printReport(rep dreaming.Report) {
 	}
 	for _, m := range p.Archived {
 		fmt.Printf("  archived %s — silent %.0f days, moved to %s\n",
-			m.Rel, m.Days, dreaming.ArchiveDestination(m.Rel))
+			m.Rel, m.Days, p.ArchivedTo[m.Rel])
 	}
 	for _, m := range p.Retired {
-		fmt.Printf("  retired %s — superseded, moved to %s\n", m.Rel, dreaming.ArchiveDestination(m.Rel))
+		fmt.Printf("  retired %s — superseded, moved to %s\n", m.Rel, p.ArchivedTo[m.Rel])
 	}
 	for _, e := range p.LinkEdits {
 		fmt.Printf("  links in %s — %d pointed into the archive\n", e.Path, e.Links)
