@@ -1,0 +1,28 @@
+# card-grades.yaml — the nightly card grades (agentm task 212).
+#
+# Reads ten new cards for quality and five older ones for stale facts, one model
+# call a card, and keeps the grades in `card-grades/<night>.json` in the runner's
+# state folder. It writes nothing in the vault. A stale card is a finding, not a
+# fault: the job still exits 0, and the page's row reads FAILED. See
+# scripts/health/card_grades.py.
+schedule: daily
+lookback: 36h
+
+# After the night's writers, so a card is graded as the night left it, and
+# before the morning note (5).
+window: "02:00-06:00"
+order: 4
+
+# A job that spends is armed by a person, never by an update: it ships off.
+enabled: false
+
+command: python3 health/card_grades.py run
+
+tier: T3
+
+# About 15 Sonnet calls, 30 cents. Each asks the night's spend ledger first,
+# under `card-grades`, and the job stops itself at 2 dollars.
+budget:
+  tokens: 200000
+
+dry_run: false

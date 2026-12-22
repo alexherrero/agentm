@@ -7,10 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Two new nightly checks watch what the memory holds. One grades cards and looks for facts that have gone out of date. The other asks the same questions before and after the night's changes, and fails the night if an answer was lost. Both ship off.
+
+### Added
+
+- **A nightly grade for your memory cards** (task 212 step 8). `scripts/health/card_grades.py`, run by the new `card-grades` job, reads ten new cards and five older ones each night. A new card is good when it is clear, makes one point, agrees with its own title and summary, and is worth keeping. An older card is read beside newer notes that mention the same things, and counts as out of date only when the model quotes both the claim and the newer words that end it, and both quotes are really there. One card out of date turns the row FAILED, and it comes back on later nights until it passes. The score shows its date and both sample sizes, and a night with no grades shows no score. About 15 Sonnet calls and 30 cents a night, asked of the shared spend ledger first.
+- **A nightly check that dreaming lost nothing** (task 212 step 8). `scripts/health/dreaming_check.py` asks a fixed set of questions before the night's first change (`dreaming-check-before`) and again after its last (`dreaming-check`). A question answered before and not after is an answer the night lost: the night reads FAILED and names it. The questions are yours, in `diagnostics/health/dreaming-questions.json` under your memory root. No model call. To try either check by hand, add `--try`: its record is kept apart from the nights'.
+
 ### Removed
 
 - **`harness_memory.py documenter-context`**, which has failed on every call since V5-3 (#814). Its only callers, crickets' `wiki-author` and documenter, now find the voice lessons and project designs themselves, from crickets' `wiki` 1.2.6. An older crickets still calls it, gets a usage error, and carries on with the repo's own conventions as it did before. The `documenter` recall phase and `HARNESS_RECALL_BUDGET_DOCUMENTER` go with it.
 - **The N1 night shift is gone** (#838). The `claude --bg` dispatcher (`scripts/control_plane/`), the `n1-overnight` job template, the doctor's `unattended-merge-gate` row and the Agent View tutorial are removed. Unattended work runs as scheduled local Claude Code sessions. `scripts/enable-unattended-merge.sh` stays as an opt-in you run by hand. If you registered `n1-overnight` yourself, remove its manifest from your runner's jobs folder.
+
+### Fixed
+
+- **Prompts with unusual characters reach the model on Windows.** The lesson compile and the canary now talk to other programs in UTF-8. Before, a character outside the Windows code page stopped the call before it was made.
 
 ## [10.25.0] - 2026-12-22
 

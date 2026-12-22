@@ -200,8 +200,8 @@ def record_dir(state: Optional[pathlib.Path] = None) -> pathlib.Path:
 
 
 def subprocess_runner(argv, input_text=None, timeout=60, env=None):
-    p = subprocess.run(argv, input=input_text, capture_output=True, text=True, timeout=timeout,
-                       env=env)
+    p = subprocess.run(argv, input=input_text, capture_output=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, env=env)
     return p.returncode, p.stdout, p.stderr
 
 

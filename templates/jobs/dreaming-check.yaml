@@ -1,0 +1,24 @@
+# dreaming-check.yaml — the dreaming check's second asking (agentm task 212).
+#
+# Asks the questions `dreaming-check-before.yaml` asked, now that the night has
+# merged, rewritten and retired its cards. A question answered then and not now
+# is an answer the night lost: the job exits 1 and the night's record,
+# `dreaming-check/<night>.json` in the runner's state folder, names it. See
+# scripts/health/dreaming_check.py.
+schedule: daily
+lookback: 36h
+
+# After the last job that changes a card (the Python cycle and the weekly
+# crystallize, 3), and before the morning note (5).
+window: "02:00-06:00"
+order: 4
+
+# Off until the question set is written; see dreaming-check-before.yaml.
+enabled: false
+
+command: python3 health/dreaming_check.py after
+
+tier: T3
+
+# No budget: the check makes no model call.
+dry_run: false
