@@ -70,6 +70,7 @@ class Vault(unittest.TestCase):
         self.cost = 0.02
         self.reply = None       # what `claude` returns instead, when set
         self.daemon_code = 0
+        self.asked_from: list = []
         self.found_rows = ...   # the search's rows, when a test sets them
         root = mock.patch.object(cg.canary, "vault_root", lambda m: Path(m))
         root.start()
@@ -103,6 +104,7 @@ class Vault(unittest.TestCase):
             return 0, json.dumps({"result": text, "total_cost_usd": self.cost, "is_error": False,
                                   "usage": {"input_tokens": 10}}), ""
         self.assertEqual(argv[1:5], ["search", "-json", "-surface", "measure"])
+        self.asked_from.append(argv[argv.index("-cwd") + 1])
         if self.found_rows is not ...:
             return 0, json.dumps({"results": self.found_rows}), ""
         paths = ["notes/log.md"] + [p.relative_to(self.mem).as_posix() for p in sorted(self.semantic.glob("*.md"))]
@@ -353,6 +355,13 @@ class TheEvidence(Vault):
         self.log.write_text(card("Work log", f"{PROOF}.", "2030-04-20"), encoding="utf-8")
         self.grader().run()
         self.assertEqual(self.row()["state"], "FAILED")
+
+    def test_the_search_is_asked_from_an_empty_folder_that_is_gone_again(self):
+        self.grader().run()
+        self.assertEqual(len(self.asked_from), 5)
+        for folder in self.asked_from:
+            self.assertIn("agentm-card-grades-", folder)
+            self.assertFalse(Path(folder).exists())
 
     def test_a_card_is_no_evidence_against_itself(self):
         self.only(f"{CLAIM}.\n\n## Added by dreaming (2030-05-01)\n\nThis covers the relay.")

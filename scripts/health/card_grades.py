@@ -44,6 +44,7 @@ import pathlib
 import random
 import re
 import sys
+import tempfile
 import time
 from typing import Callable, Optional
 
@@ -426,10 +427,14 @@ class Grader:
         today = self.today.isoformat()
         title, summary = field(card.front, "title"), field(card.front, "summary")
         about = f"{title}. {summary}"
-        argv = [self.agentmd, "search", "-json", "-surface", "measure", "-mode", recall.DAEMON_SEARCH_MODE,
-                "-k", str(SEARCH_K), "-question", about[:1000], recall._daemon_query_terms(about) or title or card.key]
         try:
-            code, out, err = self.runner(argv, timeout=60)
+            # Asked from an empty folder, so a project that keeps its notes to
+            # its own folder is never read here, wherever this was started.
+            with tempfile.TemporaryDirectory(prefix="agentm-card-grades-") as cwd:
+                code, out, err = self.runner(
+                    [self.agentmd, "search", "-json", "-surface", "measure", "-mode", recall.DAEMON_SEARCH_MODE,
+                     "-k", str(SEARCH_K), "-question", about[:1000], "-cwd", cwd,
+                     recall._daemon_query_terms(about) or title or card.key], timeout=60)
             data = json.loads(out) if code == 0 else None
             paths = [str(r["path"]) for r in data["results"] or []] if data else None
             wordy = bool(data) and recall._DAEMON_HYBRID_DEGRADE_MARK in str(data.get("note") or "")
