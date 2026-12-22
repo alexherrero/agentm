@@ -95,6 +95,10 @@ Two new nightly checks watch what the memory holds. One grades cards and looks f
 - **A release tag written after an earlier sentence on the same line is now picked up** (#887). Notes are read again for tags and names after you install this version.
 - **The lifecycle digest counts your own sinks and revivals apart from the night's,** under `by_operator` (#878).
 
+### Internal
+
+- **Six more test files stay off live state when run by hand.** A hand run of `test_recall_exclusion.py` added two made-up rows to the machine's recall ledger and wrote its heat and last-access sidecars. Four files that drive the session-start loader appended to the hook-delivery log, and `test_field_brief.py` booked $1.08 of made-up spend against the night's cap. Each now isolates itself, and the leak guard runs all six by hand under a throwaway home. The battery's runner already kept them off live state. Tests only; no behaviour changes.
+
 ## [10.25.0] - 2026-12-22
 
 Recall no longer comes back empty when the memory daemon answers late, and its log says who answered. The nightly canary asks the way a real session does, and says when a real session would have missed the card. The nightly lesson compile finds its Antigravity model again, and a night when Antigravity fails no longer puts your Claude lessons at risk.

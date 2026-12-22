@@ -53,6 +53,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import site
 import subprocess
 import sys
@@ -479,6 +480,11 @@ class TheStateWritingSuitesRunByHand(unittest.TestCase):
     the fix. Both runs must pass and leave the seeded default state directory
     exactly as it was. The second run is what keeps the check from passing by
     running nothing, since every named test has to run and none may be skipped.
+
+    Five more surfaced on 2026-12-22, from 86 fixture rows in one machine's
+    recall ledger. `test_recall_exclusion` calls `prompt_submit()` in its own
+    process and wrote both sidecars, and it and four suites that drive the
+    session-start loader each appended to `hook-delivery.jsonl`.
     """
 
     WRITERS = {
@@ -524,7 +530,28 @@ class TheStateWritingSuitesRunByHand(unittest.TestCase):
         "test_recall_trace.py": (
             "TestPackedCaptureAlignment.test_hits_carry_the_same_evidence_query_already_computed",
         ),
+        "test_recall_exclusion.py": (
+            "TheInProcessEngine.test_the_daemon_fallback_prompt_path_holds_the_rule",
+            "TheDaemonIsToldTheFolder.test_it_gets_the_payloads_folder_whichever_the_process_is_in",
+        ),
+        "test_always_load_priority.py": (
+            "StandardsUnionTests.test_standards_files_load_beside_legacy_entries",
+            "TestAlwaysLoadPriorityOrdering.test_truncation_note_names_omitted_slugs",
+        ),
+        "test_always_load_tier.py": (
+            "TheMachineBlockIsStripped.test_the_loader_injects_a_stripped_body",
+        ),
+        "test_recall_prefix_stability.py": (
+            "TestPromptSubmitNoFloorReemission.test_prompt_submit_does_not_reemit_always_load_floor",
+            "TestSessionStartPrefixStable.test_session_start_emits_byte_identical_prefix_across_runs",
+        ),
     }
+    # The PowerShell hook suite skips itself where `pwsh` is missing, and a
+    # skipped test fails the plain-OK check the named run makes.
+    if shutil.which("pwsh"):
+        WRITERS["test_memory_recall_hook_pwsh.py"] = (
+            "TestMemoryRecallSessionStartHookPwsh.test_fires_recall_emits_always_load_entry",
+        )
 
     def test_each_leaves_the_default_state_directory_as_it_found_it(self):
         for suite, names in self.WRITERS.items():
@@ -550,6 +577,10 @@ class TheLedgerWritingSuitesRunByHand(unittest.TestCase):
     against it, each of which wrote the ledger before the fix. A ledger is
     seeded where the default resolves, and every file in its directory must
     keep its mtime and SHA-256.
+
+    `test_recall_exclusion` was a fifth, found on 2026-12-22: two tests there
+    call `prompt_submit()` with no isolation, and each hand run added two rows
+    naming its fixture notes, 86 of them in seven weeks on one machine.
     """
 
     WRITERS = {
@@ -567,6 +598,10 @@ class TheLedgerWritingSuitesRunByHand(unittest.TestCase):
         "test_recall_temporal.py": (
             "TransparencyLineTests.test_a_resolved_bound_is_named_on_the_transparency_line",
             "TransparencyLineTests.test_no_match_leaves_the_transparency_line_unchanged",
+        ),
+        "test_recall_exclusion.py": (
+            "TheInProcessEngine.test_the_daemon_fallback_prompt_path_holds_the_rule",
+            "TheDaemonIsToldTheFolder.test_it_gets_the_payloads_folder_whichever_the_process_is_in",
         ),
     }
 
@@ -629,6 +664,11 @@ class TheRunnerStateReadingSuitesRunByHand(unittest.TestCase):
     mtime and SHA-256; and the named tests once more with nothing seeded,
     after which the root must not exist. The named runs must run every test
     and skip none, so the check cannot pass by running nothing.
+
+    `test_field_brief` is the one here that wrote rather than read. One of its
+    tests ran the brief with no state redirected, and the run booked $1.08 of
+    made-up spend against the night's cap in the spend ledger this root holds
+    (found 2026-12-22).
     """
 
     READERS = {
@@ -646,6 +686,9 @@ class TheRunnerStateReadingSuitesRunByHand(unittest.TestCase):
         ),
         "test_morning_note.py": (
             "TheSeams.test_the_session_brief_shows_the_first_section",
+        ),
+        "test_field_brief.py": (
+            "MailTests.test_an_absent_mail_path_is_a_logged_skip_not_an_error",
         ),
     }
 
