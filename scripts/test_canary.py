@@ -624,7 +624,9 @@ class TestSlowAsk(_Base):
         err = io.StringIO()
 
         def hang(argv, **kw):
-            time.sleep(kw["timeout"])
+            # Well past the limit: a coarse clock (Windows) can end an exact
+            # sleep a few milliseconds early, and the walk then finishes.
+            time.sleep(kw["timeout"] + 0.3)
             raise subprocess.TimeoutExpired(argv, kw["timeout"])
         (self.memory / "memory/semantic/a.md").write_text("---\ntitle: a\n---\nThe relay.\n", encoding="utf-8")
         with mock.patch.dict(os.environ, {recall.CANARY_ASK_ENV: canary.NO_WORD}), \
