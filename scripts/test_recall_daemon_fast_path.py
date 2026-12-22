@@ -60,8 +60,10 @@ _HERE = Path(__file__).resolve().parent
 _SKILL_SCRIPTS = _HERE.parent / "harness" / "skills" / "memory" / "scripts"
 if str(_SKILL_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SKILL_SCRIPTS))
+sys.path.insert(0, str(_HERE / "health"))
 
 import recall  # noqa: E402
+import recall_traffic  # noqa: E402
 
 
 def _write(path: Path, body: str, *, kind: str = "fix", status: str = "") -> Path:
@@ -496,6 +498,18 @@ class PromptSubmitIntegrationTests(_VaultFixture):
             prompt="what did we decide about zorbulax?",
         )
         self.assertIn("terms: 'decide zorbulax'", err)
+
+    def test_the_health_report_can_read_the_line_recall_prints(self):
+        """The report reads this line back out of transcripts. `mode` joined it
+        on 2026-08-14, and until 2026-12-22 the report read no engine at all."""
+        _, _, err = self._submit(
+            _FakeDaemon(stdout=_payload("agent/memory/zorbulax.md")),
+            prompt="what did we decide about zorbulax?",
+        )
+        got = recall_traffic.parse_stderr(err)
+        self.assertEqual(got.get("engine"), "daemon", err)
+        self.assertIsInstance(got.get("elapsed_ms"), int)
+        self.assertEqual(got.get("terms"), "decide zorbulax")
 
     def test_a_declining_daemon_falls_back_to_the_existing_engine(self):
         spy = unittest.mock.Mock(return_value=[])

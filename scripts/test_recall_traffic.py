@@ -54,6 +54,13 @@ class TheStderrLine(unittest.TestCase):
         self.assertEqual(got["excerpted"], 2)
         self.assertEqual(got["omitted"], 1)
 
+    def test_the_search_mode_does_not_hide_the_engine(self):
+        for mode in ("mode=hybrid, ", "mode=lexical, ", "mode=, "):
+            got = rt.parse_stderr(STDERR.replace("scope=", mode + "scope="))
+            self.assertEqual(
+                (got["engine"], got["elapsed_ms"], got["scope"], got["terms"]),
+                ("daemon", 68, "memory-root", "two related pieces"), mode)
+
     def test_a_grown_line_parses_partially_rather_than_failing(self):
         # The hook owns this format and may add clauses. Dropping every
         # injection because one suffix appeared would be worse than a partial

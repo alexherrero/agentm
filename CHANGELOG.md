@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The recall health report reads today's recall line again.** Since 14 August the line names the search mode, and `scripts/health/recall_traffic.py` could not read past it. The engine count, the daemon latency and the searched words were missing for almost every recall.
+
 ## [10.26.0] - 2026-12-22
 
 Two new nightly checks watch what the memory holds. One grades cards and looks for facts that have gone out of date. The other asks the same questions before and after the night's changes, and fails the night if an answer was lost. Both ship off. The N1 night shift is gone, and four filing bugs are fixed.
