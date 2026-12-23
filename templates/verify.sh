@@ -38,7 +38,7 @@ case "$FILE" in
 
   # Go — vet the containing package
   # *.go)
-  #   go vet "./$(dirname "$FILE")/..." 2>&1 || exit 1
+  #   (cd "$(dirname "$FILE")" && go vet .) 2>&1 || exit 1
   #   ;;
 
   # Rust — check (fast; no codegen)

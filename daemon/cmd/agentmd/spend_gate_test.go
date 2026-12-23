@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -223,6 +224,10 @@ func TestAnEnrichNightIsBookedCallByCall(t *testing.T) {
 	if asks != run.ModelCalls || settles != run.ModelCalls || asks == 0 {
 		t.Errorf("%d asks and %d settles for %d model calls; want one of each per call",
 			asks, settles, run.ModelCalls)
+	}
+	// Vault task 244: the record says which model answered each of them.
+	if want := map[string]int{"claude-" + run.Model + "-5-6": run.ModelCalls}; !reflect.DeepEqual(run.Answered, want) {
+		t.Errorf("the record reads answered %v, want %v", run.Answered, want)
 	}
 }
 

@@ -152,6 +152,9 @@ func main() {
 					"cache_creation_input_tokens": 0, "cache_read_input_tokens": cached,
 				},
 			})
+			if mu := os.Getenv("ENRICH_STUB_MODEL_USAGE"); mu != "" {
+				b = append(b[:len(b)-1], []byte(",\"modelUsage\":"+mu+"}")...)
+			}
 			s = string(b)
 			if stream {
 				// stream-json is a line per event, the envelope last.
@@ -180,6 +183,8 @@ type stubOpts struct {
 	cwd    bool
 	// raw makes the stub print its text without the envelope.
 	raw bool
+	// modelUsage is the envelope's part that names the model, as JSON.
+	modelUsage string
 	// inTokens and outTokens are the usage the envelope reports.
 	inTokens, outTokens int
 	// cacheReadTokens is the cached prefix every real call re-reads — Claude
@@ -212,6 +217,7 @@ func newStubCaller(t *testing.T, o stubOpts) *Caller {
 		raw = "1"
 	}
 	set("ENRICH_STUB_RAW", raw)
+	set("ENRICH_STUB_MODEL_USAGE", o.modelUsage)
 	set("ENRICH_STUB_IN_TOKENS", strconv.Itoa(o.inTokens))
 	set("ENRICH_STUB_OUT_TOKENS", strconv.Itoa(o.outTokens))
 	set("ENRICH_STUB_CACHE_READ_TOKENS", strconv.Itoa(o.cacheReadTokens))

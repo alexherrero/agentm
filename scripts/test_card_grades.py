@@ -102,7 +102,8 @@ class Vault(unittest.TestCase):
             answer = (self.answer_older if "out of date" in input_text else self.answer_new)(input_text)
             text = answer if isinstance(answer, str) else json.dumps(answer)
             return 0, json.dumps({"result": text, "total_cost_usd": self.cost, "is_error": False,
-                                  "usage": {"input_tokens": 10}}), ""
+                                  "usage": {"input_tokens": 10},
+                                  "modelUsage": {"claude-sonnet-5-6": {"outputTokens": 9}}}), ""
         self.assertEqual(argv[1:5], ["search", "-json", "-surface", "measure"])
         self.asked_for += [a for a in argv if a.startswith("-note-project=")]
         if self.found_rows is not ...:
@@ -120,6 +121,20 @@ class Vault(unittest.TestCase):
 
 
 class ANight(Vault):
+    def test_the_record_names_the_model_that_answered(self):
+        rec = self.grader().run()
+        self.assertGreater(rec["calls"], 0)
+        self.assertEqual((rec["model"], rec["answered"]), ("sonnet", {"claude-sonnet-5-6": rec["calls"]}))
+
+    def test_a_second_run_of_the_night_keeps_the_first_ones_count(self):
+        self.reply = (0, json.dumps({"result": "no json", "total_cost_usd": 0.01, "is_error": False,
+                                     "modelUsage": {"claude-sonnet-5-5": {"outputTokens": 1}}}), "")
+        first = self.grader().run()
+        self.reply = None
+        second = self.grader().run()
+        self.assertEqual(second["answered"]["claude-sonnet-5-5"], first["calls"])
+        self.assertEqual(second["answered"]["claude-sonnet-5-6"], second["calls"] - first["calls"])
+
     def test_a_planted_stale_fact_turns_the_row_failed(self):
         self.plant_stale()
         self.grader().run()

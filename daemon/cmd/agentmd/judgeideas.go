@@ -43,6 +43,7 @@ type ideaJudgeRun struct {
 	Job          string                  `json:"job"`
 	Mode         string                  `json:"mode"`
 	Model        string                  `json:"model"`
+	Answered     map[string]int          `json:"answered,omitempty"`
 	Tier         string                  `json:"tier"`
 	Cap          int                     `json:"cap"`
 	Remarks      int                     `json:"remarks"`
@@ -64,6 +65,14 @@ type ideaJudgeRun struct {
 	// StoppedBy is set when the dreaming budget refused a call (task 229).
 	StoppedBy string `json:"stopped_by,omitempty"`
 	RunID     string `json:"run_id,omitempty"`
+}
+
+// spent copies what the meter counted into the record: the calls, their cost,
+// and the full id of the model that answered them.
+func (r *ideaJudgeRun) spent(m *enrich.Meter) {
+	total := m.Total()
+	r.ModelCalls, r.Tokens, r.TotalCostUSD = total.Calls, total.Added(), total.CostUSD
+	r.Usage, r.ByJob, r.Answered = m.ByTier(), m.ByJob(), m.Answered()
 }
 
 func cmdJudgeIdeas(args []string) error {
@@ -166,9 +175,7 @@ func cmdJudgeIdeas(args []string) error {
 			return err
 		}
 	}
-	total := meter.Total()
-	run.ModelCalls, run.Tokens, run.TotalCostUSD = total.Calls, total.Added(), total.CostUSD
-	run.Usage, run.ByJob = meter.ByTier(), meter.ByJob()
+	run.spent(meter)
 	if !*dryRun {
 		// Beside the enrichment, crystallize and restated records, where the
 		// morning note reads a night's spend; and the counts the dreaming

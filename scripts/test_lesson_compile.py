@@ -97,7 +97,8 @@ class FakeRunner:
             else:
                 result = json.dumps({"actions": self.actions})
             return 0, json.dumps({"type": "result", "result": result, "total_cost_usd": self.cost,
-                                  "is_error": False}) + "\n", ""
+                                  "is_error": False,
+                                  "modelUsage": {"claude-sonnet-5-6": {"outputTokens": 9}}}) + "\n", ""
         if head == "agy":
             if argv[1:2] == ["models"]:
                 return 0, ("gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\n"
@@ -809,6 +810,19 @@ class TestCompile(_Base):
         out = self.compile(runner, settings=lc.Settings(project_cap_usd=0.60))
         self.assertEqual([a for a, _ in runner.calls if a[0] == "claude"], [])
         self.assertEqual(out["projects"][0]["error"], "cost cap reached")
+
+    def test_the_run_record_names_the_model_that_answered(self) -> None:
+        self.stage()
+        out = self.compile(FakeRunner(candidates=[_cand()]))
+        (run,) = lc._read_jsonl(lc.state_dir() / "runs.jsonl")
+        self.assertEqual((run["model"], run["answered"]), ("sonnet", {"claude-sonnet-5-6": 2}))
+        self.assertEqual(out["answered"], run["answered"])
+
+    def test_a_call_that_failed_with_no_reply_was_answered_by_nobody(self) -> None:
+        self.stage()
+        self.compile(FakeRunner(draft_error=True))
+        (run,) = lc._read_jsonl(lc.state_dir() / "runs.jsonl")
+        self.assertEqual(run["answered"], {})
 
     # ── which conversation each lesson came from (task 215 step 1) ──────────
 

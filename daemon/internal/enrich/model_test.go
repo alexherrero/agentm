@@ -86,6 +86,22 @@ func TestTheCommandLeavesTheUsersSettingsOut(t *testing.T) {
 	}
 }
 
+// Vault task 244: the effort is stated on both shapes, so a CLI release that
+// moves its default does not move the night's.
+func TestTheCommandStatesItsEffort(t *testing.T) {
+	c := DefaultCaller("sonnet")
+	plain := c.command(context.Background(), "a prompt", t.TempDir())
+	shared, err := c.sharedCommand(context.Background(), "head", "rest", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, cmd := range map[string][]string{"one-string": plain.Args, "shared": shared.Args} {
+		if !strings.Contains(strings.Join(cmd, " "), " --effort medium ") {
+			t.Errorf("%s: no --effort medium: %v", name, cmd)
+		}
+	}
+}
+
 func TestTheCommandLoadsNoMCPServers(t *testing.T) {
 	c := DefaultCaller("sonnet")
 	cmd := c.command(context.Background(), "a prompt", t.TempDir())

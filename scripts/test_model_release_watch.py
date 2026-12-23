@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -42,6 +44,14 @@ PAGE = (
     "| Claude API alias | `claude-fable-5-2` | `claude-opus-5-5` | `claude-sonnet-5-5` | `claude-haiku-5-5` |\n"
 )
 
+# The two sentences of Claude Code's model page, and lines near them that say nothing about a model.
+CLAUDE_CODE_PAGE = (
+    "> Use Claude Code v2.1.354 or later with Opus 5.5 and Sonnet 5.5. Run `claude update` to upgrade.\n"
+    "> Fable 5.2 requires Claude Code v2.1.321 or later, and Fable 5.1 requires v2.1.257 or later. If a request\n"
+    "use Claude Code v2.1.340 or later with [feature flags](x). Requires Claude Code v2.1.400 or later.\n"
+    "* v2.1.399 or later, on Fable 5.1 or later, or on version 5.5 or later of Opus\n"
+)
+
 DAY1 = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
 DAY2 = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
 
@@ -64,12 +74,17 @@ class Scratch(unittest.TestCase):
         (root / "vault" / "projects" / "agentm" / "completed" / "tasks" / "229-a-done-task").mkdir(parents=True)
         self.page, self.agy = PAGE, AGY
         self.pins, self.pins_note = [], ""
+        self.claude_page, self.installed = CLAUDE_CODE_PAGE, ("2.1.356", "")
+        self.no_row, self.tables_note = {"price": [], "routing": []}, ""
+
+    def tables(self, keys):
+        return {t: [k for k in keys if k not in missing] for t, missing in self.no_row.items()}, self.tables_note
 
     def run_check(self, now=DAY1, **kw):
         return mrw.run_check(
             now=now, state_dir=self.state, tasks_dir=kw.pop("tasks_dir", self.tasks),
-            fetch=lambda url: self.page, agy=lambda: self.agy,
-            preferences=lambda: (self.pins, self.pins_note), **kw)
+            fetch=lambda url: self.claude_page if url == mrw.CLAUDE_CODE_URL else self.page, agy=lambda: self.agy,
+            preferences=lambda: (self.pins, self.pins_note), tables=self.tables, claude=lambda: self.installed, **kw)
 
     def lineup(self) -> dict:
         """`{(family, version): (first seen, removed)}` for the Gemini models."""
@@ -152,6 +167,7 @@ class TheCheck(Scratch):
         spec = (folder / "spec.md").read_text(encoding="utf-8")
         self.assertIn("218-audit-the-harness-for-hobbling", spec)
         self.assertIn("/claude-api prompt-audit", spec)
+        self.assertLess(spec.index("1. Release bookkeeping"), spec.index("2. Prompt audit"))
         self.assertIn("```text", spec)
         self.assertEqual(mrw.read_releases(self.state)[0]["task_dir"], rel["task_dir"])
         # the next run, with the page unchanged, stages nothing more
@@ -207,7 +223,7 @@ class TheCheck(Scratch):
         def boom(*_a, **_k):
             raise OSError("network is down")
         report = mrw.run_check(now=DAY1, state_dir=self.state, tasks_dir=self.tasks, fetch=boom, agy=boom,
-                               preferences=lambda: ([], ""))
+                               preferences=lambda: ([], ""), tables=self.tables, claude=lambda: self.installed)
         self.assertFalse(report["status"]["claude"]["ok"])
         self.assertFalse(report["status"]["gemini"]["ok"])
         self.assertEqual(report["seeded"], [])
@@ -216,7 +232,8 @@ class TheCheck(Scratch):
         def missing():
             raise FileNotFoundError("agy")
         report = mrw.run_check(now=DAY1, state_dir=self.state, tasks_dir=self.tasks,
-                               fetch=lambda u: PAGE, agy=missing, preferences=lambda: ([], ""))
+                               fetch=lambda u: PAGE, agy=missing, preferences=lambda: ([], ""),
+                               tables=self.tables, claude=lambda: self.installed)
         self.assertEqual(report["status"]["gemini"]["error"], "agy is not installed")
         self.assertEqual(report["seeded"], ["claude"])
 
@@ -521,7 +538,8 @@ class ARename(Scratch):
                     "| Feature | " + " | ".join(n for _, n in models) + " |\n| Claude API ID | "
                     + " | ".join(f"`{i}`" for i, _ in models) + " |\n")
                 r = mrw.run_check(now=DAY1 + timedelta(days=day), state_dir=Path(state), fetch=lambda url: page,
-                                  agy=lambda: agy, preferences=lambda: ([], ""))
+                                  agy=lambda: agy, preferences=lambda: ([], ""), tables=lambda keys: ({}, ""),
+                                  claude=lambda: ("", ""))
                 out.append(([show(m["name"], mrw.version_of(m["key"], m["name"])) for rel in r["new"] for m in rel["models"]],
                             [show(g["name"], g["version"]) for g in r["removed"]]))
         return out
@@ -837,6 +855,144 @@ class TheReminder(Scratch):
         self.run_check(now=DAY2, tasks_dir=None)
         self.assertEqual(len(mrw.open_reminders(self.state, None, date(2026, 12, 30))), 1)
         self.assertEqual(mrw.open_reminders(self.state, None, date(2027, 1, 20)), [])
+
+
+class WhatAReleaseNeeds(Scratch):
+    """Vault task 244: a new Claude model needs a price, a routing row and a new enough `claude`."""
+
+    NEW = "claude-fable-5-3"
+    SENTENCE = "Fable 5.3 requires Claude Code v2.1.360 or later.\n"
+
+    def after_a_release(self, day=DAY2, **kw):
+        self.run_check()
+        self.page = page_with(self.NEW)
+        self.claude_page = CLAUDE_CODE_PAGE + self.SENTENCE
+        return self.run_check(now=day, **kw)["status"]["claude_code"]
+
+    def test_the_page_says_which_version_each_model_needs(self):
+        self.assertEqual(mrw.parse_needed_claude(CLAUDE_CODE_PAGE), {
+            "claude-opus-5-5": "2.1.354", "claude-sonnet-5-5": "2.1.354",
+            "claude-fable-5-2": "2.1.321", "claude-fable-5-1": "2.1.257"})
+        three = "Use Claude Code v3.0 or later with Opus 6, Sonnet 6, and Haiku 6.1."
+        self.assertEqual(sorted(mrw.parse_needed_claude(three)), ["claude-haiku-6-1", "claude-opus-6", "claude-sonnet-6"])
+        with self.assertRaises(ValueError):
+            mrw.parse_needed_claude("Requires Claude Code v2.1.400 or later.")
+
+    def test_each_thing_a_new_model_lacks_is_a_line(self):
+        self.no_row = {"price": [self.NEW], "routing": [self.NEW]}
+        got = self.after_a_release()
+        self.assertEqual([b["what"] for b in got["behind"]], ["price", "routing", "claude"])
+        self.assertIn("recorded as $0", got["behind"][0]["line"])
+        self.assertIn("needs claude 2.1.360 or later; the runner has 2.1.356", got["behind"][2]["line"])
+        self.assertEqual(mrw.read_claude_code(self.state)["behind"], got["behind"])
+
+    def test_a_line_goes_when_it_is_fixed_and_a_release_is_followed_for_three_weeks(self):
+        self.no_row = {"price": [self.NEW], "routing": []}
+        self.assertEqual(len(self.after_a_release()["behind"]), 2)
+        self.installed = ("2.1.360", "")
+        lacks = lambda days: [b["what"] for b in self.run_check(  # noqa: E731
+            now=DAY2 + timedelta(days=days))["status"]["claude_code"]["behind"]]
+        self.assertEqual((lacks(1), lacks(21), lacks(22)), (["price"], ["price"], []))
+
+    def test_versions_compare_as_numbers(self):
+        self.assertTrue(mrw.older("2.1.99", "2.1.354"))
+        self.assertFalse(mrw.older("2.2.0", "2.1.354"))
+        self.assertFalse(mrw.older("2.1.354", "2.1.354"))
+
+    def test_an_unread_table_is_an_error_and_never_a_missing_row(self):
+        self.no_row, self.tables_note = {"routing": [self.NEW]}, "pricing.py did not load"
+        got = self.after_a_release()
+        self.assertEqual([b["what"] for b in got["behind"]], ["routing", "claude"])
+        self.assertEqual((got["ok"], got["error"]), (False, "pricing.py did not load"))
+
+    def test_an_unread_page_or_claude_is_an_error_and_the_tables_are_still_checked(self):
+        self.no_row["price"] = [self.NEW]
+        self.after_a_release()
+        for page, installed, why in (("<html>", ("2.1.356", ""), "no longer says"),
+                                     (CLAUDE_CODE_PAGE, ("2.1.356", ""), "names no version for Claude Fable 5.3"),
+                                     (self.claude_page, ("", "no `claude` there"), "no `claude` there")):
+            with self.subTest(why=why):
+                self.claude_page, self.installed = page, installed
+                got = self.run_check(now=DAY2)["status"]["claude_code"]
+                self.assertEqual([b["what"] for b in got["behind"]], ["price"])
+                self.assertIn(why, got["error"])
+
+    def test_only_a_claude_release_is_followed_and_only_a_known_model_counts(self):
+        self.run_check()
+        self.agy += "gemini-4-xenon-high\tGemini 4 Xenon (High)\n"
+        self.claude_page += "Python 3.14 requires Claude Code v2.1.999 or later.\n"
+        self.no_row["price"], self.tables_note, self.installed = ["gemini-4-xenon"], "not asked", ("", "not asked")
+        got = self.run_check(now=DAY2)["status"]["claude_code"]
+        self.assertEqual((got["behind"], got["error"]), ([], ""))
+        self.assertEqual(sorted(got["needs"]), ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"])
+
+
+class TheInstalledTables(unittest.TestCase):
+    def read(self, **files):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in files.items():
+                (Path(d) / f"{name}.py").write_text(text, encoding="utf-8")
+            found = lambda plugin, rel: next((p for p in [Path(d) / Path(rel).name] if p.is_file()), None)  # noqa: E731
+            plugins = mock.Mock(find=found, missing=lambda plugin, rel: f"no {plugin} {rel}")
+            with mock.patch.object(mrw, "_crickets_plugins", lambda: plugins):
+                return mrw.read_tables(["a", "b"])
+
+    ROUTES = "def all_recognized_model_ids():\n    return frozenset({'b'})\n"
+
+    def test_each_table_says_which_models_it_has(self):
+        priced = ("from __future__ import annotations\nfrom dataclasses import dataclass\n\n@dataclass(frozen=True)\n"
+                  "class P:\n    x: float\n\ndef lookup_pricing(m):\n    return P(1.0) if m == 'a' else None\n")
+        self.assertEqual(self.read(pricing=priced, routing_table=self.ROUTES), ({"price": ["a"], "routing": ["b"]}, ""))
+
+    def test_a_table_that_is_missing_or_broken_is_left_out_and_named(self):
+        tables, error = self.read(routing_table=self.ROUTES)
+        self.assertEqual((tables, error), ({"routing": ["b"]}, "no tokens scripts/pricing.py"))
+        tables, error = self.read(pricing="raise RuntimeError('half written')\n", routing_table=self.ROUTES)
+        self.assertEqual(tables, {"routing": ["b"]})
+        self.assertIn("scripts/pricing.py did not load: half written", error)
+
+
+@unittest.skipIf(os.name == "nt", "the runner is a launchd or systemd job")
+class TheRunnersClaude(unittest.TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.root = Path(td.name)
+        self.plist = self.root / "runner.plist"
+
+    def claude(self, folder, says):
+        """A `claude` in its own folder whose interpreter is found on PATH, as an npm install's is."""
+        d = self.root / folder
+        d.mkdir()
+        for name, text in (("claude", "#!/usr/bin/env says-version\n"), ("says-version", f"#!/bin/sh\necho '{says}'\n")):
+            (d / name).write_text(text, encoding="utf-8")
+            (d / name).chmod(0o755)
+        return f"{d}:/usr/bin:/bin"
+
+    def ask(self, shell_path="/usr/bin:/bin"):
+        with mock.patch.dict(os.environ, {"PATH": shell_path}):
+            return mrw.runner_claude(self.plist)
+
+    def test_it_is_the_one_on_the_runners_own_path_whatever_the_shell_has(self):
+        runner, shell = self.claude("runner", "2.1.339 (Claude Code)"), self.claude("shell", "2.1.356 (Claude Code)")
+        self.assertEqual(self.ask(shell), ("2.1.356", ""))       # no launchd file: this process's PATH
+        self.plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": runner}}))
+        self.assertEqual(self.ask(shell), ("2.1.339", ""))
+
+    def test_a_file_with_no_path_gets_launchds_default(self):
+        shell = self.claude("shell", "2.1.356 (Claude Code)")
+        self.plist.write_bytes(plistlib.dumps({"Label": "x"}))
+        with mock.patch.object(mrw, "LAUNCHD_PATH", str(self.root / "empty")):
+            self.assertEqual(self.ask(shell), ("", "no `claude` on the runner's PATH"))
+
+    def test_what_cannot_be_read_is_unknown_and_says_why(self):
+        shell = self.claude("shell", "2.1.356 (Claude Code)")
+        self.plist.write_text("not a plist", encoding="utf-8")
+        version, why = self.ask(shell)
+        self.assertEqual(version, "")
+        self.assertIn("did not read", why)
+        self.plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": self.claude("odd", "hello")}}))
+        self.assertIn("gave no version", self.ask(shell)[1])
 
 
 class TheCommandLine(Scratch):

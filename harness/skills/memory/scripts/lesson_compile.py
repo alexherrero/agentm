@@ -87,6 +87,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+import claude_call  # noqa: E402
 import dreaming_budget  # noqa: E402
 import engine_state  # noqa: E402
 import markup_gate  # noqa: E402
@@ -1150,13 +1151,11 @@ def claude_argv(model: str, budget: float) -> list:
     """The shape `field_brief.py` uses, with no tools at all: the compile
     reads what it is given and answers in JSON.
 
-    `--setting-sources project,local` leaves the user's settings out, and with
-    them the operator's global `~/.claude/CLAUDE.md`: the scratch directory keeps
-    out a project's instruction files, but the CLI loads the global one from the
-    user's settings home whatever the directory."""
+    `claude_call.UNATTENDED` leaves out the operator's global `~/.claude/CLAUDE.md`,
+    which the scratch directory does not, and states the effort."""
     settings = {"disableAllHooks": True}
     return ["claude", "-p", "--model", model, "--no-session-persistence", "--tools=",
-            "--settings", json.dumps(settings), "--setting-sources", "project,local",
+            "--settings", json.dumps(settings), *claude_call.UNATTENDED,
             "--strict-mcp-config", "--disable-slash-commands",
             "--output-format", "json", "--max-budget-usd", f"{budget:.2f}"]
 
@@ -1732,6 +1731,8 @@ class Night:
     day: str
     dry_run: bool = False
     spent: float = 0.0
+    # The night's replies, counted by the full id of the model that wrote them.
+    answered: dict = field(default_factory=dict)
     written: list = field(default_factory=list)
     report: dict = field(default_factory=dict)
     # Task 227: the night's budget and the spend ledger. Neither is set when
@@ -1780,6 +1781,7 @@ class Night:
         if not self.quota_mode:
             res = run_claude(prompt, model=self.settings.model, budget=self.left(project_spent),
                              runner=self.runner)
+            claude_call.count(self.answered, res.envelope)
             if self.ledger is not None:
                 try:
                     self.ledger.record(self.check, res.cost_usd)
@@ -1792,6 +1794,7 @@ class Night:
         except Exception as exc:  # spend_ledger.Stopped, or a ledger that will not read
             return CallResult(error=f"{self.stop_reason()}: {exc}", stopped=True)
         res = run_claude(prompt, model=self.settings.model, budget=hold_usd, runner=self.runner)
+        claude_call.count(self.answered, res.envelope)
         try:
             self.ledger.settle(hold, res.envelope, answered=bool(res.envelope))
         except Exception:
@@ -2411,6 +2414,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         _write_json(state_dir() / "last-run.json", {"at": now.isoformat(timespec="seconds")})
         _append_jsonl(state_dir() / "runs.jsonl", {"at": now.isoformat(timespec="seconds"),
                                                    "projects": reports, "spent": round(night.spent, 4),
+                                                   "model": settings.model, "answered": night.answered,
                                                    "night_cap_usd": None if night.quota_mode else settings.night_cap_usd,
                                                    "ledger_cap_usd": night.ledger.cap if night.ledger else None,
                                                    "claude_mode": backlog["claude_mode"], "backlog": backlog,
@@ -2424,7 +2428,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     return {"pass": "compile", "day": day, "dry_run": dry_run, "projects": reports,
             "agy_digests": agy_digests, "agy_enabled": settings.agy_enabled,
             "agy_model": flash, "agy_error": agy_error, "backlog": backlog,
-            "pending": waiting, "dropped": dropped,
+            "pending": waiting, "dropped": dropped, "answered": night.answered,
             "total_cost_usd": round(sum(r["cost_usd"] for r in reports), 4)}
 
 

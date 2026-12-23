@@ -2157,8 +2157,14 @@ func callLinePrinter(meter *enrich.Meter, w io.Writer) func(enrich.CallRecord) {
 		if r.Err != nil {
 			status = " · failed: " + oneLine(r.Err.Error(), 200)
 		}
+		// The model that answered, when one did: the name asked for is what a
+		// CLI update quietly gives a new meaning.
+		model := r.Model
+		if r.Answered != "" {
+			model = r.Answered
+		}
 		fmt.Fprintf(w, "call %d · %s · %s/%s · %s%s\n", meter.Total().Calls, r.Label,
-			r.Model, r.Tier, r.Usage, status)
+			model, r.Tier, r.Usage, status)
 	}
 }
 

@@ -178,6 +178,11 @@ const hookIsolation = `{"disableAllHooks":true}`
 // before the first note was read.
 const mcpIsolation = `{"mcpServers":{}}`
 
+// effort is how hard the model thinks, stated on every call. It is what the
+// night already ran at; unstated, it is the CLI's own default, which can change
+// with a release (vault task 237, decision D-O3).
+const effort = "medium"
+
 // settingIsolation keeps the operator's own Claude Code setup out of the call:
 // the setting sources it names are the only ones loaded, and the user's is not
 // among them.
@@ -299,6 +304,7 @@ func (c *Caller) build(ctx context.Context, cwd string, input []string, output .
 		"--settings", hookIsolation,
 		// Load-bearing. See settingIsolation.
 		"--setting-sources", settingIsolation,
+		"--effort", effort,
 		// Load-bearing, and the cheapest tokens in the night. See mcpIsolation.
 		"--strict-mcp-config", "--mcp-config", mcpIsolation,
 		"--system-prompt", c.SystemPrompt,
@@ -482,7 +488,7 @@ func (c *Caller) callUsage(ctx context.Context, shared, prompt string) (string, 
 		if gated {
 			c.settle(ctx, hold, Usage{Calls: 1}, false)
 		}
-		c.record(Usage{Calls: 1}, runErr)
+		c.record(Usage{Calls: 1}, "", runErr)
 		return "", Usage{Calls: 1}, fmt.Errorf("enrich: call timed out after %s: %w", c.Timeout, ctx.Err())
 	}
 
@@ -496,6 +502,7 @@ func (c *Caller) callUsage(ctx context.Context, shared, prompt string) (string, 
 		answer = resultLine(answer)
 	}
 	text, usage, perr := parseEnvelope(answer)
+	answered := answeredBy(answer)
 	if gated {
 		// An envelope with usage in it is an answered call, whatever its exit:
 		// the ledger books its cost. Without one the hold counts in full.
@@ -517,15 +524,18 @@ func (c *Caller) callUsage(ctx context.Context, shared, prompt string) (string, 
 		}
 		usage.Calls = 1
 		err := fmt.Errorf("enrich: %s exited %w: %s", c.Bin, runErr, truncate(detail, 400))
-		c.record(usage, err)
+		c.record(usage, answered, err)
 		return "", usage, err
 	}
 	if perr != nil {
 		usage.Calls = 1
-		c.record(usage, perr)
+		c.record(usage, answered, perr)
 		return "", usage, perr
 	}
-	c.record(usage, nil)
+	if answered == "" {
+		answered = UnknownModel
+	}
+	c.record(usage, answered, nil)
 
 	out := strings.TrimSpace(text)
 	if out == "" {
@@ -534,8 +544,8 @@ func (c *Caller) callUsage(ctx context.Context, shared, prompt string) (string, 
 	return out, usage, nil
 }
 
-// record tells the meter what one call spent.
-func (c *Caller) record(u Usage, err error) {
+// record tells the meter what one call spent and which model answered it.
+func (c *Caller) record(u Usage, answered string, err error) {
 	if c.Meter == nil {
 		return
 	}
@@ -544,7 +554,7 @@ func (c *Caller) record(u Usage, err error) {
 		tier = TierStrong
 	}
 	c.Meter.Record(CallRecord{Label: c.Label, Job: c.Job, Model: c.Model,
-		Tier: tier, Usage: u, Err: err})
+		Answered: answered, Tier: tier, Usage: u, Err: err})
 }
 
 // envelopeReason is the `result` text of an error envelope, when there is one.

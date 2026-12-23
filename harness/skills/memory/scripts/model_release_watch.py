@@ -42,11 +42,17 @@ agentm's digest and crickets' reviews ask for, is checked against what `agy`
 serves now: `missing` when none of its families is served, `fallback` when only
 a later choice is.
 
+For three weeks after a Claude release it also checks what the release needs
+around it (vault task 244): a row for each model in crickets' price table and
+routing table, and a `claude` on the runner new enough for it. The version each
+model needs comes from Claude Code's public model page.
+
 State, in `<engine state>/model-releases/`: `seen.json` (every key seen with its
 first-seen date, the lineup of models with the date each one left, and what each
 id stood for in the last read), `releases.json` (one record per
 release, newest last) and `status.json` (whether each source could be read last
-time, and the state of each preference, for the doctor and the morning note).
+time, the state of each preference, and what a release still lacks, for the
+doctor and the morning note).
 
 Usage:
     python3 model_release_watch.py check [--dry-run] [--state-dir DIR] [--tasks-dir DIR]
@@ -60,6 +66,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -89,9 +96,11 @@ CLAUDE_URLS = (
     "https://platform.claude.com/docs/en/models/overview.md",
     "https://platform.claude.com/docs/en/models/overview",
 )
+CLAUDE_CODE_URL = "https://code.claude.com/docs/en/model-config.md"
 FETCH_TIMEOUT = 20
 FETCH_MAX_BYTES = 2_000_000
 AGY_TIMEOUT = 40
+CLAUDE_TIMEOUT = 20
 
 _EFFORT = re.compile(r"-(?:low|medium|high|xhigh)$")
 _DATED = re.compile(r"-(?:\d{8}|latest)$")
@@ -102,6 +111,20 @@ _CLAUDE_ID = re.compile(r"`(claude-[a-z0-9]+(?:-[a-z0-9]+)*)`")
 REMOVED_NOTE_DAYS = 2
 REMOVED_DOCTOR_DAYS = 7
 TIERS_TIMEOUT = 20
+
+# How long a release is followed: its reminder when no task was staged, and what
+# it lacks.
+FOLLOW_DAYS = DUE_DAYS + 14
+
+# The two ways Claude Code's model page says which version a model needs:
+# "Use Claude Code v2.1.354 or later with Opus 5.6 and Sonnet 5.6" and
+# "Fable 5.2 requires Claude Code v2.1.321 or later, and Fable 5.1 requires v2.1.257 or later".
+_MODEL = r"[A-Z][a-z]+ \d+(?:\.\d+)*"
+_VERSION_THEN_MODELS = re.compile(rf"Claude Code v(\d+(?:\.\d+)+) or later with ({_MODEL}(?:(?:, and |, | and ){_MODEL})*)")
+_MODEL_THEN_VERSION = re.compile(rf"({_MODEL}) requires (?:Claude Code )?v(\d+(?:\.\d+)+) or later")
+
+RUNNER_PLIST = Path("Library") / "LaunchAgents" / "com.agentm.runner.plist"
+LAUNCHD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"      # what launchd gives a job that names no PATH
 
 _VERSION = re.compile(r"\d+(?:\.\d+)*")
 
@@ -325,6 +348,36 @@ def parse_claude_overview(text: str) -> dict:
     return out
 
 
+def parse_needed_claude(text: str) -> dict:
+    """`{model key: the oldest Claude Code version it runs on}` from Claude Code's
+    model page. Raises ValueError when no sentence says so any more."""
+    found = [(m, version) for version, models in _VERSION_THEN_MODELS.findall(text)
+             for m in re.findall(_MODEL, models)] + _MODEL_THEN_VERSION.findall(text)
+    if not found:
+        raise ValueError("the Claude Code model page no longer says which version a model needs")
+    return {model_key("claude-" + re.sub(r"[ .]", "-", model)): version for model, version in found}
+
+
+def older(version: str, than: str) -> bool:
+    return _newer(version) < _newer(than)
+
+
+def behind(models: dict, tables: dict, needed: dict, installed: str) -> list:
+    """`{"what", "line"}` for each thing a model in `models` (`{key: name}`) still lacks.
+
+    `tables` holds the keys each table has a row for, and only the tables that
+    were read; an unread one says nothing about any model."""
+    out = []
+    for key, name in models.items():
+        if key not in tables.get("price", models):
+            out.append({"what": "price", "line": f"{name} has no price in crickets' pricing.py, so its spend is recorded as $0"})
+        if key not in tables.get("routing", models):
+            out.append({"what": "routing", "line": f"{name} has no row in crickets' routing_table.py"})
+        if installed and key in needed and older(installed, needed[key]):
+            out.append({"what": "claude", "line": f"{name} needs claude {needed[key]} or later; the runner has {installed}"})
+    return out
+
+
 def slug_for(keys: list) -> str:
     return TASK_PREFIX + re.sub(r"[^a-z0-9]+", "-", keys[0]).strip("-")
 
@@ -424,6 +477,18 @@ def read_pins(state_dir: Path) -> list:
             and all(isinstance(c.get(k), str) for k in ("use", "effort", "state", "using"))
             and all(isinstance(c.get(k), list) and all(isinstance(f, str) for f in c[k]) for k in ("families", "unserved"))
             and c["families"]]
+
+
+def read_claude_code(state_dir: Path) -> dict:
+    """`{"needs": {key: version}, "behind": [{"what", "line"}], "error"}` as last checked."""
+    have = read_status(state_dir).get("claude_code")
+    have = have if isinstance(have, dict) else {}
+    needs, lacks = have.get("needs"), have.get("behind")
+    return {"needs": {k: v for k, v in (needs.items() if isinstance(needs, dict) else ())
+                      if isinstance(v, str) and _VERSION.fullmatch(v)},
+            "behind": [b for b in (lacks if isinstance(lacks, list) else []) if isinstance(b, dict)
+                       and isinstance(b.get("what"), str) and isinstance(b.get("line"), str)],
+            "error": str(have.get("error") or "")}
 
 
 def recent_removals(state_dir: Path, today: date, days: int) -> list:
@@ -566,6 +631,68 @@ def read_preferences() -> tuple:
     return pins, "; ".join(notes)
 
 
+def read_tables(keys: list) -> tuple:
+    """`({"price": keys with a row, "routing": keys with a row}, error)` from the
+    installed crickets tokens plugin. A table that did not load is left out."""
+    import importlib.util  # noqa: PLC0415
+    tables, errors = {}, []
+    for table, rel, has_row in (
+            ("price", "scripts/pricing.py", lambda m, k: m.lookup_pricing(k) is not None),
+            ("routing", "scripts/routing_table.py", lambda m, k: k in m.all_recognized_model_ids())):
+        try:
+            path = _crickets_plugins().find("tokens", rel)
+            if path is None:
+                errors.append(_crickets_plugins().missing("tokens", rel))
+                continue
+            spec = importlib.util.spec_from_file_location(f"agentm_tokens_{path.stem}", path)
+            module = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            tables[table] = [k for k in keys if has_row(module, k)]
+        except Exception as exc:  # noqa: BLE001 — an unread table is data
+            errors.append(f"crickets' {rel} did not load: {exc}")
+    return tables, "; ".join(errors)
+
+
+def runner_claude(plist: Optional[Path] = None) -> tuple:
+    """`(version, "")` of the `claude` the nightly runner runs, or `("", why not)`.
+
+    Read from the PATH in the runner's launchd file, so the answer is the same
+    from any shell. With no such file (another system, or no runner) it is the
+    `claude` on this process's PATH."""
+    plist = plist or Path.home() / RUNNER_PLIST
+    try:
+        path = os.environ.get("PATH", "")
+        if plist.exists():
+            path = plistlib.loads(plist.read_bytes()).get("EnvironmentVariables", {}).get("PATH") or LAUNCHD_PATH
+        exe = shutil.which("claude", path=path)
+        if exe is None:
+            return "", "no `claude` on the runner's PATH"
+        res = subprocess.run([exe, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                             timeout=CLAUDE_TIMEOUT, check=False, env={**os.environ, "PATH": path})
+    except Exception as exc:  # noqa: BLE001 — an unread version is data
+        return "", f"the runner's `claude` version did not read: {exc}"
+    found = re.search(r"\d+(?:\.\d+)+", res.stdout) if res.returncode == 0 else None
+    return (found.group(0), "") if found else ("", f"{exe} --version gave no version")
+
+
+def check_claude_code(models: dict, known: set, fetch: Callable, tables: Callable, claude: Callable) -> dict:
+    """What the Claude models in `models` still lack, and which version each one in
+    `known` needs, as `status.json` keeps it. Never raises."""
+    errors, needed = [], {}
+    try:
+        # Only a model's own name counts, so another "X 3 requires v..." on the page can't.
+        needed = {k: v for k, v in parse_needed_claude(fetch(CLAUDE_CODE_URL)).items() if k in known}
+        errors += [f"the Claude Code model page names no version for {n}" for k, n in models.items() if k not in needed]
+    except Exception as exc:  # noqa: BLE001 — a source that will not read is data
+        errors.append(f"{CLAUDE_CODE_URL}: {exc}")
+    lacks = []
+    if models:
+        (installed, why), (rows, unread) = claude(), tables(list(models))
+        errors += [e for e in (why, unread) if e]
+        lacks = behind(models, rows, needed, installed)
+    return {"ok": not errors, "error": "; ".join(errors), "needs": needed, "behind": lacks}
+
+
 # ── the staged task ──────────────────────────────────────────────────────────
 
 _TASK_DIR = re.compile(r"^(\d+)-(.+)$")
@@ -597,11 +724,12 @@ OPENING_PROMPT = """\
 Re-run the unhobbling audit for {name}, which shipped on {first_seen}. This is the re-audit decision D14 asked for after every Claude or Gemini model release.
 
 Method: vault task 218, in ~/Vault/projects/agentm/tasks/218-audit-the-harness-for-hobbling/. Read recommendations.md (Plan 5, item 5), final-review-prompt.md and antigravity-cross-check-brief.md first, then:
-1. Prompt audit: run `/claude-api prompt-audit` over each surface that carries instructions (the repos, the personal skills, the user-level config), split into read-only subagents, plus adversarial subagents that try to refute each finding.
-2. Harness-code pass: hooks, scripts, nightly jobs and telemetry, as in harness-code-audit.md. Start from the two health rows `memory-reached-model` and `cross-review-fallback-rate` in `python3 scripts/machinery_doctor.py`.
-3. For every rule, gate, hook and prompt ask one question: is it still load-bearing on {name}, or does it now hobble it? Say what you checked and how; a finding with no file:line is not a finding.
-4. Have Antigravity write its own record from the brief, then reconcile both (final-review-prompt.md).
-5. Write findings, reconciled findings and a plan into this task's folder. Change nothing in any repo until the operator answers the decisions, and record each answer with their words.
+1. Release bookkeeping, before anything else: check that each new Claude model has a row in crickets' `pricing.py` and `routing_table.py` and an entry in the alias map in `classify_work_type.py`, and that the `claude` the nightly runner uses is new enough for it (the health row `runner-claude-version`). Tell the operator at once what is missing: until the price row exists, the model's spend is recorded as $0.
+2. Prompt audit: run `/claude-api prompt-audit` over each surface that carries instructions (the repos, the personal skills, the user-level config), split into read-only subagents, plus adversarial subagents that try to refute each finding.
+3. Harness-code pass: hooks, scripts, nightly jobs and telemetry, as in harness-code-audit.md. Start from the two health rows `memory-reached-model` and `cross-review-fallback-rate` in `python3 scripts/machinery_doctor.py`.
+4. For every rule, gate, hook and prompt ask one question: is it still load-bearing on {name}, or does it now hobble it? Say what you checked and how; a finding with no file:line is not a finding.
+5. Have Antigravity write its own record from the brief, then reconcile both (final-review-prompt.md).
+6. Write findings, reconciled findings and a plan into this task's folder. Change nothing in any repo until the operator answers the decisions, and record each answer with their words.
 Read-only in every repo until then.\
 """
 
@@ -747,7 +875,7 @@ def open_reminders(state_dir: Path, tasks_dir: Optional[Path], today: date) -> l
     """Every release whose task has not left `queued`, as `reminder()` dicts.
 
     A release with no staged task (staging failed, or no vault) stays open for
-    `DUE_DAYS + 14` days and then drops, so a missing task cannot nag forever."""
+    `FOLLOW_DAYS` days and then drops, so a missing task cannot nag forever."""
     out = []
     for rel in read_releases(state_dir):
         try:
@@ -759,7 +887,7 @@ def open_reminders(state_dir: Path, tasks_dir: Optional[Path], today: date) -> l
             status = tracker_status(tasks_dir, task)
             if status is not None and status != "queued":
                 continue
-        elif r["days"] > DUE_DAYS + 14:
+        elif r["days"] > FOLLOW_DAYS:
             continue
         out.append({**r, "release": rel})
     return out
@@ -815,12 +943,14 @@ def note_read(have: dict, live: dict, today: date, *, complete: bool, page: froz
 def run_check(*, now: Optional[datetime] = None, state_dir: Optional[Path] = None,
               tasks_dir: Optional[Path] = None, dry_run: bool = False,
               fetch: Callable = fetch_text, agy: Callable = run_agy_models,
-              preferences: Callable = read_preferences) -> dict:
+              preferences: Callable = read_preferences, tables: Callable = read_tables,
+              claude: Callable = runner_claude) -> dict:
     """One daily pass. Returns a report; writes state unless `dry_run`.
 
     `{"seeded": [provider], "new": [release], "removed": [removal],
       "source_change": [provider], "status": {provider: {"ok", "error"},
-      "pins": {"ok", "error", "checks"}}}`."""
+      "pins": {"ok", "error", "checks"},
+      "claude_code": {"ok", "error", "needs", "behind"}}}`."""
     now = now or datetime.now(timezone.utc)
     today = now.astimezone().date() if now.tzinfo else now.date()
     state_dir = Path(state_dir) if state_dir else default_state_dir()
@@ -878,6 +1008,16 @@ def run_check(*, now: Optional[datetime] = None, state_dir: Optional[Path] = Non
         checks = [check_pin(p, sources["served"]) for p in pins]
     report["status"]["pins"] = {"ok": not any(c.get("state") == "missing" for c in checks), "error": note,
                                 "checks": checks}
+
+    followed: dict = {}
+    for rel in releases:
+        try:
+            if rel["provider"] == "claude" and (today - release_day(rel)).days <= FOLLOW_DAYS:
+                followed.update({m["key"]: m["name"] for m in rel["models"]})
+        except (KeyError, TypeError, ValueError):
+            continue        # a damaged record is not followed
+    known = set(seen["claude"]["models"]) if "claude" in seen else set()
+    report["status"]["claude_code"] = check_claude_code(followed, known, fetch, tables, claude)
 
     if dry_run:
         return report
@@ -946,6 +1086,8 @@ def _main(argv: Optional[list] = None) -> int:
         print(f"model-release-watch: {removal_line(removal, pins['checks'])}")
     for problem in pin_problems(pins["checks"]):
         print(f"model-release-watch: {problem['state']}: {problem['line']}")
+    for lack in report["status"]["claude_code"]["behind"]:
+        print(f"model-release-watch: {lack['line']}")
     if pins["error"]:
         print(f"model-release-watch: preferences: {pins['error']}")
     print(json.dumps({"total_cost_usd": 0.0, "new": len(report["new"]), "removed": len(report["removed"]),

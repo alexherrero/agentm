@@ -1240,7 +1240,8 @@ def check_model_release_watch(*, state_dir: Optional[Path] = None, now: Optional
     models page. This row is how an unreadable source shows: UNVERIFIED, never a
     failure, because a missed read only delays a reminder. WARN means a model
     family agentm or crickets asks for has nothing served, so those calls fail
-    (crickets task 113); an unreadable source beside it is named too. Any row from
+    (crickets task 113), or a new Claude model has no row in crickets' price or
+    routing table (task 244); an unreadable source beside it is named too. Any row from
     a check that is still running says what left the lists this week and which
     preferences are on a later choice."""
     name = "model-release-watch"
@@ -1278,15 +1279,48 @@ def check_model_release_watch(*, state_dir: Optional[Path] = None, now: Optional
         problems = mrw.pin_problems(checks)
         news = [p["line"] for p in problems] + [mrw.removal_line(r, checks) for r in mrw.recent_removals(
             state_dir, datetime.fromtimestamp(now_dt).date(), mrw.REMOVED_DOCTOR_DAYS)]
-        if any(p["state"] == "missing" for p in problems):
-            return Check(name, "WARN", "; ".join(news + unread))
-        parts += news
+        release = mrw.read_claude_code(state_dir)
+        if release["error"]:
+            unread = [*unread, f"what a new Claude model needs was not all read: {release['error']}"]
+        rows = [b["line"] for b in release["behind"] if b["what"] != "claude"]      # `runner-claude-version` has that one
+        if rows or any(p["state"] == "missing" for p in problems):
+            return Check(name, "WARN", "; ".join(rows + news + unread))
+        parts = (unread or parts) + news
     except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
         return Check(name, "UNVERIFIED", "; ".join([*unread, f"the preferences and removals did not read: {exc}"]))
     pins = status.get("pins")
     if isinstance(pins, dict) and pins.get("error"):
         parts.append(f"preferences: {pins['error']}")
     return Check(name, "UNVERIFIED" if unread else "OK", "; ".join(parts))
+
+
+def check_runner_claude_version(*, state_dir: Optional[Path] = None, claude=None) -> Check:
+    """Is the nightly runner's `claude` new enough for the newest Claude models? (task 244.)
+
+    `opus` and `sonnet` mean whatever the installed `claude` says, so an old one
+    runs the night on the last release's models and says nothing. The version each
+    model needs is what `model-release-watch` last read from Claude Code's model
+    page; the runner's own is asked now. WARN when it is older. Reported, never
+    repaired: which `claude` this machine runs is the operator's choice."""
+    name = "runner-claude-version"
+    try:
+        _skill_dir()
+        import model_release_watch as mrw  # noqa: PLC0415
+        needs = mrw.read_claude_code(Path(state_dir) if state_dir else mrw.default_state_dir())["needs"]
+        installed, why = (claude or mrw.runner_claude)()
+        if not installed:
+            return Check(name, "UNVERIFIED", why)
+        if not needs:
+            return Check(name, "UNVERIFIED", f"the runner has claude {installed}; the version the newest models need "
+                                             "has not been read (`model-release-watch` reads it once a day)")
+        need = max(needs.values(), key=mrw._newer)
+        models = " and ".join(mrw.pretty(k) for k, v in sorted(needs.items()) if v == need)
+        if mrw.older(installed, need):
+            return Check(name, "WARN", f"the runner has claude {installed}; {models} need{'' if ' and ' in models else 's'} "
+                                       f"{need} or later, so the nightly jobs run on older models")
+    except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
+        return Check(name, "UNVERIFIED", f"the release record did not read: {exc}")
+    return Check(name, "OK", f"the runner has claude {installed}; the newest models need {need} ({models})")
 
 
 def check_vault_worktrees(*, vault: Optional[Path] = None) -> Check:
@@ -1722,6 +1756,7 @@ def run_inventory(
     checks.append(check_memory_reached_model())
     checks.append(check_cross_review_fallback_rate())
     checks.append(check_model_release_watch())
+    checks.append(check_runner_claude_version())
     checks.append(check_unpriced_models(telemetry_root=telemetry_root))
     crickets_check = check_crickets_sibling()
     checks.append(crickets_check)

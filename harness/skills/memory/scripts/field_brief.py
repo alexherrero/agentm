@@ -69,6 +69,7 @@ if str(_HERE) not in sys.path:
 
 # Sibling imports come after the bootstrap above: a foreign loader file-path-loads
 # these modules with none of this directory on sys.path.
+import claude_call  # noqa: E402
 import claude_login  # noqa: E402
 import engine_state  # noqa: E402
 import plain_english  # noqa: E402
@@ -446,7 +447,7 @@ def claude_settings() -> dict:
 def claude_argv(model: str, budget: float) -> "list[str]":
     return ["claude", "-p", "--model", model, "--no-session-persistence",
             f"--tools={','.join(ALLOWED_TOOLS)}",
-            "--settings", json.dumps(claude_settings()),
+            "--settings", json.dumps(claude_settings()), *claude_call.UNATTENDED,
             "--strict-mcp-config", "--disable-slash-commands",
             "--output-format", "stream-json", "--verbose", "--include-hook-events",
             "--max-budget-usd", str(budget)]
@@ -459,6 +460,7 @@ class ClaudeRun:
     duration_ms: int = 0
     turns: int = 0
     model: str = ""
+    answered: "dict[str, int]" = field(default_factory=dict)  # the model that wrote the brief, by its full id
     tools: "dict[str, int]" = field(default_factory=dict)
     violations: "list[str]" = field(default_factory=list)
     is_error: bool = False
@@ -536,6 +538,12 @@ def parse_stream(stdout: str) -> ClaudeRun:
     # and on a run that fetched a lot it out-spent the model that wrote the brief,
     # so a note's header named Haiku.
     run.model = init_model or max(usage, key=lambda m: (usage[m] or {}).get("costUSD", 0), default="")
+    # The same model for the record, by the id the reply bills it under. With no
+    # such entry it counts as unknown, never as the summariser.
+    own = run.model.split("[", 1)[0]
+    mine = {k: v for k, v in usage.items()
+            if own in (k.split("[", 1)[0], v.get("canonicalModel") if isinstance(v, dict) else "")}
+    claude_call.count(run.answered, {**result, "modelUsage": mine})
     if run.is_error:
         run.error = run.text or run.subtype
     denials = [d for d in (result.get("permission_denials") or []) if isinstance(d, dict)]
@@ -1004,7 +1012,7 @@ def run_brief(vault: Path, *, ask: "str | None" = None, deep: bool = False,
         except Exception:  # a ledger fault must not cost the brief its note
             pass
     record = {"job": "field-brief", "date": today.isoformat(), "model": run.model or model,
-              "total_cost_usd": round(run.cost_usd, 4),
+              "answered": run.answered, "total_cost_usd": round(run.cost_usd, 4),
               "seconds": round(time.time() - t0, 1), "turns": run.turns,
               "mode": "weekly" if weekly else "ask"}
     if not run.has_result:

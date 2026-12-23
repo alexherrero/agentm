@@ -57,7 +57,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "harness" / "skills" / "memory" / "scripts"))
 
+import claude_call  # noqa: E402
 from corpus_gate import require_corpus_write_gate  # noqa: E402
 
 # The classifier's penalized classes. `fragment-promoted` is deliberately absent:
@@ -430,9 +432,8 @@ def call_model(prompt: str, model: str, timeout: int) -> str:
     the fix and were very likely contaminated the same way. A `mkdtemp()` root
     has no such file above it.
 
-    This does not close the *global* `~/.claude/CLAUDE.md`, which is not
-    cwd-gated. `--bare` would, but it skips keychain reads and demands an
-    `ANTHROPIC_API_KEY` that is not available in this environment.
+    The *global* `~/.claude/CLAUDE.md` is not cwd-gated: `claude_call.UNATTENDED`
+    leaves it out, with the rest of the user's settings.
 
     `--no-session-persistence` keeps the call from saving a transcript under
     `~/.claude/projects/`: the prompt carries each note's path, frontmatter and
@@ -451,6 +452,7 @@ def call_model(prompt: str, model: str, timeout: int) -> str:
         '{"mcpServers":{}}',
         "--settings",
         '{"disableAllHooks":true}',
+        *claude_call.UNATTENDED,
         "--system-prompt",
         SYSTEM_PROMPT,
         "--disallowed-tools",

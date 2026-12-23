@@ -236,6 +236,7 @@ class Canary:
         self.stages: list = []
         self.cards: list = []          # memory-root-relative paths this run filed
         self.cost_usd = 0.0
+        self.answered: dict = {}       # replies by the full id of the model that wrote them
         self.swept: list = []
         self.transcript: Optional[pathlib.Path] = None
         self.slice: Optional[dict] = None
@@ -294,7 +295,7 @@ class Canary:
 
     def _compile_card(self) -> dict:
         """The real compile on this slice and trace: `{"new": [...], "cost_usd": x,
-        "error": "..."}`, `new` memory-root-relative."""
+        "error": "...", "answered": {model: replies}}`, `new` memory-root-relative."""
         import lesson_compile as lc
         settings = lc.Settings.from_config(lc.load_config())
         night = lc.Night(settings=settings, runner=self.compile_runner or lc.subprocess_runner,
@@ -306,7 +307,8 @@ class Canary:
         rep = lc.compile_project(night, self.slice.get("project") or lc.GENERAL, slices=[self.slice],
                                  automemory=[], history=[], traces=self.trace_lines)
         return {"new": list(rep.get("new") or []), "cost_usd": float(rep.get("cost_usd") or 0.0),
-                "error": str(rep.get("error") or ""), "actions": rep.get("actions") or []}
+                "error": str(rep.get("error") or ""), "actions": rep.get("actions") or [],
+                "answered": night.answered}
 
     def stage_card(self) -> tuple:
         # Ask the ledger for the night's whole canary first, so a night at its
@@ -321,6 +323,7 @@ class Canary:
         ledger.release(gate)
         rep = self.compile_card()
         self.cost_usd += float(rep.get("cost_usd") or 0.0)
+        self.answered = dict(rep.get("answered") or {})
         new = [str(r) for r in rep.get("new") or []]
         # Every new card this run filed is the canary's, whether or not it holds
         # the word, and every one is removed.
@@ -625,7 +628,7 @@ class Canary:
             "stages": self.stages, "cards": self.cards,
             "removed": ok and not left_before, "swept": self.swept,
             "ask_needed_longer": self.ask_needed_longer,
-            "cost_usd": round(self.cost_usd, 4),
+            "cost_usd": round(self.cost_usd, 4), "answered": self.answered,
         }
         self.save(rec)
         return rec

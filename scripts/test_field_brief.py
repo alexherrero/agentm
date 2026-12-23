@@ -646,6 +646,7 @@ class FailureTests(Base):
     def test_the_cost_is_reported_even_when_the_run_fails(self):
         out = self.run_brief(FakeRunner(stream(reply="no json here", cost=0.77)))
         self.assertEqual(out.record["total_cost_usd"], 0.77)
+        self.assertEqual(out.record["answered"], {"claude-sonnet-5": 1})
 
 
 class ModelLabelTests(unittest.TestCase):
@@ -654,6 +655,20 @@ class ModelLabelTests(unittest.TestCase):
         # the model that wrote the brief, and the record named Haiku.
         run = fb.parse_stream(stream([_item(1)], model="claude-sonnet-5-5", haiku_share=0.6))
         self.assertEqual(run.model, "claude-sonnet-5-5")
+
+    def test_the_model_that_answered_is_never_the_page_summariser(self):
+        for kw in ({}, {"haiku_share": 0.6}, {"init_model": False}, {"model": "claude-sonnet-5-5[1m]"}):
+            run = fb.parse_stream(stream([_item(1)], **{"model": "claude-sonnet-5-5", **kw}))
+            self.assertEqual(run.answered, {"claude-sonnet-5-5": 1}, kw)
+        lines = stream([_item(1)], model="claude-sonnet-5-5", haiku_share=0.6).replace(
+            '"model": "claude-sonnet-5-5"', '"model": "claude-other"')
+        self.assertEqual(fb.parse_stream(lines).answered, {"unknown": 1})
+
+    def test_an_odd_usage_entry_does_not_lose_the_brief(self):
+        lines = "\n".join(json.dumps(e) for e in (
+            {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "tools": []},
+            {"type": "result", "result": "ok", "modelUsage": {"claude-sonnet-5-5": "odd"}}))
+        self.assertEqual(fb.parse_stream(lines).answered, {"claude-sonnet-5-5": 1})
 
     def test_without_an_init_model_the_costliest_is_the_fallback(self):
         run = fb.parse_stream(stream([_item(1)], model="claude-sonnet-5-5", init_model=False))
