@@ -26,6 +26,8 @@ session (the latest snapshot of each); only `by_window` and `by_day` are
 period figures. `by_day` (day, kind main or subagent) comes from events that
 carry their own `by_day` (crickets tokens 0.11.0 onward); older events lack it
 and are absent from that table, so a reader reports which days it covers.
+`price_notes` says which of those dollars were first recorded at $0, and when
+hour-long cache writes began to count at their own rate.
 
 Only single-device merging exists today (every event log file under the
 telemetry dir is read as one corpus) -- multi-machine support is designed,
@@ -148,12 +150,23 @@ def _usage_from_tokens(tokens: "dict | None") -> "dict | None":
     ot = int(tokens.get("output", 0) or 0)
     if it + cw + cr + ot <= 0:
         return None
-    return {
+    usage = {
         "input_tokens": it,
         "cache_creation_input_tokens": cw,
         "cache_read_input_tokens": cr,
         "output_tokens": ot,
     }
+    # The part of `cache_write` kept for an hour, which costs more (crickets
+    # tokens 0.13.0 onward). It is inside `cw`, so it adds no tokens.
+    hour_long = _hour_long_cache_writes(tokens)
+    if hour_long:
+        usage["cache_creation"] = {"ephemeral_1h_input_tokens": hour_long}
+    return usage
+
+
+def _hour_long_cache_writes(tokens: "dict | None") -> int:
+    """`cache_write_1h` from an event's `tokens_by_kind`; 0 on an older event."""
+    return int(tokens.get("cache_write_1h", 0) or 0) if isinstance(tokens, dict) else 0
 
 
 def _effective_cost_and_unpriced(event: dict, analyzer) -> "tuple[float, bool, int]":
@@ -183,6 +196,45 @@ def _effective_cost_and_unpriced(event: dict, analyzer) -> "tuple[float, bool, i
             return 0.0, True, total_tokens
         return 0.0, True, total_tokens
     return cost, False, total_tokens
+
+
+def _days_of(event: dict) -> "dict[str, float]":
+    """An event's own `by_day`, without malformed entries; {} when it has none."""
+    days = event.get("by_day")
+    if not isinstance(days, dict):
+        return {}
+    return {d: float(c) for d, c in days.items() if isinstance(d, str) and isinstance(c, (int, float))}
+
+
+def _cost_by_day(snapshots: list[dict], analyzer) -> "tuple[dict[str, float], bool]":
+    """Return `(cost per day, priced_later)` for one (session_id, model), from
+    its snapshots in time order.
+
+    The latest snapshot's own `by_day` is the answer unless it was recorded at
+    $0 and its model has a price now. Its days then all read $0, so the cost is
+    rebuilt: each snapshot's rise goes to the newest day that snapshot covers,
+    and a drop scales what came before, as in `by_window`. One day is exact; over
+    several, a session's first snapshot of a day may carry the end of the day
+    before. The days always add up to the repriced total.
+    """
+    latest = snapshots[-1]
+    days = _days_of(latest)
+    total, _, _ = _effective_cost_and_unpriced(latest, analyzer)
+    if not days or total <= 0 or float(latest.get("cost_usd") or 0.0) != 0.0:
+        return days, False
+    listed = sorted(days)
+    out = dict.fromkeys(listed, 0.0)
+    prev = 0.0
+    for snap in snapshots:
+        cost, _, _ = _effective_cost_and_unpriced(snap, analyzer)
+        if cost < prev:
+            out = {d: c * cost / prev for d, c in out.items()}
+        elif cost > prev:
+            newest = max(_days_of(snap), default=str(snap.get("ts") or "")[:10])
+            day = max((d for d in listed if d <= newest), default=listed[0])
+            out[day] += cost - prev
+        prev = cost
+    return out, True
 
 
 def _windows_for(events: list[dict], analyzer) -> list:
@@ -240,11 +292,13 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
     # the latest-timestamped event's cost_usd already IS that total, so
     # keeping only the latest per pair (discarding earlier, superseded
     # captures) gives the correct contribution with no double-counting.
-    _latest_by_session_model: dict[tuple, dict] = {}
+    _snapshots_by_session_model: dict[tuple, list[dict]] = {}
     for e in chrono:
         key = (e.get("session_id") or "", e.get("model") or "")
-        _latest_by_session_model[key] = e  # chrono order -> last write wins = latest
-    ordered = sorted(_latest_by_session_model.values(), key=lambda e: (e.get("ts") or "", e.get("model") or ""))
+        _snapshots_by_session_model.setdefault(key, []).append(e)  # chrono order -> last is latest
+    histories = sorted(_snapshots_by_session_model.values(),
+                       key=lambda h: (h[-1].get("ts") or "", h[-1].get("model") or ""))
+    ordered = [h[-1] for h in histories]
 
     # by_window wants cost attributed to the window it was actually
     # incurred in. A long session can span several 5h windows; taking only
@@ -305,6 +359,10 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
                 cost_usd REAL NOT NULL, event_count INTEGER NOT NULL,
                 PRIMARY KEY (day, kind)
             );
+            CREATE TABLE price_notes (
+                day TEXT NOT NULL, reason TEXT NOT NULL, model TEXT NOT NULL,
+                cost_usd REAL NOT NULL, PRIMARY KEY (day, reason, model)
+            );
             CREATE TABLE unpriced_models (
                 model TEXT PRIMARY KEY, total_tokens INTEGER NOT NULL, event_count INTEGER NOT NULL
             );
@@ -342,23 +400,38 @@ def build_rollup(events: list[dict], db_path: "str | Path", *, analyzer=None) ->
                 uagg[1] += 1
 
         # by_day: spend per calendar day and kind, from each latest snapshot's
-        # own `by_day` (its cost split by the day of each message's timestamp).
-        # Unlike by_plan / by_model, which are lifetime totals, this is a period
-        # figure. Kind is "subagent" when the event has a parent_id. An event
-        # written before the writer gained `by_day` is left out: it cannot be
-        # split by day, and guessing would book its whole history to one day.
+        # own `by_day` (its cost split by the day of each message's timestamp),
+        # or rebuilt by `_cost_by_day` when it was recorded at $0 before its
+        # model had a price. Unlike by_plan / by_model, which are lifetime
+        # totals, this is a period figure. Kind is "subagent" when the event has
+        # a parent_id. An event written before the writer gained `by_day` is left
+        # out: it cannot be split by day, and guessing would book its whole
+        # history to one day.
+        #
+        # price_notes: why a day's total is higher than what was first recorded,
+        # for the notes that show it. `priced-later` is the rebuilt cost per day
+        # and model; `hour-long-cache` marks the first day an event counted its
+        # hour-long cache writes, which cost more.
         by_day: dict[tuple, list] = {}
-        for e in ordered:
-            days = e.get("by_day")
-            if not isinstance(days, dict):
-                continue
+        price_notes: dict[tuple, float] = {}
+        for history in histories:
+            e = history[-1]
+            days, priced_later = _cost_by_day(history, analyzer)
             kind = "subagent" if e.get("parent_id") else "main"
             for day, cost in days.items():
-                if not isinstance(day, str) or not isinstance(cost, (int, float)):
-                    continue
                 dagg = by_day.setdefault((day, kind), [0.0, 0])
-                dagg[0] += float(cost)
+                dagg[0] += cost
                 dagg[1] += 1
+                if priced_later and cost > 0:
+                    note = (day, "priced-later", e.get("model") or "unknown")
+                    price_notes[note] = price_notes.get(note, 0.0) + cost
+        first_hour_long = next((str(e.get("ts") or "")[:10] for e in chrono
+                                if e.get("ts") and _hour_long_cache_writes(e.get("tokens_by_kind"))), "")
+        if first_hour_long:
+            price_notes[(first_hour_long, "hour-long-cache", "")] = 0.0
+        for day, reason, model in sorted(price_notes):
+            conn.execute("INSERT INTO price_notes VALUES (?, ?, ?, ?)",
+                         (day, reason, model, price_notes[(day, reason, model)]))
         for day, kind in sorted(by_day):
             cost, count = by_day[(day, kind)]
             conn.execute("INSERT INTO by_day VALUES (?, ?, ?, ?)", (day, kind, cost, count))
