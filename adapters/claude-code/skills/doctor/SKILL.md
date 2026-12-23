@@ -26,14 +26,14 @@ AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
 | Host | Detect (disk marker) | Phase commands | Sub-agents | Skills | Hooks |
 |---|---|---|---|---|---|
 | **Claude Code** | `.claude/agents/` or `.claude/skills/` present | `$ROOT/commands/*.md` (none harness-vendored; all crickets-provided) | `$ROOT/agents/*.md` (none of agentm's; review agents crickets-provided) | `$ROOT/skills/*/` | `$ROOT/hooks/` + `settings.json` |
-| **Antigravity** | `.agents/rules/` present, no `.claude/` | crickets-provided (`.agents/workflows/*.md` if paired) | none of agentm's (review agents crickets-provided) | `.agents/skills/*/` | none — skip |
+| **Antigravity** | `~/.gemini/config/plugins/agentm/hooks.json` present | crickets-provided | none of agentm's (review agents crickets-provided) | `~/.gemini/config/plugins/agentm/skills/*/` | the same `hooks.json` |
 | **Gemini CLI** | `.gemini/settings.json` present, no `.claude/` | crickets-provided (`.gemini/commands/*.toml` if paired) | crickets-provided (`.gemini/agents/*.md` if paired) | `.agents/skills/*/` (shared delivery) | none — skip |
 
 - **Resolve the install prefix** before checking: `$AGENTM_INSTALL_PREFIX` → `~/.claude`. That is the only place agentm installs; use it as `$ROOT`. A `<project>/.claude/` holding `agents/`, `skills/` or `commands/` is residue from the retired per-project install (a repo's own `settings.json`, `settings.local.json`, `hooks/` and `worktrees/` are repo-scope configuration, not residue) — do not validate it, but if one exists alongside a healthy install, report `[WARN] legacy per-project tree at <project>/.claude/ — no longer used; safe to delete`.
 - **An installed release (the `agentm@agentm` plugin).** When `$AGENTM` is the installed release (`~/.local/share/agentm/current`) and `claude plugin list --json` lists `agentm@agentm`, agentm's own agents, skills and hooks are the plugin's, read through `current`. Check the Required names in `$AGENTM/claude/agentm/skills/` instead of `$ROOT` (the plugin has no `agents/`), and run check 6 against the plugin (see its last row). An agentm agent, skill or hook still under `$ROOT` is a leftover of the clone install: a hook there, or a `$ROOT/settings.json` hook command naming one of the plugin's hook folders, is `[FAIL] <name> runs twice — once from the plugin, once from <path>`; a skill or agent is `[WARN] leftover <path> — agentm-update moves it to ~/.agentm/backups`. The crickets-provided rows still read `$ROOT` and Claude's plugin list.
-- **Antigravity** reads `.agents/` (the 2.0 default; `.agent/` singular is the pre-V4 #22 legacy path, migrated on `--update`). Its sub-agents *and* skills both live under `.agents/skills/`. Always-on rules: `.agents/rules/harness.md` + `.agents/rules/agentmemory-context.md`.
-- **No hook surface on Antigravity / Gemini** — skip the hook-wiring check (#6) and the hook/SessionStart probes (#6–#7); report them `[SKIP] no hook surface on <host>`, never FAIL.
-- **None detected** — abort: `doctor: no agentm install detected (.claude/, .agents/, or .gemini/) — run install.sh /path/to/project`.
+- **Antigravity** runs agentm as a plugin that `install.sh` or `agentm-update` puts in `~/.gemini/config/plugins/agentm/`. With Claude Code there too, check both and report a block for each.
+- **No hook surface on Gemini CLI** — skip the hook-wiring check (#6) and probes #6–#7 there; report them `[SKIP] no hook surface on gemini`, never FAIL.
+- **None detected** — abort: `doctor: no agentm install detected (~/.claude/ or ~/.gemini/) — run install.sh /path/to/project`.
 
 Report the detected `host:` on the output, and use the detected host's primitive paths as `$ROOT` for the checks below.
 
@@ -47,7 +47,7 @@ Expected name sets:
 | `$ROOT/agents/*.md` | none (agentm ships no sub-agent since `adapt-evaluator` retired, 2026-12-12) | `adversarial-reviewer, adversarial-reviewer-cross, security-auditor` (crickets code-review); `evaluator, explorer, worker` (crickets development-lifecycle); `documenter` (crickets wiki) |
 | `$ROOT/skills/*/` | `doctor` | `memory` (harness compound); `dependabot-fixer, pii-scrubber, ship-release, wiki-author`, plus the `/design` command (crickets — `design` fully crickets-owned since 2026-11-21; `diataxis-author` folded into `wiki-author` in crickets plan 105; `ship-release` fully crickets-owned since 2026-07-01; `wiki-author` fully crickets-owned since 2026-08-12) |
 
-The table above is written with Claude Code's surfaces (`commands` / `agents` / `skills`); on **Antigravity** map them per the detection table — sub-agents *and* skills both live under `.agents/skills/*/` (the same Required name sets apply); on **Gemini** the required skills come from the shared `.agents/skills/*/` delivery. The dev-loop surfaces (phase commands + review agents) are crickets-provided on every host — `[OK] present` if crickets is paired, `[SKIP] not installed` if absent, never FAIL.
+The table above is written with Claude Code's surfaces (`commands` / `agents` / `skills`); on **Antigravity** map them per the detection table (the same Required name sets apply); on **Gemini** the required skills come from the shared `.agents/skills/*/` delivery. The dev-loop surfaces (phase commands + review agents) are crickets-provided on every host — `[OK] present` if crickets is paired, `[SKIP] not installed` if absent, never FAIL.
 
 "Required" must be present and parse cleanly — missing or broken is FAIL. "Optional" is reported as `[OK] N present` or `[SKIP] not installed` — never FAIL. Extras outside both lists are reported as a soft `note:` row, not a failure.
 
@@ -60,7 +60,6 @@ Then:
 4. **State files (agentm-vault plan 15)**: A project's state root is its own directory. Resolve through the resolver, never by composing a path:
    - **List the plans** — `python3 $AGENTM/scripts/harness_memory.py list-plans --project-root <project>`. On a synced backend (the vault) it prints each open task's `tasks/<name>/plan.md`; for a project with no vault it prints the repo-local `.harness/PLAN.md` and each `PLAN-<name>.md`. Report the set, e.g. `state files [OK] vault-resident — 2 open tasks: tasks/042-build-the-brief, tasks/043-ship-the-brief`.
    - **Dangling active-plan marker** — if `<project>/.harness/active-plan` exists, confirm `harness_memory.py resolve-active-plan --project-root <project>` exits 0. Exit 2 is **`[WARN] .harness/active-plan -> <name> is dangling`** — never FAIL. A bare call with no marker exits 4 on a project that keeps its plans in tasks; that is the expected shape, not a finding.
-   - (The `vault-state-path` subcommand this step used to call was removed when the per-project state directory was retired, agentm-vault plan 15; it now exits 2 as an unknown command.)
    - Note: `scripts/telemetry.sh` is not a state file (v4.6.2+). It runs from the agentm tree — see check 4b below.
 4b. **Helper scripts.** Check `$AGENTM/templates/scripts/telemetry.sh` exists. PASS if present, WARN if absent. It is part of the agentm tree and runs from there (`bash "$AGENTM/templates/scripts/telemetry.sh" --all`).
 4c. **Storage-backend preview (V5-1).** Shell out to `python3 $AGENTM/scripts/backend_selection.py --doctor` — the same resolver the memory engine selects through, reusing the identical install-the-plugin message the fail-loud guard raises. It resolves the selected backend (explicit `storage.backend` → existing `vault_path` → fresh `device-local`), confirms that protocol's plugin is registered, and (for `device-local`) that its root is writable — read-only, never constructing a backend. Print its single status line and map: `[OK]` (exit 0) ready; `[WARN]` (exit 0) `device-local` root not writable — preventive, never FAIL; `[FAIL]` (exit 1) unregistered plugin (prints the verbatim install-the-plugin message), `vault` with no `vault_path`, or a corrupt / non-string config. **The one structural check that legitimately FAILs** — it's the fail-loud preview shown *before* the engine refuses.
@@ -76,7 +75,7 @@ Then:
    The daemon is the whole memory tool surface. The payload copies its surfaces read from are reported by `machinery_doctor.py` in step 7.
 
 5. `AGENTS.md` + `CLAUDE.md` exist at repo root.
-6. **Hook wiring (V4 #39 — a real check, not "absent block is fine"). _Claude Code only — on Antigravity/Gemini report `[SKIP] no hook surface` and move on._** Hooks install at `~/.claude/hooks/<name>/`; the installer MUST merge each hook's `settings-fragment-bash.json` into `<prefix>/settings.json` (V4 #39 task 1). Resolve the prefix (`$AGENTM_INSTALL_PREFIX` → `~/.claude`) and apply this truth table against `<prefix>/hooks/` + `<prefix>/settings.json`:
+6. **Hook wiring (V4 #39 — a real check, not "absent block is fine"). _Claude Code here; Antigravity is 6b._** Hooks install at `~/.claude/hooks/<name>/`; the installer MUST merge each hook's `settings-fragment-bash.json` into `<prefix>/settings.json` (V4 #39 task 1). Resolve the prefix (`$AGENTM_INSTALL_PREFIX` → `~/.claude`) and apply this truth table against `<prefix>/hooks/` + `<prefix>/settings.json`:
 
    | Disk state | Report |
    |---|---|
@@ -88,7 +87,22 @@ Then:
    | `<prefix>/.agentm-config.json` missing while primitives present | `[WARN] partial install — install-state file missing` |
    | An installed release: `agentm@agentm` listed and enabled, every `command` in `$AGENTM/claude/agentm/hooks/hooks.json` ends in `hook <name>` with a name that `"$AGENTM/bin/agentmd" hook` lists, and no agentm hook left under `<prefix>/hooks/` or in `<prefix>/settings.json` | `[OK] N hooks wired by the agentm plugin (<comma-list>)`. `<prefix>/hooks/` may still hold another tool's loose scripts (e.g. `rm-guard.py`); they are not agentm's and are not counted. A missing `bin/agentmd`, or a name it does not list, is `[FAIL]`; the plugin listed but disabled is `[FAIL] agentm@agentm is disabled — claude plugin enable agentm@agentm` |
 
-   Also confirm bash-installed commands are bash-shell (not pwsh). The pre-V4 #39 behavior — treating an absent `hooks` block as "opt-in, OK" — was a **false-clean**: it masked the exact regression where hook dirs were installed but never registered.
+   **6b. Hook wiring on Antigravity.** Ask each registered command's own program whether it has the hook:
+
+   ```bash
+   python3 -I - ~/.gemini/config/plugins/agentm/hooks.json <<'EOF'
+   import json, re, subprocess, sys
+   for name, hook in json.load(open(sys.argv[1])).items():
+       for cmd in re.findall(r'"command": ("(?:[^"\\]|\\.)*")', json.dumps(hook)):
+           m = re.search(r"""('[^']*'|"[^"]*"|\S+) hook ([a-z-]+) --host antigravity$""", json.loads(cmd))
+           has = m and subprocess.run(["sh", "-c", m[1] + " hook"], text=True, stdout=-1, stderr=-2).stdout.splitlines()
+           print("ok" if m and "  " + m[2] in has else "DOES NOT RESOLVE", name, m[2] if m else cmd)
+   EOF
+   ```
+
+   All `ok` → `[OK] N hooks wired (<list>)`. Any other line, or one of agentm's five (`memory-recall-session-start`, `memory-recall-prompt-submit`, `project-brief-session-start`, `vault-worktree-guard`, `verify-dispatch` with its `post-tool-feedback`) missing, is `[FAIL] <name>`: Antigravity carries on without a hook that fails, and says nothing. `agentm-update` or `install.sh` puts it back.
+
+   Also confirm bash-installed commands are bash-shell (not pwsh). An absent `hooks` block with hooks on disk is never "opt-in, OK".
 
 7. **Machinery integrity (Consolidation follow-ups batch).** Shell out to `python3 $AGENTM/scripts/machinery_doctor.py` (only meaningful inside an agentm dev checkout — `[SKIP] not an agentm dev checkout` otherwise). This asks a different question than the checks above: not "is agentm's harness distribution installed," but "is THIS repo's own dev-loop machinery — its session-cost hook, its scheduled runner jobs, its cross-repo bridges — actually wired on this machine right now," the exact class of gap that let the session-cost-capture hook and crickets' cross-review Gemini fallback sit merged-but-never-installed / silently-degraded for weeks. Report the script's own summary line (`N OK, N WARN, N FAIL, N UNVERIFIED`) plus every non-OK row verbatim:
    - `[WARN]` rows (an optional git hook not installed, a shipped job template not yet registered) never escalate to FAIL — expected on a fresh clone.
@@ -109,8 +123,6 @@ If installed, dispatch `explorer` with:
 > *Return the absolute path of `README.md` and `AGENTS.md` at the repo root. One sentence each, no commentary.*
 
 Pass: returns both absolute paths within 60s.
-
-(Earlier versions of this probe asked for `.harness/PLAN.md` — that path may not exist post-V4 #26 when state is vault-resident. `AGENTS.md` is a stable repo-root marker that doesn't move.)
 
 ### 2. `adversarial-reviewer` dispatch
 
@@ -141,15 +153,15 @@ Invoke with no matching Dependabot PRs open.
 
 Pass: the skill's target lookup (open Dependabot PRs with red CI) comes back empty and the run ends there — one-line "no matching PRs", exit 0.
 
-### 6. Hook synthetic trigger (optional) — Claude Code only
+### 6. Hook synthetic trigger (optional)
 
-Skip on Antigravity/Gemini (no hook surface). Only if `.claude/settings.json` has hooks. Exercise the project's `verify.sh` against an empty scratch file under `$TMPDIR` with a matching extension. Report **skip** (not fail) if project tooling (`ruff`, `npx`, etc.) is missing.
+Skip on Gemini CLI. Only if `verify-dispatch` is wired on this host. Exercise the project's `verify.sh` against an empty scratch file under `$TMPDIR` with a matching extension. Report **skip** (not fail) if project tooling (`ruff`, `npx`, etc.) is missing.
 
 Pass: verify command exits 0 on the empty file.
 
-### 7. Synthetic SessionStart probe (V4 #39; best-effort per DC-3) — Claude Code only
+### 7. Synthetic SessionStart probe (V4 #39; best-effort per DC-3)
 
-Skip on Antigravity/Gemini (no hook surface). **Run it from a scratch directory under `$TMPDIR`, never from the repo,** so nothing a hook writes lands in the clone. Send a synthetic SessionStart event JSON (`{"session_id":"doctor-probe","cwd":"<agentm clone>"}`) on stdin to the three hooks that only emit context — `memory-recall-session-start`, `project-brief-session-start`, `harness-context-session-start` — and capture stdout. Run each by the command its `settings.json` or plugin entry registers; none has a script: they are `agentmd hook session-start`, `agentmd hook project-brief` and `agentmd hook harness-context`. **Never run `compaction-reanchor`** (its matcher is `compact`). Delete the scratch directory afterwards. **Best-effort:** skip gracefully (report **skip**, not fail) if a hook can't be run standalone. The load-bearing gate is the structural hook-wiring check (#6 above); this probe confirms that a wired SessionStart hook actually fires.
+Skip on Gemini CLI. **Run it from a scratch directory under `$TMPDIR`, never from the repo,** so nothing a hook writes lands in the clone. On Antigravity, run the `SessionStart` commands of its `hooks.json` with `sh -c`, and `{"conversationId":"doctor-probe","workspacePaths":["<agentm clone>"]}` on stdin: each must print one JSON object, and the recall one an `injectSteps` entry whose `systemMessage` starts `# MemoryVault — always-load entries`. On Claude Code, send a synthetic SessionStart event JSON (`{"session_id":"doctor-probe","cwd":"<agentm clone>"}`) on stdin to the three hooks that only emit context — `memory-recall-session-start`, `project-brief-session-start`, `harness-context-session-start` — and capture stdout. Run each by the command its `settings.json` or plugin entry registers; none has a script: they are `agentmd hook session-start`, `agentmd hook project-brief` and `agentmd hook harness-context`. **Never run `compaction-reanchor`** (its matcher is `compact`). Delete the scratch directory afterwards. **Best-effort:** skip gracefully (report **skip**, not fail) if a hook can't be run standalone. Check #6 is the gate; this confirms that a wired hook fires.
 
 The project-state block belongs to `project-brief-session-start` whenever that hook is registered: confirm it emits a non-empty `[agentm] …` / `Project state:` block. `harness-context-session-start` is silent on purpose in that case (it says so on stderr); it emits the block itself only when the brief is not registered.
 
@@ -167,7 +179,7 @@ Pass: `project-brief-session-start` (or, where it is not registered, `harness-co
 
 Pass: exit 1 (unavailable — no plugin declares that name) or exit 0, with no Python traceback. Exit 2 or a traceback is FAIL. Never skipped; it reads no files on an empty host.
 
-The canonical spec's Antigravity probes (`agy` discoverability, skill discovery at `.agents/skills/`, plugin discovery) run only when the Antigravity adapter is detected; on Claude Code report them `[SKIP] antigravity adapter not detected`.
+The canonical spec's Antigravity probes run only when Antigravity is detected; otherwise report them `[SKIP] antigravity not detected`.
 
 ## Output contract
 

@@ -105,6 +105,27 @@ var tokenLike = regexp.MustCompile(`\b(?:ghp_|gho_|ghs_|github_pat_|glpat-|sk-|x
 
 func redact(s string) string { return tokenLike.ReplaceAllLiteralString(s, "[redacted]") }
 
+// keyLike is tokenLike without the long runs that hold a "/" or a "-", which are
+// mostly paths and file names.
+var keyLike = regexp.MustCompile(`\b(?:ghp_|gho_|ghs_|github_pat_|glpat-|sk-|xox[a-z]-|AKIA|AIza)[A-Za-z0-9_\-]{8,}` +
+	`|\b[A-Za-z0-9+_]{32,}={0,2}`)
+
+var afterSlash = regexp.MustCompile(`/?(?:` + tokenLike.String() + `)`)
+
+// redactKeys is redact for a note sent whole, which has to keep its paths. A long
+// run with a "/" or a "-" goes only when it mixes capitals, small letters and
+// digits, as a random key does, and no "/" comes before it, as one does before a
+// path. It is a second guard: the note's own rule is that it holds no values.
+func redactKeys(s string) string {
+	return afterSlash.ReplaceAllStringFunc(s, func(run string) string {
+		if run[0] != '/' && strings.ContainsAny(run, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && strings.ContainsAny(run, "abcdefghijklmnopqrstuvwxyz") &&
+			strings.ContainsAny(run, "0123456789") {
+			return "[redacted]"
+		}
+		return keyLike.ReplaceAllLiteralString(run, "[redacted]")
+	})
+}
+
 // oneLine is text folded to one line and cut at a word to limit characters.
 func oneLine(text string, limit int) string {
 	line := redact(pytext.Fold(text))
@@ -146,13 +167,8 @@ func firstProseLine(body string) string {
 	return strings.Join(got, " ")
 }
 
-const (
-	hostLimit = 10_000 // what the host shows whole (hook_output_cap.HOST_LIMIT)
-	cutNote   = "> [!NOTE] Output cut to fit the host's 10,000-character hook limit; the rest is in the vault."
-)
-
-// clamp holds text to limit characters, cut at a line with a note that says so.
-func clamp(text string, limit int) string {
+// clamp holds text to limit characters, cut at a line with cutNote after it.
+func clamp(text string, limit int, cutNote string) string {
 	if pytext.Len(text) <= limit {
 		return text
 	}
@@ -167,7 +183,7 @@ func clamp(text string, limit int) string {
 	return strings.TrimRight(head, "\n") + "\n" + cutNote
 }
 
-func wasCut(text string) bool {
+func wasCut(text, cutNote string) bool {
 	return strings.HasSuffix(strings.TrimRightFunc(text, pytext.IsSpace), cutNote)
 }
 

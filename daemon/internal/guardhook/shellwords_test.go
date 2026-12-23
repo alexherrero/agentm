@@ -1,7 +1,6 @@
 package guardhook
 
 import (
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -93,7 +92,7 @@ func TestWhatIsNotAWorktreeAdd(t *testing.T) {
 
 func TestCommentsAndHereDocumentsAreStripped(t *testing.T) {
 	text, bodies := shellText("a # c\nb 'x#y' \"#z\" $# <<-E\n\tbody\n\tE\nd")
-	if want := "a \nb 'x#y' \"#z\" $# << " + fmt.Sprintf(docMark, 0) + "\nd"; text != want {
+	if want := "a \nb 'x#y' \"#z\" $# << " + docMark + "0" + "\nd"; text != want {
 		t.Errorf("got  %q\nwant %q", text, want)
 	}
 	if !reflect.DeepEqual(bodies, []string{"\tbody"}) {

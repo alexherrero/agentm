@@ -9,13 +9,14 @@ import (
 	"github.com/alexherrero/agentm/daemon/internal/pytext"
 )
 
-// What the always-load tier sends (operator decision D2, vault task 218). The
-// host replaces a hook's output past 10,000 characters with a short preview, so
+// What the always-load tier sends (operator decision D2, vault task 218). Claude
+// Code replaces a hook's output past 10,000 characters with a short preview, so
 // sending every `standards/` file whole meant the model read almost none of it.
-// What is sent fits:
+// What is sent fits the host (limits.go):
 //   - user-preferences whole, and any entry of at most smallChars characters;
-//   - a digest of the security note: where each secret lives, and that a value
-//     is never printed;
+//   - the security note whole on Antigravity, where it fits. On Claude Code, and
+//     wherever it does not fit, a digest of it: where each secret lives, and that
+//     a value is never printed;
 //   - one pointer line for every other entry.
 //
 // An entry that should go whole and would pass the cap is sent as a pointer
@@ -25,10 +26,7 @@ const (
 	digestSlug  = "security-and-secret-governance"
 	pointerSlug = "storage-rules" // always a pointer: the daemon reads its routing table, a session doesn't
 
-	smallChars = 1_500
-	// alwaysLoadCap leaves room under the host's limit for the briefing the
-	// same hook prints after this text.
-	alwaysLoadCap     = 8_000
+	smallChars        = 1_500
 	digestBulletChars = 150
 	digestIntroChars  = 240
 	digestMaxBullets  = 16
@@ -149,26 +147,44 @@ func wholeBlock(e entry) string {
 	if facts := append(kindOf(e.fm), tagsOf(e.fm)...); len(facts) > 0 {
 		header += " (" + strings.Join(facts, ", ") + ")"
 	}
-	return header + "\n\n" + pytext.Strip(e.body)
+	body := pytext.Strip(e.body)
+	if e.slug == digestSlug {
+		body = redactKeys(body) // it names where secrets are kept, so a stray one is likeliest here
+	}
+	return header + "\n\n" + body
 }
 
 var pointerName = regexp.MustCompile(`(?m)^- \*\*([^*]+)\*\*`)
 
-// buildAlwaysLoad is the tier's text for entries already in priority order,
-// at most limit characters of it, and the slugs it names. tokenBudget
+// buildAlwaysLoad is the tier's text for entries already in priority order, at
+// most the host's share of characters, and the slugs it names. tokenBudget
 // (RECALL_TOKEN_BUDGET) still leaves out whole entries past it, by name; 0 or
 // less is no budget.
-func buildAlwaysLoad(entries []entry, limit, tokenBudget int) (string, []string) {
+func buildAlwaysLoad(entries []entry, host limits, tokenBudget int) (string, []string) {
+	text, slugs := layOut(entries, host, tokenBudget)
+	for _, e := range entries {
+		// A security note that did not go whole goes as its digest: the rule on
+		// secrets is never left out, however long the notes grow.
+		if host.wholeSecurity && e.slug == digestSlug && !strings.Contains(text, wholeBlock(e)) {
+			host.wholeSecurity = false
+			return layOut(entries, host, tokenBudget)
+		}
+	}
+	return text, slugs
+}
+
+func layOut(entries []entry, host limits, tokenBudget int) (string, []string) {
+	limit := host.alwaysLoad
 	var digests, wholes []entry
 	var pointers, partial, named []string
 	for _, e := range entries {
 		switch {
-		case e.slug == digestSlug:
+		case e.slug == digestSlug && !host.wholeSecurity:
 			digests = append(digests, e)
 			partial = append(partial, e.slug)
 			named = append(named, e.slug)
 			pointers = append(pointers, pointer(e, "the full note, read it for the rest"))
-		case e.slug != pointerSlug && (e.slug == wholeSlug || pytext.Len(pytext.Strip(e.body)) <= smallChars):
+		case e.slug != pointerSlug && (e.slug == wholeSlug || e.slug == digestSlug || pytext.Len(pytext.Strip(e.body)) <= smallChars):
 			wholes = append(wholes, e)
 		default:
 			pointers = append(pointers, pointer(e, ""))
@@ -247,5 +263,5 @@ func buildAlwaysLoad(entries []entry, limit, tokenBudget int) (string, []string)
 			slugs = append(slugs, s)
 		}
 	}
-	return clamp(strings.Join(parts, "\n\n"), limit), slugs
+	return clamp(strings.Join(parts, "\n\n"), limit, host.cutNote()), slugs
 }

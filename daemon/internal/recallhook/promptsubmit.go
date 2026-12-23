@@ -116,6 +116,7 @@ func promptSubmit(ctx *hookrt.Context, search Search, limit time.Duration) (res 
 		return res
 	}
 
+	host := limitsOf(ctx.In.Host)
 	session := field(ctx, "session_id")
 	budgetMS := envInt(ctx.Env, "RECALL_BUDGET_MS", promptBudgetMS)
 	deadline := start.Add(time.Duration(budgetMS) * time.Millisecond)
@@ -128,7 +129,7 @@ func promptSubmit(ctx *hookrt.Context, search Search, limit time.Duration) (res 
 	if errors.Is(err, ErrNoIndex) || (err == nil && found.Documents == 0 && holdsNotes(found.Root, deadline)) {
 		res.Stdout = noIndexLine
 		if !asking {
-			recordDelivery(ctx.Env, "prompt-submit", session, pytext.Len(noIndexLine), 0, false, ctx.Env.Now())
+			recordDelivery(ctx.Env, host, "prompt-submit", session, pytext.Len(noIndexLine), 0, false, ctx.Env.Now())
 			recordRecall(ctx.Env, prompt, found, nil, nil, 0, ErrNoIndex)
 		}
 		return res
@@ -154,7 +155,7 @@ func promptSubmit(ctx *hookrt.Context, search Search, limit time.Duration) (res 
 	var text string
 	chars := 0
 	if len(blocks) > 0 || omitted > 0 {
-		text = clamp(recallText(root, found.mode(), blocks, omitted, tokenBudget), recallCap-1) // and the newline
+		text = clamp(recallText(root, found.mode(), blocks, omitted, tokenBudget), host.recall-1, host.cutNote()) // and the newline
 		res.Stdout = text + "\n"
 		chars = pytext.Len(text) + 1
 	}
@@ -167,7 +168,7 @@ func promptSubmit(ctx *hookrt.Context, search Search, limit time.Duration) (res 
 			paths[i] = h.path
 		}
 		rememberSent(ctx.Env, session, paths, ctx.Env.Now())
-		recordDelivery(ctx.Env, "prompt-submit", session, chars, len(kept), wasCut(text), ctx.Env.Now())
+		recordDelivery(ctx.Env, host, "prompt-submit", session, chars, len(kept), wasCut(text, host.cutNote()), ctx.Env.Now())
 		recordRecall(ctx.Env, prompt, found, kept, drops, tookMS, err)
 		touchNotes(ctx.Env, root, kept, deadline)
 	}

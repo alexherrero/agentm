@@ -345,22 +345,32 @@ func TestAPointerTheCapCutIsNotRememberedAsSent(t *testing.T) {
 	}
 }
 
-func TestTheCapCountsTheNewline(t *testing.T) {
-	// The tags are the one part of a pointer nothing else shortens.
-	size := func(tags int) int {
-		p := newPrompted(t)
-		p.answers(
-			p.note(t, "agent/memory/semantic/n0.md", "---\ntags: "+strings.Repeat("x", 4000)+"\n---\nBody."),
-			p.note(t, "agent/memory/semantic/n1.md", "---\ntags: "+strings.Repeat("x", tags)+"\n---\nBody."))
-		out, _ := p.say(t, "widget alignment")
-		return pytext.Len(out)
-	}
-	fits := 3000 + 9_000 - size(3000)
-	if got := size(fits); got != 9_000 {
-		t.Errorf("an output that just fits is %d characters", got)
-	}
-	if got := size(fits + 1); got >= 9_000 {
-		t.Errorf("one past it is %d characters, want it cut", got)
+func TestEachHostsCapCountsTheNewline(t *testing.T) {
+	for host, c := range map[string]struct{ limit, others, othersTags int }{
+		"claude-code": {9_000, 1, 4_000}, "antigravity": {40_000, 4, 7_900}} {
+		limit := c.limit
+		// The tags are the one part of a pointer nothing else shortens, and a
+		// note's header is read for its first 8,192 characters.
+		run := func(tags int) (int, string) {
+			p := newPrompted(t)
+			p.vars["AGENTM_HOST"] = host
+			paths := []string{p.note(t, "agent/memory/semantic/last.md", "---\ntags: "+strings.Repeat("x", tags)+"\n---\nBody.")}
+			for i := range c.others {
+				paths = append(paths, p.note(t, fmt.Sprintf("agent/memory/semantic/n%d.md", i),
+					"---\ntags: "+strings.Repeat("x", c.othersTags)+"\n---\nBody."))
+			}
+			p.answers(paths...)
+			out, _ := p.say(t, "widget alignment")
+			return pytext.Len(out), read(t, p.home, "state", "hook-delivery.jsonl")
+		}
+		small, _ := run(3000)
+		fits := 3000 + limit - small
+		if got, row := run(fits); got != limit || !strings.Contains(row, `"cut": false`) || !strings.Contains(row, `"host": "`+host+`"`) {
+			t.Errorf("%s: an output that just fits is %d characters, recorded as %s", host, got, row)
+		}
+		if got, row := run(fits + 1); got >= limit || !strings.Contains(row, `"cut": true`) {
+			t.Errorf("%s: one past it is %d characters, want it cut; recorded as %s", host, got, row)
+		}
 	}
 }
 

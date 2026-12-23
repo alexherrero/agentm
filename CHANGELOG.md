@@ -15,6 +15,18 @@ One page says whether AgentM works, link by link, and weekly drills check that t
 - **Six weekly drills that test the page.** `proof_drills.py` plants a dead daemon, a lapsed login, a missed night, a lost card, a stale index and a hook that can't run, one at a time, in a scratch copy with its own home and state. The right row must turn FAILED or STALE; a drill whose fault goes unseen is itself FAILED on the page. They call no model, send no mail and never touch your notes, daemon or login. To turn them on, copy `templates/jobs/proof-drills.yaml` the same way.
 - **The page's states and dates go to the metrics door as numbers.** With `plugins.autonomy.metrics` configured, the `proof-page` job sends them, and names a missed job only if it is one AgentM ships.
 
+### Changed
+
+- **Recall fits the host it runs on (task 235).** What recall adds to a message is cut at 40,000 characters on Antigravity, which takes 49,309 in one message, and at 9,000 on Claude Code as before. Recall still sends five pointers at most.
+- **An Antigravity session starts with the whole security note.** Claude Code still gets a digest of it, because it has less room.
+- **The doctor shows each host's memory on its own row.** Every row in `hook-delivery.jsonl` now names its host, so one host that stopped getting memory no longer hides behind the other. Rows from before this release show as `unknown` for a day. The morning note names the host too.
+- **The doctor skill checks Antigravity.** It finds the host by its installed hooks file and checks that the program each registered command names has that hook, where it used to skip the host.
+
+### Fixed
+
+- **The worktree guard refuses when it runs out of time.** It gives itself 10 seconds to find out where a new worktree would go, then refuses with a reason. Antigravity stops a hook after 15 seconds and runs the command anyway, so a slow git, or a command padded to take long to read, could get a worktree into the vault. Commands that make no worktree pass at once.
+- **The recall hook's notes say what Antigravity does today.** On `agy` 1.6.3 a recall is still there after a tool call. The notes said it was lost, which was true of 1.4.12.
+
 ## [10.32.0] - 2026-12-23
 
 Another machine can now send AgentM's mail, so a laptop that sleeps doesn't have to. A daily row can say whether crickets worked yesterday.

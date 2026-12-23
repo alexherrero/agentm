@@ -131,8 +131,8 @@ class GeneratorTests(unittest.TestCase):
                 self.assertNotIn("AGENTM_AGY_RECALL", cmd, name)
             else:
                 self.assertIn('[ "${AGENTM_AGY_RECALL:-}" = off ]', cmd, name)
-                expected_budget = "5000" if event == "PreInvocation" else "10000"
-                self.assertIn(f'RECALL_TOKEN_BUDGET="${{RECALL_TOKEN_BUDGET:-{expected_budget}}}"', cmd, name)
+                # As many characters as recall is cut at there, or it would bind first.
+                self.assertIn('RECALL_TOKEN_BUDGET="${RECALL_TOKEN_BUDGET:-10000}"', cmd, name)
 
     def test_handlers_keep_the_fragments_timeout_and_matcher(self) -> None:
         hooks = self._emit()

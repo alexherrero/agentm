@@ -1483,12 +1483,19 @@ class TheDeliveryRows(_Night):
         self.assertNotIn("Cross-review is falling back", text)
 
     def test_cut_output_is_named_on_warn(self):
-        self.delivery(self.row("session-start", "a", 9000, 4, cut=True))
+        self.delivery(self.row("session-start", "a", 6000, 4),
+                      dict(self.row("session-start", "a", 9000, 4, cut=True), host="antigravity"))
         text, _p, _h, head = self.build()
-        self.assertIn("**Memory is not reaching the model as it should:**", text)
+        self.assertEqual(text.count("**Memory is not reaching the model"), 1)
+        self.assertIn("**Memory is not reaching the model as it should on Antigravity:**", text)
         self.assertIn("cut to fit", text)
-        self.assertIn("`memory-reached-model`", text)
+        self.assertIn("`memory-reached-model:antigravity`", text)
         self.assertIn("need you", head)
+
+    def test_cut_output_from_before_rows_named_a_host_says_so(self):
+        self.delivery(self.row("session-start", "a", 9000, 4, cut=True))
+        text, *_ = self.build()
+        self.assertIn("as it should (the records name no host):**", text)
 
     def test_the_fallback_rate_is_named_on_warn_with_its_threshold(self):
         self.loops(6, 4)

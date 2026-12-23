@@ -1,6 +1,6 @@
 ---
 name: vault-worktree-guard
-description: "PreToolUse hook, registered once machine-wide, that refuses a tool call which would create a git worktree in the vault: a background-task chip whose session would start there, EnterWorktree, a subagent with worktree isolation, or a Bash command that adds a worktree. Keys strictly on the vault, found from the install's config: its repository by git common dir and its root by resolved path. Worktrees anywhere else, agentm's and crickets' included, pass untouched. Fails open."
+description: "PreToolUse hook, registered once machine-wide, that refuses a tool call which would create a git worktree in the vault: a background-task chip whose session would start there, EnterWorktree, a subagent with worktree isolation, or a Bash command that adds a worktree. Keys strictly on the vault, found from the install's config: its repository by git common dir and its root by resolved path. Worktrees anywhere else, agentm's and crickets' included, pass untouched. Fails open, except that a worktree call it cannot judge within 10 seconds is refused."
 kind: hook
 supported_hosts: [claude-code, antigravity]
 version: 0.1.0
@@ -48,9 +48,13 @@ The vault is found as every hook finds it, from the install's config, so the hoo
 
 The `WorktreeCreate` hook event would catch some of these, but it replaces worktree creation for every repository and has no matcher, so it isn't used. For everything above, detection is the protection: the doctor's `vault-worktrees` row names a worktree in the vault, or the config key it leaves, the same day.
 
-## It fails open
+## It fails open, but not when time runs out
 
-A payload it can't read, a vault that doesn't resolve, git missing from `PATH`, or the guard's own error all mean "allow". The hook fires on every Bash call on the machine, and a guard that blocked them all on its own failure would cost far more than the worktree it exists to stop.
+A payload it can't read, a vault that doesn't resolve, git missing from `PATH`, an error from git, or the guard's own error all mean "allow". The hook fires on every Bash call on the machine, and a guard that blocked them all on its own failure would cost far more than the worktree it exists to stop.
+
+Running out of time is the exception. The guard first reads the call by itself, without the disk or git, and lets it through at once when it makes no worktree. For one that does, it has 10 seconds to resolve the paths and ask git whose repository it is. When they run out it refuses, and says that it could not tell in time and that the command can be run again. So a slow git, a slow disk or a command padded to take long to follow cannot get a worktree past it.
+
+On `agy` this has to come before the host's own limit: `agy` stops a hook after 15 seconds and then runs the command. Claude Code is refused in the same way.
 
 A wrong `AGENTM_HOME` is said and blocks nothing. With no program there, the command Claude Code runs names the folder and exits 1, which is shown on every Bash call until it is put right. On `agy` it exits 0 with nothing on stdout, because `agy` takes what is printed there as the answer.
 

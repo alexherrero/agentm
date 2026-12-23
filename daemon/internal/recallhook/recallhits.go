@@ -21,8 +21,7 @@ import (
 // index ranks the whole vault; these are recall's own rules.
 
 const (
-	recallCap       = 9_000 // hook_output_cap.CAP
-	pointerReadHead = 8192  // characters of a note read for its pointer
+	pointerReadHead = 8192 // characters of a note read for its pointer
 	titleChars      = 120
 	summaryChars    = 200
 	kindProbeLines  = 60

@@ -1139,43 +1139,55 @@ class MemoryReachedModelRow(unittest.TestCase):
             f.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
         return f
 
-    def row(self, hook, session, chars, injected, cut=False, ago=600):
-        return {"ts": self.NOW - ago, "hook": hook, "session": session, "chars": chars,
-                "injected": injected, "cut": cut, "over": chars > 10_000}
+    def row(self, hook, session, chars, injected, cut=False, ago=600, host="claude-code"):
+        return {"host": host, "ts": self.NOW - ago, "hook": hook, "session": session, "chars": chars,
+                "injected": injected, "cut": cut, "over": chars > (49_309 if host == "antigravity" else 10_000)}
 
     def test_a_counter_never_written_is_unverified_not_ok(self):
-        row = md.check_memory_reached_model(file=self.file(), now=self.NOW)
+        row, = md.check_memory_reached_model(file=self.file(), now=self.NOW)
         self.assertEqual(row.status, "UNVERIFIED")
         self.assertIn("no hook-delivery record yet", row.detail)
 
     def test_a_healthy_day_is_ok_with_the_counts(self):
         f = self.file(self.row("session-start", "a", 6000, 4), self.row("prompt-submit", "a", 800, 3))
-        row = md.check_memory_reached_model(file=f, now=self.NOW)
+        row, = md.check_memory_reached_model(file=f, now=self.NOW)
         self.assertEqual(row.status, "OK")
         self.assertIn("1 session(s)", row.detail)
         self.assertIn("7 injection(s) sent", row.detail)
 
     def test_a_cut_output_is_a_warn_and_never_a_fail(self):
         f = self.file(self.row("session-start", "a", 9000, 4, cut=True))
-        row = md.check_memory_reached_model(file=f, now=self.NOW)
+        row, = md.check_memory_reached_model(file=f, now=self.NOW)
         self.assertEqual(row.status, "WARN")
         self.assertIn("cut to fit", row.detail)
 
     def test_output_over_the_hosts_limit_is_a_warn(self):
-        row = md.check_memory_reached_model(
+        row, = md.check_memory_reached_model(
             file=self.file(self.row("prompt-submit", "a", 10_400, 5)), now=self.NOW)
         self.assertEqual(row.status, "WARN")
         self.assertIn("10,000", row.detail)
 
     def test_sessions_with_no_memory_are_a_warn(self):
         f = self.file(self.row("session-start", "a", 0, 0), self.row("prompt-submit", "a", 0, 0))
-        row = md.check_memory_reached_model(file=f, now=self.NOW)
+        row, = md.check_memory_reached_model(file=f, now=self.NOW)
         self.assertEqual(row.status, "WARN")
         self.assertIn("no memory reached any session", row.detail)
 
     def test_rows_older_than_a_day_are_not_graded(self):
         f = self.file(self.row("session-start", "a", 9000, 4, cut=True, ago=2 * 86400))
-        self.assertEqual(md.check_memory_reached_model(file=f, now=self.NOW).status, "UNVERIFIED")
+        self.assertEqual(md.check_memory_reached_model(file=f, now=self.NOW)[0].status, "UNVERIFIED")
+
+    def test_each_host_has_its_own_row(self):
+        old = self.row("prompt-submit", "c", 700, 2)
+        del old["host"]
+        f = self.file(self.row("session-start", "a", 6000, 4), old,
+                      self.row("session-start", "b", 30_000, 3, cut=True, host="antigravity"))
+        rows = md.check_memory_reached_model(file=f, now=self.NOW)
+        self.assertEqual([(r.name, r.status) for r in rows], [
+            ("memory-reached-model:antigravity", "WARN"), ("memory-reached-model:claude-code", "OK"),
+            ("memory-reached-model:unknown", "OK")])
+        self.assertIn("40,000-character clamp; 0 over the host's 49,309-character limit", rows[0].detail)
+        self.assertIn("9,000-character clamp; 0 over the host's 10,000-character limit", rows[1].detail)
 
 
 class CrossReviewFallbackRateRow(unittest.TestCase):
@@ -1438,7 +1450,9 @@ class ModelReleaseWatchRow(unittest.TestCase):
 
     def test_the_rows_are_in_the_inventory_and_the_job_is_listed_as_shipped(self):
         names = [c.name for c in md.run_inventory()]
-        for n in ("memory-reached-model", "cross-review-fallback-rate", "model-release-watch", "runner-claude-version"):
+        # One row for each host seen, so the name goes on: `memory-reached-model:claude-code`.
+        self.assertTrue([n for n in names if n.startswith("memory-reached-model")], names)
+        for n in ("cross-review-fallback-rate", "model-release-watch", "runner-claude-version"):
             self.assertIn(n, names)
         self.assertIn("model-release-watch", md.job_names(md.repo_root()))
 

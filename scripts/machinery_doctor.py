@@ -1202,25 +1202,26 @@ def check_antigravity_digests(*, engine_dir: Optional[Path] = None) -> Check:
     return Check(name, "UNVERIFIED", "no Antigravity digest on record yet")
 
 
-def check_memory_reached_model(*, file: Optional[Path] = None, now: Optional[float] = None) -> Check:
+def check_memory_reached_model(*, file: Optional[Path] = None, now: Optional[float] = None) -> list:
     """Did memory reach the model? (task 230; the unhobbling audit's finding U28.)
 
     The recall and always-load hooks write one row each time they print
     (`hook_delivery.py`). Over the last 24 hours this reports the sessions that
     got recall, the injections sent, any output the clamp cut and any over the
-    host's 10,000-character limit, and says WARN when output was cut or went
-    over, or no memory reached any session on a day with sessions. UNVERIFIED
+    host's own limit, and says WARN when output was cut or went over, or no
+    memory reached any session on a day with sessions. One row for each host, as
+    `memory-reached-model:<host>`, because each takes a different amount; rows
+    written before they named a host are `unknown`. UNVERIFIED
     when the counter has no rows to read, which is the case until the release
     that carries it is installed. Reported, never repaired."""
     name = "memory-reached-model"
     try:
         _skill_dir()
         import hook_delivery  # noqa: PLC0415
-        rows = hook_delivery.read(now=now, hours=24, file=file)
-        status, detail = hook_delivery.grade(rows)
+        graded = hook_delivery.grade_hosts(now=now, file=file)
     except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
-        return Check(name, "UNVERIFIED", f"the hook-delivery record did not read: {exc}")
-    return Check(name, status, detail)
+        return [Check(name, "UNVERIFIED", f"the hook-delivery record did not read: {exc}")]
+    return [Check(f"{name}:{host}" if host else name, status, detail) for host, status, detail in graded]
 
 
 def check_cross_review_fallback_rate(*, repos: Optional[list] = None, projects_dir: Optional[Path] = None,
@@ -1768,7 +1769,7 @@ def run_inventory(
     checks.append(check_vault_worktrees())
     checks.append(check_dreaming_backlog())
     checks.append(check_antigravity_digests())
-    checks.append(check_memory_reached_model())
+    checks.extend(check_memory_reached_model())
     checks.append(check_cross_review_fallback_rate())
     checks.append(check_model_release_watch())
     checks.append(check_runner_claude_version())

@@ -1,8 +1,8 @@
 package guardhook
 
 import (
+	"crypto/rand"
 	"errors"
-	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -31,8 +31,11 @@ const maxDepth = 3
 const (
 	punctuation = "();<>|&\n"
 	quotedMark  = "\x01"
-	docMark     = "__vault_worktree_guard_heredoc_%d__"
 )
+
+// docMark and a number stand for a here-document in the text. It is new for each
+// run, so no command can name another's body, or have one read again and again.
+var docMark = "__heredoc_" + rand.Text() + "_"
 
 func set(words ...string) map[string]bool {
 	m := map[string]bool{}
@@ -67,7 +70,7 @@ var (
 
 	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	heredoc    = regexp.MustCompile(`^<<(-)?[ \t]*(?:'([A-Za-z0-9_.-]+)'|"([A-Za-z0-9_.-]+)"|([A-Za-z0-9_.-]+))`)
-	docMarkRE  = regexp.MustCompile(`^__vault_worktree_guard_heredoc_(\d+)__$`)
+	docMarkRE  = regexp.MustCompile(`^` + docMark + `(\d+)$`)
 	ansiEscape = regexp.MustCompile("[\\\\\"$`]")
 	variable   = regexp.MustCompile(`\$(?:[A-Za-z0-9_]+|\{[^}]*\})`)
 )
@@ -182,7 +185,7 @@ func shellText(command string) (string, []string) {
 			if strings.HasPrefix(command[i:], "<<") && !strings.HasPrefix(command[i:], "<<<") {
 				if m := heredoc.FindStringSubmatch(command[i:]); m != nil {
 					pending = append(pending, doc{word: m[2] + m[3] + m[4], dash: m[1] != "", index: len(bodies)})
-					out = append(out, "<< "+fmt.Sprintf(docMark, len(bodies))...)
+					out = append(out, "<< "+docMark+strconv.Itoa(len(bodies))...)
 					bodies = append(bodies, "")
 					i += len(m[0])
 					prev = command[i-1]
@@ -346,12 +349,17 @@ func baseName(w string) string {
 }
 
 // reader reads command lines for one hook run.
-type reader struct{ env hookrt.Env }
+type reader struct {
+	env hookrt.Env
+	// blind reads the words and leaves the disk alone: every path is "", and
+	// what the command runs is still found.
+	blind bool
+}
 
 // resolve is a path as the command wrote it, from base, with links followed; ""
 // when it holds something the hook cannot see.
 func (r reader) resolve(base, raw string) string {
-	if raw == "" {
+	if raw == "" || r.blind {
 		return ""
 	}
 	p := expandVars(r.expandUser(raw))
@@ -404,8 +412,16 @@ func expandVars(p string) string {
 	})
 }
 
+// setGitDir keeps the one assignment the guard reads. A command can carry
+// thousands of others, and every step after them would copy them all.
+func setGitDir(env map[string]string, assigned string) {
+	if name, value, _ := strings.Cut(assigned, "="); name == "GIT_DIR" {
+		env[name] = value
+	}
+}
+
 // stripPrefix takes off keywords, assignments and the words that run another
-// command, and gives the assignments and what is left.
+// command, and gives GIT_DIR when it was assigned and what is left.
 func stripPrefix(words []string) (map[string]string, []string) {
 	env := map[string]string{}
 	i := 0
@@ -416,8 +432,7 @@ func stripPrefix(words []string) (map[string]string, []string) {
 			continue
 		}
 		if assignment.MatchString(w) {
-			name, value, _ := strings.Cut(w, "=")
-			env[name] = value
+			setGitDir(env, w)
 			i++
 			continue
 		}
@@ -568,8 +583,7 @@ func (r reader) read(command, cwd string, depth int, env map[string]string) []sp
 		case head == "export":
 			for _, w := range words[1:] {
 				if assignment.MatchString(w) {
-					name, value, _ := strings.Cut(w, "=")
-					exported[name] = value
+					setGitDir(exported, w)
 				}
 			}
 		case head == "cd":
