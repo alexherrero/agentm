@@ -253,7 +253,9 @@ class TestDevloopSlimRetired(unittest.TestCase):
         # Changed on purpose (agentm task 224, U17): /review retired; the doctor
         # now names the nine real crickets development-lifecycle commands.
         phase_commands = "bugfix, build-it, create-it, open, plan, release, setup, spec, work"
-        review_agents = "adversarial-reviewer, adversarial-reviewer-cross, explorer"
+        # Changed on purpose (agentm task 242): `explorer` is
+        # development-lifecycle's, and code-review also ships security-auditor.
+        review_agents = "adversarial-reviewer, adversarial-reviewer-cross, security-auditor"
         for rel in (
             "harness/skills/doctor.md",
             "adapters/claude-code/skills/doctor/SKILL.md",
@@ -275,7 +277,7 @@ class TestDevloopSlimRetired(unittest.TestCase):
                 review_agents,
                 text,
                 f"{rel}: the review agents `{review_agents}` must be named as "
-                "crickets-provided (code-review / development-lifecycle).",
+                "crickets-provided (code-review).",
             )
             self.assertIn(
                 "development-lifecycle",

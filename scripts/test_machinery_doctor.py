@@ -44,74 +44,79 @@ def _init_repo(path: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=path, check=True)
 
 
-class StopHookWiredTests(unittest.TestCase):
+# Slow, so run_unit_suite.py gives each class here a process of its own.
+RUN_CLASSES_APART = True
+
+
+class CostHookTests(unittest.TestCase):
+    """The cost hook is crickets' tokens plugin's; the row reads the plugin."""
+
+    COMMAND = "bash ${CLAUDE_PLUGIN_ROOT}/hooks/session-cost-capture/session-cost-capture.sh"
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.repo = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.crickets = Path(self._tmp.name) / "crickets"
+        self.hooks = self.crickets / "src" / "tokens" / "hooks"
 
-    def tearDown(self):
-        self._tmp.cleanup()
+    def _write_hooks(self, content: str) -> None:
+        self.hooks.mkdir(parents=True, exist_ok=True)
+        (self.hooks / "hooks.json").write_text(content, encoding="utf-8")
 
-    def _write_settings(self, hooks_block: dict) -> None:
-        (self.repo / ".claude").mkdir(parents=True, exist_ok=True)
-        (self.repo / ".claude" / "settings.json").write_text(json.dumps(hooks_block), encoding="utf-8")
+    def _wire(self, command: str = COMMAND) -> None:
+        self._write_hooks(json.dumps({"hooks": {"Stop": [{"hooks": [{"command": command}]}]}}))
 
-    def test_fail_no_settings_json(self):
-        c = md.check_stop_hook_wired(self.repo)
-        self.assertEqual(c.status, "FAIL")
-        self.assertIn("not found", c.detail)
+    def _write_script(self) -> None:
+        (self.hooks / "session-cost-capture").mkdir(parents=True)
+        (self.hooks / "session-cost-capture" / "session-cost-capture.sh").write_text("#!/bin/sh\n", encoding="utf-8")
 
-    def test_unverified_in_an_installed_release(self):
-        # A release (VERSION, no .git) ships no repo-level settings: nothing to wire.
-        (self.repo / "VERSION").write_text("10.12.0\n", encoding="utf-8")
-        c = md.check_stop_hook_wired(self.repo)
+    def _check(self, **kw):
+        return md.check_cost_hook(self.crickets, telemetry_root=kw.get("telemetry", self.crickets / "none"))
+
+    def test_unverified_without_the_plugin(self):
+        c = self._check()
         self.assertEqual(c.status, "UNVERIFIED")
-        self.assertIn("installed release", c.detail)
+        self.assertIn("tokens", c.owner)
 
-    def test_fail_in_a_checkout_that_carries_version(self):
-        # A checkout is never taken for a release, whatever files it holds.
-        (self.repo / "VERSION").write_text("10.12.0\n", encoding="utf-8")
-        (self.repo / ".git").mkdir()
-        c = md.check_stop_hook_wired(self.repo)
-        self.assertEqual(c.status, "FAIL")
-        self.assertIn("not found", c.detail)
+    def test_fail_when_the_script_has_no_hooks_json(self):
+        self._write_script()
+        self.assertEqual(self._check().status, "FAIL")
 
     def test_fail_invalid_json(self):
-        (self.repo / ".claude").mkdir(parents=True)
-        (self.repo / ".claude" / "settings.json").write_text("{not json", encoding="utf-8")
-        c = md.check_stop_hook_wired(self.repo)
-        self.assertEqual(c.status, "FAIL")
+        self._write_hooks("{not json")
+        self.assertEqual(self._check().status, "FAIL")
+        (self.hooks / "hooks.json").write_bytes(b"\xff\xfe")
+        self.assertEqual(self._check().status, "FAIL")
 
-    def test_fail_no_stop_block(self):
-        self._write_settings({"hooks": {}})
-        c = md.check_stop_hook_wired(self.repo)
-        self.assertEqual(c.status, "FAIL")
-        self.assertIn("no Stop hook", c.detail)
+    def test_fail_when_the_hook_is_not_wired(self):
+        for content in ("[]", "{}", '{"hooks": []}', '{"hooks": {}}', '{"hooks": {"Stop": [{"hooks": null}]}}'):
+            with self.subTest(content):
+                self._write_hooks(content)
+                c = self._check()
+                self.assertEqual(c.status, "FAIL")
+                self.assertIn("no Stop hook", c.detail)
 
-    def test_fail_stop_block_present_but_wrong_command(self):
-        self._write_settings({"hooks": {"Stop": [{"hooks": [{"command": "bash something-else.sh"}]}]}})
-        c = md.check_stop_hook_wired(self.repo)
-        self.assertEqual(c.status, "FAIL")
+    def test_fail_when_another_command_is_wired(self):
+        self._wire("bash something-else.sh")
+        self.assertEqual(self._check().status, "FAIL")
 
     def test_fail_wired_but_script_missing(self):
-        self._write_settings({"hooks": {"Stop": [{"hooks": [{"command": "bash .claude/hooks/session-cost-capture.sh"}]}]}})
-        c = md.check_stop_hook_wired(self.repo)
+        self._wire()
+        c = self._check()
         self.assertEqual(c.status, "FAIL")
-        self.assertIn("script missing", c.detail)
+        self.assertIn("is missing", c.detail)
 
     def test_ok_wired_and_script_present(self):
-        self._write_settings({"hooks": {"Stop": [{"hooks": [{"command": "bash .claude/hooks/session-cost-capture.sh"}]}]}})
-        (self.repo / ".claude" / "hooks").mkdir(parents=True)
-        (self.repo / ".claude" / "hooks" / "session-cost-capture.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-        c = md.check_stop_hook_wired(self.repo, telemetry_root=self.repo / "no-telemetry")
+        self._wire()
+        self._write_script()
+        c = self._check()
         self.assertEqual(c.status, "OK")
         self.assertIsNone(c.last_fired)
 
     def test_ok_reports_last_fired_from_telemetry_log(self):
-        self._write_settings({"hooks": {"Stop": [{"hooks": [{"command": "bash .claude/hooks/session-cost-capture.sh"}]}]}})
-        (self.repo / ".claude" / "hooks").mkdir(parents=True)
-        (self.repo / ".claude" / "hooks" / "session-cost-capture.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-        telemetry = self.repo / "telemetry"
+        self._wire()
+        self._write_script()
+        telemetry = self.crickets / "telemetry"
         telemetry.mkdir()
         (telemetry / "events-202607.jsonl").write_text(
             json.dumps({"ts": "2026-07-10T12:00:00Z", "event": "session-cost"}) + "\n"
@@ -119,12 +124,10 @@ class StopHookWiredTests(unittest.TestCase):
             + json.dumps({"ts": "2026-07-11T09:00:00Z", "event": "other-kind"}) + "\n",
             encoding="utf-8",
         )
-        c = md.check_stop_hook_wired(self.repo, telemetry_root=telemetry)
+        c = self._check(telemetry=telemetry)
         self.assertEqual(c.status, "OK")
-        self.assertIsNotNone(c.last_fired)
         # The latest session-cost event, not the later other-kind one.
-        expected = md.last_event_epoch("session-cost", telemetry_root=telemetry)
-        self.assertEqual(c.last_fired, expected)
+        self.assertEqual(c.last_fired, datetime(2026, 7, 11, 8, 30, tzinfo=timezone.utc).timestamp())
 
 
 class LastEventEpochTests(unittest.TestCase):

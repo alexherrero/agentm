@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for sibling_repo_root.py -- the worktree-aware sibling-checkout
-root resolver shared by check-slop.py and model_effort_routing_refresh.py.
+root resolver shared by check-slop.py and check-crickets-plugin-refs.py.
 
 stdlib only -- no pytest.
 """
