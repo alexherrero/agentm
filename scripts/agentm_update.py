@@ -25,6 +25,10 @@ one of them; the last three are kept. A release on disk is never changed: anothe
 candidate of a version already there goes beside it, at X-<checksum>. The daemon binaries are copied from the
 release into ~/.local/bin, so a rollback takes them back with it.
 
+A release may have an updater of its own and no copy of this file. Its agentmd is
+that updater: once both downloads match their checksums it is run to do the rest,
+and this command ends as it ends.
+
 Nothing is switched until the release has been checked: the checksums match, it
 unpacks, and its own health check passes. Until then a failure exits 1 and
 `current` is untouched. Once `current` has moved, the hosts follow it: the Claude
@@ -65,12 +69,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path, PurePosixPath
-from typing import Dict, List, Optional, TextIO, Tuple
+from typing import Dict, List, Optional, TextIO, Tuple, Union
 
 RELEASES_URL = "https://github.com/alexherrero/agentm/releases"
 KEEP = 3
 BINARIES = ("agentmd", "agentmdream")
 DIGEST_FILE = ".package-sha256"
+UPDATER = "scripts/agentm_update.py"
 DAEMON_LABEL = "com.agentm.daemon"
 RUNNER_LABEL = "com.agentm.runner"
 RUNNER_SCRIPT = "scripts/agentm-runner.sh"
@@ -1373,36 +1378,87 @@ def lock() -> TextIO:
     return fh
 
 
+def own_updater(root: Path, version: str) -> Optional[Path]:
+    """The agentmd of an unpacked release that is its own updater, or None for a
+    release that ships this file. From task 214 on none does, and health() refuses
+    their hooks. Raises when neither is there to use."""
+    if (root / UPDATER).exists():
+        return None
+    agentmd = root / "bin" / "agentmd"
+    r = run([agentmd, "version"], timeout=30)
+    if r.returncode != 0 or f"v{version}" not in r.stdout.split():
+        raise UpdateError(f"health check of {version} failed: bin/agentmd version said: {last_line(r)}")
+    if run([agentmd, "update", "-h"], timeout=30).returncode != 0:
+        raise UpdateError(f"health check of {version} failed: {UPDATER} is missing")
+    return agentmd
+
+
+def hand_over(held: TextIO, agentmd: Path, args: argparse.Namespace, *what: object) -> Union[int, List[str]]:
+    """Let a release's own updater do the rest, and give back how it ended. It
+    takes the lock this run holds, and makes every check this one would."""
+    before = pointed_at(current())
+    held.close()
+    argv = [agentmd, "update", *what]
+    if args.memory_folder is not None:
+        argv += ["--memory-folder", args.memory_folder]
+    try:
+        # HOME by name: Python finds the home without it, and agentmd does not.
+        code = subprocess.run([str(a) for a in argv], env=child_env(HOME=str(Path.home()))).returncode
+    except OSError as e:
+        raise UpdateError(f"{agentmd} does not run: {e}")
+    if code >= 0:
+        return code
+    stopped = f"the new release's updater was stopped by signal {-code}"
+    if pointed_at(current()) == before:
+        raise UpdateError(stopped)
+    return [stopped]
+
+
 def kept_release(version: str) -> Optional[str]:
-    """A healthy copy of `version` already here: the one in use, else the newest."""
+    """A healthy copy of `version` already here: the one in use, else the newest.
+    One with an updater of its own is left for that to check further."""
     found = [p for p in releases().glob(f"{version}*") if _FOLDER.fullmatch(p.name) and version_in(p.name) == version]
     found.sort(key=lambda p: (p.name == pointed_at(current()), p.stat().st_mtime), reverse=True)
     for p in found:
         try:
-            health(p, version)
+            if own_updater(p, version) is None:
+                health(p, version)
             return p.name
         except UpdateError as e:
             say(f"{p}: {e}")
     return None
 
 
-def update(args: argparse.Namespace) -> List[str]:
+def update(args: argparse.Namespace) -> Union[int, List[str]]:
+    """What did not finish, or the exit code of the updater it was handed to."""
     if os.environ.get("AGENTM_INSTALL_PREFIX"):
         raise UpdateError("AGENTM_INSTALL_PREFIX is set, and a release is installed for the whole machine; "
                           "unset it, or try one in a scratch HOME")
-    with lock():
+    with lock() as held:
         if args.rollback:
             back = pointed_at(share() / "previous")
             if back is None or back == pointed_at(current()) or not (releases() / back).is_dir():
                 raise UpdateError("there is no earlier release to go back to")
+            agentmd = own_updater(releases() / back, version_in(back))
+            if agentmd is not None:
+                return hand_over(held, agentmd, args, "--rollback")
             health(releases() / back, version_in(back))
             return activate(back, args.memory_folder)
         if args.version and not args.from_file:
             kept = kept_release(args.version)
             if kept is not None:
+                agentmd = own_updater(releases() / kept, args.version)
+                if agentmd is not None:
+                    return hand_over(held, agentmd, args, "--version", args.version)
                 return activate(kept, args.memory_folder)
         with tempfile.TemporaryDirectory(dir=share(), prefix=".download-") as tmp:
-            name = stage(*obtain(args.version, args.from_file, Path(tmp)))
+            version, package, daemon, sums = obtain(args.version, args.from_file, Path(tmp))
+            root = Path(tmp) / "new"  # stage() unpacks its own, for a release that ships this file
+            extract(package, root, f"agentm-{version}")
+            if not (root / UPDATER).exists():
+                extract(daemon, root / "bin", daemon.name[:-len(".tar.gz")], ("agentmd",))
+                return hand_over(held, own_updater(root, version), args, "--from", package)
+            name = stage(version, package, daemon, sums)
         return activate(name, args.memory_folder)
 
 
@@ -1429,6 +1485,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (UpdateError, OSError) as e:
         print(f"agentm-update: {e}", file=sys.stderr)
         return 1
+    if isinstance(problems, int):  # another updater did it, and said how it went
+        return problems
     for p in problems:
         print(f"agentm-update: not finished: {p}", file=sys.stderr)
     return 3 if problems else 0
