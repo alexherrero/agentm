@@ -85,6 +85,8 @@ jobs:
         run: python3 scripts/check-wiki.py --strict
       - name: check-insider-words (no internal vocabulary on the README or the published wiki)
         run: python3 scripts/check-insider-words.py --strict
+      - name: home-from-readme (the wiki Home is the README's body)
+        run: python3 scripts/home-from-readme.py
       - name: check-personas (requires ⊆ substrate + no-always-load)
         run: python3 scripts/check-personas.py
       - name: "check-governs-index (governs:/area: overlap + unknown-area)"

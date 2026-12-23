@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The wiki Home is built from the README.** `scripts/home-from-readme.py` fails when the two drift, and `--fix` rebuilds Home.
+
 ### Internal
 
 - **Six more test files stay off live state when run by hand.** A hand run of `test_recall_exclusion.py` added two made-up rows to the machine's recall ledger and wrote its heat and last-access sidecars. Four files that drive the session-start loader appended to the hook-delivery log, and `test_field_brief.py` booked $1.08 of made-up spend against the night's cap. Each now isolates itself, and the leak guard runs all six by hand under a throwaway home. The battery's runner already kept them off live state. Tests only; no behaviour changes.

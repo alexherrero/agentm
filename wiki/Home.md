@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/alexherrero/agentm/main/assets/agent-m/banner-1600.png" alt="AgentM — It remembers.">
+  <img src="https://raw.githubusercontent.com/alexherrero/agentm/HEAD/assets/agent-m/banner-1600.png" alt="AgentM — It remembers.">
 </p>
 
 <p align="center"><em>AgentM remembers.</em></p>
@@ -7,8 +7,8 @@
 <p align="center">
   <a href="https://github.com/alexherrero/agentm/actions/workflows/ci-all.yml"><img src="https://img.shields.io/github/actions/workflow/status/alexherrero/agentm/ci-all.yml?branch=main&style=for-the-badge&label=CI&labelColor=0a0a0a&logo=github&logoColor=f4efe6" alt="CI"></a>
   <a href="https://github.com/alexherrero/agentm/releases/latest"><img src="https://img.shields.io/github/v/release/alexherrero/agentm?label=LATEST&labelColor=0a0a0a&logo=github&logoColor=f4efe6&style=for-the-badge" alt="Latest release"></a>
-  <a href="https://github.com/alexherrero/agentm/blob/main/LICENSE"><img src="https://img.shields.io/badge/CODE-Apache--2.0-f4efe6?labelColor=0a0a0a&style=for-the-badge" alt="Code license: Apache-2.0"></a>
-  <a href="https://github.com/alexherrero/agentm/blob/main/LICENSE-CONTENT"><img src="https://img.shields.io/badge/DOCS-CC--BY--4.0-f4efe6?labelColor=0a0a0a&style=for-the-badge" alt="Docs license: CC-BY-4.0"></a>
+  <a href="https://github.com/alexherrero/agentm/blob/HEAD/LICENSE"><img src="https://img.shields.io/badge/CODE-Apache--2.0-f4efe6?labelColor=0a0a0a&style=for-the-badge" alt="Code license: Apache-2.0"></a>
+  <a href="https://github.com/alexherrero/agentm/blob/HEAD/LICENSE-CONTENT"><img src="https://img.shields.io/badge/DOCS-CC--BY--4.0-f4efe6?labelColor=0a0a0a&style=for-the-badge" alt="Docs license: CC-BY-4.0"></a>
 </p>
 
 AgentM is long-term memory and record-keeping. It provides a compatible multi-harness solution for long-term storage of memories, project files, records and preferences. It learns how you like to work, how each project is built, and what was decided and why, and helps you keep track of it all. Whenever you interact with your agent, M makes sure your agent has the right context by providing that context directly to your agent conversation.
