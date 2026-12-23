@@ -566,5 +566,19 @@ class KeptApartForAJob(unittest.TestCase):
             self.assertEqual(recall_exclusion.kept_apart(d).hidden_from(""), recall_exclusion.NONE)
 
 
+# A hand run has no runner to move live state aside. Without this the two tests
+# that call `prompt_submit()` in this process wrote two made-up rows into the
+# machine's own recall ledger on every hand run (86 of them by 2026-12-22), and
+# their hits into its heat and last-access sidecars.
+import os.path as _osp  # noqa: E402
+import sys as _sys  # noqa: E402
+
+if _osp.dirname(_osp.abspath(__file__)) not in _sys.path:
+    _sys.path.insert(0, _osp.dirname(_osp.abspath(__file__)))
+from engine_state_isolation import isolate_module  # noqa: E402
+
+isolate_module(globals())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -186,5 +186,17 @@ class TheVisibleLine(unittest.TestCase):
                              f"{f.name} prints the ceiling line; it is collapsed there")
 
 
+# A hand run has no runner to move live state aside, so without this the tests
+# here appended fixture rows to the machine's own hook-delivery log.
+import os.path as _osp  # noqa: E402
+import sys as _sys  # noqa: E402
+
+if _osp.dirname(_osp.abspath(__file__)) not in _sys.path:
+    _sys.path.insert(0, _osp.dirname(_osp.abspath(__file__)))
+from engine_state_isolation import isolate_module  # noqa: E402
+
+isolate_module(globals())
+
+
 if __name__ == "__main__":
     unittest.main()
