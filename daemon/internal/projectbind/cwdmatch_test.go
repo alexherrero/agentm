@@ -189,3 +189,21 @@ func TestAProjectsFolderThatWillNotOpenIsAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestFolderWalledIsThePartAFolderRuleWalls(t *testing.T) {
+	vault := t.TempDir()
+	inside := filepath.Join(t.TempDir(), "secret")
+	outside := t.TempDir()
+	writeYAML(t, vault, "hidden", "slug: hidden\nrecall_cwd_match:\n  - /secret/\n")
+	writeYAML(t, vault, "tainted", "slug: tainted\n")
+	writeYAML(t, vault, "clean", "slug: clean\ncode_paths:\n  - "+outside+"\nrecall_excludes:\n  - tainted\n")
+	if got, err := Exclusions(vault, outside); err != nil || len(got) != 2 {
+		t.Fatalf("Exclusions = %v, %v; want tainted and hidden", got, err)
+	}
+	if got := FolderWalled(vault, outside); len(got) != 1 || got[0] != "hidden" {
+		t.Errorf("FolderWalled outside = %v, want hidden alone", got)
+	}
+	if got := FolderWalled(vault, inside); len(got) != 0 {
+		t.Errorf("FolderWalled inside = %v", got)
+	}
+}

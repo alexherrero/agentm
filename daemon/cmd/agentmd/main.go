@@ -78,6 +78,9 @@ const usage = `agentmd — the agentm memory daemon
   agentmd slop       score every filed memory for template residue and novelty
   agentmd completeness  sample enriched notes and split their sources into claims
   agentmd door       ask whether a write inside a project needs alignment
+  agentmd hook       run one session hook on the payload on stdin (Claude Code, Antigravity)
+  agentmd config     read or change one of this machine's settings
+  agentmd update     install, update or roll back AgentM's release: what agentm-update runs
 
 Run any subcommand with -h for its flags.
 `
@@ -143,6 +146,12 @@ func main() {
 		err = cmdCompleteness(os.Args[2:])
 	case "door":
 		err = cmdDoor(os.Args[2:])
+	case "hook":
+		runHookCommand()
+	case "config":
+		err = cmdConfig(os.Args[2:], os.Stdout)
+	case "update":
+		err = cmdUpdate(os.Args[2:], os.Stdout, os.Stderr)
 	case "version", "-v", "--version":
 		b := buildinfo.Read()
 		fmt.Printf("agentmd %s (%s, %s)\n", version, b.Short(), b.Stamp)
@@ -478,6 +487,103 @@ func joinSearchNotes(a, b string) string {
 	return a + "; " + b
 }
 
+// searchRequest is one search as its caller wants it: the query, with
+// modeRerank allowed as its mode, and what the arms that need a model use.
+type searchRequest struct {
+	index.Query
+	question      string // what the dense arm embeds, "" for the query's own text
+	embedBudgetMS int    // how long the query vector may take, 0 for as long as it needs
+	embedder      embedderFlags
+	reranker      rerankerFlags
+}
+
+// runSearch is `agentmd search` between its flags and its printing, and the
+// prompt hook's search (hookSearch). The second answer is whether the dense arm
+// had a vector to search with.
+func runSearch(ctx context.Context, cfg *config.Config, idx *index.Index, req searchRequest) (index.SearchOutcome, bool, error) {
+	q := req.Query
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// "rerank" is a CLI-level arm, not an index.Query.Mode — see modeRerank's
+	// doc comment. It runs the index's own hybrid mode at the rerank depth
+	// rather than the caller's requested k, since the cross-encoder needs the
+	// fused top-20 to have anything worth reranking; the caller's k is applied
+	// after the floor, in rerankFused.
+	rerankRequested := q.Mode == modeRerank
+	if rerankRequested {
+		q.Mode, q.K = index.ModeHybrid, rerankDepth
+	}
+
+	vectorLate := false
+	if q.Mode == index.ModeHybrid {
+		// A one-shot hybrid search has to have a model in hand before it can ask
+		// anything, so unlike `serve` it waits. Attaching to a running server via
+		// -embedder-url is what keeps a measurement run from paying one model load
+		// per query — and a bare invocation with no explicit pointer (this is
+		// what the prompt-submit hook issues) defaults to the resident `agentmd
+		// serve` daemon's own embedder (embedderAttachDefault/embedderSpawnPort).
+		ef := req.embedder
+		if u := embedderAttachDefault(ef, cfg); u != "" {
+			ef.url = u
+		}
+		// A caller with a deadline (the prompt hook) names how long the vector
+		// may take. The clock covers the wait for a warm model and the embedding
+		// both: a model still loading and a model busy with another session's
+		// prompt are the same thing to a caller that has to answer now.
+		wait := 3 * time.Minute
+		embedCtx := ctx
+		if req.embedBudgetMS > 0 {
+			wait = time.Duration(req.embedBudgetMS) * time.Millisecond
+			var stop context.CancelFunc
+			embedCtx, stop = context.WithTimeout(ctx, wait)
+			defer stop()
+		}
+		sup, err := startEmbedder(ctx, cfg, ef, quietLogger(), wait)
+		if err != nil && (sup == nil || req.embedBudgetMS == 0) {
+			return index.SearchOutcome{}, false, err
+		}
+		defer sup.Close()
+		if err != nil {
+			// The model was not warm inside the budget.
+			vectorLate = true
+		} else {
+			q.Vector = embedQuery(embedCtx, sup, queryEmbedText(q.Text, req.question, sup.Model().CtxTokens))
+			vectorLate = len(q.Vector) == 0 && errors.Is(embedCtx.Err(), context.DeadlineExceeded)
+		}
+		q.EmbedModel = sup.Model().Name
+	}
+	hadVector := len(q.Vector) > 0
+
+	out, err := idx.Search(q)
+	if err != nil {
+		return out, hadVector, err
+	}
+	if vectorLate {
+		// Search has already said this is the lexical arm alone. This says why,
+		// which is what tells "the model was slow" from "there is no model".
+		out.Note = joinSearchNotes(out.Note, fmt.Sprintf(noteVectorLate, req.embedBudgetMS))
+	}
+
+	if rerankRequested {
+		rsup, err := startReranker(ctx, cfg, req.reranker, quietLogger(), 3*time.Minute)
+		if err != nil {
+			return out, hadVector, err
+		}
+		defer rsup.Close()
+		out, err = rerankFused(ctx, idx, rsup, q.Text, out, req.K)
+		if err != nil {
+			return out, hadVector, err
+		}
+		// The cross-encoder reorders what Search returned; the exact-name rule
+		// (task 179) holds over it too, for an unbounded query as in Search.
+		if q.After == "" && q.Before == "" {
+			out.Results = index.WithoutExcluded(idx.PutNamedEntityFirst(q.Text, out.Results, req.K), q.ExcludeProjects)
+		}
+	}
+	return out, hadVector, nil
+}
+
 func cmdSearch(args []string) error {
 	fs := newFlagSet("search")
 	opts := bindCommon(fs)
@@ -562,93 +668,18 @@ func cmdSearch(args []string) error {
 		return err
 	}
 
-	// "rerank" is a CLI-level arm, not an index.Query.Mode — see modeRerank's
-	// doc comment. It runs the index's own hybrid mode at the rerank depth
-	// rather than the caller's requested k, since the cross-encoder needs the
-	// fused top-20 to have anything worth reranking; the caller's k is applied
-	// after the floor, in rerankFused.
-	rerankRequested := *mode == modeRerank
 	keep := *k
 	if forNote {
 		keep += listingRoom
 	}
-	innerMode, innerK := *mode, keep
-	if rerankRequested {
-		innerMode, innerK = index.ModeHybrid, rerankDepth
-	}
-
-	q := index.Query{Text: query, K: innerK, After: *after, Before: *before, Mode: innerMode, Lex3: *lex3,
-		IncludeArchived: *includeArchived, Project: *project, ExcludeProjects: exclude,
-		Surface: note.NormalizeSurface(*surface)}
-	var ctx context.Context
-	var cancel context.CancelFunc
-	vectorLate := false
-	if innerMode == index.ModeHybrid {
-		ctx, cancel = context.WithCancel(context.Background())
-		defer cancel()
-		// A one-shot hybrid search has to have a model in hand before it can ask
-		// anything, so unlike `serve` it waits. Attaching to a running server via
-		// -embedder-url is what keeps a measurement run from paying one model load
-		// per query — and a bare invocation with no explicit pointer (this is
-		// what the prompt-submit hook issues) defaults to the resident `agentmd
-		// serve` daemon's own embedder (embedderAttachDefault/embedderSpawnPort).
-		if u := embedderAttachDefault(*ef, cfg); u != "" {
-			ef.url = u
-		}
-		// A caller with a deadline (the prompt hook) names how long the vector
-		// may take. The clock covers the wait for a warm model and the embedding
-		// both: a model still loading and a model busy with another session's
-		// prompt are the same thing to a caller that has to answer now.
-		wait := 3 * time.Minute
-		embedCtx := ctx
-		if *embedBudget > 0 {
-			wait = time.Duration(*embedBudget) * time.Millisecond
-			var stop context.CancelFunc
-			embedCtx, stop = context.WithTimeout(ctx, wait)
-			defer stop()
-		}
-		sup, err := startEmbedder(ctx, cfg, *ef, quietLogger(), wait)
-		if err != nil && (sup == nil || *embedBudget == 0) {
-			return err
-		}
-		defer sup.Close()
-		if err != nil {
-			// The model was not warm inside the budget.
-			vectorLate = true
-		} else {
-			q.Vector = embedQuery(embedCtx, sup, queryEmbedText(query, *question, sup.Model().CtxTokens))
-			vectorLate = len(q.Vector) == 0 && errors.Is(embedCtx.Err(), context.DeadlineExceeded)
-		}
-		q.EmbedModel = sup.Model().Name
-	}
-
-	out, err := idx.Search(q)
+	out, _, err := runSearch(context.Background(), cfg, idx, searchRequest{
+		Query: index.Query{Text: query, K: keep, After: *after, Before: *before, Mode: *mode, Lex3: *lex3,
+			IncludeArchived: *includeArchived, Project: *project, ExcludeProjects: exclude,
+			Surface: note.NormalizeSurface(*surface)},
+		question: *question, embedBudgetMS: *embedBudget, embedder: *ef, reranker: *rf,
+	})
 	if err != nil {
 		return err
-	}
-	if vectorLate {
-		// Search has already said this is the lexical arm alone. This says why,
-		// which is what tells "the model was slow" from "there is no model".
-		out.Note = joinSearchNotes(out.Note, fmt.Sprintf(noteVectorLate, *embedBudget))
-	}
-
-	if rerankRequested {
-		// ctx is never nil here: rerankRequested forces innerMode ==
-		// ModeHybrid above, which is what set it.
-		rsup, err := startReranker(ctx, cfg, *rf, quietLogger(), 3*time.Minute)
-		if err != nil {
-			return err
-		}
-		defer rsup.Close()
-		out, err = rerankFused(ctx, idx, rsup, query, out, keep)
-		if err != nil {
-			return err
-		}
-		// The cross-encoder reorders what Search returned; the exact-name rule
-		// (task 179) holds over it too, for an unbounded query as in Search.
-		if q.After == "" && q.Before == "" {
-			out.Results = index.WithoutExcluded(idx.PutNamedEntityFirst(query, out.Results, keep), exclude)
-		}
 	}
 	if forNote {
 		out.Results = withoutGenerated(out.Results)

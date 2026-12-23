@@ -8,13 +8,14 @@ task trackers since task 176, so its State is a count of open and done tasks
 and then the open ones, and its Next the first of them — the task tracker's
 State and Next, the last
 three progress lines, the count of open follow-ups, and the count of unfiled
-captures carrying this `project:`. The session-start surface collapses anything
-larger unread, so the brief never passes MAX_LINES.
+captures carrying this `project:`. It never passes MAX_LINES.
 
 With no tracker for the task or the project there is no brief: this prints
-nothing and exits 3, and the brief hook prints today's plan block instead — the
-one `harness-context-session-start` renders — so a session never opens on less
-than it does now.
+nothing and exits 3.
+
+crickets' `/open` runs this for the project it opens. A session itself opens on
+`agentmd hook project-brief` (task 214), which prints the same lines from Go;
+`test_plan_state_differential.py` holds the two to one answer.
 
 Usage:
   python3 scripts/project_brief.py [--cwd DIR]
@@ -43,6 +44,9 @@ NO_BRIEF = 3
 _STATUS = re.compile(r"^status:[ \t]*(.+?)[ \t]*$", re.M)
 _PROJECT = re.compile(r"^project:[ \t]*(.+?)[ \t]*$", re.M)
 _HEAD_BYTES = 4096
+# What the compaction marker writes under its `## compaction event` heading.
+_MARKER_LINES = ("- trigger:", "- branch:", "- /compact instructions:", "- The session was compacted at this point.",
+                 "were written before the context was lost;", "alone does not carry the per-file specifics")
 
 
 def _clip(line: str) -> str:
@@ -66,14 +70,20 @@ def read_tracker(path: Optional[Path]) -> Optional[tk.Tracker]:
 
 
 def last_progress_lines(path: Optional[Path], n: int = 3) -> list:
-    """The last `n` non-empty lines of an append-only progress log."""
+    """The last `n` non-empty lines of an append-only progress log. The marker a
+    compaction writes there says nothing about the work, and is left out."""
     if path is None or not Path(path).is_file():
         return []
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return []
-    return [ln.strip() for ln in text.splitlines() if ln.strip()][-n:]
+    lines, in_marker = [], False
+    for ln in (raw.strip() for raw in text.splitlines()):
+        in_marker = ln.startswith("## compaction event") or (in_marker and (not ln or ln.startswith(_MARKER_LINES)))
+        if ln and not in_marker:
+            lines.append(ln)
+    return lines[-n:]
 
 
 def count_open_followups(text: str) -> int:
@@ -183,6 +193,23 @@ def followups_path(project_dir: Optional[Path]) -> Optional[Path]:
     return candidate if candidate.is_file() else None
 
 
+def _one_of(folder: Optional[Path], names) -> bool:
+    """Whether a project's folder is one of those named, or is inside one. It
+    asks the disk: a repository can spell a project's name in many ways that
+    open one folder."""
+    while folder is not None:
+        for name in names:
+            try:
+                if (folder.parent / name).samefile(folder):
+                    return True
+            except OSError:
+                continue
+        if folder.parent == folder or folder.parent.name.lower() == "projects":
+            break
+        folder = folder.parent
+    return False
+
+
 def brief_for(cwd: Path) -> Optional[list]:
     """Resolve the bound project's and task's files from `cwd`, and render."""
     import harness_memory as hm  # noqa: E402
@@ -214,7 +241,13 @@ def brief_for(cwd: Path) -> Optional[list]:
         # no task bound: there is no singleton to name, and the brief renders the
         # project's own lines without a plan. It is a shape, not a fault.
         paths = None
+    if _one_of(project_dir, walls.slugs):
+        return None
     plan_path, progress_path, tracker_path = paths if paths else (None, None, None)
+    if project_dir is None:
+        # A cloned repository could name any file of the user's with a link.
+        progress_path, tracker_path = (None if p is None or Path(p).is_symlink() else p
+                                       for p in (progress_path, tracker_path))
     if binding.task is None:
         tracker_path = None  # an unbound session has a project, not a task
     followups = 0
@@ -233,56 +266,13 @@ def brief_for(cwd: Path) -> Optional[list]:
     )
 
 
-def ceiling_line() -> Optional[str]:
-    """One line when the live always-load tier is over its ceiling, else None.
-
-    The tier is what every session reads before it reads anything else, and it
-    has a ceiling of 40,000 tokens. The gate in the battery holds the *packaged*
-    set to that number; the live tier is the operator's own files, so it gets a
-    line rather than a failure — the ceiling is against creep, not against them.
-
-    It belongs to this hook and not to the loader for a reason the design names
-    outright: the always-load hook's output is large and the host collapses it
-    unread, so a warning printed there is a warning nobody sees. This hook is
-    small and stays open.
-
-    Never raises. A session must start even when nothing about the tier can be
-    measured, and a missing number is not worth a blocked boot.
-    """
-    try:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location(
-            "_alb", Path(__file__).resolve().parent / "check-always-load-budget.py")
-        alb = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(alb)
-        import harness_memory as hm  # noqa: E402
-        root = hm.memory_root()
-        if root is None:
-            return None
-        total, _rows = alb.tier_tokens(alb.live_files(Path(root)))
-        if total <= alb.CEILING_TOKENS:
-            return None
-        return (f"[agentm] always-load tier is {total:,} tokens, over the "
-                f"{alb.CEILING_TOKENS:,} ceiling — every session pays this "
-                f"before your first word. Trim standards/.")
-    except Exception:
-        return None
-
-
 def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--cwd", default=None, help="the session's directory (default: this process's)")
-    ap.add_argument("--ceiling-line", action="store_true",
-                    help="print only the over-ceiling line, when there is one")
     args = ap.parse_args(argv)
-    if args.ceiling_line:
-        line = ceiling_line()
-        if line:
-            print(line)
-        return 0
     try:
         lines = brief_for(Path(args.cwd) if args.cwd else Path.cwd())
-    except Exception as exc:  # never block a session's start
+    except Exception as exc:  # no brief, and never a traceback
         print(f"[project-brief] skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
         return NO_BRIEF
     if not lines:

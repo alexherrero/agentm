@@ -2,9 +2,9 @@
 """A project's `recall_excludes:` keeps another project's notes out of its sessions.
 
 The rule is a wall on every door a session has, so these tests go through the
-doors: the real hook scripts with a real payload, the
-in-process engine and a stand-in `agentmd` that answers the way the daemon does,
-`recall.py query`, and deep search. Each door is checked twice, because a wall
+doors: the real hooks with a real payload over a real index, the in-process
+engine, a stand-in `agentmd` older than the rule, `recall.py query`, and deep
+search. Each door is checked twice, because a wall
 that also drops everyone else's notes would pass a test that only looks for the
 excluded path.
 
@@ -33,9 +33,7 @@ import recall  # noqa: E402
 import recall_exclusion  # noqa: E402
 import session_binding  # noqa: E402
 from recall_exclusion import Exclusion  # noqa: E402
-
-PROMPT_HOOK = _REPO / "harness/hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh"
-START_HOOK = _REPO / "harness/hooks/memory-recall-session-start/memory-recall-session-start.sh"
+import go_hook  # noqa: E402
 
 PROMPT = "how does the zoning floodplain simulation work"
 PORT_NOTE = "projects/port/research/zoning-floodplain.md"
@@ -246,8 +244,7 @@ class Hides(unittest.TestCase):
 
 def _fake_agentmd(bin_dir: Path, rows, *, refuse_cwd=False) -> None:
     """An `agentmd` that answers like the daemon: vault-relative paths and the
-    project head, and logs its arguments. A shell script, because the hook gives
-    the daemon 250ms and an interpreter's start-up is most of that."""
+    project head, and logs its arguments."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     answer = bin_dir / "answer.json"
     answer.write_text(json.dumps({"results": rows, "always_load_hidden": 0, "matched": len(rows)}),
@@ -261,49 +258,51 @@ echo "$*" >> "{bin_dir}/argv.log"
     tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
 
 
-@unittest.skipIf(os.name == "nt", "the bash hooks; PowerShell's forward the same payload")
+needs_the_stand_in = unittest.skipIf(os.name == "nt", "the stand-in agentmd is a shell script")
+
+
 class _Hooks(_Vault):
-    """The real hook scripts, in a scratch environment with a scratch prefix."""
+    """The real hooks, in a scratch environment with a scratch prefix. The
+    `agentmd` on PATH answers nothing, so nothing here reaches the installed one."""
 
     def setUp(self):
         super().setUp()
         self.home = self.root / "home"
-        self.prefix = self.home / ".claude"
-        self.prefix.mkdir(parents=True)
+        self.home.mkdir()
+        # Not under the home: a config there is a live install, which the
+        # engine will not let a working copy touch.
+        self.prefix = self.root / "prefix"
+        self.prefix.mkdir()
+        (self.prefix / ".agentm-config.json").write_text(json.dumps({
+            "schema_version": 2, "plugins.obsidian-vault.vault_path": str(self.vault),
+            "plugins.obsidian-vault.memory_root": "agent"}), encoding="utf-8")
         self.state = self.root / "state"
         self.state.mkdir()
         self.bin = self.root / "bin"
-        _fake_agentmd(self.bin, [
-            {"path": PORT_NOTE, "score": 9.0},
-            {"path": COMPLETED_NOTE, "score": 8.0},
-            {"path": STAMPED_NOTE, "score": 7.0, "project": "port"},
-            {"path": OWN_NOTE, "score": 6.0},
-            {"path": KEPT_NOTE, "score": 5.0},
-        ])
+        _fake_agentmd(self.bin, [])
 
     def env(self):
         env = {k: v for k, v in os.environ.items()
-               if k not in ("MEMORY_VAULT_PATH", "AGENTM_HOST", "AGENTMD_SCOPE")}
-        env.update(HOME=str(self.home), MEMORY_ROOT=str(self.memory),
+               if k not in ("MEMORY_VAULT_PATH", "AGENTM_HOST", "AGENTMD_SCOPE", "AGENTM_RECALL_HISTORY")}
+        env.update(HOME=str(self.home), USERPROFILE=str(self.home), MEMORY_ROOT=str(self.memory),
                    AGENTM_INSTALL_PREFIX=str(self.prefix), AGENTM_STATE_DIR=str(self.state),
                    AGENTM_HOME=str(_REPO),
                    XDG_STATE_HOME=str(self.state), PYTHONDONTWRITEBYTECODE="1",
-                   RECALL_BUDGET_MS="5000",
+                   RECALL_BUDGET_MS="60000",
                    PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}")
         return env
 
-    def run_hook(self, script, directory, payload):
-        return subprocess.run(["bash", str(script)], cwd=directory, env=self.env(),
-                              input=json.dumps(payload), capture_output=True, text=True, timeout=60)
-
-    def prompt(self, directory, *, payload_cwd=True):
+    def prompt(self, directory, *, says=None, payload_cwd=True):
+        """The prompt hook run from `directory`, whose payload `says` that
+        folder or another one."""
+        go_hook.reindex(self.env())
         payload = {"prompt": PROMPT}
         if payload_cwd:
-            payload["cwd"] = str(directory)
-        return self.run_hook(PROMPT_HOOK, directory, payload)
+            payload["cwd"] = str(says or directory)
+        return go_hook.run("prompt-submit", payload, self.env(), cwd=directory)
 
     def start(self, directory):
-        return self.run_hook(START_HOOK, directory, {"cwd": str(directory), "session_id": "s"})
+        return go_hook.run("session-start", {"cwd": str(directory), "session_id": "s"}, self.env(), cwd=directory)
 
 
 class ThePromptHook(_Hooks):
@@ -314,6 +313,11 @@ class ThePromptHook(_Hooks):
         self.assertIn("own-folder", r.stdout)
         self.assertIn("shared-memory", r.stdout)
         self.assertIn("recall_excludes: port", r.stderr)
+
+    def assertUnwalled(self, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("port-folder", r.stdout)
+        self.assertNotIn("recall_excludes", r.stderr)
 
     def test_a_worktree_of_the_project_gets_no_hit_and_keeps_the_rest(self):
         self.assertWalled(self.prompt(self.worktree))
@@ -330,16 +334,13 @@ class ThePromptHook(_Hooks):
     def test_a_neutral_folder_sees_no_change(self):
         for directory in (self.other, self.root, self.vault / "projects" / "port"):
             with self.subTest(directory=directory):
-                r = self.prompt(directory)
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn("port-folder", r.stdout)
-                self.assertNotIn("recall_excludes", r.stderr)
+                self.assertUnwalled(self.prompt(directory))
 
     def test_the_payloads_folder_decides_not_the_process_folder(self):
         """On Antigravity the hook runs wherever the host ran it, and the
         workspace arrives in the payload."""
-        r = self.run_hook(PROMPT_HOOK, self.other, {"prompt": PROMPT, "cwd": str(self.worktree)})
-        self.assertWalled(r)
+        self.assertWalled(self.prompt(self.other, says=self.worktree))
+        self.assertUnwalled(self.prompt(self.worktree, says=self.other))
 
     def test_an_unreadable_rule_injects_nothing_and_says_so(self):
         self.write_rule("recall_excludes: port\n")
@@ -347,7 +348,7 @@ class ThePromptHook(_Hooks):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "")
         self.assertIn("recall exclusions could not be read", r.stderr)
-        self.assertFalse((self.bin / "argv.log").exists(), "the search ran anyway")
+        self.assertNotIn("Loaded", r.stderr, "the search ran anyway")
 
 
 class TheSessionStartHook(_Hooks):
@@ -367,7 +368,7 @@ class TheSessionStartHook(_Hooks):
         self.assertNotIn("pinned port detail", r.stdout)
 
     def test_the_payloads_folder_decides_not_the_process_folder(self):
-        r = self.run_hook(START_HOOK, self.other, {"cwd": str(self.worktree), "session_id": "s"})
+        r = go_hook.run("session-start", {"cwd": str(self.worktree), "session_id": "s"}, self.env(), cwd=self.other)
         self.assertIn("standing preference", r.stdout)
         self.assertNotIn("pinned port detail", r.stdout)
 
@@ -400,44 +401,11 @@ class TheInProcessEngine(_Vault):
         self.assertFalse([p for p in walled if "/port/" in p or p.endswith("-card.md")], walled)
         self.assertTrue([p for p in walled if p.endswith("zoning-floodplain.md")], walled)
 
-    def test_the_daemon_fallback_prompt_path_holds_the_rule(self):
-        out = io.StringIO()
-        recall.DAEMON_BIN, saved = "agentmd-not-on-this-path", recall.DAEMON_BIN
-        self.addCleanup(setattr, recall, "DAEMON_BIN", saved)
-        recall.prompt_submit(vault=self.memory, prompt="zoning floodplain simulation", budget_ms=5000,
-                             exclusion=Exclusion(slugs=("port",)), stdout=out, stderr=io.StringIO())
-        self.assertIn("shared-memory", out.getvalue())
-        self.assertNotIn("port-folder", out.getvalue())
 
-
-class TheDaemonIsToldTheFolder(_Hooks):
-    """Through `main`, for the payload's wiring, and in this process, because
-    the hook's 250ms window is a race on a loaded runner."""
-
-    def test_it_gets_the_payloads_folder_whichever_the_process_is_in(self):
-        """Left to its own folder the binary would read the rule for wherever
-        the host happened to run the hook, and wall a session under no rule."""
-        self.addCleanup(setattr, recall, "DAEMON_BIN", recall.DAEMON_BIN)
-        self.addCleanup(setattr, recall, "DAEMON_BUDGET_MS", recall.DAEMON_BUDGET_MS)
-        recall.DAEMON_BIN, recall.DAEMON_BUDGET_MS = str(self.bin / "agentmd"), 30_000
-        here = os.getcwd()
-        self.addCleanup(os.chdir, here)
-        os.chdir(self.worktree)
-        payload = json.dumps({"prompt": PROMPT, "cwd": str(self.other)})
-        read_payload = recall._read_prompt_payload
-        self.addCleanup(setattr, recall, "_read_prompt_payload", read_payload)
-        recall._read_prompt_payload = lambda: read_payload(io.StringIO(payload))
-        submit = recall.prompt_submit
-        self.addCleanup(setattr, recall, "prompt_submit", submit)
-        recall.prompt_submit = lambda **kw: submit(**kw, stdout=io.StringIO(), stderr=io.StringIO())
-        recall.main(["--vault-path", str(self.memory), "prompt-submit", "--budget-ms", "60000"])
-        self.assertIn(f"-cwd {self.other} ", (self.bin / "argv.log").read_text(encoding="utf-8"))
-
-
+@needs_the_stand_in
 class ABinaryOlderThanTheFlag(_Hooks):
-    """Called directly, with a budget no machine misses: the hook's own 250ms is
-    what the daemon gets, and two process starts inside it is a race on a loaded
-    runner. The rule's holding is the point here, not the budget."""
+    """`recall._daemon_search`, which the evals still ask, given a budget no
+    machine misses."""
 
     def test_it_is_asked_again_and_the_rule_still_holds(self):
         _fake_agentmd(self.bin, [{"path": PORT_NOTE, "score": 9.0}, {"path": KEPT_NOTE, "score": 5.0}],
@@ -452,7 +420,18 @@ class ABinaryOlderThanTheFlag(_Hooks):
         self.assertEqual(["-cwd" in c.split() for c in calls], [True, False])
 
 
+@needs_the_stand_in
 class TheSearchASessionRuns(_Hooks):
+    def setUp(self):
+        super().setUp()
+        _fake_agentmd(self.bin, [
+            {"path": PORT_NOTE, "score": 9.0},
+            {"path": COMPLETED_NOTE, "score": 8.0},
+            {"path": STAMPED_NOTE, "score": 7.0, "project": "port"},
+            {"path": OWN_NOTE, "score": 6.0},
+            {"path": KEPT_NOTE, "score": 5.0},
+        ])
+
     def query(self, directory, *extra):
         return subprocess.run([sys.executable, str(_SCRIPTS / "recall.py"), "query",
                                "zoning floodplain", "-k", "10", *extra],
@@ -477,6 +456,7 @@ class TheSearchASessionRuns(_Hooks):
         self.assertIn("recall exclusions could not be read", r.stderr)
 
 
+@needs_the_stand_in
 class DeepSearch(_Hooks):
     def setUp(self):
         super().setUp()
@@ -566,10 +546,11 @@ class KeptApartForAJob(unittest.TestCase):
             self.assertEqual(recall_exclusion.kept_apart(d).hidden_from(""), recall_exclusion.NONE)
 
 
-# A hand run has no runner to move live state aside. Without this the two tests
-# that call `prompt_submit()` in this process wrote two made-up rows into the
-# machine's own recall ledger on every hand run (86 of them by 2026-12-22), and
-# their hits into its heat and last-access sidecars.
+# A hand run has no runner to move live state aside. Two tests here once called
+# `prompt_submit()` in this process, and each hand run put two made-up rows into
+# the machine's own recall ledger (86 of them by 2026-12-22), and their hits into
+# its heat and last-access sidecars. The hooks run on a scratch home now; this
+# covers whatever does not.
 import os.path as _osp  # noqa: E402
 import sys as _sys  # noqa: E402
 

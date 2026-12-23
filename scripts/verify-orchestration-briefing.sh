@@ -2,13 +2,12 @@
 # verify-orchestration-briefing.sh — integration check for the V4 #23
 # orchestration-briefing push surface (the briefing's signal and its retired ones).
 #
-# PM-half: these checks verify orchestration_briefing.py signal-gathering and
-# nudge behavior. They travel with the PM-trigger plan in crickets when that
-# plan ships — until then they run on the agentm side. Extracted from
-# verify-v4.sh by V5-5 task 4.
+# PM-half: these checks verify what the briefing counts and what it no longer
+# does. Extracted from verify-v4.sh by V5-5 task 4.
 #
-# Runs orchestration_briefing.py against a throwaway scratch vault — never reads
-# or writes a real vault, never hits the network, never dispatches a sub-agent.
+# The briefing is the last thing `agentmd hook session-start` prints (task 214),
+# so each check runs that hook against a throwaway scratch vault and home. It
+# never reads or writes a real vault and never hits the network.
 #
 # Usage:   bash scripts/verify-orchestration-briefing.sh
 # Exit:    0 iff every check passes (CI / integration-test friendly).
@@ -55,21 +54,25 @@ export AGENTM_STATE_DIR="$SV/engine-state"
 mkdir -p "$AGENTM_STATE_DIR"
 cleanup() { rm -rf "$SV"; }
 trap cleanup EXIT
+mkdir -p "$SV/home"
+AGENTMD_BIN="$(bash "$HERE/find-agentmd.sh" "$SV/home")" || exit 2
 # Nothing reads this any more (agentm-vault part 13). It stays pointed at the
 # scratch vault so that a reader of the old ledger coming back would read the
 # old-shape file section D writes, and fail there, rather than read the
 # operator's real Ideas.md and pass.
 export IDEAS_SURFACE_PATH="$SV/Ideas.md"
 
-# Read-only render of the briefing from the scratch vault's current state.
+# What a session start prints from the scratch vault's current state. The record
+# of the last showing goes first, so every call is a first one. The vault holds
+# no always-load note, so the briefing is all there is on stdout; a run that
+# failed prints its error in its place, so "renders nothing" cannot pass on one.
 render() {
-  "$PY" -c "
-import sys; sys.path.insert(0,'$S')
-import orchestration_briefing as ob, auto_orchestration as ao
-from datetime import datetime, timezone
-v='$SV'; cfg=ao.load_config(v)
-print(ob.build_briefing(ob.gather_signals(v, cfg, datetime.now(timezone.utc)), cfg), end='')
-" 2>/dev/null
+  rm -f "$AGENTM_STATE_DIR/auto-orchestration-state.json"
+  local err="$SV/home/stderr"
+  printf '{"session_id": "s", "cwd": "%s"}' "$SV/home" |
+    env -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX -u AGENTM_HOST HOME="$SV/home" AGENTM_HOME="$REPO" MEMORY_ROOT="$SV" \
+      "$AGENTMD_BIN" hook session-start 2>"$err" || { echo "exit $?"; cat "$err"; }
+  grep -q "Loaded 0 always-load entries" "$err" || { echo "the hook did not run:"; cat "$err"; }
 }
 
 echo "verify-orchestration-briefing: scratch vault = $SV"

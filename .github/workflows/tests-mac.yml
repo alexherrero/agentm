@@ -87,8 +87,6 @@ jobs:
       - name: check-measurement-surface (a pass that grades searching says so)
         # Pure grep over named call sites; runs in full on a runner.
         run: python3 scripts/check-measurement-surface.py
-      - name: check-vendored-parity (hook-config mode — 4 hook _resolve_vault_path copies)
-        run: bash scripts/check-vendored-parity.sh hook-config
       - name: Unit tests — auto-discover every scripts/test_*.py
         # v4.5.1 task 1: use unittest discover so new test files are picked
         # up without a workflow edit, closing a pre-v4.5.1 CI gap where a

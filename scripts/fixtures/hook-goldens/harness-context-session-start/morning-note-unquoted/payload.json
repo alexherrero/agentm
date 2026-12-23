@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "SessionStart",
+  "session_id": "00000000-0000-0000-0000-000000000214",
+  "cwd": "{{ROOT}}/proj",
+  "source": "startup"
+}

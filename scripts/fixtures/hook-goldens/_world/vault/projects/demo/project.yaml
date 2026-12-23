@@ -1,0 +1,5 @@
+slug: demo
+title: Demo
+status: active
+code_paths:
+  - {{ROOT}}/proj

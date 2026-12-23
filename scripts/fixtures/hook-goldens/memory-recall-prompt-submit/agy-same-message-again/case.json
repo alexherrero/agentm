@@ -1,0 +1,14 @@
+{
+  "event": "UserPromptSubmit",
+  "host": "antigravity",
+  "prelude": [
+    {
+      "conversationId": "00000000-0000-0000-0000-000000000214",
+      "lastUserInput": "what is the protocol for widget alignment?",
+      "transcriptPath": "{{ROOT}}/home/.gemini/antigravity/brain/00000000-0000-0000-0000-000000000214/t.jsonl",
+      "workspacePaths": [
+        "{{ROOT}}/proj"
+      ]
+    }
+  ]
+}

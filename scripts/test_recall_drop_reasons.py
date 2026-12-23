@@ -8,9 +8,7 @@ terms, no prompt text, nothing prompt-derived.
 """
 from __future__ import annotations
 
-import io
 import json
-import os
 import pathlib
 import sys
 import tempfile
@@ -124,39 +122,6 @@ class TheDropCounters(unittest.TestCase):
                 recall._daemon_search(
                     vault=vault, query_text="a real question here", k=5, drops=drops)
         self.assertEqual(drops["already_sent"], 0)
-
-    def test_the_ledger_row_of_a_follow_up_prompt_records_what_was_already_sent(self):
-        # End to end through the hook entry point: the first prompt sends the
-        # note, the second matches only that note. Its row must say the engine
-        # found one and it was held back, not that nothing matched.
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            vault = root / "vault"
-            (vault / "agent" / "memory").mkdir(parents=True)
-            (vault / "agent" / "memory" / "widgets.md").write_text(
-                "---\nslug: widgets\n---\n\nWidgets are aligned.\n", encoding="utf-8")
-            ledger = root / "recall-history.jsonl"
-            env = {"AGENTM_RECALL_HISTORY": str(ledger),
-                   "AGENTM_STATE_DIR": str(root / "state")}
-            outs = []
-            with mock.patch.dict(os.environ, env):
-                with daemon_returning(["agent/memory/widgets.md"]):
-                    for _ in range(2):
-                        out = io.StringIO()
-                        recall.prompt_submit(
-                            vault=vault, prompt="what about widgets alignment",
-                            budget_ms=10_000, session_id="s-1",
-                            stdout=out, stderr=io.StringIO())
-                        outs.append(out.getvalue())
-            rows = [json.loads(ln) for ln in ledger.read_text().splitlines()]
-        self.assertIn("widgets.md", outs[0])
-        self.assertEqual(outs[1], "")  # injection unchanged: nothing re-sent
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["hit_count"], 1)
-        self.assertEqual(rows[1]["hit_count"], 0)
-        self.assertEqual(rows[1]["drops"]["already_sent"], 1)
-        self.assertEqual(rows[1]["drops"]["deduped"], 0)
-        self.assertEqual(rows[0]["drops"]["already_sent"], 0)
 
     def test_the_sink_is_optional_and_absent_by_default(self):
         # Every existing caller passes nothing; the counters must not become a

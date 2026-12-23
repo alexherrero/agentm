@@ -12,7 +12,7 @@ asks `agy` itself about the result. `agy plugin list` must show the plugin
 enabled with every hook, skill and agent the plugin folder holds, and
 `agy plugin validate --strict` must pass it with no warning. These two commands
 need no sign-in and no model call. The test also checks two things agy does not:
-each hook command's script in the release install exists, and
+the program each hook command runs is in the release install, and
 `~/.gemini/GEMINI.md` carries the managed section.
 
 Last, `agentm-update --uninstall` must take the plugin out of `agy plugin list`
@@ -20,7 +20,7 @@ and the managed section out of GEMINI.md, keeping the rules that were there.
 
 `--break KIND` damages the installed plugin before the checks, so a CI step can
 prove the test notices: `hooks-json` leaves `hooks.json` unreadable, and
-`hook-script` deletes a release script that a hook command runs. One PASS or FAIL
+`hook-program` deletes a release file that a hook command runs. One PASS or FAIL
 line per check; exit 1 if any failed. Imports clone_free_test.py from beside it.
 """
 from __future__ import annotations
@@ -38,7 +38,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from clone_free_test import Run  # noqa: E402
 
-BREAKS = ("hooks-json", "hook-script")
+BREAKS = ("hooks-json", "hook-program")
+# How a command names the installed release when it runs the release's own binary.
+CURRENT = "${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
 MARKER = "<!-- AGENTMEMORY:BEGIN"
 
 
@@ -52,18 +54,19 @@ def commands(node) -> list[str]:
     return []
 
 
-def hook_scripts(hooks: dict, home: Path) -> list[Path]:
-    """Every path under HOME that a hook command names: the release scripts it runs."""
+def hook_programs(hooks: dict, home: Path) -> list[Path]:
+    """Every file under HOME that a hook command runs: the release's binary, or a script of it."""
     pattern = re.compile(re.escape(str(home)) + r"/[^\s\"';|&]+")
-    return [Path(p) for c in commands(hooks) for p in pattern.findall(c)]
+    current = f"{home}/.local/share/agentm/current"
+    return [Path(p) for c in commands(hooks) for p in dict.fromkeys(pattern.findall(c.replace(CURRENT, current)))]
 
 
 def damage(plugin: Path, home: Path, kind: str) -> None:
     hooks_json = plugin / "hooks.json"
     if kind == "hooks-json":
         hooks_json.write_text("{ not json", encoding="utf-8")
-    elif kind == "hook-script":
-        hook_scripts(json.loads(hooks_json.read_text(encoding="utf-8")), home)[0].unlink()
+    elif kind == "hook-program":
+        hook_programs(json.loads(hooks_json.read_text(encoding="utf-8")), home)[0].unlink()
     else:
         raise ValueError(kind)
 
@@ -98,7 +101,7 @@ class AgyRun(Run):
             return
         self.listed()
         self.validated()
-        self.scripts_exist()
+        self.programs_exist()
         rules = self.gemini / "GEMINI.md"
         self.check("GEMINI.md carries the managed section",
                    rules.is_file() and MARKER in rules.read_text(encoding="utf-8"), f"{rules}")
@@ -149,18 +152,19 @@ class AgyRun(Run):
         self.check("agy plugin validate --strict passes it", r.returncode == 0 and not findings,
                    f"exit {r.returncode}\n{json.dumps(findings, indent=1)}\n{r.stderr}")
 
-    def scripts_exist(self) -> None:
+    def programs_exist(self) -> None:
         try:
             hooks = json.loads((self.plugin / "hooks.json").read_text(encoding="utf-8"))
         except ValueError as e:
-            self.check("every hook's release script exists", False, f"hooks.json: {e}")
+            self.check("every hook's program is there", False, f"hooks.json: {e}")
             return
-        scripts = hook_scripts(hooks, self.home)
-        missing = [str(p) for p in scripts if not p.is_file()]
-        outside = [str(p) for p in scripts if self.current.resolve() not in p.resolve().parents]
-        nameless = [name for name, spec in hooks.items() if not hook_scripts({name: spec}, self.home)]
-        self.check("every hook's release script exists", bool(scripts) and not missing and not nameless,
-                   f"{len(scripts)} named; missing: {missing}; hooks naming none: {nameless}")
+        programs = hook_programs(hooks, self.home)
+        missing = [str(p) for p in programs if not p.is_file()]
+        outside = [str(p) for p in programs if self.current.resolve() not in p.resolve().parents]
+        nameless = [name for name, spec in hooks.items()
+                    if any(not hook_programs({"command": c}, self.home) for c in commands(spec))]
+        self.check("every hook's program is there", bool(programs) and not missing and not nameless,
+                   f"{len(programs)} named; missing: {missing}; hooks naming none: {nameless}")
         self.check("  and is in the release install", not outside, f"outside current: {outside}")
 
 

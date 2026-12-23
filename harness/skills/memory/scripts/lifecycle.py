@@ -20,9 +20,9 @@ Two tiers:
     `created` if never accessed). Access-driven reset (FABLE R1, adopted-bounded): only a
     genuine recall hit resets the clock, and only for volatile-tier notes —
     a lint walk, an index rebuild, or a dreaming pass touching the file must
-    NEVER reset it. This module exposes no hook those callers use; only
-    recall.py's prompt_submit() calls `record_recall_access()`, mirroring
-    heat_policy.record_hit()'s exact call-site discipline.
+    NEVER reset it. Only the prompt hook resets it, for the notes it sent,
+    from `agentmd` since task 214 (`daemon/internal/recallhook/records.go`),
+    in the shape `record_recall_access()` writes here.
 
 Persistence: a sidecar (`.lifecycle.json` at vault root), not frontmatter —
 frontmatter carries the durable `lifecycle_tier` classification; the sidecar

@@ -1,0 +1,72 @@
+[
+ {
+  "name": "an id",
+  "stdin": "{\"conversationId\": \"3f0c-9a\", \"workspacePaths\": [\"/x\"]}",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": "{\"conversation\": \"3f0c-9a\", \"at\": \"2026-06-15T12:00:00+00:00\"}\n"
+ },
+ {
+  "name": "an id with spaces round it",
+  "stdin": "{\"conversationId\": \"  conv 9\\n\"}",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": "{\"conversation\": \"conv 9\", \"at\": \"2026-06-15T12:00:00+00:00\"}\n"
+ },
+ {
+  "name": "an id JSON must escape",
+  "stdin": "{\"conversationId\": \"caf\\u00e9 \\\"a\\\\b\\\" <&> \\u2028 \\ud83d\\ude00\\t.\"}",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": "{\"conversation\": \"caf\\u00e9 \\\"a\\\\b\\\" <&> \\u2028 \\ud83d\\ude00\\t.\", \"at\": \"2026-06-15T12:00:00+00:00\"}\n"
+ },
+ {
+  "name": "the last of two",
+  "stdin": "{\"conversationId\": \"one\", \"conversationId\": \"two\"}",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": "{\"conversation\": \"two\", \"at\": \"2026-06-15T12:00:00+00:00\"}\n"
+ },
+ {
+  "name": "no id",
+  "stdin": "{\"workspacePaths\": []}",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": ""
+ },
+ {
+  "name": "an empty id",
+  "stdin": "{\"conversationId\": \" \\t \"}",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": ""
+ },
+ {
+  "name": "an id that is a number",
+  "stdin": "{\"conversationId\": 7}",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": ""
+ },
+ {
+  "name": "nothing on stdin",
+  "stdin": "",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": ""
+ },
+ {
+  "name": "not JSON",
+  "stdin": "conversationId: x",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": ""
+ },
+ {
+  "name": "a list",
+  "stdin": "[\"conversationId\"]",
+  "stdout": "{}\n",
+  "exit": 0,
+  "ledger": ""
+ }
+]

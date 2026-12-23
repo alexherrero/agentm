@@ -1,0 +1,120 @@
+package guardhook
+
+import (
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/alexherrero/agentm/daemon/internal/hookrt"
+)
+
+// The reader on its own, with no git and no vault: test_vault_worktree_guard.py's
+// TheCommandReader. The words themselves were compared with Python's shlex over
+// 200,000 generated lines before that guard was deleted.
+
+func read(t *testing.T, command string) []spawn {
+	t.Helper()
+	r := reader{env: hookrt.Env{Getenv: func(string) string { return "" }}}
+	return r.spawns(command, realPath("/w"))
+}
+
+func one(t *testing.T, command string) spawn {
+	t.Helper()
+	got := read(t, command)
+	if len(got) != 1 {
+		t.Fatalf("%q: %d worktree adds, want one", command, len(got))
+	}
+	return got[0]
+}
+
+func TestWhereGitRunsAndWhatItAdds(t *testing.T) {
+	for command, want := range map[string]spawn{
+		"cd /a && git -C b worktree add --detach ../c HEAD":         {cwd: "/a/b", dest: "/a/c"},
+		"git worktree add -b feature -f --reason r /p main":         {cwd: "/w", dest: "/p"},
+		"git worktree add 2>/dev/null /p":                           {cwd: "/w", dest: "/p"},
+		"git worktree add -- /p":                                    {cwd: "/w", dest: "/p"},
+		"git -C /a \\\n  worktree add -b x \\\n  /p \\\n  main":     {cwd: "/a", dest: "/p"},
+		"git worktree add $'/p'":                                    {cwd: "/w", dest: "/p"},
+		`git worktree add "/p"'/q'\ r`:                              {cwd: "/w", dest: "/p/q r"},
+		"(cd /a && ls) && git worktree add x":                       {cwd: "/w", dest: "/w/x"},
+		"y=$(cd /a && pwd); git worktree add x":                     {cwd: "/w", dest: "/w/x"},
+		"diff <(cd /a && ls) z; git worktree add x":                 {cwd: "/w", dest: "/w/x"},
+		"pushd /a; ls; popd; git worktree add x":                    {cwd: "/w", dest: "/w/x"},
+		"pushd /a; git worktree add x":                              {cwd: "/a", dest: "/a/x"},
+		"cd /b; pushd /a; popd; git worktree add x":                 {cwd: "/b", dest: "/b/x"},
+		"(cd /a && git worktree add x)":                             {cwd: "/a", dest: "/a/x"},
+		`bash -lc "cd /a && git worktree add x"`:                    {cwd: "/a", dest: "/a/x"},
+		"sh -e -c 'cd /a; git worktree add x'":                      {cwd: "/a", dest: "/a/x"},
+		"bash <<'EOF'\ncd /a\ngit worktree add x\nEOF":              {cwd: "/a", dest: "/a/x"},
+		"bash <<-EOF\n\tcd /a\n\tgit worktree add x\n\tEOF\n":       {cwd: "/a", dest: "/a/x"},
+		"eval cd /a '&&' git worktree add x":                        {cwd: "/a", dest: "/a/x"},
+		"timeout 30 env -u FOO nice -n 5 git -C /a worktree add x":  {cwd: "/a", dest: "/a/x"},
+		"if true; then cd /a; fi; git worktree add x":               {cwd: "/a", dest: "/a/x"},
+		"{ cd /a; git worktree add x; }":                            {cwd: "/a", dest: "/a/x"},
+		"export GIT_DIR=/g; git worktree add x":                     {cwd: "/w", dest: "/w/x", gitDir: "/g"},
+		"GIT_DIR=/g; git worktree add x":                            {cwd: "/w", dest: "/w/x"}, // not exported: git does not see it
+		"GIT_DIR=/g git worktree add x":                             {cwd: "/w", dest: "/w/x", gitDir: "/g"},
+		"GIT_DIR=/g git --git-dir=/h worktree add x":                {cwd: "/w", dest: "/w/x", gitDir: "/h"},
+		`cd "$SOMEWHERE_UNSET_189" && git worktree add x`:           {},
+		"cd - && git worktree add x":                                {},
+		"git worktree add `pwd`":                                    {cwd: "/w"},
+		"echo ok # git worktree add y\n/usr/bin/git worktree add x": {cwd: "/w", dest: "/w/x"},
+	} {
+		for _, p := range []*string{&want.cwd, &want.dest, &want.gitDir} {
+			if *p != "" {
+				*p = realPath(*p) // `/w` is `D:\w` on Windows
+			}
+		}
+		if got := one(t, command); got != want {
+			t.Errorf("%q\n got %+v\nwant %+v", command, got, want)
+		}
+	}
+}
+
+func TestWhatIsNotAWorktreeAdd(t *testing.T) {
+	for _, command := range []string{
+		"git worktree list", "git worktree prune", "git worktree remove x", "echo git worktree add x", "git log --grep worktree",
+		"git worktree add 'x", // a quote that never closes: a refusal on a guess would block commands that touch no worktree
+		"git worktree add x\\",
+		`git commit -m $'don\'t document worktree add'`,
+		"bash script.sh worktree add", // a script file is not read
+		"echo '&&' git worktree add x",
+		"cat <<EOF\ngit worktree add x\nEOF",
+		"git worktree add x " + strings.Repeat("y", maxCommand),
+		"bash -c 'bash -c \"bash -c \\\"bash -c \\\\\\\"git worktree add x\\\\\\\"\\\"\"'", // four deep
+	} {
+		if got := read(t, command); len(got) != 0 {
+			t.Errorf("%.60q: %+v, want nothing", command, got)
+		}
+	}
+}
+
+func TestCommentsAndHereDocumentsAreStripped(t *testing.T) {
+	text, bodies := shellText("a # c\nb 'x#y' \"#z\" $# <<-E\n\tbody\n\tE\nd")
+	if want := "a \nb 'x#y' \"#z\" $# << " + fmt.Sprintf(docMark, 0) + "\nd"; text != want {
+		t.Errorf("got  %q\nwant %q", text, want)
+	}
+	if !reflect.DeepEqual(bodies, []string{"\tbody"}) {
+		t.Errorf("bodies %q", bodies)
+	}
+}
+
+func TestAVariableAndAHomeAreExpanded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("GUARD_TEST_DIR", filepath.ToSlash(home))
+	r := reader{env: hookrt.Env{Getenv: func(k string) string { return map[string]string{"HOME": home, "USERPROFILE": home}[k] }}}
+	want := realPath(filepath.Join(home, "w"))
+	for _, raw := range []string{"~/w", "$GUARD_TEST_DIR/w", "${GUARD_TEST_DIR}/w"} {
+		if got := r.resolve("", raw); got != want {
+			t.Errorf("%s: %q, want %q", raw, got, want)
+		}
+		if got := r.spawns("git worktree add "+raw, "/elsewhere"); len(got) != 1 || got[0].dest != want {
+			t.Errorf("git worktree add %s: %+v, want %q", raw, got, want)
+		}
+	}
+	if got := r.spawns("cd && git worktree add w", "/elsewhere"); len(got) != 1 || got[0].dest != want {
+		t.Errorf("after a bare cd: %+v", got)
+	}
+}

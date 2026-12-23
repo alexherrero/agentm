@@ -29,7 +29,7 @@ python3 keeps the prereq surface flat.
 
 Usage:
   python3 merge-settings-fragment.py <settings_json_path> <fragment_json_path>
-                                      [--command <CMD>]
+                                      [--command <CMD>] [--agentmd <PATH>]
 
   --command <CMD>  Rewrite every inner hook's `command` to <CMD> before merging.
                    Used by the `--scope user` installer to absolutize a
@@ -38,6 +38,10 @@ Usage:
                    Dedup uses the rewritten command, so re-running with the same
                    --command is idempotent. (One fragment ships one hook script,
                    so a single override applies to all its event entries.)
+
+  --agentmd <PATH> The installed binary, for a fragment that runs `agentmd hook
+                   <name>`: its command keeps its arguments and gets this path.
+                   Any other fragment is left to --command.
 
 Exit:
   0  merged successfully (or no-op if fragment entries were already present)
@@ -48,6 +52,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -69,6 +75,16 @@ def has_command_match(existing_entries: list, new_command: str) -> bool:
     return False
 
 
+def with_binary(command: str, agentmd: str) -> str:
+    """`agentmd hook x` with the installed binary's path. On Windows the path takes
+    forward slashes, which both Git Bash and PowerShell run unquoted. One that needs
+    quotes (a space in it) runs in Git Bash, the shell Claude Code uses there unless
+    it is missing; PowerShell would want `&` in front, which Git Bash refuses."""
+    if os.name == "nt":
+        agentmd = agentmd.replace("\\", "/")
+    return shlex.quote(agentmd) + command[len("agentmd"):]
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="merge-settings-fragment.py",
@@ -82,6 +98,8 @@ def main(argv: list[str]) -> int:
         help="rewrite every inner hook's `command` to this value before merge "
              "(used by --scope user to absolutize the hook script path)",
     )
+    parser.add_argument("--agentmd", default=None, metavar="PATH",
+                        help="the installed binary, for a fragment that runs `agentmd hook <name>`")
     try:
         args = parser.parse_args(argv[1:])
     except SystemExit:
@@ -141,10 +159,16 @@ def main(argv: list[str]) -> int:
             # fragment ships one hook script, so all event entries point at it).
             # The rewrite happens before the dedup check so re-running with the
             # same --command is idempotent.
-            if command_override is not None:
-                for inner in inner_hooks:
-                    if isinstance(inner, dict) and "command" in inner:
-                        inner["command"] = command_override
+            for inner in inner_hooks:
+                if not isinstance(inner, dict) or "command" not in inner:
+                    continue
+                if str(inner["command"]).startswith("agentmd hook "):
+                    if not args.agentmd:
+                        print("merge-settings-fragment: this fragment runs agentmd; pass --agentmd", file=sys.stderr)
+                        return 1
+                    inner["command"] = with_binary(inner["command"], args.agentmd)
+                elif command_override is not None:
+                    inner["command"] = command_override
             # Use the first inner hook's command as the dedup key.
             first_command = inner_hooks[0].get("command")
             if not isinstance(first_command, str):

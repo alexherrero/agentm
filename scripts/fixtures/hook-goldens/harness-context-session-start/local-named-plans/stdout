@@ -1,0 +1,6 @@
+[agentm] Project state for this repo lives in .harness/:
+Named-plan mode - this repo has more than one active plan:
+  PLAN.md                {{ROOT}}/proj/.harness/PLAN.md
+  PLAN-side.md           {{ROOT}}/proj/.harness/PLAN-side.md
+Active plan (.harness/active-plan -> side): {{ROOT}}/proj/.harness/PLAN-side.md
+Read the plan you own (or the .harness/active-plan one) before /work or /release.

@@ -1,0 +1,6 @@
+{
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "{{ROOT}}/home/.claude/projects/demo/memory/feedback.md"
+  }
+}

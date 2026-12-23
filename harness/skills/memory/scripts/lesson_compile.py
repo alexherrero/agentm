@@ -637,7 +637,7 @@ def own_agy_digest(rows: list) -> bool:
 
 # A script that runs `agy -p` sets AGENTM_AGY_RECALL=off, and agentm's agy
 # plugin then lists the conversation here at SessionStart
-# (adapters/antigravity/agentm_scripted_run.py). On 11-22, 185 of the 206
+# (`agentmd hook scripted-run`). On 11-22, 185 of the 206
 # waiting slices were such calls: cross-model code reviews and prose passes,
 # whose results the calling session already records.
 SCRIPTED_LEDGER = "scripted-agy.jsonl"

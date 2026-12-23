@@ -365,17 +365,6 @@ class TheSurfaceField(unittest.TestCase):
                              surface="cli", history_path=path)
             self.assertNotIn("quixotic", path.read_text(encoding="utf-8"))
 
-    def test_the_two_arms_spell_the_hook_surfaces_the_same_way(self):
-        """`recall.py` names them and the Go side declares the same vocabulary.
-        The scorecard groups on these strings, so a typo would read as a new
-        surface rather than as a mistake."""
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent
-                               / "harness" / "skills" / "memory" / "scripts"))
-        import recall  # noqa: E402
-        go = (Path(__file__).resolve().parent.parent / "daemon" / "internal"
-              / "note" / "surface.go").read_text(encoding="utf-8")
-        self.assertIn(f'SurfaceSessionStart = "{recall.SURFACE_SESSION_START}"', go)
-        self.assertIn(f'SurfaceSubmit       = "{recall.SURFACE_PROMPT_SUBMIT}"', go)
 
 
 if __name__ == "__main__":

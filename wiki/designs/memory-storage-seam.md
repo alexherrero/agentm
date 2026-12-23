@@ -89,7 +89,7 @@ The `.project-mode=local` opt-out is checked first and wins over a synced backen
 
 **Why route via `capabilities.sync`, not `isinstance(backend, VaultBackend)`:** `harness_memory.py` must not import the obsidian-vault plugin (the process-seam import-direction gate forbids it). The `capabilities.sync` flag is the contract; a backend that can't answer its capabilities degrades to device-local.
 
-**Session-start hook co-location:** `harness-context-session-start.sh/.ps1` derives `progress.md` as a sibling of the resolved `PLAN_PATH` (taking `dirname`), so it co-locates with whatever `_harness/` the bridge resolved (vault or device-local). This ensures the locked DC-7 4-line output block fires when both files are present at the vault path.
+**The session hooks have a reader of their own.** Four hooks (`agentmd hook harness-context`, `project-brief`, `compaction-marker` and `compaction-reanchor`) ask where a repository's plans are and which one the session is bound to. They answer it in Go, in `daemon/internal/planstate/`, and not through the bridge, so they run on a machine with no Python. The rules are the bridge's: the same storage settings, the same project layouts, the same meaning of a finished task. `scripts/test_plan_state_differential.py` builds each case once and holds both readers to one answer, and does the same for the opening brief, which Python still prints for crickets' `/open`. A repository's own `progress.md` is read as the sibling of its `PLAN.md`.
 
 ### 4. Vault write protocol (V5-0 concurrency floor)
 
@@ -106,7 +106,7 @@ Key decisions:
 
 The state mode (vault-backed vs. device-local) is an on-host configuration:
 
-- **Device-level:** `state_mode` key in `.agentm-config.json` (set by `install.sh --local-state` or `agentm_config --state-mode`).
+- **Device-level:** `state_mode` key in `.agentm-config.json` (set by `install.sh --local-state`, `agentmd config --set state_mode=local` or `agentm_config.py --state-mode`).
 - **Per-repo override:** `<project>/.harness/.project-mode` marker — higher precedence than the device default.
 - **Neither:** vault-first, guarded by a `ValueError` so a missing/unreachable vault fails loudly.
 
@@ -161,6 +161,50 @@ Writing T1 takes a **separate, explicit seam call**, distinct from `write`, that
 ## Amendment log
 
 This log preserves the decision history from the six retired ADRs. Each entry records the original decision, why-not-the-alternative, re-audit triggers, and any later amendments. Entries appear **newest-first** (most recent at the top), matching the other designs; **0020** (backend-aware harness state) remains the current substantive truth for state routing.
+
+---
+
+### 2026-12-23 — The settings file is changed from Go too
+
+**Decision:** `agentmd config` reads and changes `.agentm-config.json` (task 214): `--get`, `--set`, `--vault-path` and `--unset`. A machine with no Python can now name its vault, choose a backend and set `state_mode`. The code is `daemon/internal/settings/`. `agentm_config.py` stays for its importers, the maintainer scripts and the settings of jobs that need Python.
+
+**Why a second writer:** the two write the same bytes, so either can follow the other. `scripts/test_config_parity.py` runs both over the same starting files and compares the file, its mode, what is printed and the exit code.
+
+**What differs on purpose:** Go does not change a file that is there and is not a JSON object. Python starts it again from nothing, and one misplaced comma loses every setting. Go also refuses an empty `--vault-path`, a link to a file that is not there, and a setting it does not know.
+
+**Re-audit trigger:** `agentm_config.py` has no caller left, and can go.
+
+---
+
+### 2026-12-23 — The vault is not offered setup
+
+**Decision:** A session that starts in the vault, or in a repository kept inside it, is no longer told "New project — I haven't configured this repo". Both readers ask it: `planstate` in Go and `project_config.py should-nudge`. The vault keeps itself in git, so it looked like a repository nobody had set up, and the harness re-audit (task 237) counted the offer made there 19 times.
+
+**Why the vault's path and not a marker file:** `.agentm-no-register` already silences one folder, but each vault would need its own, put there by hand.
+
+**Re-audit trigger:** a project's code is kept inside the vault and should be set up.
+
+---
+
+### 2026-12-22 — The opening brief reads the same way, and Python keeps its copy
+
+**Decision:** `agentmd hook project-brief` prints where a project and its task stand (task 214), over the same reader in `daemon/internal/planstate/`. `scripts/project_brief.py` stays, without the part only the hook used, because crickets' `/open` runs it for the project it opens.
+
+**Why not one copy:** crickets is outside task 214, and its bridge finds the script by name. `scripts/test_plan_state_differential.py` holds the two to the same bytes over every case it builds.
+
+**Re-audit trigger:** crickets' `/open` asks `agentmd` for the brief, which leaves the Python copy with no caller.
+
+---
+
+### 2026-12-22 — The session hooks read plan state in Go, beside the bridge
+
+**Decision:** The three hooks that keep a session on its plan moved into `agentmd` (task 214), and with them a reader of plan state in `daemon/internal/planstate/`. It answers what `list-plans`, `resolve-active-plan`, `append-progress` and `project_config.py should-nudge` answer for a repository. The bridge keeps those verbs for the commands that plan and do the work.
+
+**Why a second reader and not a call to the bridge:** the hooks must run on a machine with no Python. Two readers can drift, so `scripts/test_plan_state_differential.py` runs both over the same built cases and compares which plans are open, which one is bound, whether setup is offered, and which log is written.
+
+**What differs on purpose:** Go finds the vault from the config alone, so it needs no storage plugin installed. It runs git only in a repository. The compaction marker reads its log inside the vault's lock and keeps the log's line endings.
+
+**Re-audit triggers:** a third storage backend is named in the config, since Go knows `vault` and `device-local` and says nothing for any other; the bridge's rules for layouts, bindings or finished tasks change, which the comparison catches only for the cases it builds.
 
 ---
 

@@ -340,7 +340,7 @@ class TestTheDecayCurve(unittest.TestCase):
         fm = _fm(created="2020-01-01")
         rel = "memory/insight/some-note.md"
         compute_decay_score(self.vault, "some-note", fm, rel, now="2026-01-01")
-        sidecar = self.vault / LIFECYCLE_SIDECAR_NAME
+        sidecar = lifecycle.vault_layout.sidecar_path(self.vault, LIFECYCLE_SIDECAR_NAME)
         self.assertFalse(sidecar.exists())
 
 
@@ -375,7 +375,7 @@ class TestAccessDrivenReset(unittest.TestCase):
         fm = _fm(kind="failure-incident", created="2020-01-01")
         rel = "memory/diag/incident-a.md"
         record_recall_access(self.vault, "incident-a", fm, rel, today="2026-06-01")
-        sidecar = self.vault / LIFECYCLE_SIDECAR_NAME
+        sidecar = lifecycle.vault_layout.sidecar_path(self.vault, LIFECYCLE_SIDECAR_NAME)
         self.assertFalse(sidecar.exists())
 
     def test_non_recall_file_touch_does_not_reset_the_clock(self):
@@ -401,7 +401,7 @@ class TestAccessDrivenReset(unittest.TestCase):
         )
         # Still decayed exactly as if nothing had touched the file at all —
         # no sidecar entry was ever created by the raw read.
-        sidecar = self.vault / LIFECYCLE_SIDECAR_NAME
+        sidecar = lifecycle.vault_layout.sidecar_path(self.vault, LIFECYCLE_SIDECAR_NAME)
         self.assertFalse(sidecar.exists())
         # At the floor, which is what "still decayed, never reset" reads as on
         # the one curve — a reset would read 1.0.

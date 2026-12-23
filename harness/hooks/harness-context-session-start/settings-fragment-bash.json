@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/harness-context-session-start/harness-context-session-start.sh",
+            "command": "agentmd hook harness-context",
             "timeout": 5
           }
         ]

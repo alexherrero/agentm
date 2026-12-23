@@ -13,8 +13,10 @@ The release package carries it as `claude/`, and an installed machine adds
 `~/.local/share/agentm/current/claude` as the marketplace, so pointing `current`
 at another release moves hooks, skills and engine together.
 
-The plugin holds no engine code: its hooks and skills find the engine with
-hooks/lib/locate-agentm.sh. `<out>/agentm` has the layout of an install prefix
+The plugin holds no engine code. Every hook's fragment says `agentmd hook <name>`,
+which runs the release's own binary (AGENTMD below), and one that says anything else
+is an error; the skills find the engine with hooks/lib/locate-agentm.sh.
+`<out>/agentm` has the layout of an install prefix
 (hooks/, skills/), which is what emit_agy_hooks.py reads to build the
 Antigravity plugin.
 
@@ -27,6 +29,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -38,6 +42,15 @@ DESCRIPTION = "agentm: memory recall and capture hooks, and the memory, console 
 OWNER = {"name": "alexherrero", "url": "https://github.com/alexherrero/agentm"}
 # Directories whose children are skills (a directory with a SKILL.md).
 SKILL_ROOTS = ("harness/skills", "adapters/claude-code/skills")
+# What a fragment's `agentmd` becomes in a release: the binary of the tree the
+# engine is found in, by the same one lookup (hosts run a hook with a shell). As
+# with hooks/lib/locate-agentm.sh, no agentm is a quiet skip, and a wrong
+# AGENTM_HOME is an error the host shows, never a fall-back to `current`.
+AGENTMD = (
+    'agentmd="${AGENTM_HOME:-$HOME/.local/share/agentm/current}/bin/agentmd"; '
+    '[ -x "$agentmd" ] || { [ -n "$AGENTM_HOME" ] || exit 0; '
+    'echo "agentm: AGENTM_HOME is set to $AGENTM_HOME, which has no bin/agentmd" >&2; exit 1; }; '
+    '"$agentmd"')
 
 
 class BuildError(Exception):
@@ -48,22 +61,27 @@ def hook_dirs(repo: Path) -> list[Path]:
     return sorted(p for p in (repo / "harness" / "hooks").iterdir() if p.is_dir() and p.name != "lib")
 
 
-def hooks_json(repo: Path) -> dict:
+def command(d: Path, said: str, agentmd: str = AGENTMD) -> str:
+    if not re.fullmatch(r"agentmd hook [a-z-]+", said):
+        raise BuildError(f"{d.name}: runs {said!r}, not `agentmd hook <name>`")
+    return agentmd + said[len("agentmd"):]
+
+
+def hooks_json(repo: Path, agentmd: str = AGENTMD) -> dict:
     """Every settings fragment's entries, each event's in hook-name order, with
-    the command naming the script inside the plugin."""
+    the command naming the release's binary."""
     events: dict[str, list] = {}
     for d in hook_dirs(repo):
         fragment = d / "settings-fragment-bash.json"
-        if not (d / f"{d.name}.sh").is_file() or not fragment.is_file():
-            raise BuildError(f"{d.name}: needs {d.name}.sh and settings-fragment-bash.json")
+        if not fragment.is_file():
+            raise BuildError(f"{d.name}: needs settings-fragment-bash.json")
         try:
             entries = json.loads(fragment.read_text(encoding="utf-8"))["hooks"]
         except (ValueError, KeyError) as e:
             raise BuildError(f"{d.name}: settings-fragment-bash.json: {e!r}")
         for event, groups in entries.items():
             for group in groups:
-                hooks = [dict(h, command=f'bash "${{CLAUDE_PLUGIN_ROOT}}/hooks/{d.name}/{d.name}.sh"')
-                         for h in group["hooks"]]
+                hooks = [dict(h, command=command(d, h["command"], agentmd)) for h in group["hooks"]]
                 events.setdefault(event, []).append(dict(group, hooks=hooks))
     return {"hooks": events}
 
@@ -83,7 +101,7 @@ def _copy_tree(repo: Path, src: Path, dest: Path, only: Optional[frozenset], ski
             shutil.copy2(p, dest / rel)
 
 
-def build(repo: Path, out: Path, version: str, only: Optional[frozenset] = None) -> None:
+def build(repo: Path, out: Path, version: str, only: Optional[frozenset] = None, agentmd: str = AGENTMD) -> None:
     """`only` names the repository files that may go in (a release's list);
     without it, whatever is in the source directories does."""
     plugin = out / NAME
@@ -98,7 +116,7 @@ def build(repo: Path, out: Path, version: str, only: Optional[frozenset] = None)
     })
     hooks = repo / "harness" / "hooks"
     _copy_tree(repo, hooks, plugin / "hooks", only)
-    _write_json(plugin / "hooks" / "hooks.json", hooks_json(repo))
+    _write_json(plugin / "hooks" / "hooks.json", hooks_json(repo, agentmd))
     for root in SKILL_ROOTS:
         for src in sorted((repo / root).iterdir()):
             if (src / "SKILL.md").is_file():
@@ -109,9 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--agentmd", metavar="PATH", help="the binary the hooks run, for a dev session: "
+                    "a working copy has none at bin/agentmd (default: the release's own)")
     args = ap.parse_args(argv)
     try:
-        build(REPO, Path(args.out), args.version)
+        build(REPO, Path(args.out), args.version, agentmd=shlex.quote(args.agentmd) if args.agentmd else AGENTMD)
     except (BuildError, OSError) as e:
         print(f"build_claude_plugin: {e}", file=sys.stderr)
         return 1

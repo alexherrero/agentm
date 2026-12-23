@@ -7,7 +7,7 @@ Run from a copy outside any checkout, with the built files and install.sh:
 
 It serves DIR as a release, installs it into a fresh HOME through
 `install.sh --release`, and then, against a scratch vault: runs every hook the
-Claude plugin registers, one `agentm-runner.sh run`, and a capture, search and
+Claude plugin registers, imports the Python engine, runs one `agentm-runner.sh run`, and a capture, search and
 recall round trip through the installed daemon on a port of its own. Last,
 `agentm-update --uninstall --purge` must leave nothing of agentm's in HOME but
 the memory folder, and the vault as it was. One PASS or FAIL line each; exit 1
@@ -183,7 +183,7 @@ class Run:
             for command in (h["command"] for g in groups for h in g["hooks"]):
                 n += 1
                 r = self.run_hook(event, command)
-                name = re.search(r"hooks/([\w-]+)/", command).group(1)
+                name = (re.search(r"hooks/([\w-]+)/", command) or re.search(r"agentmd\" hook ([\w-]+)", command)).group(1)
                 # 2 refuses the call, which is the worktree guard's answer here.
                 want = 2 if name == "vault-worktree-guard" else 0
                 said = f"exit {r.returncode}\n{r.stdout}\n{r.stderr}"
@@ -194,14 +194,14 @@ class Run:
                 did = {
                     "compaction-marker": lambda: "compaction event" in (self.project / ".harness" / "progress.md").read_text(),
                     "compaction-reanchor": lambda: "resumed from a **compaction**" in r.stdout,
-                    "harness-context-session-start": lambda: "plan block left to project-brief" in r.stderr,
-                    "memory-automemory-note": lambda: any(
+                    "harness-context": lambda: "plan block left to project-brief" in r.stderr,
+                    "automemory-note": lambda: any(
                         "n.md" in p.read_text(encoding="utf-8", errors="replace")
                         for p in (self.home / ".local" / "state" / "agentm").rglob("*.jsonl")),
-                    "memory-recall-prompt-submit": lambda: CANARY in r.stdout,
-                    "memory-recall-session-start": lambda: PINNED in r.stdout,
-                    "memory-reflect-stop": lambda: any((self.memory / "memory" / "episodic").glob("**/*.md")),
-                    "project-brief-session-start": lambda: "PLAN.md" in r.stdout,
+                    "prompt-submit": lambda: CANARY in r.stdout,
+                    "session-start": lambda: PINNED in r.stdout,
+                    "reflect-stop": lambda: any((self.memory / "memory" / "episodic").glob("**/*.md")),
+                    "project-brief": lambda: "PLAN.md" in r.stdout,
                     "vault-worktree-guard": lambda: "vault" in r.stderr.lower(),
                     "verify-dispatch": lambda: "verified" in r.stdout,
                 }[name]
@@ -243,6 +243,12 @@ class Run:
         self.check("  a second cycle runs none of them again",
                    again.returncode == 0 and len(before) == 4 and runs() == before and not seen.exists()
                    and (state / "last-cycle.json").read_text() != cycle, again.stdout + again.stderr)
+
+    def engine(self) -> None:
+        """No hook or install runs the Python in the package: the skills, the jobs
+        and crickets do, so a module that is missing shows nowhere else here."""
+        r = self.sh(["python3", "-c", "import harness_memory, project_brief, runner.cli"], PYTHONPATH=str(self.current / "scripts"))
+        self.check("the engine crickets and the skills call imports", r.returncode == 0, r.stdout + r.stderr)
 
     # ── the daemon ───────────────────────────────────────────────────────────
 
@@ -313,7 +319,8 @@ class Run:
                 break
             time.sleep(1)
         self.check("search finds it", CANARY in found, found + r.stderr)
-        command = f'bash "${{CLAUDE_PLUGIN_ROOT}}/hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh"'
+        events = json.loads((self.current / "claude" / "agentm" / "hooks" / "hooks.json").read_text())["hooks"]
+        command = events["UserPromptSubmit"][0]["hooks"][0]["command"]
         r = self.run_hook("UserPromptSubmit", command)
         self.check("recall hands it to a prompt", CANARY in r.stdout, r.stdout + r.stderr)
 
@@ -337,6 +344,7 @@ def main() -> int:
         if not run.failures:
             run.configure()
             run.daemon()
+            run.engine()
             if not args.no_yaml:
                 run.runner()
             run.uninstall()

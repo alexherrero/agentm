@@ -1,0 +1,4 @@
+[agentm] Project state for this repo lives in .harness/:
+  PLAN.md:     {{ROOT}}/proj/.harness/PLAN.md
+  progress.md: {{ROOT}}/proj/.harness/progress.md
+Read PLAN.md before answering plan-status questions or running /work or /release.

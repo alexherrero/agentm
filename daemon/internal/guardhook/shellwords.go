@@ -1,0 +1,604 @@
+package guardhook
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/alexherrero/agentm/daemon/internal/hookrt"
+)
+
+// Reading a command line the way bash would, far enough to find each `git
+// worktree add` in it and where it runs: through `cd` and `pushd` (undone at
+// the end of a subshell or `$(…)`), `-C`, `--git-dir`, `GIT_DIR=` and `export`,
+// line continuations, `bash -c` and `-lc`, `eval`, and a here-document fed to a
+// shell. A path built from a variable the hook cannot see, quoting it cannot
+// follow, or a script file that runs git itself gets past it.
+
+// maxCommand: past this many characters the command is not read, and the call
+// is allowed.
+const maxCommand = 100_000
+
+// maxDepth is how many shells or evals inside one another are read.
+const maxDepth = 3
+
+const (
+	punctuation = "();<>|&\n"
+	quotedMark  = "\x01"
+	docMark     = "__vault_worktree_guard_heredoc_%d__"
+)
+
+func set(words ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range words {
+		m[w] = true
+	}
+	return m
+}
+
+var (
+	// git's global options that take their value as the next word.
+	gitOptsWithValue = set("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source")
+	// The add verb's.
+	addOptsWithValue = set("-b", "-B", "--reason")
+	// Words that run the command after them, each with its options that take a
+	// value: `env GIT_DIR=x git …`, `command git …`.
+	prefixCommands = map[string]map[string]bool{
+		"env":     set("-u", "-C", "-S"),
+		"command": nil,
+		"exec":    nil,
+		"nohup":   nil,
+		"builtin": nil,
+		"sudo":    set("-u", "-g", "-C", "-D", "-h", "-p", "-U"),
+		"nice":    set("-n"),
+		"xargs":   set("-n", "-I", "-L", "-P", "-d", "-s", "-E", "-a"),
+		"timeout": set("-s", "-k"),
+	}
+	// Shell words that come before a command without being one.
+	keywords = set("{", "}", "!", "if", "then", "elif", "else", "while", "until", "do", "time")
+	shells   = set("bash", "sh", "zsh", "dash", "ksh")
+	cdOpts   = set("-L", "-P", "-e", "-@", "--")
+
+	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	heredoc    = regexp.MustCompile(`^<<(-)?[ \t]*(?:'([A-Za-z0-9_.-]+)'|"([A-Za-z0-9_.-]+)"|([A-Za-z0-9_.-]+))`)
+	docMarkRE  = regexp.MustCompile(`^__vault_worktree_guard_heredoc_(\d+)__$`)
+	ansiEscape = regexp.MustCompile("[\\\\\"$`]")
+	variable   = regexp.MustCompile(`\$(?:[A-Za-z0-9_]+|\{[^}]*\})`)
+)
+
+// spawn is one `worktree add` found in a command line. "" is not known.
+type spawn struct {
+	cwd    string // where git runs, after `cd` and `-C`
+	gitDir string // from `--git-dir` or `GIT_DIR=`
+	dest   string // the new worktree's path
+}
+
+// shellText is the command as the shell's parser sees it, and its here-document
+// bodies. The word splitter then reads it as bash does:
+//
+//   - A backslash before a newline, outside single quotes, goes with the newline.
+//   - `$'…'` becomes an ordinary double-quoted word.
+//   - A `#` starts a comment only at the start of a word and outside quotes.
+//   - A quoted word made only of shell punctuation, such as `'&&'`, gets a marker
+//     inside its quotes, or it would read as the operator.
+//   - A here-document's body leaves the text, with a marker in place of its
+//     delimiter. A body is text, not commands, unless it is fed to a shell.
+func shellText(command string) (string, []string) {
+	type doc struct {
+		word  string
+		dash  bool
+		index int
+	}
+	var out []byte
+	var bodies []string
+	var pending []doc
+	var quote byte
+	opened := 0 // where the open quote's text starts in out
+	prev := byte('\n')
+	closeQuote := func() {
+		quote = 0
+		if inner := string(out[opened : len(out)-1]); isPunctuation(inner) {
+			out = append(out[:opened], quotedMark+inner+string(out[len(out)-1])...)
+		}
+	}
+	n := len(command)
+	for i := 0; i < n; {
+		ch := command[i]
+		switch {
+		case quote == '\'':
+			out = append(out, ch)
+			if ch == '\'' {
+				closeQuote()
+			}
+			prev, i = ch, i+1
+		case ch == '\\' && i+1 < n:
+			if command[i+1] == '\n' {
+				i += 2 // a line continuation
+				continue
+			}
+			out = append(out, command[i:i+2]...)
+			prev, i = command[i+1], i+2
+		case quote == '"':
+			out = append(out, ch)
+			if ch == '"' {
+				closeQuote()
+			}
+			prev, i = ch, i+1
+		case strings.HasPrefix(command[i:], "$'"):
+			var text []byte
+			j := i + 2
+			for ; j < n && command[j] != '\''; j++ {
+				if command[j] == '\\' && j+1 < n {
+					j++
+				}
+				text = append(text, command[j])
+			}
+			out = append(out, `"`+ansiEscape.ReplaceAllString(string(text), `\$0`)+`"`...)
+			prev, i = '"', j+1
+		case ch == '\'' || ch == '"':
+			quote = ch
+			out = append(out, ch)
+			opened = len(out)
+			prev, i = ch, i+1
+		case ch == '#' && strings.IndexByte(" \t\n;&|()", prev) >= 0:
+			if j := strings.IndexByte(command[i:], '\n'); j >= 0 {
+				i += j
+			} else {
+				i = n
+			}
+		case ch == '\n' && len(pending) > 0:
+			out = append(out, '\n')
+			i++
+			for _, d := range pending {
+				var lines []string
+				for i < n {
+					line := command[i:]
+					if j := strings.IndexByte(line, '\n'); j >= 0 {
+						line = line[:j]
+						i += j + 1
+					} else {
+						i = n
+					}
+					last := line
+					if d.dash {
+						last = strings.TrimLeft(line, "\t")
+					}
+					if last == d.word {
+						break
+					}
+					lines = append(lines, line)
+				}
+				bodies[d.index] = strings.Join(lines, "\n")
+			}
+			pending = nil
+			prev = '\n'
+		default:
+			if strings.HasPrefix(command[i:], "<<") && !strings.HasPrefix(command[i:], "<<<") {
+				if m := heredoc.FindStringSubmatch(command[i:]); m != nil {
+					pending = append(pending, doc{word: m[2] + m[3] + m[4], dash: m[1] != "", index: len(bodies)})
+					out = append(out, "<< "+fmt.Sprintf(docMark, len(bodies))...)
+					bodies = append(bodies, "")
+					i += len(m[0])
+					prev = command[i-1]
+					continue
+				}
+			}
+			out = append(out, ch)
+			prev, i = ch, i+1
+		}
+	}
+	return string(out), bodies
+}
+
+func isPunctuation(word string) bool {
+	return word != "" && strings.Trim(word, punctuation) == ""
+}
+
+var errQuoting = errors.New("quoting the hook cannot follow")
+
+// shellWords splits the text into words and runs of punctuation, as Python's
+// shlex does in POSIX mode with these punctuation characters: quotes are taken
+// off, and a newline is an operator.
+func shellWords(text string) ([]string, error) {
+	const none, word, operator = ' ', 'a', 'c' // the other states are a quote and a backslash
+	var words []string
+	var token []byte
+	quoted := false
+	state, before := byte(none), byte(word)
+	emit := func() {
+		if len(token) > 0 || quoted {
+			words = append(words, string(token))
+		}
+		token, quoted, state = nil, false, none
+	}
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		blank := c == ' ' || c == '\t' || c == '\r'
+		operates := strings.IndexByte(punctuation, c) >= 0
+		if state == operator && !operates {
+			emit()
+			if blank {
+				continue
+			}
+		}
+		if state == word && (blank || operates) {
+			emit()
+		}
+		switch state {
+		case none:
+			switch {
+			case blank:
+			case c == '\\':
+				before, state = word, c
+			case c == '\'' || c == '"':
+				quoted, state = true, c
+			case operates:
+				token, state = append(token, c), operator
+			default:
+				token, state = append(token, c), word
+			}
+		case '\'', '"':
+			switch {
+			case c == state:
+				state = word
+			case c == '\\' && state == '"':
+				before, state = '"', c
+			default:
+				token = append(token, c)
+			}
+		case '\\':
+			// In double quotes only the quote and the backslash can be escaped.
+			if before == '"' && c != '\\' && c != '"' {
+				token = append(token, '\\')
+			}
+			token, state = append(token, c), before
+		case word:
+			switch c {
+			case '\'', '"':
+				quoted, state = true, c
+			case '\\':
+				before, state = word, c
+			default:
+				token = append(token, c)
+			}
+		case operator:
+			token = append(token, c)
+		}
+	}
+	if state == '\'' || state == '"' || state == '\\' {
+		return nil, errQuoting
+	}
+	emit()
+	return words, nil
+}
+
+// step is one thing a command line does: open or close a subshell, or run a
+// simple command, with the here-documents fed to it.
+type step struct {
+	open, shut bool
+	words      []string
+	docs       []int
+}
+
+// steps groups the words. A `cd` inside a subshell, a command substitution or a
+// process substitution does not move the commands after it.
+func steps(words []string) []step {
+	var out []step
+	var cur step
+	flush := func() {
+		if len(cur.words) > 0 {
+			out = append(out, cur)
+		}
+		cur = step{}
+	}
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		switch {
+		case !isPunctuation(w):
+			cur.words = append(cur.words, w)
+		case strings.ContainsAny(w, "()"):
+			flush()
+			for _, c := range w {
+				switch c {
+				case '(':
+					out = append(out, step{open: true})
+				case ')':
+					out = append(out, step{shut: true})
+				}
+			}
+		case strings.ContainsAny(w, "<>"):
+			// A redirection: its target goes, and a file descriptor number
+			// written just before it (`2>&1`).
+			if n := len(cur.words); n > 0 && isNumber(cur.words[n-1]) {
+				cur.words = cur.words[:n-1]
+			}
+			i++
+			if i < len(words) && strings.HasPrefix(w, "<<") {
+				if m := docMarkRE.FindStringSubmatch(words[i]); m != nil {
+					if index, err := strconv.Atoi(m[1]); err == nil {
+						cur.docs = append(cur.docs, index)
+					}
+				}
+			}
+		default:
+			flush()
+		}
+	}
+	flush()
+	return out
+}
+
+func isNumber(w string) bool { return w != "" && strings.Trim(w, "0123456789") == "" }
+
+// baseName is what follows a command's last slash.
+func baseName(w string) string {
+	cut := "/"
+	if filepath.Separator == '\\' {
+		cut = `/\`
+	}
+	return w[strings.LastIndexAny(w, cut)+1:]
+}
+
+// reader reads command lines for one hook run.
+type reader struct{ env hookrt.Env }
+
+// resolve is a path as the command wrote it, from base, with links followed; ""
+// when it holds something the hook cannot see.
+func (r reader) resolve(base, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	p := expandVars(r.expandUser(raw))
+	if strings.ContainsAny(p, "$`") {
+		return ""
+	}
+	if base == "" && !filepath.IsAbs(p) {
+		return ""
+	}
+	return realPath(joined(base, p))
+}
+
+func (r reader) expandUser(p string) string {
+	if !strings.HasPrefix(p, "~") {
+		return p
+	}
+	end := strings.IndexAny(p, "/"+string(filepath.Separator))
+	if end < 0 {
+		end = len(p)
+	}
+	home := r.env.Home()
+	if end > 1 { // `~name`
+		u, err := user.Lookup(p[1:end])
+		if err != nil {
+			return p
+		}
+		home = u.HomeDir
+	}
+	if home == "" {
+		return p
+	}
+	if out := strings.TrimRight(home, "/") + p[end:]; out != "" {
+		return out
+	}
+	return "/"
+}
+
+// expandVars leaves a variable that is not set as it was written. It asks the
+// process, whose environment the hook's is, because Env cannot tell unset from empty.
+func expandVars(p string) string {
+	return variable.ReplaceAllStringFunc(p, func(ref string) string {
+		name := ref[1:]
+		if strings.HasPrefix(name, "{") {
+			name = name[1 : len(name)-1]
+		}
+		if v, ok := os.LookupEnv(name); ok {
+			return v
+		}
+		return ref
+	})
+}
+
+// stripPrefix takes off keywords, assignments and the words that run another
+// command, and gives the assignments and what is left.
+func stripPrefix(words []string) (map[string]string, []string) {
+	env := map[string]string{}
+	i := 0
+	for i < len(words) {
+		w := words[i]
+		if keywords[w] {
+			i++
+			continue
+		}
+		if assignment.MatchString(w) {
+			name, value, _ := strings.Cut(w, "=")
+			env[name] = value
+			i++
+			continue
+		}
+		base := baseName(w)
+		takesValue, ok := prefixCommands[base]
+		if !ok {
+			break
+		}
+		i++
+		for i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "-" {
+			if takesValue[words[i]] {
+				i++
+			}
+			i++
+		}
+		if base == "timeout" {
+			i++ // the duration
+		}
+	}
+	return env, words[min(i, len(words)):]
+}
+
+func (r reader) cd(cwd string, args []string) string {
+	for _, a := range args {
+		switch {
+		case cdOpts[a]:
+		case a == "-":
+			return ""
+		default:
+			return r.resolve(cwd, a)
+		}
+	}
+	return r.resolve("", "~")
+}
+
+// dashC is the script a shell is told to run with `-c` (or `-lc`, `-ec` …).
+func dashC(words []string) (string, bool) {
+	for i := 1; i < len(words); i++ {
+		w := words[i]
+		switch {
+		case w == "--" || !strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "+"):
+			return "", false // a script file, which the hook does not read
+		case w == "-o" || w == "+o" || w == "-O" || w == "+O":
+			i++
+		case !strings.HasPrefix(w, "--") && strings.Contains(w[1:], "c"):
+			if i+1 < len(words) {
+				return words[i+1], true
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// gitSpawn reads one git command, and answers when it is a `worktree add`.
+func (r reader) gitSpawn(words []string, cwd string, env map[string]string) (spawn, bool) {
+	gitDir := env["GIT_DIR"]
+	i := 1
+	for i < len(words) && strings.HasPrefix(words[i], "-") {
+		w := words[i]
+		more := i+1 < len(words)
+		switch {
+		case w == "-C" && more:
+			cwd = r.resolve(cwd, words[i+1])
+		case w == "--git-dir" && more:
+			gitDir = words[i+1]
+		case strings.HasPrefix(w, "--git-dir="):
+			gitDir = strings.TrimPrefix(w, "--git-dir=")
+		}
+		if gitOptsWithValue[w] {
+			i++
+		}
+		i++
+	}
+	if i >= len(words) || words[i] != "worktree" {
+		return spawn{}, false
+	}
+	i++
+	for i < len(words) && strings.HasPrefix(words[i], "-") {
+		i++
+	}
+	if i >= len(words) || words[i] != "add" {
+		return spawn{}, false
+	}
+	dest := ""
+	for i++; i < len(words); i++ {
+		a := words[i]
+		if a == "--" {
+			if i+1 < len(words) {
+				dest = words[i+1]
+			}
+			break
+		}
+		if addOptsWithValue[a] {
+			i++
+			continue
+		}
+		if !strings.HasPrefix(a, "-") {
+			dest = a
+			break
+		}
+	}
+	return spawn{cwd: cwd, gitDir: r.resolve(cwd, gitDir), dest: r.resolve(cwd, dest)}, true
+}
+
+// spawns is every `worktree add` the command line would run, with where it runs.
+func (r reader) spawns(command, cwd string) []spawn { return r.read(command, cwd, 0, nil) }
+
+func (r reader) read(command, cwd string, depth int, env map[string]string) []spawn {
+	if utf8.RuneCountInString(command) > maxCommand {
+		return nil
+	}
+	text, bodies := shellText(command)
+	words, err := shellWords(text)
+	if err != nil {
+		// bash may reject the line too, and a refusal on a guess would block
+		// commands that never touch a worktree.
+		return nil
+	}
+	exported := map[string]string{}
+	for k, v := range env {
+		exported[k] = v
+	}
+	var saved, dirs []string
+	var found []spawn
+	for _, s := range steps(words) {
+		if s.open {
+			saved = append(saved, cwd)
+			continue
+		}
+		if s.shut {
+			if n := len(saved); n > 0 {
+				cwd, saved = saved[n-1], saved[:n-1]
+			}
+			continue
+		}
+		here, words := stripPrefix(s.words)
+		if len(words) == 0 {
+			continue
+		}
+		for k, v := range exported {
+			if _, set := here[k]; !set {
+				here[k] = v
+			}
+		}
+		head := baseName(words[0])
+		switch {
+		case head == "export":
+			for _, w := range words[1:] {
+				if assignment.MatchString(w) {
+					name, value, _ := strings.Cut(w, "=")
+					exported[name] = value
+				}
+			}
+		case head == "cd":
+			cwd = r.cd(cwd, words[1:])
+		case head == "pushd":
+			dirs = append(dirs, cwd)
+			cwd = r.cd(cwd, words[1:])
+		case head == "popd":
+			if n := len(dirs); n > 0 {
+				cwd, dirs = dirs[n-1], dirs[:n-1]
+			}
+		case head == "git":
+			if f, ok := r.gitSpawn(words, cwd, here); ok {
+				found = append(found, f)
+			}
+		case depth < maxDepth && head == "eval":
+			script := strings.ReplaceAll(strings.Join(words[1:], " "), quotedMark, "")
+			found = append(found, r.read(script, cwd, depth+1, here)...)
+		case depth < maxDepth && shells[head]:
+			if script, ok := dashC(words); ok {
+				found = append(found, r.read(script, cwd, depth+1, here)...)
+				continue
+			}
+			for _, index := range s.docs { // `bash <<EOF`: the here-document is the script
+				if index < len(bodies) {
+					found = append(found, r.read(bodies[index], cwd, depth+1, here)...)
+				}
+			}
+		}
+	}
+	return found
+}

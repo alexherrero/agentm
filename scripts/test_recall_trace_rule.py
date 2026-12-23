@@ -38,6 +38,11 @@ TIME_QUESTION = "what did we decide last week"
 NAMING_QUESTION = "how do we name plans"
 
 
+def admits(prompt: str) -> bool:
+    """The rule both arms are handed: a prompt that bounds a date admits traces."""
+    return recall._extract_temporal_bound(prompt) is not None
+
+
 class TheExtractorDrawsTheLine(unittest.TestCase):
     """The rule reuses `_extract_temporal_bound` rather than writing a second
     'is this a time question' test. Two heuristics for one question drift."""
@@ -48,14 +53,14 @@ class TheExtractorDrawsTheLine(unittest.TestCase):
                        "what did I work on in June",
                        "anything since 2026-08-01"):
             with self.subTest(prompt=prompt):
-                self.assertTrue(recall.prompt_admits_traces(prompt))
+                self.assertTrue(admits(prompt))
 
     def test_a_naming_question_does_not(self):
         for prompt in ("how do we name plans",
                        "what is our commit-message convention",
                        "where does a new capture go"):
             with self.subTest(prompt=prompt):
-                self.assertFalse(recall.prompt_admits_traces(prompt))
+                self.assertFalse(admits(prompt))
 
     def test_asking_for_a_date_is_not_supplying_one(self):
         """`when did I decide X` bounds nothing — it asks for a date rather
@@ -67,7 +72,7 @@ class TheExtractorDrawsTheLine(unittest.TestCase):
                        "how long has it been since my last release",
                        "the last time we shipped"):
             with self.subTest(prompt=prompt):
-                self.assertFalse(recall.prompt_admits_traces(prompt))
+                self.assertFalse(admits(prompt))
 
 
 class _Corpus(unittest.TestCase):
@@ -98,7 +103,7 @@ class TheInProcessArm(_Corpus):
     def _paths(self, prompt: str) -> list:
         rows = recall.query(
             vault=self.vault, query_text=prompt, k=5,
-            admit_traces=recall.prompt_admits_traces(prompt),
+            admit_traces=admits(prompt),
             deadline=time.monotonic() + 60, stderr=io.StringIO())
         return [r["path"] for r in rows]
 
@@ -129,7 +134,7 @@ class TheDaemonArm(_Corpus):
         with mock.patch.object(recall.subprocess, "run", return_value=done):
             rows = recall._daemon_search(
                 vault=self.vault, query_text=prompt, k=5, drops=drops,
-                admit_traces=recall.prompt_admits_traces(prompt))
+                admit_traces=admits(prompt))
         return [r["path"] for r in (rows or [])], drops
 
     def test_a_time_question_admits_the_trace(self):

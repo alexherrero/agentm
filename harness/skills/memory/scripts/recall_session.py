@@ -10,7 +10,7 @@ directory, so the next prompt can leave them out.
 
 The record is the session's, and it describes the conversation: when the
 conversation's context is discarded (a compaction, a `/clear`, a new start) what
-the notes said is gone, so the SessionStart hook resets it.
+the notes said is gone, so `agentmd hook session-start` deletes the record.
 
 Every function fails open. A session id of `None` or an unwritable state
 directory means "nothing recorded", which is recall exactly as it was.
@@ -32,10 +32,6 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import engine_state  # noqa: E402
-
-# SessionStart's `source` values that mean the model's context starts fresh.
-# `resume` keeps the conversation, so it keeps the record.
-RESET_SOURCES = frozenset({"startup", "clear", "compact"})
 
 # A record untouched this long belongs to a session that is not coming back.
 _STALE_SECONDS = 14 * 24 * 3600
@@ -79,16 +75,6 @@ def remember(session_id: str | None, paths) -> None:
         tmp.write_text(json.dumps({"paths": merged}), encoding="utf-8")
         os.replace(tmp, f)
         _prune()
-    except OSError:
-        pass
-
-
-def reset(session_id: str | None) -> None:
-    """Forget what the session has been sent."""
-    if not session_id:
-        return
-    try:
-        _file(session_id).unlink()
     except OSError:
         pass
 

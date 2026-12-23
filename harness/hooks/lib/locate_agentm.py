@@ -1,9 +1,8 @@
-#!/usr/bin/env python3
 """Find the agentm tree that runtime code should use: the Python twin of
 locate-agentm.sh, which states the rule and its reasons. Held to the same cases
 by scripts/test_locate_agentm.py. Stdlib only; Python 3.8+.
 
-    python3 locate_agentm.py      prints the path; exits 0, 1 or 2 as the sh twin
+Run as a script it prints the path, and exits 0, 1 or 2 as the sh twin.
 """
 from __future__ import annotations
 

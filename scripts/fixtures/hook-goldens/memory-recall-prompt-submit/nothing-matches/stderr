@@ -1,0 +1,1 @@
+[memory-recall-prompt-submit] Loaded 0 relevant entries: (none) (engine: daemon, {{MS}}ms, mode=lexical, scope=vault, terms: 'zebra quagga okapi migration') [0 results. No two terms of this query appear together in any one note.; hybrid was requested but no query vector was available; this is the lexical arm alone (check `agentmd status` for the embedder)]

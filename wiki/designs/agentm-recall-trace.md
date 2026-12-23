@@ -94,6 +94,10 @@ Two fields are deliberately left out rather than invented:
 
 ### Where to capture it
 
+*Since 2026-12-22 the capture point is `recordRecall` in
+`daemon/internal/recallhook/records.go`, after the same token budget. The rest
+of this section is how it was built in Python.*
+
 `prompt_submit()` is the only call site (matches `recall_counter.record_recall`'s
 own single-call-site discipline, stated in its docstring: a lint walk, index
 rebuild, or dreaming pass must never reach this). The capture point is right
@@ -286,8 +290,9 @@ code dependency).
 ## References
 
 - `harness/skills/memory/scripts/recall.py` — `query()` (the per-hit dict this
-  design persists verbatim), `prompt_submit()` (the capture call site),
+  design persists verbatim),
   `_format_recall_result()` (the header shape the trace reader echoes)
+- `daemon/internal/recallhook/records.go` — `recordRecall` (the capture call site)
 - `harness/skills/memory/scripts/recall_counter.py` — `record_recall()` /
   `count_since()` (the ledger this design widens, additively)
 - `harness/skills/memory/scripts/heat_policy.py` — the rolled-up per-slug
@@ -303,6 +308,12 @@ code dependency).
 ## Amendment log
 
 *Newest first.*
+
+**2026-12-22 — The evidence is captured in `agentmd` (task 214).** The prompt
+hook moved out of Python, and `recordRecall` writes the same row, `hits`
+included, from what the token budget kept. The row's shape is unchanged, so
+every reader is too. Why not leave the capture in Python: the hook must run
+where there is none. Re-audit if a reader finds a field missing.
 
 **2026-07-26 — Retention gap closed; two Risks bullets reconciled.** The
 follow-up this design flagged rather than built shipped as

@@ -4,8 +4,8 @@
 A project's state root is its own vault directory: its plans are the tasks under
 `tasks/`, its machine files sit in `desk/`. Each live reader resolves from that
 skeleton alone: the plan listing, the queue dashboard, the plan graph, the
-doctor's `project.json` lookup, the session-start hook's plan block (bash and
-PowerShell), and the exclusion rules that keep plan state out of the memory
+doctor's `project.json` lookup, the session-start hook's plan block, and the
+exclusion rules that keep plan state out of the memory
 linters, dreaming and the maps. A flat pair in a stray copy of the retired state
 directory is never read; the flat pair lives only in a repo-local `.harness/`,
 for a project with no vault.
@@ -20,8 +20,8 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -37,6 +37,7 @@ for _p in (str(_HERE), str(_SKILL)):
 
 import dream  # noqa: E402
 import frontmatter_validator as fv  # noqa: E402
+import go_hook  # noqa: E402
 import harness_memory as hm  # noqa: E402
 import machinery_doctor as md  # noqa: E402
 import moc_generator as mg  # noqa: E402
@@ -45,7 +46,6 @@ import queue_status_lite as qsl  # noqa: E402
 import tracker as tk  # noqa: E402
 import vault_lint as vl  # noqa: E402
 
-_HOOK_DIR = _REPO / "harness" / "hooks" / "harness-context-session-start"
 # The retired per-project state directory, spelled once: the tests below build a
 # stray copy of it on purpose, to prove no reader looks inside.
 _RETIRED = "_harness"
@@ -465,78 +465,62 @@ class TheDoctorsProjectJson(unittest.TestCase):
             self.assertNotIn(stray_cfg.resolve(), [p for p, _label in found])
 
 
-class _HookStub(unittest.TestCase):
-    """The hook reads plan paths from `harness_memory.py list-plans`; a stub clone
-    prints a canned listing so the hook's own labelling and binding are tested."""
+class ThePlanBlock(unittest.TestCase):
+    """What a session is told of its plans: how each is labelled, and which it is bound to."""
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="agentm-hook-layouts-"))
+        self.root = Path(tempfile.mkdtemp(prefix="agentm-hook-layouts-")).resolve()
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.proj = self.root / "proj"
-        self.proj.mkdir()
-        self.home = self.root / "home"
-        self.clone = self.root / "clone"
-        _write(self.home / ".claude" / ".agentm-config.json", json.dumps({"schema_version": 2}))
-        # An installed release, reached through `current` (task 211: no clone record).
-        (self.home / ".local" / "share" / "agentm").mkdir(parents=True)
-        (self.home / ".local" / "share" / "agentm" / "current").symlink_to(self.clone, target_is_directory=True)
+        self.tasks = self.root / "vault" / "projects" / "demo" / "tasks"
+        _write(self.root / "vault" / ".obsidian" / "app.json", "{}")
+        _write(self.root / "vault" / "agent" / "memory" / "x.md", "x\n")
+        _write(self.proj / ".harness" / "project.json", json.dumps({"vault_project": "demo"}))
 
-    def _listing(self, *lines: str) -> None:
-        body = "".join(f"print({line!r})\n" for line in lines)
-        _write(self.clone / "scripts" / "harness_memory.py", body)
+    def _tasks(self, *names: str) -> None:
+        for name in names:
+            _write(self.tasks / name / "plan.md", f"# Plan: {name}\n")
 
-    def _env(self) -> dict:
-        env = {**os.environ, "HOME": str(self.home)}
-        for key in ("AGENTM_INSTALL_PREFIX", "MEMORY_ROOT", "MEMORY_VAULT_PATH"):
-            env.pop(key, None)
-        return env
+    def _bind(self, name: str) -> None:
+        _write(self.proj / ".harness" / "active-plan", name + "\n")
 
-    def _run(self) -> subprocess.CompletedProcess:
-        raise NotImplementedError
+    def _said(self, **over) -> str:
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("AGENTM_INSTALL_PREFIX", "AGENTM_PLAN_BLOCK_ONLY", "MEMORY_VAULT_PATH", "MEMORY_ROOT")}
+        env.update(HOME=str(self.root), USERPROFILE=str(self.root), AGENTM_HOME=str(_REPO),
+                   MEMORY_ROOT=str(self.root / "vault" / "agent"))
+        env.update(over)
+        r = go_hook.run("harness-context", {"session_id": "layouts", "cwd": str(self.proj)}, env, cwd=self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
 
     def test_a_task_plan_is_labelled_and_binds(self) -> None:
-        self._listing("/v/projects/demo/tasks/foo/plan.md", "/v/projects/demo/tasks/bar/plan.md", "active-binding=bar")
-        out = self._run().stdout
+        self._tasks("foo", "bar")
+        self._bind("bar")
+        out = self._said()
         self.assertIn("Named-plan mode", out)
-        self.assertRegex(out, r"\n  tasks/bar +/v/projects/demo/tasks/bar/plan\.md\n")
-        self.assertIn("Active plan (.harness/active-plan -> bar): /v/projects/demo/tasks/bar/plan.md", out)
+        bar = self.tasks / "bar" / "plan.md"
+        self.assertRegex(out, rf"\n  tasks/bar +{re.escape(str(bar))}\n")
+        self.assertIn(f"Active plan (.harness/active-plan -> bar): {bar}", out)
         self.assertNotIn("DANGLING", out)
 
     def test_a_repo_local_binding_still_binds(self) -> None:
         # A project with no vault keeps its named plans in the repo's .harness/.
-        self._listing("/r/repo/.harness/PLAN-foo.md", "/r/repo/.harness/PLAN-bar.md", "active-binding=foo")
-        out = self._run().stdout
-        self.assertIn("Active plan (.harness/active-plan -> foo): /r/repo/.harness/PLAN-foo.md", out)
+        for name in ("foo", "bar"):
+            _write(self.proj / ".harness" / f"PLAN-{name}.md", f"# Plan: {name}\n")
+        self._bind("foo")
+        self.assertIn(f"Active plan (.harness/active-plan -> foo): {self.proj / '.harness' / 'PLAN-foo.md'}",
+                      self._said(MEMORY_ROOT=""))
 
     def test_a_binding_to_neither_layout_is_dangling(self) -> None:
-        self._listing("/v/projects/demo/tasks/bar/plan.md", "active-binding=ghost")
-        out = self._run().stdout
+        self._tasks("bar")
+        self._bind("ghost")
         # The historic phrase stays, so a reader that matched it still does.
-        self.assertIn("DANGLING - PLAN-ghost.md not found, nor tasks/ghost/plan.md", out)
+        self.assertIn("DANGLING - PLAN-ghost.md not found, nor tasks/ghost/plan.md", self._said())
 
     def test_a_lone_task_plan_is_not_mistaken_for_the_singleton(self) -> None:
-        self._listing("/v/projects/demo/tasks/bar/plan.md")
-        self.assertIn("Named-plan mode", self._run().stdout)
-
-
-@unittest.skipIf(os.name == "nt", "bash hook — POSIX only")
-class TheBashHook(_HookStub):
-    def _run(self) -> subprocess.CompletedProcess:
-        payload = json.dumps({"session_id": "layouts", "cwd": str(self.proj)})
-        return subprocess.run(["bash", str(_HOOK_DIR / "harness-context-session-start.sh")],
-                              input=payload, env=self._env(), capture_output=True, text=True)
-
-
-@unittest.skipIf(shutil.which("pwsh") is None, "pwsh not on PATH")
-class ThePowerShellHook(_HookStub):
-    def _run(self) -> subprocess.CompletedProcess:
-        payload = json.dumps({"session_id": "layouts", "cwd": str(self.proj)})
-        return subprocess.run([shutil.which("pwsh"), "-NoProfile", "-File",
-                               str(_HOOK_DIR / "harness-context-session-start.ps1")],
-                              input=payload, env=self._env(), capture_output=True, text=True)
-
-
-del _HookStub  # only its subclasses run
+        self._tasks("bar")
+        self.assertIn("Named-plan mode", self._said())
 
 
 if __name__ == "__main__":

@@ -187,7 +187,7 @@ class Home(cft.Run):
         return r.stdout.strip()
 
     def update(self, *argv: str) -> subprocess.CompletedProcess:
-        return self.sh(["python3", self.home / ".local" / "bin" / "agentm-update", *argv], timeout=900)
+        return self.sh([self.home / ".local" / "bin" / "agentm-update", *argv], timeout=900)
 
 
 class Report:

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""agentm-update (scripts/agentm_update.py) and `install.sh --release`.
+"""agentm-update, which is `agentmd update`, and `install.sh --release`.
+
+A fault that only its own code can be given (a full disk, say) is in
+daemon/internal/update.
 
 Real packages from build_release.py, served by a local file server to a scratch
 HOME. The hosts are stubs on PATH (`claude`, `agy`, `launchctl`, `systemctl`),
@@ -10,15 +13,17 @@ Run: python3 scripts/test_agentm_update.py
 """
 from __future__ import annotations
 
-import contextlib
 import functools
 import hashlib
 import http.server
 import io
 import json
 import os
+import platform
 import plistlib
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -30,15 +35,20 @@ from unittest import mock
 
 import yaml
 
+if os.name != "nt":
+    import fcntl
+
 _HERE = Path(__file__).resolve().parent
 _REPO = _HERE.parent
 sys.path.insert(0, str(_HERE))
 
 import build_release  # noqa: E402
+import go_hook  # noqa: E402
 
-if os.name != "nt":
-    import agentm_update as au  # noqa: E402
-
+_TARGET = (("darwin" if sys.platform == "darwin" else "linux") + "-"
+           + ("arm64" if platform.machine() in ("arm64", "aarch64") else "amd64"))
+_BINARIES = ("agentmd", "agentmdream")
+_HOME, _PATH = os.environ.get("HOME", ""), os.environ.get("PATH", "")
 _V1, _V2, _V3, _V4 = "1.0.0", "1.1.0", "1.2.0", "1.3.0"
 _NAMES = {v: f"agentm-{v}.tar.gz" for v in (_V1, _V2, _V3, _V4)}
 
@@ -65,18 +75,34 @@ def _stub(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
+def _pointed_at(link: Path) -> str | None:
+    """The release folder a link names."""
+    return os.path.basename(os.readlink(link)) if link.is_symlink() else None
+
+
+def _a_script_hook(top: Path) -> None:
+    """No hook here is a script since task 214; an older release's are."""
+    hooks = top / "claude/agentm/hooks/hooks.json"
+    data = json.loads(hooks.read_text(encoding="utf-8"))
+    data["hooks"]["Stop"][0]["hooks"][0]["command"] = (
+        'bash "${CLAUDE_PLUGIN_ROOT}/hooks/memory-reflect-stop/memory-reflect-stop.sh"')
+    hooks.write_text(json.dumps(data), encoding="utf-8")
+
+
 @unittest.skipIf(os.name == "nt", "no package install on Windows")
 class _Case(unittest.TestCase):
     """A file server with releases 1.0.0 to 1.3.0, the last one `latest`."""
 
     _site = None
     master: Path
+    agentmd: str
 
     @classmethod
     def setUpClass(cls) -> None:
         if _Case._site is None:  # one build for the whole module
             _Case._site = tempfile.TemporaryDirectory(prefix="agentm-update-site-")
             _Case.master = Path(os.path.realpath(_Case._site.name))
+            _Case.agentmd = go_hook.agentmd()  # before a case's own PATH, which has no Go
             for v in _NAMES:
                 d = cls.master / "download" / f"v{v}"
                 build_release.build(_REPO, v, d, allow_dirty=True)
@@ -84,11 +110,14 @@ class _Case(unittest.TestCase):
             shutil.copytree(cls.master / "download" / f"v{_V4}", cls.master / "latest" / "download")
 
     @classmethod
-    def daemon_archive(cls, d: Path, v: str, said: str | None = None) -> None:
-        name = f"agentm-{v}-{au.host_target()}"
+    def daemon_archive(cls, d: Path, v: str, said: str | None = None, hooks: str = "session-start prompt-submit harness-context compaction-marker compaction-reanchor project-brief vault-worktree-guard verify-dispatch reflect-stop automemory-note") -> None:
+        name = f"agentm-{v}-{_TARGET}"
         with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
-            for b in au.BINARIES:
-                data = f"#!/bin/sh\necho '{b} v{said or v}'\n".encode()
+            for b in _BINARIES:
+                # `agentmd hook` alone names the hooks it runs, as the real one does, and
+                # `agentmd update` is the real one.
+                data = (f"#!/bin/sh\n[ \"$1\" = update ] && exec '{cls.agentmd}' \"$@\"\n[ \"$1\" = hook ] && {{ echo 'usage: hook <name>, one of: {hooks}' >&2; exit 2; }}\n"
+                        f"echo '{b} v{said or v}'\n").encode()
                 info = tarfile.TarInfo(f"{name}/{b}")
                 info.size, info.mode = len(data), 0o755
                 tar.addfile(info, io.BytesIO(data))
@@ -126,18 +155,14 @@ class _Case(unittest.TestCase):
                    AGENTM_CRONTAB=str(self.bin / "crontab"),
                    PYTHONPATH=str(Path(yaml.__file__).parents[1]), PYTHONDONTWRITEBYTECODE="1")
         for p in (mock.patch.dict(os.environ, env, clear=True),
-                  mock.patch.object(Path, "home", return_value=self.home),
-                  # The daemon step is launchd's; only its own tests ask for it.
-                  mock.patch.object(au, "on_mac", return_value=False)):
+                  mock.patch.object(Path, "home", return_value=self.home)):
             p.start()
             self.addCleanup(p.stop)
         self.share = self.home / ".local" / "share" / "agentm"
 
     def run_it(self, *argv: str) -> tuple:
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = au.main(list(argv))
-        return rc, out.getvalue(), err.getvalue()
+        r = subprocess.run([self.agentmd, "update", *argv], capture_output=True, text=True, timeout=300)
+        return r.returncode, r.stdout, r.stderr
 
     def ok(self, *argv: str) -> str:
         rc, out, err = self.run_it(*argv)
@@ -146,8 +171,8 @@ class _Case(unittest.TestCase):
 
     def state(self) -> tuple:
         b = self.home / ".local" / "bin" / "agentmd"
-        return (au.pointed_at(self.share / "current"), au.pointed_at(self.share / "previous"),
-                b.read_text().split("'")[1] if b.exists() else None)
+        return (_pointed_at(self.share / "current"), _pointed_at(self.share / "previous"),
+                b.read_text().split("'")[-2] if b.exists() else None)
 
     def refused(self, *argv: str, saying: str) -> None:
         before = self.state()
@@ -160,6 +185,42 @@ class _Case(unittest.TestCase):
         self.assertEqual(after, kept, "a refused install left something behind")
         self.assertEqual(list((self.home / ".local" / "bin").glob(".*.new-*")) if (self.home / ".local" / "bin").is_dir() else [], [])
 
+
+    def repack(self, v: str, change) -> None:
+        """Release `v` with its files changed: `change` is given their folder."""
+        d, top = self.site / "download" / f"v{v}", f"agentm-{v}"
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            with tarfile.open(d / _NAMES[v]) as tar:
+                tar.extractall(tmp)
+            change(Path(tmp) / top)
+            with tarfile.open(d / _NAMES[v], "w:gz") as tar:
+                tar.add(Path(tmp) / top, arcname=top)
+        build_release.add_checksum(d, d / _NAMES[v])
+
+    def daemon_answers(self) -> None:
+        """A memory daemon that is up, on the port this home's settings name."""
+        class Up(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200 if self.path == "/health" else 404)
+                self.end_headers()
+
+            def log_message(self, *a) -> None:
+                pass
+        up = http.server.HTTPServer(("127.0.0.1", 0), Up)
+        threading.Thread(target=up.serve_forever, daemon=True).start()
+        self.addCleanup(up.server_close)
+        self.addCleanup(up.shutdown)
+        self.port = up.server_port
+        cfg = self.home / ".claude" / ".agentm-config.json"
+        cfg.parent.mkdir(exist_ok=True)
+        cfg.write_text(json.dumps({"schema_version": 2, "daemon.port": self.port}))
+
+    def daemon_is_down(self) -> None:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            free = s.getsockname()[1]
+        cfg = self.home / ".claude" / ".agentm-config.json"
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "daemon.port": free}))
 
     def stale_latest(self, tag: str = f"v{_V4}") -> None:
         """The download link still serves the release before, as GitHub's did a
@@ -185,12 +246,9 @@ class TestInstall(_Case):
         root = self.share / "current"
         self.assertTrue((root / "scripts" / "harness_memory.py").is_file())
         self.assertTrue(os.access(root / "harness" / "hooks" / "lib" / "locate-agentm.sh", os.X_OK))
-        self.assertEqual((self.home / ".local" / "bin" / "agentm-update").read_bytes(),
-                         (_HERE / "agentm_update.py").read_bytes())
+        self.assertIn("agentmd\" update \"$@\"", (self.home / ".local" / "bin" / "agentm-update").read_text())
         cfg = json.loads((self.home / ".claude" / ".agentm-config.json").read_text())
-        self.assertEqual(cfg["harness_version"], f"v{_V4}")
-        # The runner reads its own home from now on, and has no jobs yet.
-        self.assertTrue((self.home / ".agentm" / "runner" / "jobs").is_dir())
+        self.assertEqual((cfg["harness_version"], cfg["mode"]), (f"v{_V4}", "release"))
 
     def test_the_latest_is_asked_of_the_api_not_the_download_link(self) -> None:
         self.stale_latest()
@@ -212,21 +270,21 @@ class TestInstall(_Case):
         self.stale_latest(tag="v1.4.0")
         self.refused(saying="could not download .*/download/v1.4.0/SHA256SUMS.txt")
 
-    def test_where_the_latest_is_asked(self) -> None:
-        del os.environ["AGENTM_RELEASES_URL"]
-        self.assertEqual(au.latest_api_url(), "https://api.github.com/repos/alexherrero/agentm/releases/latest")
-        os.environ["AGENTM_RELEASES_URL"] = "https://mirror.example/agentm/releases"
-        self.assertIsNone(au.latest_api_url(), "a server that is not GitHub has no releases API")
-        os.environ["AGENTM_RELEASES_API_URL"] = "http://example.com/latest"
-        with self.assertRaisesRegex(au.UpdateError, "not an https address"):
-            au.latest_api_url()
-
     def test_the_launcher_works_by_itself(self) -> None:
         self.ok("--version", _V1)
-        r = subprocess.run([sys.executable, str(self.home / ".local" / "bin" / "agentm-update"), "--version", _V2],
+        r = subprocess.run([str(self.home / ".local" / "bin" / "agentm-update"), "--version", _V2],
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.state()[0], _V2)
+
+    def test_what_the_updater_of_10_30_1_asks_of_a_release(self) -> None:
+        """agentm-update 10.30.1 runs these before it hands a release over, and is
+        on people's machines as it is: a change here strands them there."""
+        for ask in (["version"], ["update", "-h"]):
+            r = subprocess.run([self.agentmd, *ask], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state(), (None, None, None), "asking for help installed something")
+        self.assertFalse((_REPO / "scripts" / "agentm_update.py").exists(), "that file is how it tells an older release")
 
     def test_updating_again_changes_nothing(self) -> None:
         self.ok()
@@ -255,12 +313,7 @@ class TestInstall(_Case):
         self.ok("--version", _V1)
         self.ok("--version", _V2)
         d = self.site / "download" / f"v{_V2}"
-        with tarfile.open(d / _NAMES[_V2]) as tar:
-            tar.extractall(self.root / "x")
-        (self.root / "x" / f"agentm-{_V2}" / "NOTICE").write_text("candidate two\n")
-        with tarfile.open(d / _NAMES[_V2], "w:gz") as tar:
-            tar.add(self.root / "x" / f"agentm-{_V2}", arcname=f"agentm-{_V2}")
-        build_release.add_checksum(d, d / _NAMES[_V2])
+        self.repack(_V2, lambda top: (top / "NOTICE").write_text("candidate two\n"))
         self.ok("--from", str(d / _NAMES[_V2]))
         self.assertEqual((self.share / "current" / "NOTICE").read_text(), "candidate two\n")
         self.assertNotEqual((self.share / "releases" / _V2 / "NOTICE").read_text(), "candidate two\n")
@@ -288,12 +341,6 @@ class TestInstall(_Case):
         self.assertFalse((self.share / ".download-x").exists())
         self.assertEqual([p.name for p in (self.share / "releases").iterdir()], [_V4])
 
-    def test_a_redirect_off_https_is_refused(self) -> None:
-        r = au._Redirects()
-        for there in ("http://example.com/x", "http://127.0.0.1:9/x"):
-            with self.assertRaisesRegex(au.urllib.error.URLError, "not an https address"):
-                r.redirect_request(au.urllib.request.Request("https://github.com/x"), None, 302, "", {}, there)
-
     def test_a_config_that_is_a_link_stays_one(self) -> None:
         real = self.root / "dotfiles.json"
         real.write_text(json.dumps({"schema_version": 2, "plugins.x": 1}))
@@ -313,6 +360,14 @@ class TestInstall(_Case):
             with mock.patch.dict(os.environ, {"AGENTM_RELEASES_URL": url}):
                 self.refused(saying="not an https address")
 
+    def test_its_arguments(self) -> None:
+        for argv in (("--rollback", "--version", _V1), ("--rollback", "--from", "x"), ("--version", "v1.0.0"),
+                     ("--version", "latest"), ("extra",), ("--no-such",)):
+            with self.subTest(argv=argv):
+                rc, out, err = self.run_it(*argv)
+                self.assertEqual((rc, out), (2, ""), err)
+        self.assertFalse(self.share.exists())
+
 
 class TestRefusedUntouched(_Case):
     """A failure before the switch: exit 1, `current` and the binaries as they were."""
@@ -323,7 +378,7 @@ class TestRefusedUntouched(_Case):
         self.dl = self.site / "latest" / "download"
 
     def test_bad_checksum(self) -> None:
-        for name in (_NAMES[_V4], f"agentm-{_V4}-{au.host_target()}.tar.gz"):
+        for name in (_NAMES[_V4], f"agentm-{_V4}-{_TARGET}.tar.gz"):
             good = (self.dl / name).read_bytes()
             (self.dl / name).write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
             self.refused(saying=f"{name} does not match its checksum")
@@ -335,8 +390,12 @@ class TestRefusedUntouched(_Case):
 
     def test_no_line_for_this_machine(self) -> None:
         sums = self.dl / "SHA256SUMS.txt"
-        sums.write_text("\n".join(l for l in sums.read_text().splitlines() if au.host_target() not in l) + "\n")
+        sums.write_text("\n".join(l for l in sums.read_text().splitlines() if _TARGET not in l) + "\n")
         self.refused(saying="no line for")
+
+    def test_another_versions_files_published_under_this_one(self) -> None:
+        shutil.copy(self.site / "download" / f"v{_V3}" / "SHA256SUMS.txt", self.site / "download" / f"v{_V2}")
+        self.refused("--version", _V2, saying=f"asked for {_V2} and found {_V3}")
 
     def test_nothing_published(self) -> None:
         self.refused("--version", "9.9.9", saying="could not download")
@@ -347,14 +406,13 @@ class TestRefusedUntouched(_Case):
         self.refused("--version", _V2, saying="health check of 1.1.0 failed: bin/agentmd version said")
 
     def test_a_package_missing_a_hook_script(self) -> None:
-        d = self.site / "download" / f"v{_V2}"
-        with tarfile.open(d / _NAMES[_V2]) as tar:
-            tar.extractall(self.root / "x")
-        (self.root / "x" / f"agentm-{_V2}" / "claude/agentm/hooks/verify-dispatch/verify-dispatch.sh").unlink()
-        with tarfile.open(d / _NAMES[_V2], "w:gz") as tar:
-            tar.add(self.root / "x" / f"agentm-{_V2}", arcname=f"agentm-{_V2}")
-        build_release.add_checksum(d, d / _NAMES[_V2])
-        self.refused("--version", _V2, saying="hooks.json runs .*verify-dispatch")
+        self.repack(_V2, _a_script_hook)
+        self.refused("--version", _V2, saying="hooks.json runs .*memory-reflect-stop")
+
+    def test_a_hook_its_binary_does_not_have(self) -> None:
+        self.daemon_archive(self.site / "download" / f"v{_V2}", _V2,
+                            hooks="prompt-submit harness-context compaction-marker compaction-reanchor project-brief vault-worktree-guard verify-dispatch reflect-stop automemory-note")
+        self.refused("--version", _V2, saying="session-start, a hook bin/agentmd does not have")
 
     def test_another_version_inside(self) -> None:
         d = self.site / "download" / f"v{_V2}"
@@ -373,67 +431,44 @@ class TestRefusedUntouched(_Case):
             build_release.add_checksum(d, d / _NAMES[_V2])
             self.refused("--version", _V2, saying="outside|not a plain file")
 
-    def test_full_disk_while_unpacking(self) -> None:
-        with mock.patch.object(au.shutil, "copyfileobj", side_effect=OSError(28, "No space left on device")):
-            self.refused(saying="No space left")
-
-    def test_full_disk_while_copying_the_binaries(self) -> None:
-        self.ok("--version", _V2)
-        real = au.shutil.copyfile
-
-        def fail(src, dst, **kw):
-            if "agentmdream" in str(dst):
-                raise OSError(28, "No space left on device")
-            return real(src, dst, **kw)
-        with mock.patch.object(au.shutil, "copyfile", side_effect=fail):
-            self.refused("--version", _V1, saying="No space left")
-
-    def test_full_disk_while_downloading(self) -> None:
-        def full(path, *a, **kw):
-            if ".download-" in str(path) and "tar.gz" in str(path) and a[:1] == ("wb",):
-                raise OSError(28, "No space left on device")
-            return open(path, *a, **kw)
-        with mock.patch.object(au, "open", side_effect=full, create=True):
-            self.refused(saying="could not download .*No space left")
-
     def test_the_binaries_failing_after_the_switch_are_named(self) -> None:
-        real = au.os.replace
-
-        def fail(src, dst):
-            if str(dst).endswith("agentmdream"):
-                raise OSError(1, "Operation not permitted")
-            return real(src, dst)
-        with mock.patch.object(au.os, "replace", side_effect=fail):
-            rc, _, err = self.run_it()
+        live = self.home / ".local" / "bin" / "agentmdream"
+        live.unlink()
+        live.mkdir()  # a file is not renamed over a folder
+        rc, _, err = self.run_it()
         self.assertEqual((rc, self.state()[0]), (3, _V4))
         self.assertIn("agentmdream was not replaced", err)
+        live.rmdir()
         self.ok()
+        self.assertTrue(live.is_file())
 
     def test_a_previous_that_cannot_be_recorded_is_named(self) -> None:
         self.ok("--version", _V2)
-        real = au.point
-
-        def fail(link, name):
-            if link.name == "previous":
-                raise OSError(28, "No space left on device")
-            return real(link, name)
-        with mock.patch.object(au, "point", side_effect=fail):
-            rc, _, err = self.run_it("--version", _V3)
-        self.assertEqual((rc, self.state()[:2]), (3, (_V3, _V1)), err)
+        previous = self.share / "previous"
+        previous.unlink()
+        previous.mkdir()
+        rc, _, err = self.run_it("--version", _V3)
+        self.assertEqual((rc, self.state()[0]), (3, _V3), err)
+        self.assertIn("the release to roll back to was not recorded", err)
+        previous.rmdir()
         self.ok("--version", _V3)  # the next run records it
         self.assertEqual(self.state()[:2], (_V3, _V2))
 
-    def test_the_switch_itself_failing(self) -> None:
-        with mock.patch.object(au.os, "symlink", side_effect=OSError(28, "No space left on device")):
-            rc, _, err = self.run_it()
-        self.assertEqual((rc, self.state()[0], self.state()[2]), (1, _V1, f"agentmd v{_V1}"), err)
-        self.ok("--version", _V1)
-        self.assertEqual(self.state()[:2], (_V1, None), "the release in use is never its own rollback")
-
     def test_two_at_once(self) -> None:
-        held = au.lock()
-        self.refused(saying="another agentm-update")
-        held.close()
+        with open(self.share / ".update.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.refused(saying="another agentm-update")
+
+    def test_binaries_of_a_prerelease(self) -> None:
+        d, name = self.site / "download" / f"v{_V2}", f"agentm-{_V2}-{_TARGET}"
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            for b in _BINARIES:
+                (Path(tmp) / name).mkdir(exist_ok=True)
+                _stub(Path(tmp) / name / b, f"echo '{b} v{_V2}-rc.1 (abc, 2026-12-01)'\n")
+            with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
+                tar.add(f"{tmp}/{name}", arcname=name)
+        build_release.add_checksum(d, d / f"{name}.tar.gz")
+        self.refused("--version", _V2, saying="bin/agentmd version said: ")
 
 
 class TestRollback(_Case):
@@ -486,142 +521,41 @@ class TestRollback(_Case):
     def test_a_previous_that_is_the_one_in_use_is_no_rollback(self) -> None:
         self.ok("--version", _V1)
         self.ok("--version", _V2)
-        au.point(self.share / "previous", _V2)
+        (self.share / "previous").unlink()
+        (self.share / "previous").symlink_to(f"releases/{_V2}")
         self.refused("--rollback", saying="no earlier release")
 
-
-class TestAReleaseThatUpdatesItself(_Case):
-    """A release with no Python updater: its own agentmd is run to install it. The
-    stand-in here says how it was called, and whether the update lock was free."""
-
-    LOCKED = ("import fcntl, sys\ntry: fcntl.flock(open(sys.argv[1], 'w'), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
-              "except OSError: print('held')\nelse: print('free')")
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.ok("--version", _V1)
-        d, top = self.site / "download" / f"v{_V2}", f"agentm-{_V2}"
-        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
-            with tarfile.open(d / _NAMES[_V2]) as tar:
-                tar.extractall(tmp)
-            (Path(tmp) / top / "scripts" / "agentm_update.py").unlink()
-            with tarfile.open(d / _NAMES[_V2], "w:gz") as tar:
-                tar.add(Path(tmp) / top, arcname=top)
-        build_release.add_checksum(d, d / _NAMES[_V2])
-        self.agentmd(f"""[ "$1" = update ] || {{ echo 'agentmd v{_V2}'; exit 0; }}
-[ "$2" != -h ] || exit 0
-{{ echo "$@"; echo "home=${{AGENTM_HOME:-unset}} $HOME"; "{sys.executable}" -c "{self.LOCKED}" "{self.share}/.update.lock"
-[ "$2" != --from ] || ls "$(dirname "$3")"; }} >> "{self.calls}"
-[ -z "${{SWITCHES:-}}" ] || ln -sfn "releases/$SWITCHES" "{self.share}/current"
-[ -z "${{KILLED:-}}" ] || kill -9 $$
-exit "${{ENDS:-0}}"
-""")
-
-    def agentmd(self, body: str) -> None:
-        d, name = self.site / "download" / f"v{_V2}", f"agentm-{_V2}-{au.host_target()}"
-        with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
-            for b in au.BINARIES:
-                data = ("#!/bin/sh\n" + body).encode()
-                info = tarfile.TarInfo(f"{name}/{b}")
-                info.size, info.mode = len(data), 0o755
-                tar.addfile(info, io.BytesIO(data))
-        build_release.add_checksum(d, d / f"{name}.tar.gz")
-
-    def keep(self) -> None:
-        """The new release as its own updater leaves it: kept, and the one before."""
-        d, kept = self.site / "download" / f"v{_V2}", self.share / "releases" / _V2
-        au.extract(d / _NAMES[_V2], kept, f"agentm-{_V2}")
-        au.extract(d / f"agentm-{_V2}-{au.host_target()}.tar.gz", kept / "bin", f"agentm-{_V2}-{au.host_target()}")
-        au.point(self.share / "previous", _V2)
-
-    def test_a_download_is_handed_over_whole(self) -> None:
-        os.environ["AGENTM_HOME"] = "/nowhere"
-        del os.environ["HOME"]  # agentmd does not look any further for it
-        folder = self.root / "my notes"
-        self.ok("--version", _V2, "--memory-folder", str(folder))
-        called, home, lock, *beside = self.calls.read_text().splitlines()
-        self.assertRegex(called, rf"^update --from \S+/{_NAMES[_V2]} --memory-folder {folder}$")
-        self.assertEqual((home, lock), (f"home=unset {self.home}", "free"))
-        self.assertLessEqual({"SHA256SUMS.txt", _NAMES[_V2], f"agentm-{_V2}-{au.host_target()}.tar.gz"}, set(beside))
-        self.assertEqual(self.state(), (_V1, None, f"agentmd v{_V1}"), "the switch is the new updater's")
-        self.assertEqual(list(self.share.glob(".download-*")), [])
-
-    def test_a_file_already_downloaded_is_handed_over(self) -> None:
-        package = self.site / "download" / f"v{_V2}" / _NAMES[_V2]
-        self.ok("--from", str(package))
-        self.assertEqual(self.calls.read_text().splitlines()[0], f"update --from {package}")
-
-    def test_how_it_ended_is_how_this_ends(self) -> None:
-        for code in ("1", "3"):
-            os.environ["ENDS"] = code
-            self.assertEqual(self.run_it("--version", _V2)[0], int(code))
-
-    def test_one_stopped_by_a_signal_says_so_and_whether_it_had_switched(self) -> None:
-        os.environ["KILLED"] = "1"
-        self.refused("--version", _V2, saying="updater was stopped by signal 9")
-        os.environ["SWITCHES"] = _V2
-        rc, _, err = self.run_it("--version", _V2)
+    def test_a_rollback_not_yet_recorded_is_not_dropped(self) -> None:
+        for v in (_V1, _V2, _V3, _V1):
+            self.ok("--version", v)
+        os.utime(self.share / "releases" / _V1, (1, 1))  # the first to go, by age
+        previous = self.share / "previous"
+        previous.unlink()
+        previous.mkdir()
+        rc, _, err = self.run_it("--version", _V4)
         self.assertEqual(rc, 3, err)
-        self.assertIn("not finished: the new release's updater was stopped by signal 9", err)
+        previous.rmdir()
+        self.ok("--rollback")  # at once, with no run in between to record it
+        self.assertEqual(self.state()[:2], (_V1, _V4))
 
-    def test_a_download_that_does_not_match_is_not_run(self) -> None:
-        for name in (_NAMES[_V2], f"agentm-{_V2}-{au.host_target()}.tar.gz"):
-            f = self.site / "download" / f"v{_V2}" / name
-            good = f.read_bytes()
-            f.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
-            self.refused("--version", _V2, saying=f"{name} does not match its checksum")
-            f.write_bytes(good)
-        self.assertFalse(self.calls.exists(), "it ran an agentmd it had not checked")
-
-    def test_one_that_does_not_start_changes_nothing(self) -> None:
-        self.agentmd("")
-        d, name = self.site / "download" / f"v{_V2}", f"agentm-{_V2}-{au.host_target()}"
-        with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
-            info = tarfile.TarInfo(f"{name}/agentmd")
-            info.size, info.mode = 4, 0o755
-            tar.addfile(info, io.BytesIO(b"\x7fELF"))
-        build_release.add_checksum(d, d / f"{name}.tar.gz")
-        self.refused("--version", _V2, saying=f"health check of {_V2} failed: bin/agentmd version said")
-
-    def test_going_back_to_one_that_is_kept(self) -> None:
-        self.keep()
-        shutil.rmtree(self.site / "download")
-        self.ok("--rollback")
+    def test_a_note_of_the_rollback_that_was_cut_off_is_ignored(self) -> None:
+        self.ok("--version", _V1)
         self.ok("--version", _V2)
-        self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith("update")],
-                         ["update --rollback", f"update --version {_V2}"])
-
-    def test_a_kept_one_that_does_not_work_is_refused_or_downloaded_again(self) -> None:
-        self.keep()
-        agentmd = self.share / "releases" / _V2 / "bin" / "agentmd"
-        older = "#!/bin/sh\n[ \"$1\" = version ] || exit 2\necho 'agentmd v%s'\n" % _V2
-        for damage in ("", "#!/bin/sh\nkill -9 $$\n", "#!/bin/sh\necho 'agentmd v9.9.9'\n", older, None):
-            with self.subTest(damage=damage):
-                self.calls.unlink(missing_ok=True)
-                agentmd.unlink() if damage is None else agentmd.write_text(damage)
-                self.refused("--rollback", saying=f"health check of {_V2} failed")
-                self.ok("--version", _V2)
-                self.assertRegex(self.calls.read_text(), "^update --from ")
-
-    def test_a_sound_copy_is_used_when_the_newest_is_damaged(self) -> None:
-        self.keep()
-        other = self.share / "releases" / f"{_V2}-0123abcd"
-        shutil.copytree(self.share / "releases" / _V2, other)
-        (other / "bin" / "agentmd").write_text("")
-        os.utime(self.share / "releases" / _V2, (1, 1))
+        note = self.share / ".previous-pending"
+        note.write_text("")
         self.ok("--version", _V2)
-        self.assertRegex(self.calls.read_text(), f"^update --version {_V2}\n")
+        self.assertEqual(self.state()[:2], (_V2, _V1))
+        self.assertFalse(note.exists())
 
-    def test_a_release_that_ships_the_updater_under_another_spelling_is_not_handed_over(self) -> None:
-        d = self.site / "download" / f"v{_V3}"
-        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
-            with tarfile.open(d / _NAMES[_V3]) as tar:
-                tar.extractall(tmp)
-            with tarfile.open(d / _NAMES[_V3], "w:gz") as tar:
-                tar.add(Path(tmp) / f"agentm-{_V3}", arcname=f"./agentm-{_V3}")
-        build_release.add_checksum(d, d / _NAMES[_V3])
-        self.ok("--version", _V3)
-        self.assertEqual(self.state()[0], _V3)
+    def test_an_old_release_that_cannot_be_removed_is_said(self) -> None:
+        for v in (_V1, _V2, _V3):
+            self.ok("--version", v)
+        held = self.share / "releases" / _V1 / "bin"
+        held.chmod(0o555)
+        self.addCleanup(lambda: held.exists() and held.chmod(0o755))
+        rc, _, err = self.run_it("--version", _V4)
+        self.assertEqual((rc, self.state()[0]), (3, _V4), err)
+        self.assertIn("older releases: ", err)
 
 
 _CLAUDE = r'''
@@ -641,6 +575,91 @@ case "$*" in
   *) exit 98 ;;
 esac
 '''
+
+
+class TestWithoutPython(_Case):
+    """The Go asks for Python only where something here runs on it."""
+
+    def test_an_install_an_update_and_an_uninstall_never_start_it(self) -> None:
+        ran = self.root / "python.log"
+        for name in ("python3", "python"):
+            _stub(self.bin / name, f"echo \"{name} $*\" >> '{ran}'\nexit 127\n")
+        os.environ["CALLS"] = str(self.calls)
+        _stub(self.bin / "claude", _CLAUDE)
+        _stub(self.bin / "agy", _AGY)
+        (self.home / ".gemini").mkdir()
+        self.daemon_answers()
+        self.ok("--version", _V1)
+        self.ok()
+        self.assertEqual(self.state()[:2], (_V4, _V1))
+        self.assertIn("agy plugin install", self.calls.read_text())
+        self.assertIn("AGENTMEMORY", (self.home / ".gemini" / "GEMINI.md").read_text())
+        self.assertTrue((self.home / "agentm-memory" / ".harness" / "verify.sh").is_file())
+        self.ok("--uninstall", "--purge")
+        self.assertFalse(ran.exists(), ran.read_text() if ran.exists() else "")
+
+    def test_what_asks_for_the_engine(self) -> None:
+        self.ok("--version", _V1)
+
+        def broken(top: Path) -> None:
+            (top / "scripts" / "harness_memory.py").write_text("import nothing_of_that_name\n")
+        self.repack(_V2, broken)
+        moved = self.root / "runner"
+        for var, path in (("", ".agentm/runner/jobs/a.yaml"), ("", ".agentm/runner/jobs/b.yml"),
+                          ("AGENTM_RUNNER_HOME", "../runner/jobs/a.yaml"),
+                          ("", "Library/LaunchAgents/com.agentm.runner.plist"),
+                          ("", ".config/systemd/user/agentm-runner.timer")):
+            with self.subTest(path=path), mock.patch.dict(os.environ, {var: str(moved)} if var else {}):
+                there = self.home / path
+                there.parent.mkdir(parents=True, exist_ok=True)
+                there.write_text("x")
+                self.refused("--version", _V2, saying="its engine does not import: .*nothing_of_that_name")
+                there.unlink()
+
+        def by_script(top: Path) -> None:
+            _a_script_hook(top)
+            script = top / "claude/agentm/hooks/memory-reflect-stop/memory-reflect-stop.sh"
+            script.parent.mkdir(exist_ok=True)
+            script.write_text("exit 0\n")
+        self.repack(_V2, by_script)
+        self.refused("--version", _V2, saying="its engine does not import: .*nothing_of_that_name")
+        self.repack(_V3, broken)
+        self.ok("--version", _V3)
+
+
+class TestTheRealBinary(_Case):
+    """agentmd compiled from this tree."""
+
+    def test_it_installs_itself_and_then_updates_itself(self) -> None:
+        if shutil.which("go", path=_PATH) is None:
+            self.skipTest("go is not on this machine")
+        for v in (_V1, _V2):
+            self.real_archive(v)
+        self.ok("--version", _V1)
+        bins = self.home / ".local" / "bin"
+        # As a word of its own: agentm-update 10.30.1 looks for it so before it hands a release over.
+        self.assertIn(f"v{_V1}", subprocess.check_output([bins / "agentmd", "version"], text=True).split())
+        r = subprocess.run([bins / "agentm-update", "--version", _V2], capture_output=True, text=True, timeout=300)
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        self.assertEqual((_pointed_at(self.share / "current"), _pointed_at(self.share / "previous")), (_V2, _V1))
+        self.assertIn(f"v{_V2}", subprocess.check_output([bins / "agentmd", "version"], text=True))
+        # An earlier release, which ships its own updater in Python.
+        own = "#!/usr/bin/env python3\nprint('its own')\n"
+        self.repack(_V3, lambda top: (top / "scripts" / "agentm_update.py").write_text(own))
+        self.ok("--version", _V3)
+        self.assertEqual((bins / "agentm-update").read_text(), own)
+
+    def real_archive(self, v: str) -> None:
+        flags = subprocess.check_output(["bash", _HERE / "daemon-ldflags.sh", _REPO, f"v{v}"], text=True).strip()
+        d, name = self.site / "download" / f"v{v}", f"agentm-{v}-{_TARGET}"
+        real = {**os.environ, "HOME": _HOME, "PATH": _PATH}  # Go's own cache
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            for b in _BINARIES:
+                subprocess.run(["go", "build", "-ldflags", flags, "-o", f"{tmp}/{name}/{b}", f"./cmd/{b}"],
+                               cwd=_REPO / "daemon", env=real, check=True)
+            with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
+                tar.add(f"{tmp}/{name}", arcname=name)
+        build_release.add_checksum(d, d / f"{name}.tar.gz")
 
 
 class TestHosts(_Case):
@@ -671,6 +690,7 @@ class TestHosts(_Case):
         (self.prefix / "settings.json").write_text(json.dumps({"model": "opus", "hooks": self.settings_hooks()}))
 
     def settings_hooks(self) -> dict:
+        # Before task 214 every hook of a source install ran its script.
         out: dict = {}
         for p in sorted((_REPO / "harness" / "hooks").glob("*/settings-fragment-bash.json")):
             n = p.parent.name
@@ -745,6 +765,44 @@ class TestHosts(_Case):
         self.assertTrue(os.path.lexists(backup / "agents" / "adapt-evaluator.md"))
         self.assertIn("recall", (backup / "settings.json").read_text())
 
+    def test_the_rest_of_settings_json_is_exactly_as_it_was(self) -> None:
+        self.old_install()
+        ours = {"type": "command", "command": f"bash {self.prefix}/hooks/verify-dispatch/verify-dispatch.sh"}
+        mine = {"type": "command", "command": "say café <&> done", "timeout": 5}
+        kept = {"zeta": 1.0, "alpha": [2 ** 70, 1e-7, None, True], "env": {"B": "2", "A": " "}}
+        was = {**kept, "hooks": {
+            "Stop": [{"hooks": [ours]}], "PostToolUse": [
+                {"matcher": "Edit", "hooks": [ours, mine]}, {"matcher": "Write", "hooks": [ours]},
+                {"matcher": "mine and empty", "hooks": []}],
+            "Notification": [], "SessionStart": [{"hooks": [mine]}]}, "model": "opus"}
+        path = self.prefix / "settings.json"
+        path.write_text(json.dumps(was))
+        path.chmod(0o640)
+        self.ok()
+        left = {**kept, "hooks": {
+            "PostToolUse": [{"matcher": "Edit", "hooks": [mine]}, {"matcher": "mine and empty", "hooks": []}],
+            "Notification": [], "SessionStart": [{"hooks": [mine]}]}, "model": "opus"}
+        self.assertEqual(path.read_text(), json.dumps(left, indent=2) + "\n")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [ours]}]}, "model": "opus"}))
+        self.ok()
+        self.assertEqual(json.loads(path.read_text()), {"model": "opus"}, "no empty list stays behind")
+
+    def test_no_plugin_leaves_the_old_files_even_with_no_old_hook_left(self) -> None:
+        self.old_install()
+        (self.prefix / "settings.json").write_text('{"model": "opus"}')
+        (self.bin / "claude").unlink()
+        self.ok()
+        self.assertTrue((self.prefix / "skills" / "memory" / "SKILL.md").is_file())
+        self.assertFalse((self.home / ".agentm" / "backups").exists())
+
+    def test_a_plugin_claude_reads_from_elsewhere_is_said(self) -> None:
+        self.ok()
+        (self.home / ".claude-plugins").write_text("/elsewhere/claude\n")
+        rc, _, err = self.run_it()
+        self.assertEqual(rc, 3)
+        self.assertIn("Claude reads agentm@agentm from /elsewhere/claude/agentm, not", err)
+
     def test_each_hook_is_registered_once_afterwards(self) -> None:
         self.old_install()
         self.ok()
@@ -752,7 +810,35 @@ class TestHosts(_Case):
         ran = [h["command"] for gs in plugin.values() for g in gs for h in g["hooks"]] + self.commands()
         for n in self.hooks:
             if n != "lib":
-                self.assertEqual(sum(f"/{n}.sh" in c for c in ran), 1, n)
+                moved = {"memory-recall-session-start": "session-start", "memory-recall-prompt-submit": "prompt-submit",
+                         "harness-context-session-start": "harness-context", "compaction-marker": "compaction-marker",
+                         "compaction-reanchor": "compaction-reanchor", "project-brief-session-start": "project-brief",
+                         "vault-worktree-guard": "vault-worktree-guard", "verify-dispatch": "verify-dispatch",
+                         "memory-reflect-stop": "reflect-stop", "memory-automemory-note": "automemory-note"}
+                runs = f"agentmd\" hook {moved[n]}" if n in moved else f"/{n}.sh"
+                self.assertEqual(sum(runs in c for c in ran), 1, n)
+
+    def test_a_source_installs_own_binary_and_its_entry_go(self) -> None:
+        # A source install since task 214: a copied hook folder with no script,
+        # and an entry that runs the binary it built into the prefix.
+        self.old_install()
+        folder = self.prefix / "hooks" / "memory-recall-session-start"
+        folder.unlink()
+        shutil.copytree(_REPO / "harness" / "hooks" / folder.name, folder)
+        (self.prefix / "bin").mkdir()
+        (self.prefix / "bin" / "agentmd").write_text("built here")
+        data = json.loads((self.prefix / "settings.json").read_text())
+        for g in data["hooks"]["SessionStart"]:
+            for h in g["hooks"]:
+                if folder.name in h["command"]:
+                    h["command"] = f"{self.prefix}/bin/agentmd hook session-start"
+        (self.prefix / "settings.json").write_text(json.dumps(data))
+        self.ok()
+        self.assertEqual(self.commands(), ["bash ~/.claude/hooks/mine/mine.sh", "say done"])
+        self.assertFalse(os.path.lexists(folder))
+        self.assertFalse((self.prefix / "bin" / "agentmd").exists())
+        backup = next((self.home / ".agentm" / "backups").iterdir())
+        self.assertEqual((backup / "bin" / "agentmd").read_text(), "built here")
 
     def test_a_second_run_has_nothing_to_move(self) -> None:
         self.old_install()
@@ -850,8 +936,8 @@ class TestHosts(_Case):
         rc, _, err = self.run_it()
         self.assertNotIn("Antigravity plugin", err)
         hooks = (self.home / "agy-plugin" / "hooks.json").read_text()
-        self.assertIn(f"{self.share}/current/claude/agentm/hooks/", hooks)
-        self.assertNotIn(".claude/hooks", hooks)
+        self.assertIn('/.local/share/agentm/current}/bin/agentmd\\" hook verify-dispatch', hooks)
+        self.assertNotIn(".claude/", hooks)
         self.assertEqual(sorted(p.name for p in (self.prefix / "hooks").iterdir()), ["mine"])
 
     def test_antigravity_failing_keeps_the_hooks_it_still_runs(self) -> None:
@@ -888,7 +974,7 @@ esac
 '''
 
 
-class TestLaunchd(_Case):
+class _Launchd(_Case):
     """The mac step, against a stub launchctl."""
 
     def setUp(self) -> None:
@@ -896,10 +982,7 @@ class TestLaunchd(_Case):
         os.environ["CALLS"] = str(self.calls)
         os.environ["AGENTM_SERVICE_MANAGER"] = "launchd"
         _stub(self.bin / "launchctl", _LAUNCHCTL)
-        au.on_mac.return_value = True
-        patch = mock.patch.object(au, "answers", return_value=True)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.daemon_answers()
         self.agents = self.home / "Library" / "LaunchAgents"
         self.agents.mkdir(parents=True)
         self.clone = self.home / "Antigravity" / "agentm"
@@ -924,118 +1007,16 @@ class TestLaunchd(_Case):
         for label in labels:
             (self.home / "loaded" / label).write_text((path or str(self.agents / f"{label}.plist")) + "\n")
 
-    def test_the_runner_moves_its_jobs_then_runs_current(self) -> None:
-        p = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
-        self.load("com.agentm.runner", "com.agentm.daemon")
-        self.ok()
-        data = plistlib.loads(p.read_bytes())
-        self.assertEqual(data["ProgramArguments"], ["/bin/bash", f"{self.share}/current/scripts/agentm-runner.sh", "run"])
-        self.assertEqual((data["StartInterval"], data["EnvironmentVariables"]), (3600, {"PATH": "/x"}))
-        new = self.home / ".agentm" / "runner"
-        self.assertTrue((new / "jobs" / "a.yaml").is_file())
-        self.assertEqual(json.loads((new / "state" / "a.json").read_text())["last_run"], 100)
-        calls = [c for c in self.calls.read_text().splitlines() if not c.startswith("print")]
-        uid = os.getuid()
-        self.assertEqual(calls, [f"kickstart -k gui/{uid}/com.agentm.daemon", f"bootout gui/{uid}/com.agentm.runner",
-                                 f"bootstrap gui/{uid} {p}"])
-        self.assertTrue((self.clone / ".harness" / "jobs" / "a.yaml").is_file())
-
-    def test_a_runner_already_on_current_is_left_running(self) -> None:
-        self.plist(f"{self.share}/current/scripts/agentm-runner.sh")
-        self.load("com.agentm.runner")
-        shutil.rmtree(self.old_state)
-        self.ok()
-        self.assertNotIn("bootout", self.calls.read_text())
-
-    def test_a_running_cycle_stops_the_update_before_anything_moves(self) -> None:
-        self.plist(f"{self.clone}/scripts/agentm-runner.sh")
-        self.load("com.agentm.runner")
-        (self.old_state / "a.json").write_text(json.dumps({"status": "start", "started_at": 200}))
-        rc, _, err = self.run_it()
-        self.assertEqual(rc, 1)
-        self.assertIn("a cycle is running (a)", err)
-        self.assertEqual(self.state()[0], None)
-        self.assertFalse((self.home / ".agentm").exists())
-        self.assertNotIn("bootout", self.calls.read_text())
-
-    def test_a_tree_with_no_jobs_stops_it_too(self) -> None:
-        self.plist(f"{self.root}/elsewhere/scripts/agentm-runner.sh")
-        rc, _, err = self.run_it()
-        self.assertEqual((rc, self.state()[0]), (1, None))
-        self.assertIn("no jobs found", err)
-
-    def test_jobs_that_do_not_move_leave_the_old_trigger(self) -> None:
-        p = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
-        self.load("com.agentm.runner")
-        before = p.read_bytes()
-        real = au.migrate
-
-        def late(root, trigger, *argv):
-            return real(root, trigger, *argv) if "--check" in argv else subprocess.CompletedProcess([], 1, "", "disk full")
-        with mock.patch.object(au, "migrate", side_effect=late):
-            rc, _, err = self.run_it()
-        self.assertEqual(rc, 3)
-        self.assertIn(f"it still runs {self.clone}: disk full", err)
-        self.assertEqual(p.read_bytes(), before)
-        self.assertTrue((self.home / "loaded" / "com.agentm.runner").exists(), "the old job runs again")
-        self.ok()
-        self.assertIn("current", plistlib.loads(p.read_bytes())["ProgramArguments"][1])
-
-    def test_a_job_that_does_not_load_again_is_said(self) -> None:
-        self.plist(f"{self.clone}/scripts/agentm-runner.sh")
-        self.load("com.agentm.runner")
-        with mock.patch.dict(os.environ, {"BOOTSTRAP_FAILS": "1"}), mock.patch.object(au.time, "sleep"):
-            rc, _, err = self.run_it()
-        self.assertEqual(rc, 3)
-        self.assertIn("launchctl bootstrap", err)
-        self.assertFalse((self.home / "loaded" / "com.agentm.runner").exists())
-        self.ok()  # the next run loads it
-        self.assertTrue((self.home / "loaded" / "com.agentm.runner").exists())
-        self.calls.unlink()
-        self.ok()
-        self.assertNotIn("bootstrap", self.calls.read_text())
-
-    def test_a_cycle_launchd_is_running_stops_it(self) -> None:
-        self.plist(f"{self.clone}/scripts/agentm-runner.sh")
-        self.load("com.agentm.runner")
-        with mock.patch.dict(os.environ, {"RUNNER_STATE": "running"}):
-            rc, _, err = self.run_it()
-        self.assertEqual((rc, self.state()[0]), (1, None))
-        self.assertIn("a runner cycle is running", err)
-
-    def test_a_cycle_that_starts_later_is_not_killed(self) -> None:
-        p = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
-        self.load("com.agentm.runner")
-        before = p.read_bytes()
-        real = au.ensure_service
-
-        def meanwhile(changed, problems):
-            os.environ["RUNNER_STATE"] = "running"
-            return real(changed, problems)
-        with mock.patch.object(au, "ensure_service", side_effect=meanwhile):
-            rc, _, err = self.run_it()
-        self.assertEqual((rc, self.state()[0]), (3, _V4))
-        self.assertIn("a runner cycle is running", err)
-        self.assertNotIn("bootout", self.calls.read_text())
-        self.assertEqual(p.read_bytes(), before)
-        self.assertFalse((self.home / ".agentm" / "runner").exists())
-        del os.environ["RUNNER_STATE"]
-        self.ok()
-        self.assertIn("current", plistlib.loads(p.read_bytes())["ProgramArguments"][1])
-
-    def test_the_jobs_move_from_where_launchd_keeps_them_not_the_shell(self) -> None:
-        self.plist(f"{self.clone}/scripts/agentm-runner.sh")
-        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "xdg"),
-                                          "AGENTM_RUNNER_HOME": str(self.root / "elsewhere")}):
-            self.ok()
-        new = self.home / ".agentm" / "runner"
-        self.assertEqual(json.loads((new / "state" / "a.json").read_text())["last_run"], 100)
-        self.assertFalse((self.root / "elsewhere").exists())
-
-    def test_a_rollback_restarts_the_daemon(self) -> None:
-        self.load("com.agentm.daemon")
+    def fresh(self) -> None:
+        """No runner to move: the daemon's job alone."""
         shutil.rmtree(self.clone)
         shutil.rmtree(self.old_state)
+
+
+class TestLaunchdDaemon(_Launchd):
+    def test_a_rollback_restarts_the_daemon(self) -> None:
+        self.load("com.agentm.daemon")
+        self.fresh()
         self.ok("--version", _V1)
         self.ok("--version", _V2)
         self.calls.unlink()
@@ -1044,17 +1025,11 @@ class TestLaunchd(_Case):
 
     def test_a_daemon_that_does_not_come_back_is_said(self) -> None:
         self.load("com.agentm.daemon")
-        au.answers.return_value = False
-        shutil.rmtree(self.clone)
-        shutil.rmtree(self.old_state)
+        self.daemon_is_down()
+        self.fresh()
         rc, _, err = self.run_it()
         self.assertEqual(rc, 3)
         self.assertIn("does not answer", err)
-
-    def fresh(self) -> None:
-        """No runner to move: the daemon's job alone."""
-        shutil.rmtree(self.clone)
-        shutil.rmtree(self.old_state)
 
     def test_the_daemons_job_is_written_and_started(self) -> None:
         self.fresh()
@@ -1068,6 +1043,19 @@ class TestLaunchd(_Case):
         self.assertIn(f"bootstrap gui/{os.getuid()} {self.agents}/com.agentm.daemon.plist", calls)
         self.assertIn(f"kickstart gui/{os.getuid()}/com.agentm.daemon", calls)
         self.assertIn("memory daemon started (launchd)", out)
+
+    def test_the_job_is_the_one_a_clones_installer_writes(self) -> None:
+        """This one and install.sh --daemon's plist, field for field."""
+        self.fresh()
+        self.ok()
+        text = (_REPO / "install.sh").read_text(encoding="utf-8")
+        body = text.split('cat > "$DAEMON_PLIST" << PLISTEOF\n', 1)[1].split("\nPLISTEOF\n", 1)[0]
+        for name, value in (("DAEMON_LABEL", "com.agentm.daemon"), ("DAEMON_BIN_DIR", f"{self.home}/.local/bin"),
+                            ("DAEMON_BIN", f"{self.home}/.local/bin/agentmd"),
+                            ("DAEMON_LOG_DIR", f"{self.home}/Library/Logs/agentm")):
+            self.assertIn(f'{name}="', text)  # install.sh still sets it
+            body = body.replace(f"${name}", value)
+        self.assertEqual(plistlib.loads((self.agents / "com.agentm.daemon.plist").read_bytes()), plistlib.loads(body.encode()))
 
     def test_a_second_run_leaves_the_daemon_alone(self) -> None:
         self.fresh()
@@ -1099,22 +1087,220 @@ class TestLaunchd(_Case):
     def test_a_job_that_does_not_load_is_said(self) -> None:
         self.fresh()
         os.environ["BOOTSTRAP_FAILS"] = "1"
-        with mock.patch.object(au.time, "sleep"):
-            rc, _, err = self.run_it()
+        rc, _, err = self.run_it()
         self.assertEqual(rc, 3)
         self.assertIn("the memory daemon: its launchd job did not load", err)
+
+    def test_no_service_manager_leaves_the_daemon_to_its_owner(self) -> None:
+        self.fresh()
+        os.environ["AGENTM_SERVICE_MANAGER"] = "none"
+        out = self.ok()
+        self.assertEqual(list(self.agents.iterdir()), [])
+        self.assertNotIn("com.agentm.daemon", self.calls.read_text() if self.calls.exists() else "")
+        self.assertIn("run `agentmd serve` yourself", out)
+
+    def test_an_unknown_service_manager_is_said(self) -> None:
+        self.fresh()
+        os.environ["AGENTM_SERVICE_MANAGER"] = "runit"
+        rc, _, err = self.run_it()
+        self.assertEqual(rc, 3)
+        self.assertIn("is not launchd, systemd or none", err)
+
+    def test_an_update_moves_everything_together(self) -> None:
+        self.fresh()
+        bins, service = self.home / ".local" / "bin", self.agents / "com.agentm.daemon.plist"
+
+        def here() -> tuple:
+            cfg = json.loads((self.home / ".claude" / ".agentm-config.json").read_text())
+            return (_pointed_at(self.share / "current"), (bins / "agentmd").read_text(), (bins / "agentmdream").read_text(),
+                    cfg["harness_version"], service.read_bytes())
+        self.ok("--version", _V1)
+        before = here()
+        # As plistlib writes it, so a source install's and this one's read the same.
+        self.assertEqual(before[4], plistlib.dumps(plistlib.loads(before[4])))
+        self.ok("--version", _V2)
+        after = here()
+        self.assertEqual((after[0], after[3], after[4]), (_V2, f"v{_V2}", before[4]))
+        for old, new in zip(before[1:3], after[1:3]):
+            self.assertEqual(new, old.replace(_V1, _V2))
+        latest = self.site / "latest" / "download" / _NAMES[_V4]
+        latest.write_bytes(latest.read_bytes()[:-1])
+        self.refused(saying="does not match its checksum")
+        self.assertEqual(here(), after)
+
+    def test_a_wait_that_is_no_number_is_said(self) -> None:
+        self.fresh()
+        for set_to in ("Inf", "-5"):
+            os.environ["AGENTM_DAEMON_HEALTH_TIMEOUT"] = set_to
+            rc, _, err = self.run_it("--version", _V1)
+            self.assertEqual(rc, 3, err)
+            self.assertIn(f"AGENTM_DAEMON_HEALTH_TIMEOUT={set_to} is not a whole number of seconds", err)
+
+    def test_a_restart_that_failed_is_tried_again(self) -> None:
+        self.fresh()
+        self.ok("--version", _V1)
+        _stub(self.bin / "launchctl", '[ "$1" = kickstart ] && exit 1\n' + _LAUNCHCTL)
+        rc, _, err = self.run_it("--version", _V2)
+        self.assertEqual((rc, self.state()[0]), (3, _V2), err)
+        _stub(self.bin / "launchctl", _LAUNCHCTL)
+        self.calls.unlink()
+        self.ok("--version", _V2)
+        self.assertIn("kickstart -k", self.calls.read_text())
+        self.calls.unlink()
+        self.ok("--version", _V2)  # and not a third time
+        self.assertNotIn("kickstart", self.calls.read_text())
+
+
+class TestLaunchd(_Launchd):
+    """The runner's job, and taking both away."""
+
+    def test_the_runner_reads_its_own_home(self) -> None:
+        self.fresh()
+        self.ok()
+        self.assertTrue((self.home / ".agentm" / "runner" / "jobs").is_dir())
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_the_runner_moves_its_jobs_then_runs_current(self) -> None:
+        p = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
+        self.load("com.agentm.runner", "com.agentm.daemon")
+        self.ok()
+        data = plistlib.loads(p.read_bytes())
+        self.assertEqual(data["ProgramArguments"], ["/bin/bash", f"{self.share}/current/scripts/agentm-runner.sh", "run"])
+        self.assertEqual((data["StartInterval"], data["EnvironmentVariables"]), (3600, {"PATH": "/x"}))
+        new = self.home / ".agentm" / "runner"
+        self.assertTrue((new / "jobs" / "a.yaml").is_file())
+        self.assertEqual(json.loads((new / "state" / "a.json").read_text())["last_run"], 100)
+        calls = [c for c in self.calls.read_text().splitlines() if not c.startswith("print")]
+        uid = os.getuid()
+        self.assertEqual(calls, [f"kickstart -k gui/{uid}/com.agentm.daemon", f"bootout gui/{uid}/com.agentm.runner",
+                                 f"bootstrap gui/{uid} {p}"])
+        self.assertTrue((self.clone / ".harness" / "jobs" / "a.yaml").is_file())
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_a_runner_already_on_current_is_left_running(self) -> None:
+        self.plist(f"{self.share}/current/scripts/agentm-runner.sh")
+        self.load("com.agentm.runner")
+        shutil.rmtree(self.old_state)
+        self.ok()
+        self.assertNotIn("bootout", self.calls.read_text())
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_a_job_made_from_the_template_already_runs_current(self) -> None:
+        body = (_REPO / "templates" / "triggers" / "com.agentm.runner.plist").read_bytes()
+        (self.agents / "com.agentm.runner.plist").write_bytes(body.replace(b"__HOME__", str(self.home).encode()))
+        self.load("com.agentm.runner")
+        shutil.rmtree(self.old_state)
+        self.ok()
+        self.assertNotIn("bootout", self.calls.read_text())
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_a_running_cycle_stops_the_update_before_anything_moves(self) -> None:
+        self.plist(f"{self.clone}/scripts/agentm-runner.sh")
+        self.load("com.agentm.runner")
+        (self.old_state / "a.json").write_text(json.dumps({"status": "start", "started_at": 200}))
+        rc, _, err = self.run_it()
+        self.assertEqual(rc, 1)
+        self.assertIn("a cycle is running (a)", err)
+        self.assertEqual(self.state()[0], None)
+        self.assertFalse((self.home / ".agentm").exists())
+        self.assertNotIn("bootout", self.calls.read_text())
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_a_tree_with_no_jobs_stops_it_too(self) -> None:
+        self.plist(f"{self.root}/elsewhere/scripts/agentm-runner.sh")
+        rc, _, err = self.run_it()
+        self.assertEqual((rc, self.state()[0]), (1, None))
+        self.assertIn("no jobs found", err)
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_jobs_that_do_not_move_leave_the_old_trigger(self) -> None:
+        p = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
+        self.load("com.agentm.runner")
+        before = p.read_bytes()
+
+        def late(top: Path) -> None:
+            script = top / "scripts" / "agentm-runner.sh"
+            first, rest = script.read_text().split("\n", 1)
+            script.write_text(f'{first}\n[[ -n "${{MOVE_FAILS:-}}" && "$*" != *--check* ]] && {{ echo "disk full" >&2; exit 1; }}\n{rest}')
+        self.repack(_V2, late)
+        with mock.patch.dict(os.environ, {"MOVE_FAILS": "1"}):
+            rc, _, err = self.run_it("--version", _V2)
+        self.assertEqual(rc, 3)
+        self.assertIn(f"it still runs {self.clone}: disk full", err)
+        self.assertEqual(p.read_bytes(), before)
+        self.assertTrue((self.home / "loaded" / "com.agentm.runner").exists(), "the old job runs again")
+        self.ok()
+        self.assertIn("current", plistlib.loads(p.read_bytes())["ProgramArguments"][1])
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_a_job_that_does_not_load_again_is_said(self) -> None:
+        self.plist(f"{self.clone}/scripts/agentm-runner.sh")
+        self.load("com.agentm.runner")
+        with mock.patch.dict(os.environ, {"BOOTSTRAP_FAILS": "1"}):
+            rc, _, err = self.run_it()
+        self.assertEqual(rc, 3)
+        self.assertIn("launchctl bootstrap", err)
+        self.assertFalse((self.home / "loaded" / "com.agentm.runner").exists())
+        self.ok()  # the next run loads it
+        self.assertTrue((self.home / "loaded" / "com.agentm.runner").exists())
+        self.calls.unlink()
+        self.ok()
+        self.assertNotIn("bootstrap", self.calls.read_text())
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_a_cycle_launchd_is_running_stops_it(self) -> None:
+        self.plist(f"{self.clone}/scripts/agentm-runner.sh")
+        self.load("com.agentm.runner")
+        with mock.patch.dict(os.environ, {"RUNNER_STATE": "running"}):
+            rc, _, err = self.run_it()
+        self.assertEqual((rc, self.state()[0]), (1, None))
+        self.assertIn("a runner cycle is running", err)
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_a_cycle_that_starts_later_is_not_killed(self) -> None:
+        p = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
+        self.load("com.agentm.runner")
+        before = p.read_bytes()
+        # From the moment `current` is there, which is after the first look.
+        _stub(self.bin / "launchctl", f'[[ -L "{self.share}/current" ]] && RUNNER_STATE="${{LATER:-}}"\n' + _LAUNCHCTL)
+        os.environ["LATER"] = "running"
+        rc, _, err = self.run_it()
+        self.assertEqual((rc, self.state()[0]), (3, _V4))
+        self.assertIn("a runner cycle is running", err)
+        self.assertNotIn("bootout", self.calls.read_text())
+        self.assertEqual(p.read_bytes(), before)
+        self.assertFalse((self.home / ".agentm" / "runner").exists())
+        del os.environ["LATER"]
+        self.ok()
+        self.assertIn("current", plistlib.loads(p.read_bytes())["ProgramArguments"][1])
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_the_jobs_move_from_where_launchd_keeps_them_not_the_shell(self) -> None:
+        self.plist(f"{self.clone}/scripts/agentm-runner.sh")
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "xdg"),
+                                          "AGENTM_RUNNER_HOME": str(self.root / "elsewhere")}):
+            self.ok()
+        new = self.home / ".agentm" / "runner"
+        self.assertEqual(json.loads((new / "state" / "a.json").read_text())["last_run"], 100)
+        self.assertFalse((self.root / "elsewhere").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd is the Mac's")
+    def test_a_runner_folder_the_job_itself_names_is_the_one_used(self) -> None:
+        at = self.plist(f"{self.clone}/scripts/agentm-runner.sh")
+        job = plistlib.loads(at.read_bytes())
+        job["EnvironmentVariables"]["AGENTM_RUNNER_HOME"] = str(self.root / "own")
+        at.write_bytes(plistlib.dumps(job))
+        self.ok()
+        self.assertEqual(json.loads((self.root / "own" / "state" / "a.json").read_text())["last_run"], 100)
 
     def test_removing_it_unloads_and_deletes_the_job(self) -> None:
         self.fresh()
         self.ok()
-        problems: list = []
-        au.remove_service(problems)
-        self.assertEqual(problems, [])
+        self.ok("--uninstall")
         self.assertIn(f"bootout gui/{os.getuid()}/com.agentm.daemon", self.calls.read_text())
         self.assertFalse((self.agents / "com.agentm.daemon.plist").exists())
         self.assertFalse((self.home / "loaded" / "com.agentm.daemon").exists())
-        au.remove_service(problems)  # a second time finds nothing to do
-        self.assertEqual(problems, [])
+        self.ok("--uninstall")  # a second time finds nothing to do
 
     def test_uninstall_unloads_and_deletes_both_jobs(self) -> None:
         self.fresh()
@@ -1167,20 +1353,6 @@ class TestLaunchd(_Case):
         self.assertEqual(sorted(p.name for p in (self.home / "loaded").iterdir()),
                          ["com.agentm.daemon", "com.agentm.runner"])
 
-    def test_no_service_manager_leaves_the_daemon_to_its_owner(self) -> None:
-        self.fresh()
-        os.environ["AGENTM_SERVICE_MANAGER"] = "none"
-        out = self.ok()
-        self.assertEqual(list(self.agents.iterdir()), [])
-        self.assertNotIn("com.agentm.daemon", self.calls.read_text() if self.calls.exists() else "")
-        self.assertIn("run `agentmd serve` yourself", out)
-
-    def test_an_unknown_service_manager_is_said(self) -> None:
-        self.fresh()
-        os.environ["AGENTM_SERVICE_MANAGER"] = "runit"
-        rc, _, err = self.run_it()
-        self.assertEqual(rc, 3)
-        self.assertIn("is not launchd, systemd or none", err)
 
 
 _SYSTEMCTL = r'''
@@ -1201,18 +1373,18 @@ esac
 '''
 
 
-class TestSystemd(_Case):
+class _Systemd(_Case):
     """The Linux step, against a stub systemctl."""
 
     def setUp(self) -> None:
         super().setUp()
         os.environ.update(CALLS=str(self.calls), AGENTM_SERVICE_MANAGER="systemd")
         _stub(self.bin / "systemctl", _SYSTEMCTL)
-        patch = mock.patch.object(au, "answers", return_value=True)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.daemon_answers()
         self.unit = self.home / ".config" / "systemd" / "user" / "agentmd.service"
 
+
+class TestSystemdDaemon(_Systemd):
     def test_the_unit_is_written_enabled_and_started(self) -> None:
         out = self.ok()
         self.assertEqual(self.unit.read_bytes(), (_REPO / "templates" / "services" / "agentmd.service").read_bytes())
@@ -1248,11 +1420,13 @@ class TestSystemd(_Case):
         self.assertEqual(rc, 3)
         self.assertIn("is a systemd user manager running?", err)
 
+
+class TestSystemd(_Systemd):
+    """Taking it away."""
+
     def test_removing_it_disables_and_deletes_the_unit(self) -> None:
         self.ok()
-        problems: list = []
-        au.remove_service(problems)
-        self.assertEqual(problems, [])
+        self.ok("--uninstall")
         self.assertIn("systemctl --user disable --now agentmd.service", self.calls.read_text())
         self.assertFalse(self.unit.exists())
         self.assertFalse((self.home / "systemd-state" / "active").exists())
@@ -1301,14 +1475,13 @@ class TestMemoryTools(_Case):
         _stub(self.bin / "claude", _CLAUDE)
         _stub(self.bin / "agy", _AGY)
         (self.home / ".gemini").mkdir()
-        patch = mock.patch.object(au, "answers", return_value=True)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.daemon_answers()
+        self.url = f"http://127.0.0.1:{self.port}/mcp"
 
     def test_both_hosts_get_the_tools_once(self) -> None:
         self.ok()
         self.ok()
-        url = "http://127.0.0.1:7821/mcp"
+        url = self.url
         self.assertEqual((self.home / ".claude-mcp").read_text().strip(), url)
         self.assertEqual((self.home / ".agy-mcp").read_text().strip(), url)
         self.assertEqual(self.calls.read_text().count("claude mcp add"), 1)
@@ -1316,23 +1489,109 @@ class TestMemoryTools(_Case):
     def test_a_registration_at_another_address_is_replaced(self) -> None:
         (self.home / ".claude-mcp").write_text("http://127.0.0.1:9999/mcp\n")
         self.ok()
-        self.assertEqual((self.home / ".claude-mcp").read_text().strip(), "http://127.0.0.1:7821/mcp")
+        self.assertEqual((self.home / ".claude-mcp").read_text().strip(), self.url)
 
     def test_a_daemon_that_does_not_answer_registers_nothing(self) -> None:
-        au.answers.return_value = False
+        self.daemon_is_down()
         self.ok()
         self.assertFalse((self.home / ".claude-mcp").exists())
         self.assertFalse((self.home / ".agy-mcp").exists())
 
     def test_unregistering_takes_them_out_of_both(self) -> None:
         self.ok()
-        problems: list = []
-        au.unregister_tools(problems)
-        self.assertEqual(problems, [])
+        self.ok("--uninstall")
         self.assertFalse((self.home / ".claude-mcp").exists())
         self.assertFalse((self.home / ".agy-mcp").exists())
-        au.unregister_tools(problems)  # nothing left to take out
-        self.assertEqual(problems, [])
+        self.ok("--uninstall")  # nothing left to take out
+
+
+class TestAnEarlierRelease(_Case):
+    """One whose package holds nothing made for Antigravity, as a rollback can reach."""
+
+    def test_its_own_script_makes_the_plugin(self) -> None:
+        (self.home / ".gemini").mkdir()
+        _stub(self.bin / "agy", '[[ "$1 $2" == "plugin install" ]] && cp -R "$3" "$HOME/agy-plugin"\nexit 0\n')
+
+        def earlier(top: Path) -> None:
+            shutil.rmtree(top / "antigravity")
+            shutil.copy2(_HERE / "emit_agy_hooks.py", top / "scripts")
+        self.repack(_V2, earlier)
+        self.ok("--version", _V2)
+        self.assertIn("agentmd", (self.home / "agy-plugin" / "hooks.json").read_text())
+        self.assertFalse((self.home / ".gemini" / "GEMINI.md").exists())
+        self.ok("--version", _V3)
+        rules = self.home / ".gemini" / "GEMINI.md"
+        rules.write_text("# Mine\n\n" + rules.read_text())
+        os.utime(rules, (1, 1))
+        shutil.rmtree(self.home / "agy-plugin")
+        self.ok("--version", _V2)  # back: the rules stay as they are
+        self.assertTrue((self.home / "agy-plugin" / "hooks.json").is_file())
+        self.ok("--version", _V3)
+        self.assertEqual(rules.stat().st_mtime, 1, "rules that say the same are not written again")
+
+
+class TestTheVaultsCheck(_Case):
+    def test_a_link_to_nowhere_is_not_written_through(self) -> None:
+        self.ok()
+        check, planted = self.home / "agentm-memory" / ".harness" / "verify.sh", self.home / "planted"
+        check.unlink()
+        check.symlink_to(planted)
+        self.assertIn("is not AgentM's", self.ok())
+        self.assertFalse(planted.exists())
+
+    def test_a_release_with_one_of_the_two_gives_that_one(self) -> None:
+        for v, gone in ((_V1, "vault-verify.ps1"), (_V2, "vault-verify.sh")):
+            self.repack(v, lambda top: (top / "templates" / gone).unlink())
+            vault = self.home / "agentm-memory"
+            for _ in range(4):  # whichever is looked at first
+                shutil.rmtree(vault / ".harness", ignore_errors=True)
+                self.ok("--version", v)
+                self.assertEqual([p.name for p in (vault / ".harness").iterdir()],
+                                 ["verify.sh" if gone.endswith("ps1") else "verify.ps1"])
+
+
+class TestOneAnswerWithThePython(_Case):
+    """What the update writes, against the script a source install runs for it."""
+
+    def test_antigravitys_rules(self) -> None:
+        import payload_render
+        body = payload_render.render_local((_REPO / "templates" / "agentmemory-context.md").read_text())
+        (self.root / "body.md").write_text(body)
+        section = "<!-- AGENTMEMORY:BEGIN — an older line -->\n\nold\n\n<!-- AGENTMEMORY:END -->"
+        self.ok("--version", _V1)
+        (self.home / ".gemini").mkdir()
+        mine, theirs = self.home / ".gemini" / "GEMINI.md", self.root / "theirs.md"
+        for was in (None, "", "\n", "# Mine\n", "# Mine", "# Mine\n\n", "# Mine\r\n", section, section + "\n",
+                    f"# Mine\n\n{section}\n\nafter\n", f"{section}\nx\n{section}\n", "<!-- AGENTMEMORY:BEGIN\n",
+                    "caf\u00e9 \\1 \\g<0>\n", f"# Mine\n\n{section}\n\\2\n"):
+            with self.subTest(was=was):
+                for f in (mine, theirs):
+                    f.unlink(missing_ok=True)
+                    if was is not None:
+                        f.write_bytes(was.encode())
+                for _ in range(2):  # and again, over its own
+                    self.ok("--version", _V1)
+                    subprocess.run([sys.executable, str(_HERE / "merge-managed-section.py"), str(theirs),
+                                    str(self.root / "body.md")], check=True, capture_output=True)
+                    self.assertEqual(mine.read_bytes(), theirs.read_bytes())
+
+    def test_the_vaults_save_time_check(self) -> None:
+        self.ok("--version", _V1)
+        ours, theirs = self.home / "agentm-memory" / ".harness", self.root / "vault" / ".harness"
+        for was in (None, "", "# vault-verify (AgentM)\nold\n", "#!/bin/bash\n# mine\n", "1\n2\n3\nvault-verify (AgentM)\n"):
+            for name in ("verify.sh", "verify.ps1"):
+                with self.subTest(was=was, name=name):
+                    for d in (ours, theirs):
+                        shutil.rmtree(d, ignore_errors=True)
+                        d.parent.mkdir(exist_ok=True)
+                        if was is not None:
+                            d.mkdir()
+                            (d / name).write_text(was)
+                    self.ok("--version", _V1)
+                    subprocess.run([sys.executable, str(_HERE / "vault_note_check.py"), "--install", "--vault",
+                                    str(theirs.parent)], check=True, capture_output=True)
+                    self.assertEqual(*({f.name: (f.read_text(), f.stat().st_mode & 0o777) for f in d.iterdir()}
+                                       for d in (ours, theirs)))
 
 
 class TestMemoryFolder(_Case):
@@ -1379,8 +1638,9 @@ class TestMemoryFolder(_Case):
         self.assertFalse((self.home / "agentm-memory").exists())
 
     def test_a_relative_flag_is_made_whole(self) -> None:
-        with mock.patch.object(os, "getcwd", return_value=str(self.root)):
-            self.ok("--memory-folder", "rel")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        self.ok("--memory-folder", "rel")
         self.assertEqual(self.config()["plugins.obsidian-vault.vault_path"], str(self.root / "rel"))
 
     def test_an_existing_setting_is_never_changed(self) -> None:
@@ -1417,12 +1677,24 @@ class TestMemoryFolder(_Case):
         self.assertEqual(rc, 3)
         self.assertIn("the memory folder", err)
 
+    def test_settings_that_cannot_be_read_get_no_folder(self) -> None:
+        cfg = self.home / ".claude" / ".agentm-config.json"
+        cfg.parent.mkdir(exist_ok=True)
+        cfg.write_text("{broken")
+        rc, _, err = self.run_it()
+        self.assertEqual((rc, cfg.read_text()), (3, "{broken"), err)
+        self.assertIn("the memory folder: ", err)
+        self.assertFalse((self.home / "agentm-memory").exists())
+
 
 @unittest.skipIf(shutil.which("curl") is None, "curl")
 class TestPrerequisites(_Case):
-    """install.sh --release checks python3, curl and an agent before it fetches
-    anything, and names every missing piece at once. PyYAML is not checked:
-    TestInstallSh.test_no_pyyaml_on_the_machine installs without it."""
+    """install.sh --release checks for curl, tar, a SHA-256 program and an agent
+    before it fetches anything, and names every missing piece at once. Python is
+    not one of them."""
+
+    # What install.sh, the updater and the stand-in hosts run, besides what a case leaves out.
+    SYSTEM = ("awk", "bash", "cat", "chmod", "cp", "mkdir", "mktemp", "rm", "sed", "sh", "uname")
 
     def path_of(self, *tools: str, **stubs: str) -> str:
         only = self.root / "only"
@@ -1434,7 +1706,7 @@ class TestPrerequisites(_Case):
             else:
                 (only / t).symlink_to(shutil.which(t))
         for t, body in stubs.items():
-            (only / t).write_text("#!/bin/sh\n" + body)
+            (only / t).write_text(f"#!{shutil.which('bash')}\n" + body)  # not sh: on Linux that is dash
             (only / t).chmod(0o755)
         return str(only)
 
@@ -1452,36 +1724,58 @@ class TestPrerequisites(_Case):
         self.assertIn("Nothing was changed.", r.stderr)
         self.assertEqual([p.name for p in self.home.iterdir() if p.name != ".gemini"], [])
 
-    def test_no_python3_stops_the_install(self) -> None:
-        r = self.install(self.path_of("curl", claude="exit 0\n"))
-        self.stopped(r, "python3, 3.8 or newer")
-        self.assertNotIn("curl,", r.stderr)
-        self.assertNotIn("an agent", r.stderr)
-        self.assertNotIn("AGENTM_NO_HOST", r.stderr)
+    def test_no_python3_or_one_that_does_not_run_installs(self) -> None:
+        os.environ["CALLS"] = str(self.calls)
+        ran = self.root / "python.log"
+        apple = f'echo ran >> "{ran}"; echo "xcode-select: note: No developer tools were found" >&2; exit 1\n'
+        for stubs in ({}, {"python3": apple, "python": apple}):
+            with self.subTest(python=sorted(stubs)):
+                shutil.rmtree(self.root / "only", ignore_errors=True)
+                shutil.rmtree(self.home)
+                self.home.mkdir()
+                r = self.install(self.path_of("curl", "tar", "gzip", "shasum", *self.SYSTEM, claude=_CLAUDE, **stubs))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.state()[0], _V4)
+                self.assertFalse(ran.exists(), "it asked for Python")
+
+    def test_sha256sum_does_where_there_is_no_shasum(self) -> None:
+        os.environ["CALLS"] = str(self.calls)
+        real = shutil.which("sha256sum") or f"{shutil.which('shasum')} -a 256"
+        only = {"claude": _CLAUDE, "sha256sum": f'exec {real} "$@"\n'}
+        r = self.install(self.path_of("curl", "tar", "gzip", *self.SYSTEM, **only))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()[0], _V4)
 
     def test_every_missing_piece_is_named_at_once(self) -> None:
         r = self.install(self.path_of())
-        self.stopped(r, "python3, 3.8 or newer", "curl, to download the release",
+        self.stopped(r, "curl, to download the release", "tar, to unpack it", "shasum or sha256sum",
                      "Claude Code (`claude`) or Antigravity (`agy`)", "AGENTM_NO_HOST=1")
-        self.assertEqual(r.stderr.count("\n  - "), 3, r.stderr)
+        self.assertEqual(r.stderr.count("\n  - "), 4, r.stderr)
 
-    def test_a_python3_that_does_not_run_or_is_too_old(self) -> None:
-        stub = 'echo "xcode-select: note: No developer tools were found, requesting install." >&2; exit 1\n'
-        r = self.install(self.path_of("curl", python3=stub, claude="exit 0\n"))
-        self.stopped(r, "a python3 that runs", "xcode-select --install")
+    def test_one_missing_piece_is_the_only_one_named(self) -> None:
+        r = self.install(self.path_of("curl", "shasum", claude="exit 0\n"))
+        self.stopped(r, "tar, to unpack it")
+        self.assertEqual(r.stderr.count("\n  - "), 1, r.stderr)
+        self.assertNotIn("AGENTM_NO_HOST", r.stderr)
+
+    def test_gzip_is_needed_only_by_a_tar_that_runs_it(self) -> None:
+        os.environ["AGENTM_NO_HOST"] = "1"
+        r = self.install(self.path_of("curl", "shasum", tar='echo "tar (GNU tar) 1.35"\n'))
+        self.stopped(r, "gzip, which this tar runs to unpack it")
+        self.assertEqual(r.stderr.count("\n  - "), 1, r.stderr)
         shutil.rmtree(self.root / "only")
-        r = self.install(self.path_of("curl", python3="echo 3.7; exit 1\n", claude="exit 0\n"))
-        self.stopped(r, "python3 3.8 or newer: this one is 3.7")
+        r = self.install(self.path_of("curl", "shasum", tar='echo "bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12"\n'))
+        self.assertNotIn("Missing:", r.stderr)
 
     def test_agy_counts_once_it_has_its_folder(self) -> None:
-        path = self.path_of("python3", "curl", agy="exit 0\n")
+        path = self.path_of("curl", "tar", "gzip", "shasum", agy="exit 0\n")
         self.stopped(self.install(path), "agy is on PATH but has no ~/.gemini yet")
         (self.home / ".gemini").mkdir()
         self.assertNotIn("Missing:", self.install(path).stderr)
 
     def test_no_agent_on_purpose(self) -> None:
         os.environ["AGENTM_NO_HOST"] = "1"
-        self.assertNotIn("Missing:", self.install(self.path_of("python3", "curl")).stderr)
+        self.assertNotIn("Missing:", self.install(self.path_of("curl", "tar", "gzip", "shasum")).stderr)
 
     def test_with_claude_on_path_it_installs(self) -> None:
         os.environ["CALLS"] = str(self.calls)
@@ -1506,9 +1800,7 @@ class TestUninstall(_Case):
         (self.home / ".gemini").mkdir()
         self.rules = self.home / ".gemini" / "GEMINI.md"
         self.rules.write_text(_OWN_RULES)
-        patch = mock.patch.object(au, "answers", return_value=True)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.daemon_answers()
         self.marks = [self.home / n for n in (".claude-plugins", ".claude-plugins.market", ".claude-mcp", ".agy-mcp")]
 
     def files(self) -> list:
@@ -1562,6 +1854,39 @@ class TestUninstall(_Case):
         self.assertTrue((self.home / ".agentm" / "vault-git" / "HEAD").is_file())
         self.assertIn(f"kept {self.home / '.agentm' / 'memory'}", out)
 
+    def test_rules_on_both_sides_of_the_section_stay_as_they_were(self) -> None:
+        self.ok()
+        self.rules.write_text(self.rules.read_text() + "\n# More of mine\n")
+        self.ok("--uninstall")
+        self.assertEqual(self.rules.read_text(), _OWN_RULES + "\n# More of mine\n")
+
+    def test_a_host_that_cannot_say_what_it_has_is_not_passed_over(self) -> None:
+        for name, asked in (("claude", "plugin list"), ("claude", "marketplace list"), ("agy", "plugin list")):
+            self.ok()
+            real = (self.bin / name).read_text()
+            _stub(self.bin / name, f'case "$*" in *"{asked} "*) echo "[]"; echo "no such luck" >&2; exit 1 ;; esac\n' + real.split("\n", 1)[1])
+            rc, _, err = self.run_it("--uninstall")
+            self.assertEqual(rc, 3, name)
+            self.assertIn("could not say which plugins", err)
+            (self.bin / name).write_text(real)
+        self.ok("--uninstall")
+        self.assertFalse((self.home / ".gemini" / "config" / "plugins" / "agentm").exists())
+
+    def test_a_marketplace_with_no_path_is_not_this_installs(self) -> None:
+        """Whatever folder the uninstall is run from."""
+        self.ok()
+        _stub(self.bin / "claude", """echo "claude $*" >> "$CALLS"
+[[ "$*" == "plugin marketplace list --json" ]] && echo '[{"name":"agentm","source":"github"}]'
+[[ "$*" == "plugin list --json" ]] && echo '[{"id":"agentm@agentm","scope":"user","enabled":true}]'
+true
+""")
+        self.calls.unlink()
+        r = subprocess.run([self.agentmd, "update", "--uninstall"], capture_output=True, text=True, cwd=self.share, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("a place Claude does not name", r.stdout)
+        self.assertNotIn("claude plugin uninstall", self.calls.read_text())
+        self.assertNotIn("marketplace remove", self.calls.read_text())
+
     def test_a_section_alone_in_gemini_md_takes_the_file(self) -> None:
         self.rules.unlink()
         self.ok()
@@ -1579,11 +1904,58 @@ class TestUninstall(_Case):
         self.assertEqual((folder / "n.md").read_text(), "a note\n")
         self.assertFalse(self.share.exists())
 
+    def test_whatever_holds_the_memory_or_sits_in_it_is_kept(self) -> None:
+        state = self.home / ".local" / "state" / "agentm"
+        for memory, stays in ((state / "deep" / "notes", state), (state.parent, state),
+                              (self.home / ".local" / "bin", self.home / ".local" / "bin" / "agentmd")):
+            with self.subTest(memory=memory):
+                self.ok()
+                (memory).mkdir(parents=True, exist_ok=True)
+                (memory / "n.md").write_text("a note\n")
+                state.mkdir(exist_ok=True)
+                (state / "index.db").write_text("x")
+                with mock.patch.dict(os.environ, {"MEMORY_ROOT": str(memory)}):
+                    rc, _, err = self.run_it("--uninstall", "--purge")
+                self.assertEqual(rc, 3)
+                self.assertIn(f"{stays} was left in place", err)
+                self.assertEqual((memory / "n.md").read_text(), "a note\n")
+                self.assertTrue(stays.exists())
+
+    def test_settings_that_cannot_be_read_stop_it(self) -> None:
+        """They say where the memory is."""
+        self.ok()
+        before = self.files()
+        (self.home / ".claude" / ".agentm-config.json").write_text('{"plugins.obsidian-vault.vault_path": ')
+        rc, _, err = self.run_it("--uninstall", "--purge")
+        self.assertEqual(rc, 1)
+        self.assertIn(".agentm-config.json", err)
+        self.assertEqual(self.files(), before)
+
+    def test_a_memory_folder_behind_a_link_is_kept(self) -> None:
+        self.ok()
+        real = self.home / ".cache" / "agentm" / "notes"
+        real.mkdir(parents=True)
+        (real / "n.md").write_text("a note\n")
+        link = self.home / "my-notes"
+        link.symlink_to(real)
+        with mock.patch.dict(os.environ, {"MEMORY_ROOT": str(link)}):
+            rc, _, err = self.run_it("--uninstall", "--purge")
+        self.assertEqual(rc, 3)
+        self.assertEqual((real / "n.md").read_text(), "a note\n", err)
+
     def test_a_linked_config_loses_the_link_only(self) -> None:
         self.ok()
         config = self.home / ".claude" / ".agentm-config.json"
         kept = self.root / "dotfiles" / "agentm-config.json"
         kept.parent.mkdir()
+        shutil.move(str(config), kept)
+        config.symlink_to(kept)
+        self.ok("--uninstall", "--purge")
+        self.assertFalse(os.path.lexists(config))
+        self.assertTrue(kept.is_file())
+        # And one kept beside the notes: the link is AgentM's, the file is the memory's.
+        self.ok()
+        kept = self.home / "agentm-memory" / "agentm-config.json"
         shutil.move(str(config), kept)
         config.symlink_to(kept)
         self.ok("--uninstall", "--purge")
@@ -1660,33 +2032,29 @@ class TestUninstall(_Case):
         self.assertNotIn(f"removed {copy}", out + err)
 
     def test_what_claude_answers_decides_whether_the_copy_is_spare(self) -> None:
-        copy = self.claudes_copy()
-        _stub(self.bin / "claude", "exit 0\n")  # on PATH; its answers are given below
+        _stub(self.bin / "claude", 'case "$*" in *marketplace*) echo "$MARKETS"; exit "$RC" ;; *) echo "$PLUGINS"; exit "$RC_LIST" ;; esac\n')
 
-        def claude(markets: str, plugins: str, rc: int = 0):
-            def run(argv, **_kw):
-                out = markets if "marketplace" in argv else plugins
-                return subprocess.CompletedProcess(argv, rc, out, "")
-            return mock.patch.object(au, "run", side_effect=run)
+        def kept(markets: str = "[]", plugins: str = "[]", rc: int = 0, rc_list: int = 0, **env: str) -> bool:
+            copy = self.home / ".claude" / "plugins" / "cache" / "agentm"
+            if not copy.exists():
+                self.claudes_copy()
+            with mock.patch.dict(os.environ, {"MARKETS": markets, "PLUGINS": plugins, "RC": str(rc), "RC_LIST": str(rc_list), **env}):
+                self.run_it("--uninstall", "--purge")
+            return copy.exists()
 
-        with claude("[]", "[]"):
-            self.assertEqual(au.claude_copy(), copy)
-        for markets, plugins, rc in (
-                ('[{"name":"agentm"}]', "[]", 0),               # a marketplace of that name
-                ("[]", '[{"id":"agentm@agentm","scope":"project"}]', 0),  # the plugin, in one project
-                ("[]", '[{"id":"other@agentm"}]', 0),           # another plugin from that marketplace
-                ("[]", "[]", 1),                                # Claude failed
-                ("not json", "[]", 0), ("[]", "not json", 0),
-                ('{"name":"x"}', "[]", 0)):                     # not a list
-            with self.subTest(markets=markets, plugins=plugins, rc=rc), claude(markets, plugins, rc):
-                self.assertIsNone(au.claude_copy())
-        with claude("[]", "[]"), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root / "work")}):
-            self.assertIsNone(au.claude_copy())  # Claude would answer for another settings folder
-        with claude("[]", "[]"), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.home / ".claude")}):
-            self.assertEqual(au.claude_copy(), copy)
-        shutil.rmtree(copy)
-        with claude("[]", "[]"):
-            self.assertIsNone(au.claude_copy())
+        self.assertFalse(kept())
+        for markets, plugins, *rcs in (
+                ('[{"name":"agentm"}]', "[]"),                  # a marketplace of that name
+                ("[]", '[{"id":"agentm@agentm","scope":"project"}]'),  # the plugin, in one project
+                ("[]", '[{"id":"other@agentm"}]'),              # another plugin from that marketplace
+                ("[]", "[]", 1, 1), ("[]", "[]", 1), ("[]", "[]", 0, 1),  # Claude failed, at both or at one
+                ("not json", "[]"), ("[]", "not json"),
+                ('{"name":"x"}', "[]")):                        # not a list
+            with self.subTest(markets=markets, plugins=plugins, rcs=rcs):
+                self.assertTrue(kept(markets, plugins, *rcs))
+        # Claude would answer for another settings folder.
+        self.assertTrue(kept(CLAUDE_CONFIG_DIR=str(self.root / "work")))
+        self.assertFalse(kept(CLAUDE_CONFIG_DIR=str(self.home / ".claude")))
 
     def test_a_second_uninstall_finds_nothing_to_do(self) -> None:
         self.ok()
@@ -1704,16 +2072,16 @@ class TestUninstall(_Case):
         self.assertNotIn("crontab", self.ok("--uninstall"))
 
     def test_a_crontab_line_of_the_login_users_own_home_is_not_this_homes(self) -> None:
-        """crontab is the login user's: in a scratch HOME, its $HOME is not this one."""
-        _stub(self.bin / "crontab", f"echo '*/30 * * * * /bin/bash $HOME/{au.CRON_TAIL} run'\n")
+        """crontab is the login user's: in a scratch HOME, its $HOME is not this one.
+        daemon/internal/update has the case where it is."""
+        _stub(self.bin / "crontab", f"echo '*/30 * * * * /bin/bash $HOME/.local/share/agentm/current/scripts/agentm-runner.sh run'\n")
         self.assertNotIn("crontab", self.ok("--uninstall"))
-        with mock.patch.object(au.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.home))):
-            self.assertIn("crontab -e", self.ok("--uninstall"))
 
     def test_its_arguments(self) -> None:
         for argv in (["--purge"], ["--uninstall", "--version", _V1], ["--uninstall", "--rollback"]):
-            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                au.main(argv)
+            rc, out, err = self.run_it(*argv)
+            self.assertEqual((rc, out), (2, ""), err)
+            self.assertIn("agentm-update: --", err)
 
 
 
@@ -1748,6 +2116,44 @@ class TestInstallSh(_Case):
         r = self.sh("--release", piped=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.state()[0], _V4)
+
+    def test_the_version_is_read_out_of_the_apis_answer(self) -> None:
+        self.stale_latest()
+        api = self.site / "api" / "latest.json"
+        quoted = {"body": f'say "tag_name": "v{_V2}" here', "tag_name": f"v{_V4}"}
+        for answer, want in ((json.dumps(quoted), _V4), (json.dumps(quoted, indent=2), _V4),
+                             (json.dumps({"tag_name": _V4}, indent=2).replace(": ", " :\n  "), _V4),
+                             (json.dumps({"tag_name": "nightly"}), None), (json.dumps({"tag_name": f"v{_V4}-rc.1"}), None),
+                             (json.dumps({"tag_name": None}), None), ("<html>", None), ("", None)):
+            with self.subTest(answer=answer):
+                api.write_text(answer)
+                r = self.sh("--release", piped=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.state()[0], want or _V3)  # the download link still serves the one before
+                self.assertEqual("names no release version" in r.stderr, want is None, r.stderr)
+                shutil.rmtree(self.home)
+                self.home.mkdir()
+
+    def with_its_own_updater(self, v: str) -> None:
+        """Release `v` as one from before the updater was part of agentmd."""
+        own = "import sys; print('the old updater, given', *sys.argv[1:])\n"
+        self.repack(v, lambda top: (top / "scripts" / "agentm_update.py").write_text(own))
+
+    def test_a_release_with_a_python_updater_is_installed_by_it(self) -> None:
+        self.with_its_own_updater(_V2)
+        r = self.sh("--release", _V2, "--memory-folder", str(self.root / "a b"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, rf"the old updater, given --from \S+/{re.escape(_NAMES[_V2])} --memory-folder {self.root}/a b")
+
+    def test_and_says_so_where_there_is_no_python_to_run_it(self) -> None:
+        self.with_its_own_updater(_V2)
+        for body in ("exit 1\n", "exit 127\n"):
+            _stub(self.bin / "python3", body)
+            r = self.sh("--release", _V2)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn(f"agentm-{_V2} is from before", r.stderr)
+            self.assertIn("the latest release needs none", r.stderr)
+            self.assertEqual(list(self.home.iterdir()), [])
 
     def test_a_named_release(self) -> None:
         r = self.sh("--release", _V2)
@@ -1792,12 +2198,60 @@ class TestInstallSh(_Case):
             self.assertIn("not an https address", r.stderr)
 
     def test_a_bad_checksum_runs_nothing(self) -> None:
-        name = self.site / "latest" / "download" / _NAMES[_V4]
-        name.write_bytes(name.read_bytes() + b"x")
+        at = self.site / "latest" / "download"
+        sums = (at / "SHA256SUMS.txt").read_text()
+        for name in (_NAMES[_V4], f"agentm-{_V4}-{_TARGET}.tar.gz"):
+            good, line = (at / name).read_bytes(), next(l for l in sums.splitlines(True) if l.split()[1] == name)
+            for what, data, said in (("a changed file", good + b"x", sums),
+                                     ("another file's line", good, sums.replace(line, line.replace(name, "x" + name))),
+                                     ("two lines", good, sums + line)):
+                with self.subTest(name=name, what=what):
+                    (at / name).write_bytes(data)
+                    (at / "SHA256SUMS.txt").write_text(said)
+                    r = self.sh("--release")
+                    self.assertEqual(r.returncode, 1)
+                    self.assertRegex(r.stderr, "does not match its checksum|does not name one agentm package")
+                    self.assertFalse(self.share.exists())
+            (at / name).write_bytes(good)
+            (at / "SHA256SUMS.txt").write_text(sums)
+
+    def test_an_empty_updater_or_daemon_is_no_install(self) -> None:
+        """A member that is a link comes out of tar as nothing, and an empty file runs without a word."""
+        at, name = self.site / "latest" / "download", f"agentm-{_V4}-{_TARGET}"
+        with tarfile.open(at / f"{name}.tar.gz", "w:gz") as tar:
+            link = tarfile.TarInfo(f"{name}/agentmd")
+            link.type, link.linkname = tarfile.SYMTYPE, "elsewhere"
+            tar.addfile(link)
+        build_release.add_checksum(at, at / f"{name}.tar.gz")
         r = self.sh("--release")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("does not match its checksum", r.stderr)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("holds no agentmd", r.stderr)
         self.assertFalse(self.share.exists())
+        self.repack(_V2, lambda top: (top / "scripts" / "agentm_update.py").write_text(""))
+        r = self.sh("--release", _V2)
+        self.assertEqual((r.returncode, self.state()[0]), (0, _V2), r.stdout + r.stderr)
+
+    def test_a_scratch_folder_with_a_quote_in_its_name_is_cleared(self) -> None:
+        odd = self.root / "it's; touch ran; 'here"
+        odd.mkdir()
+        r = subprocess.run(["bash", str(_REPO / "install.sh"), "--release"], capture_output=True, text=True,
+                           cwd=self.root, timeout=180, env={**os.environ, "TMPDIR": str(odd)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(list(odd.iterdir()), [])
+        self.assertFalse((self.root / "ran").exists())
+
+    def test_the_census_without_a_scratch_folder_touches_nothing(self) -> None:
+        """scripts/verify-no-python.sh removes its folder at the end: never the one it was run from."""
+        kept = self.root / "work"
+        kept.mkdir()
+        (kept / "mine").write_text("x")
+        _stub(self.bin / "go", "exit 1\n")  # asked for first
+        # macOS's own bash, 3.2, is the one where `cd ""` stays where it is and says nothing.
+        r = subprocess.run(["/bin/bash", str(_REPO / "scripts" / "verify-no-python.sh"), "--strict"], capture_output=True, text=True,
+                           cwd=kept, timeout=60, env={**os.environ, "TMPDIR": str(self.root / "missing")})
+        self.assertTrue((kept / "mine").exists(), "the folder it was run from was removed")
+        self.assertEqual((r.returncode, [p.name for p in kept.iterdir()]), (1, ["mine"]), r.stdout + r.stderr)
+        self.assertIn("no scratch folder could be made", r.stdout)
 
     def test_a_bare_run_is_refused_where_a_release_is_installed(self) -> None:
         self.ok()

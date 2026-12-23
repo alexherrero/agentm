@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/vault-worktree-guard.sh",
+            "command": "agentmd hook vault-worktree-guard",
             "timeout": 15
           }
         ]

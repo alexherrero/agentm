@@ -65,6 +65,8 @@ mkdir -p "$AGENTM_STATE_DIR"
 
 cleanup() { rm -rf "$SV"; }
 trap cleanup EXIT
+mkdir -p "$SV/home"
+AGENTMD_BIN="$(bash "$HERE/find-agentmd.sh" "$SV/home")" || exit 2
 
 echo "verify-v4: scratch vault = $SV"
 
@@ -94,18 +96,29 @@ done
 
 # ── G. emit gating (shifted-guard + cooldown) + atomic state ────────────────
 # (run last — these mutate the scratch STATE file)
-EMIT1="$("$PY" "$S/orchestration_briefing.py" --vault-path "$SV" 2>/dev/null)"
+emit() {
+  printf '{"session_id": "s", "cwd": "%s"}' "$SV/home" |
+    env -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX -u AGENTM_HOST HOME="$SV/home" AGENTM_HOME="$REPO" MEMORY_ROOT="$SV" \
+      "$AGENTMD_BIN" hook session-start 2>/dev/null
+}
+EMIT1="$(emit)"
 assert_contains "emit: first run emits the briefing block"      "$EMIT1" "MemoryVault — pending"
-EMIT2="$("$PY" "$S/orchestration_briefing.py" --vault-path "$SV" 2>/dev/null)"
+EMIT2="$(emit)"
 assert_equals  "emit: second run (cooldown/unchanged) is silent" "$EMIT2" ""
 [ -f "$AGENTM_STATE_DIR/auto-orchestration-state.json" ] \
   && pass "state: emit records the state file" \
   || fail "state: emit records the state file" "no file created"
 TMPS="$(find "$AGENTM_STATE_DIR" -maxdepth 1 -name '*.tmp' 2>/dev/null | wc -l | tr -d ' ')"
 assert_equals  "state: atomic write leaves no .tmp artifact"    "$TMPS" "0"
-# V5-5 [LC-2] single-writer: save_state is defined only in auto_orchestration.py;
-# sibling scripts (orchestration_{phase,briefing}) call ao.save_state() — they
-# never define their own writer or touch the state file directly.
+# The two writers share the file: Python reads back what the hook recorded.
+READ="$("$PY" -c "
+import sys; sys.path.insert(0, '$S')
+import auto_orchestration as ao
+print(ao.load_state('$SV')['last_shown'])" 2>&1)"
+assert_equals  "state: auto_orchestration.py reads the hook's record" "$READ" "{'inbox': 10}"
+# V5-5 [LC-2] single-writer: in Python, save_state is defined only in
+# auto_orchestration.py; orchestration_phase calls ao.save_state() and never
+# defines its own writer or touches the state file directly.
 SW_DEFS="$(grep -l "^def save_state" "$S"/orchestration_*.py 2>/dev/null | wc -l | tr -d ' ')"
 assert_equals  "state: single-writer — save_state not redefined in sibling scripts" "$SW_DEFS" "0"
 

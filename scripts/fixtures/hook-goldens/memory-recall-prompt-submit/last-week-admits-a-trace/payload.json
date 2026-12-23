@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "00000000-0000-0000-0000-000000000214",
+  "cwd": "{{ROOT}}/proj",
+  "prompt": "what did we do to align the widget last week"
+}

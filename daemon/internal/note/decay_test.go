@@ -1,10 +1,14 @@
 package note
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/alexherrero/agentm/daemon/internal/vaultlock"
 )
 
 // The floor is the property that distinguishes this curve from the one it
@@ -301,6 +305,127 @@ func TestMtimeIsNotAnAnchor(t *testing.T) {
 	if _, ok := ElapsedDays(log, "no-record", "no-record", "", "", "2015-01-01",
 		"frontmatter:captured", now); !ok {
 		t.Error("a note's own `captured` date failed to anchor")
+	}
+}
+
+// Another writer has the vault's lock: the search is not held up for it, and the
+// date is written by the next search and not lost.
+func TestADateIsNotWrittenWithoutTheVaultsLock(t *testing.T) {
+	vault, cache := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	log := NewAccessLog(vault)
+	dir, err := vaultlock.Dir(cache, "", vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := vaultlock.Acquire(dir, time.Minute, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	log.Record([]string{"a.md"}, time.Now())
+	if took := time.Since(started); took > 2*time.Second {
+		t.Errorf("held the search for %s", took)
+	}
+	if _, ok := log.LastAccess("a.md", "a"); ok {
+		t.Error("the note is dated in memory only, so no later search would write it")
+	}
+	if _, err := os.Stat(log.SidecarPath()); err == nil {
+		t.Error("wrote without the lock")
+	}
+	held.Release()
+	log.Record([]string{"a.md"}, time.Now())
+	if _, ok := NewAccessLog(vault).LastAccess("a.md", "a"); !ok {
+		t.Error("the date was not written once the lock was free")
+	}
+}
+
+// Another program dated a note since this one last looked at the file.
+func TestADateWrittenByAnotherProgramIsKept(t *testing.T) {
+	vault := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	ours, theirs := NewAccessLog(vault), NewAccessLog(vault)
+	theirs.Record([]string{"theirs.md"}, time.Now())
+	ours.Record([]string{"ours.md"}, time.Now())
+	if got := NewAccessLog(vault).Len(); got != 2 {
+		t.Errorf("%d of 2 dates survive", got)
+	}
+}
+
+func TestADateFileThatWillNotOpenIsLeftAlone(t *testing.T) {
+	vault := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	ours, theirs := NewAccessLog(vault), NewAccessLog(vault)
+	theirs.Record([]string{"theirs.md"}, time.Now())
+	path := ours.SidecarPath()
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("this user, or this system, reads it anyway")
+	}
+	ours.Record([]string{"ours.md"}, time.Now())
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := NewAccessLog(vault).LastAccess("theirs.md", ""); !ok {
+		t.Error("a date in a file that would not open was written over")
+	}
+	ours.Record([]string{"ours.md"}, time.Now())
+	if got := NewAccessLog(vault).Len(); got != 2 {
+		t.Errorf("once it opened: %d of 2 dates", got)
+	}
+}
+
+func TestADateThatWasNotWrittenIsTriedAgain(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	log := NewAccessLog(dir)
+	blocked := log.SidecarPath() + ".tmp" // a folder where the new file goes
+	if err := os.Mkdir(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log.Record([]string{"a.md"}, time.Now())
+	if _, ok := log.LastAccess("a.md", ""); ok {
+		t.Error("a date that is not on disk is held as if it were")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	log.Record([]string{"a.md"}, time.Now())
+	if _, ok := NewAccessLog(dir).LastAccess("a.md", ""); !ok {
+		t.Error("the date was not tried again the same day")
+	}
+}
+
+// Many searches in one daemon, reading and dating at once, while another program
+// writes the same file.
+func TestSearchesAtOnceKeepEveryDate(t *testing.T) {
+	vault := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	log := NewAccessLog(vault)
+	const searches, each = 4, 15
+	stamp := func(l *AccessLog, who string) {
+		for i := range each {
+			rel := fmt.Sprintf("%s-%d.md", who, i)
+			for end := time.Now().Add(20 * time.Second); time.Now().Before(end); { // a busy lock is tried again
+				l.Refresh()
+				l.Record([]string{rel}, time.Now())
+				if _, ok := l.LastAccess(rel, ""); ok {
+					break
+				}
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	for n := range searches {
+		wg.Go(func() { stamp(log, fmt.Sprint("search", n)) })
+	}
+	wg.Go(func() { stamp(NewAccessLog(vault), "other") })
+	wg.Wait()
+	log.Refresh()
+	if want := (searches + 1) * each; NewAccessLog(vault).Len() != want || log.Len() != want {
+		t.Errorf("%d dates on disk and %d in memory, want %d", NewAccessLog(vault).Len(), log.Len(), want)
 	}
 }
 

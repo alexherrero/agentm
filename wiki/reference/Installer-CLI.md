@@ -14,7 +14,7 @@ Every command, flag, file and setting of the one-line installer and of `agentm-u
 | Go back to the release before | `agentm-update --rollback` |
 | Remove AgentM, keeping settings | `agentm-update --uninstall` |
 | Remove AgentM and its settings | `agentm-update --uninstall --purge` |
-| Read or change a setting | `python3 ~/.local/share/agentm/current/scripts/agentm_config.py` |
+| Read or change a setting | `agentmd config` |
 
 ## The one-line install
 
@@ -28,11 +28,15 @@ Before it downloads anything, it checks for what it needs and names every missin
 
 | Needs | Why |
 |---|---|
-| `python3`, 3.8 or newer | The installer and the session hooks run on it |
 | `curl` | To download the release |
+| `tar` | To unpack it |
+| `gzip` | On Linux, where `tar` runs it. The `tar` on a Mac doesn't need it |
+| `shasum` or `sha256sum` | To check it against its checksum |
 | A harness | `claude` on your `PATH`, or `agy` on your `PATH` with a `~/.gemini` folder. Run `agy` once to make that folder |
 
-Then it downloads the release and its checksum file, checks one against the other, and hands the release to the `agentm-update` inside it.
+Then it downloads the release and its checksum file, checks one against the other, and hands the release to the updater inside it.
+
+It needs no Python, and neither does `agentm-update`. The [background jobs](Run-The-Background-Jobs) do, and turning them on checks for it. So does a release you name that is from before the updater became part of `agentmd`; the installer tells you.
 
 | Flag | Effect |
 |---|---|
@@ -97,18 +101,27 @@ Every install, update and rollback then does the same things, and a second run c
 
 ## Settings
 
-`agentm_config.py` reads and sets AgentM's settings in `~/.claude/.agentm-config.json`. On a release install it is at `~/.local/share/agentm/current/scripts/agentm_config.py`. Updating AgentM keeps what you set.
+AgentM's settings are in `~/.claude/.agentm-config.json`. Updating AgentM keeps what you set. `agentmd config` reads and changes them:
 
 | Option | Effect |
 |---|---|
 | `--get <field>` | Print one setting. Exits `1`, printing nothing, when it is not set |
-| `--list` | Print every setting as JSON |
-| `--unset <field>` | Clear one setting |
+| `--unset <field>` | Clear one setting. Exits `1` when it is not set |
 | `--vault-path <path>` | Set the vault folder, which must exist. It also sets `storage.backend` to `vault`; clear that with `--unset storage.backend` unless you chose a backend. Restart the memory service afterwards |
-| `--state-mode <local\|backend>` | `local` keeps a project's plans and progress inside its repository; `backend` keeps them in the vault |
-| `--storage-backend <name>` | Choose a storage backend by name: `device-local`, `vault`, or one a plugin adds. Unset, AgentM picks from what is there |
+| `--set state_mode=<local\|backend>` | `local` keeps a project's plans and progress inside its repository; `backend` keeps them in the vault |
+| `--set storage.backend=<name>` | Choose a storage backend by name: `device-local`, `vault`, or one a plugin adds. Unset, AgentM picks from what is there |
+| `--set memory_root=<folder>` | The folder inside the vault where AgentM's own notes begin. Unset, it is the vault itself |
+| `--set daemon.enrich_enabled=<true\|false>` | Let the nightly pass that improves cards run on its own. Off by default, because it spends money on model calls |
+| `--install-prefix <path>` | With any of these: use the settings under this folder. Unset, it is `$AGENTM_INSTALL_PREFIX`, else `~/.claude` |
+
+`agentmd config -h` lists the other settings `--set` takes. It refuses one it does not know. It also refuses to change a settings file that is not valid JSON, so that nothing in it is lost.
+
+The other settings need Python 3, as the jobs that read most of them do. `agentm_config.py` sets them. On a release install it is at `~/.local/share/agentm/current/scripts/agentm_config.py`.
+
+| Option | Effect |
+|---|---|
+| `--list` | Print every setting as JSON, with the mail password hidden |
 | `--set-space <name> <folder>` | Set the folder inside the vault that one kind of note is written to: `memory`, `projects` or `diagnostics` |
-| `--enrich-enabled <true\|false>` | Let the nightly pass that improves cards run on its own. Off by default, because it is the one setting here that spends money on model calls |
 | `--notify-enabled <true\|false>` | Turn the daily on-device notification on or off |
 | `--email-to <address>` | Who the daily email goes to |
 | `--email-smtp-url <url>` | Your own mail relay, as `smtp://[user[:password]@]host[:port]` |
@@ -116,7 +129,7 @@ Every install, update and rollback then does the same things, and a second run c
 
 ## Installing from a clone
 
-A clone install is for working on AgentM itself, and for Windows, which has no release package yet. On macOS and Linux, use the release.
+A clone install is for working on AgentM itself, and for Windows, which has no one-command install yet. On macOS and Linux, use the release.
 
 ```
 install.sh [--local-state] [--daemon|--no-daemon] [--no-embedder]
@@ -129,7 +142,8 @@ There is no target path. A clone install copies AgentM into `$AGENTM_INSTALL_PRE
 |---|---|
 | `bash` 4 or newer, or `pwsh` 7 or newer | To run the installer |
 | `git` | To read the version |
-| `python3` | The installer's checks and the session hooks |
+| `python3` | This installer and the background jobs |
+| Go | `agentmd`, which runs the session-start and prompt hooks, is built from the clone. Without Go, `install.sh` stops before it changes anything, and `install.ps1` downloads `agentmd.exe` from the release |
 
 | Flag (bash) | Flag (pwsh) | Effect |
 |---|---|---|
@@ -147,6 +161,7 @@ Four older flags now stop with a message that names what replaced them: `--scope
 |---|---|
 | `<prefix>/agents/` | AgentM's own sub-agent |
 | `<prefix>/skills/` | The shared skills: doctor, memory, console and design |
+| `<prefix>/bin/agentmd` | AgentM's own program, which the session-start and prompt hooks run. `agentmd.exe` on Windows |
 | `<prefix>/hooks/<name>/` | Each hook as a folder, with its entry merged into `<prefix>/settings.json` |
 | `<prefix>/scripts/` | Helper scripts used across projects |
 | `<prefix>/settings.json` | Hook entries. Yours are kept |
@@ -194,8 +209,8 @@ The skills are called by the plugin's name afterwards: `/agentm:memory`, `/agent
 |---|---|
 | [`install.sh`](https://github.com/alexherrero/agentm/blob/main/install.sh) | The installer for macOS and Linux |
 | [`install.ps1`](https://github.com/alexherrero/agentm/blob/main/install.ps1) | The installer for Windows |
-| [`scripts/agentm_update.py`](https://github.com/alexherrero/agentm/blob/main/scripts/agentm_update.py) | `agentm-update` |
-| [`scripts/agentm_config.py`](https://github.com/alexherrero/agentm/blob/main/scripts/agentm_config.py) | The settings tool |
+| [`daemon/internal/update/`](https://github.com/alexherrero/agentm/tree/main/daemon/internal/update) | `agentm-update`, which is `agentmd update` |
+| [`scripts/agentm_config.py`](https://github.com/alexherrero/agentm/blob/main/scripts/agentm_config.py) | The settings that `agentmd config` does not take |
 
 ## Related
 

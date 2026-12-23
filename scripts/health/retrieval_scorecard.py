@@ -137,8 +137,8 @@ def search_via_hook(question_text: str, k: int, vault: str, index: str,
                      budget_ms: int | None = None,
                      ) -> tuple[list[str], float, str, float | None, int | None]:
     """Top-k paths for one gold question, scored through recall.py's own
-    `_daemon_search` — the hook's real code path — instead of shelling to
-    `agentmd search` directly.
+    `_daemon_search`, the prompt hook's code path until the hook moved into
+    `agentmd` (task 214), instead of shelling to `agentmd search` directly.
 
     `search()` above proves the daemon can answer a query; this proves
     recall.py's own terms-extraction (`_daemon_query_terms`), its `-mode

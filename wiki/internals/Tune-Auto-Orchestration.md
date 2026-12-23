@@ -5,7 +5,7 @@
 > **Goal:** Adjust the auto-orchestration toggles, thresholds, and cooldowns so the SessionStart briefing and the phase-boundary reflect fire on a cadence that fits how you work.
 > **Prereqs:** `MEMORY_ROOT` set; harness with the auto-orchestration push-surface installed (V4 #23). See [Auto-orchestration config](Auto-Orchestration-Config) for every key this page edits.
 
-The tunables live in `<vault>/projects/agentm/desk/auto-orchestration-config.md` — the project root is never read for it (task 176 locked the root to five files) — and the file is optional: with none, the defaults apply, and nothing writes one into your vault unasked. Step 1 makes it. The file is yours to edit — a re-seed never clobbers your edits. Every key sits in one `settings` fence; you change a value, save, and the next run picks it up. Below, you edit a threshold, a cooldown, or a toggle, then verify the change with `--dry-run`.
+The tunables live in `<vault>/projects/agentm/desk/auto-orchestration-config.md` — the project root is never read for it (task 176 locked the root to five files) — and the file is optional: with none, the defaults apply, and nothing writes one into your vault unasked. Step 1 makes it. The file is yours to edit — a re-seed never clobbers your edits. Every key sits in one `settings` fence; you change a value, save, and the next run picks it up. Below, you edit a threshold, a cooldown, or a toggle, then verify the change.
 
 ## Steps
 
@@ -63,11 +63,13 @@ The tunables live in `<vault>/projects/agentm/desk/auto-orchestration-config.md`
    python3 harness/skills/memory/scripts/auto_orchestration.py --vault-path "$MEMORY_ROOT" show-config
    ```
 
-   For the briefing, run the generator directly — it prints the block only when something is over threshold and the cooldown allows:
+   For the briefing, run the session-start hook by hand. It prints the briefing after the always-load notes, only when something is over threshold and the cooldown allows:
 
    ```bash
-   python3 harness/skills/memory/scripts/orchestration_briefing.py --vault-path "$MEMORY_ROOT"
+   echo '{}' | ~/.local/share/agentm/current/bin/agentmd hook session-start
    ```
+
+   A briefing printed this way counts as shown, so your next session stays quiet until the number changes.
 
    To see when each chain last fired, inspect the `last_fire` timestamps in `~/.local/state/agentm/auto-orchestration-state.json` (the engine state directory; `$AGENTM_STATE_DIR` overrides it).
 

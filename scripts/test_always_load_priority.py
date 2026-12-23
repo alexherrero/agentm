@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for always-load priority ordering + truncation visibility (R0.8 / voice#0).
 
-Pre-fix, `session_start` sorted `_always-load/*.md` alphabetically and
+Pre-fix, session start sorted `_always-load/*.md` alphabetically and
 `_apply_token_budget` stopped at the FIRST entry that overflowed the budget,
 dropping the entire alphabetical tail. On the operator's real corpus this
 dropped 19 of 37 entries — including `pii-guardrails-public-repo` and
@@ -16,7 +16,8 @@ Covers:
      voice files) and `priority: high` sort first.
   3. The stdout truncation NOTE names the omitted slugs explicitly.
 
-Pure-Python (no bash subprocess, no vec index required).
+Each case runs `agentmd hook session-start` on its own vault (go_hook.py). The
+rank table itself is TestPriorityRank in daemon/internal/recallhook.
 
 Run: python3 scripts/test_always_load_priority.py
 """
@@ -29,12 +30,10 @@ import unittest
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-_REPO = _HERE.parent
-_RECALL_SCRIPTS = _REPO / "harness" / "skills" / "memory" / "scripts"
-if str(_RECALL_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_RECALL_SCRIPTS))
+sys.path.insert(0, str(_HERE))
 
-import recall  # noqa: E402
+import go_hook  # noqa: E402
+from engine_state_isolation import isolate_module  # noqa: E402
 
 
 def _write_entry(vault: Path, slug: str, body: str, *, priority: str | None = None) -> Path:
@@ -71,7 +70,7 @@ class TestAlwaysLoadPriorityOrdering(unittest.TestCase):
             # Budget fits b-small + c-small (~10 tokens each) comfortably but
             # NOT a-large (~200 tokens) — old code (alphabetical + break-at-
             # first-overflow) would drop everything once a-large overflowed.
-            recall.session_start(
+            go_hook.session_start(
                 vault=vault, token_budget=40, stdout=stdout, stderr=stderr,
             )
             out = stdout.getvalue()
@@ -91,19 +90,13 @@ class TestAlwaysLoadPriorityOrdering(unittest.TestCase):
 
             stdout = io.StringIO()
             stderr = io.StringIO()
-            recall.session_start(
+            go_hook.session_start(
                 vault=vault, token_budget=40, stdout=stdout, stderr=stderr,
             )
             out = stdout.getvalue()
             self.assertIn("### z-essential-guardrail", out)
             self.assertNotIn("### a-heavy-voice-file", out)
             self.assertIn("a-heavy-voice-file", out)  # named in the NOTE
-
-    def test_priority_rank_mapping(self) -> None:
-        self.assertEqual(recall._always_load_priority_rank({"priority": "high"}), 0)
-        self.assertEqual(recall._always_load_priority_rank({}), 1)
-        self.assertEqual(recall._always_load_priority_rank({"priority": "unknown"}), 1)
-        self.assertEqual(recall._always_load_priority_rank({"priority": "low"}), 2)
 
     def test_truncation_note_names_omitted_slugs(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -113,7 +106,7 @@ class TestAlwaysLoadPriorityOrdering(unittest.TestCase):
 
             stdout = io.StringIO()
             stderr = io.StringIO()
-            recall.session_start(
+            go_hook.session_start(
                 vault=vault, token_budget=40, stdout=stdout, stderr=stderr,
             )
             out = stdout.getvalue()
@@ -136,7 +129,7 @@ class StandardsUnionTests(unittest.TestCase):
                 "---\ntitle: Storage rules\n---\n\nthe contract prose loads\n",
                 encoding="utf-8")
             stdout = io.StringIO()
-            recall.session_start(vault=vault, stdout=stdout, stderr=io.StringIO())
+            go_hook.session_start(vault=vault, stdout=stdout, stderr=io.StringIO())
             out = stdout.getvalue()
             self.assertIn("the contract prose loads", out)
             self.assertIn("the legacy pen still loads", out)
@@ -153,7 +146,7 @@ class StandardsUnionTests(unittest.TestCase):
             (standards / "user-preferences.md").write_text(
                 "---\ntitle: prefs\n---\n\na real standing rule\n", encoding="utf-8")
             stdout = io.StringIO()
-            recall.session_start(vault=vault, stdout=stdout, stderr=io.StringIO())
+            go_hook.session_start(vault=vault, stdout=stdout, stderr=io.StringIO())
             out = stdout.getvalue()
             self.assertIn("a real standing rule", out)
             self.assertNotIn("navigation links only", out)
@@ -172,7 +165,7 @@ class StandardsUnionTests(unittest.TestCase):
                 "---\ntitle: Token discipline\n---\n\nCURRENT standards copy\n",
                 encoding="utf-8")
             stdout = io.StringIO()
-            recall.session_start(vault=vault, stdout=stdout, stderr=io.StringIO())
+            go_hook.session_start(vault=vault, stdout=stdout, stderr=io.StringIO())
             out = stdout.getvalue()
             self.assertIn("CURRENT standards copy", out)
             self.assertNotIn("STALE pen copy", out)
@@ -185,21 +178,11 @@ class StandardsUnionTests(unittest.TestCase):
             (vault / "standards" / "rules.md").write_text(
                 "---\ntitle: r\n---\n\nflat-layout rule\n", encoding="utf-8")
             stdout = io.StringIO()
-            recall.session_start(vault=vault, stdout=stdout, stderr=io.StringIO())
+            go_hook.session_start(vault=vault, stdout=stdout, stderr=io.StringIO())
             self.assertIn("flat-layout rule", stdout.getvalue())
 
 
-# A hand run has no runner to move live state aside, so without this the tests
-# here appended fixture rows to the machine's own hook-delivery log.
-import os.path as _osp  # noqa: E402
-import sys as _sys  # noqa: E402
-
-if _osp.dirname(_osp.abspath(__file__)) not in _sys.path:
-    _sys.path.insert(0, _osp.dirname(_osp.abspath(__file__)))
-from engine_state_isolation import isolate_module  # noqa: E402
-
 isolate_module(globals())
-
 
 if __name__ == "__main__":
     unittest.main()

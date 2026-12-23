@@ -34,9 +34,6 @@ sys.path.insert(0, str(_REPO / "harness" / "skills" / "memory" / "scripts"))
 
 import runner_pulse  # noqa: E402
 
-if os.name != "nt":
-    import agentm_update  # noqa: E402
-
 RUNNER_ENTRY = "scripts/agentm-runner.sh"
 INSTALLED_ENTRY = ".local/share/agentm/current/" + RUNNER_ENTRY
 # Where the pulse looks for the log, for a runner home under ~/.agentm/runner.
@@ -98,24 +95,12 @@ class TriggerShape(unittest.TestCase):
         home = Path("/h")
         self.assertEqual(runner_pulse.default_log(home / ".agentm" / "runner" / "state"), home / LOG)
 
-    @unittest.skipIf(os.name == "nt", "agentm_update is POSIX-only")
-    def test_plist_matches_what_the_updater_reads(self):
-        """`agentm-update` reads this plist to find the tree the runner runs;
-        the template, filled in, must read as already running `current`."""
-        self.assertEqual(agentm_update.RUNNER_LABEL, "com.agentm.runner")
-        self.assertEqual(agentm_update.RUNNER_SCRIPT, RUNNER_ENTRY)
-        with tempfile.TemporaryDirectory() as h:
-            os.environ["HOME"], old = h, os.environ.get("HOME")
-            try:
-                expected = str(agentm_update.current() / RUNNER_ENTRY)
-            finally:
-                if old is None:
-                    os.environ.pop("HOME")
-                else:
-                    os.environ["HOME"] = old
-            data = plistlib.loads((_TRIGGERS / "com.agentm.runner.plist").read_bytes()
-                                  .replace(b"__HOME__", h.encode()))
-            self.assertEqual(data["ProgramArguments"][1], expected)
+    def test_plist_runs_the_installed_release(self):
+        """`agentm-update` reads this plist to find the tree the runner runs, and
+        test_agentm_update.py gives it one made from this template."""
+        data = plistlib.loads((_TRIGGERS / "com.agentm.runner.plist").read_bytes())
+        self.assertEqual(data["Label"], "com.agentm.runner")
+        self.assertEqual(data["ProgramArguments"][1], "__HOME__/.local/share/agentm/current/" + RUNNER_ENTRY)
 
 
 @unittest.skipIf(os.name == "nt", "drives bash; the Windows runner's bare bash is the WSL stub")

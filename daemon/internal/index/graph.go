@@ -189,6 +189,9 @@ func (x *Index) docID(rel string) (int64, error) {
 	return id, err
 }
 
+// CountDocuments is how many notes the index holds.
+func (x *Index) CountDocuments() (int, error) { return x.countRows("docmeta") }
+
 // CountLinks and CountEntities are what the rebuild gate and the status surface
 // ask.
 func (x *Index) CountLinks() (int, error)    { return x.countRows("links") }
@@ -197,7 +200,7 @@ func (x *Index) CountEntities() (int, error) { return x.countRows("entities") }
 func (x *Index) countRows(table string) (int, error) {
 	var n int
 	// The table name is a compile-time constant from this file, never caller
-	// input — the two call sites above are the only ones.
+	// input — the call sites above are the only ones.
 	err := x.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n)
 	if err == sql.ErrNoRows {
 		return 0, nil

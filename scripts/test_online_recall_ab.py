@@ -22,7 +22,9 @@ from unittest import mock
 
 _REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "scripts" / "health"))
+sys.path.insert(0, str(_REPO / "scripts"))
 
+import go_hook  # noqa: E402
 import online_recall_ab as ab  # noqa: E402
 
 DAEMON = "(engine: daemon, 90ms, mode=hybrid, scope=vault, terms: 'header blue')"
@@ -383,29 +385,69 @@ class TheArm(Vault):
         with contextlib.closing(sqlite3.connect(self.arm(self.tree(self.GOOD)).index)) as db:
             self.assertEqual(db.execute("SELECT path FROM notes").fetchall(), [("fact",)])
 
-    @unittest.skipIf(os.name == "nt", "the stand-in daemon is a shell script")
     def test_the_real_recall_hook_is_asked_as_a_measurement(self):
-        """This checkout's own recall.py, with a stand-in for the daemon: the
-        ask is marked as a measurement, its output is readable here, and it
-        leaves nothing behind."""
+        """This checkout's own hook over an index of the scratch vault: its output
+        is readable here, it searches the arm's copy, and it leaves nothing behind."""
         self.note("memory/fact.md", "The header is blue because the theme says so.")
-        log = self.root / "asked.txt"
-        reply = {"results": [{"path": "agent/memory/fact.md", "score": 0.9, "title": "Header colour"}],
-                 "note": "", "always_load_hidden": 0}
-        daemon = self.binary("agentmd-real", f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{log}'\ncat <<'EOF'\n"
-                          f"{json.dumps(reply)}\nEOF\n")
         home = self.root / "home"
-        home.mkdir()
-        before = sorted(p for p in self.memory.parent.rglob("*"))
-        with mock.patch.dict(os.environ, {"HOME": str(home), "AGENTM_STATE_DIR": str(home / "state"),
-                                          "XDG_STATE_HOME": str(home / "xdg")}):
-            got = self.arm(_REPO, daemon).ask({"uuid": "q", "cwd": str(self.root),
-                                               "text": "why is the header blue on the page?"})
-        self.assertEqual(got, answer("memory/fact.md"))
-        asked = log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(asked[asked.index("-surface") + 1], "measure")
-        self.assertEqual([p for p in home.rglob("*") if p.is_file()], [])
-        self.assertEqual(sorted(p for p in self.memory.parent.rglob("*")), before)
+        current = home / ".local" / "share" / "agentm" / "current"
+        current.parent.mkdir(parents=True)
+        try:
+            current.symlink_to(_REPO, target_is_directory=True)
+        except OSError:
+            self.skipTest("no links here")
+        config = {"schema_version": 2, "plugins.obsidian-vault.vault_path": str(self.memory.parent),
+                  "plugins.obsidian-vault.memory_root": self.memory.name, "daemon.port": 7999,
+                  "plugins.autonomy.email_smtp_url": "smtp://not-for-a-work-folder"}
+        clean = {k: v for k, v in os.environ.items()
+                 if not k.startswith(("AGENTM_", "MEMORY_", "RECALL_", "XDG_"))}
+        clean.update(HOME=str(home), USERPROFILE=str(home), AGENTM_STATE_DIR=str(self.root / "state"),
+                     AGENTM_INSTALL_PREFIX=str(self.root / "prefix"))
+        (self.root / "prefix").mkdir()
+        (self.root / "prefix" / ".agentm-config.json").write_text(json.dumps(config), encoding="utf-8")
+        go_hook.reindex(clean)
+        self.index = self.root / "state" / "index.db"
+        before = sorted(self.memory.parent.rglob("*"))
+        # Named by a dev session, a working copy is refused the live vault.
+        with mock.patch.dict(os.environ, {**clean, "AGENTM_HOME": str(_REPO)}, clear=True), \
+                contextlib.closing(sqlite3.connect(self.index)) as daemon:
+            daemon.execute("SELECT count(*) FROM sqlite_master").fetchone()  # the live one is always open
+            arm = ab.Arm("new", _REPO, agentmd=go_hook.agentmd(), index=self.index, memory_root=self.memory,
+                         work=self.root / "work", config=config)
+            daemon.execute("DELETE FROM docs")  # so only the copy can answer
+            daemon.commit()
+            state = {p.name for p in self.index.parent.iterdir()}
+            got = arm.ask({"uuid": "q", "cwd": str(self.root), "text": "why is the header blue on the page?"})
+        self.assertEqual(got["paths"], ["memory/fact.md"], got)
+        self.assertEqual(got["answered_by"], "daemon-lexical")  # no model in a scratch home
+        self.assertLessEqual({p.name for p in self.index.parent.iterdir()}, state, "the ask left a record")
+        self.assertEqual([p for p in home.rglob("*") if p.is_file() and current not in p.parents], [])
+        self.assertEqual(sorted(self.memory.parent.rglob("*")), before)
+        written = json.loads((arm.work / ".agentm-config.json").read_text(encoding="utf-8"))
+        self.assertEqual(written["daemon.index_path"], str(arm.index))
+        self.assertNotIn("smtp", " ".join(written))
+
+    def test_a_tree_from_before_the_move_is_asked_through_its_own_script(self):
+        arm = self.arm(self.tree(self.GOOD))
+        arm.runner = mock.Mock(side_effect=subprocess.TimeoutExpired("recall", 60))
+        arm.ask({"uuid": "q", "text": "why?"})
+        self.assertEqual(arm.runner.call_args.args[0], [sys.executable, str(arm.recall_py), "prompt-submit"])
+
+    def test_the_copy_is_opened_off_the_clock_and_a_binary_that_cannot_is_a_stop(self):
+        arm = self.arm(self.tree(self.GOOD))
+        arm.runner = mock.Mock(return_value=mock.Mock(returncode=0, stderr=""))
+        arm.settle()
+        argv = arm.runner.call_args.args[0]
+        self.assertEqual(argv[argv.index("-index") + 1], str(arm.index))
+        self.assertGreaterEqual(arm.runner.call_args.kwargs["timeout"], 60)
+        arm.runner.return_value = mock.Mock(returncode=1, stderr="no such index")
+        with self.assertRaisesRegex(ab.RunError, "no such index"):
+            arm.settle()
+
+    def test_a_hook_whose_search_failed_is_short(self):
+        got = ab.read_answer("", "[memory-recall-prompt-submit] Loaded 0 relevant entries: (none) (engine: none — "
+                                 "search declined: the search did not answer within 4900ms) (NOTHING WAS SEARCHED)\n")
+        self.assertEqual((got["paths"], got["answered_by"], bool(got["short"])), ([], "nothing", True))
 
     def test_a_recall_that_hangs_is_short_not_empty(self):
         arm = self.arm(self.tree(self.GOOD))

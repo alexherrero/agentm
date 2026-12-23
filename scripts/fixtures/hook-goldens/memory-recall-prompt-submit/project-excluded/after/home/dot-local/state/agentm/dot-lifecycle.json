@@ -1,0 +1,28 @@
+{
+  "entries": {
+    "agent/memory/episodic/2026-06-10-align-the-widget-aaaa1111.md": {
+      "last_access": "{{REAL-TODAY}}"
+    },
+    "agent/memory/semantic/cafe-widget.md": {
+      "fingerprint": "064986f7a8856617",
+      "last_access": "2026-06-15"
+    },
+    "agent/memory/semantic/widget-alignment.md": {
+      "fingerprint": "667795b4baec200b",
+      "last_access": "2026-06-15"
+    },
+    "projects/demo/tasks/002-align-the-widget/plan.md": {
+      "fingerprint": "76a217ee2e4834b9",
+      "last_access": "2026-06-15"
+    },
+    "projects/demo/tasks/002-align-the-widget/tracker.md": {
+      "fingerprint": "f35cf1c562e466bf",
+      "last_access": "2026-06-15"
+    },
+    "projects/demo/tracker.md": {
+      "fingerprint": "cd61bbd98872bd11",
+      "last_access": "2026-06-15"
+    }
+  },
+  "version": 2
+}

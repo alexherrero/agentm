@@ -6,23 +6,24 @@ Claude Code runs agentm's recall hooks because `install.sh` merges each hook's
 file-based hook surface too — a `hooks.json` at a plugin's root — but a different
 contract (its own stdin shape, an answer that is one JSON object on stdout). This
 script is the second half of that install: it reads the same installed fragments
-and writes a small `agy` plugin whose handlers run the *same* hook scripts through
-the vendored crickets adapter (`adapters/antigravity/hooks/_agy_hook_adapter.py`),
-which rebuilds Claude's payload from agy's and turns the script's output into
-agy's answer. Nothing about a hook is written twice.
+and writes a small `agy` plugin whose handlers run the *same* hooks. Each fragment
+runs `agentmd hook <name>`, and the binary speaks agy's contract itself under
+`--host antigravity`. Nothing about a hook is written twice.
 
 A hook is registered on agy when its `hook.md` frontmatter lists `antigravity`
 under `supported_hosts`. Only the two events agy has an equivalent for and takes as
 a flat handler list are generated: `SessionStart`, and `UserPromptSubmit`, which
-runs on agy's `PreInvocation` (it fires before every model call, so the adapter
-lets the hook through once per user message). A declared hook with any other event
-is an error, not a silent skip: a registration that quietly lacks a handler is
-how a guard goes missing.
+runs on agy's `PreInvocation` (it fires before every model call, so the binary
+answers once per user message). A declared hook with any other event, or with any
+other command, is an error, not a silent skip: a registration that quietly lacks a
+handler is how a guard goes missing.
 
 Every handler is
     [ "${AGENTM_AGY_RECALL:-}" = off ] && <off> || \
         RECALL_TOKEN_BUDGET="${RECALL_TOKEN_BUDGET:-<budget>}" AGENTM_HOST=antigravity \
-        python3 ./hooks/_agy_hook_adapter.py <Event> bash <installed hook script>
+        <agentmd> hook <name> --host antigravity
+where <agentmd> is `<prefix>/bin/agentmd` when the install put one there, else the
+binary of the release `AGENTM_HOME` or `current` names.
 
 `RECALL_TOKEN_BUDGET` is the recall engine's own cap on what one injection carries
 (its default is 20,000 estimated tokens, about 80 KB). agy cuts a single injected
@@ -41,16 +42,11 @@ leaves out the parts that are Claude's alone (see memory-recall-session-start).
 that run — for a script that shells out to `agy -p` and does not want the operator's
 memory in it — and `agy plugin disable agentm` turns it off for good; a re-run of
 the installer keeps a disabled plugin disabled. `<off>` answers `{}`. At SessionStart it
-first runs agentm_scripted_run.py, which lists the conversation for the nightly lesson
+is `agentmd hook scripted-run`, which lists the conversation for the nightly lesson
 compile to skip as a script's, adding nothing to the conversation itself.
 
-The handlers point at the hook scripts under `<prefix>/hooks/`, the copies Claude
-Code runs, not at copies inside the plugin: one script, one set of siblings
-(`../lib/resolve-python.sh`, the context hook project-brief falls back to), and a
-source-mode symlink install keeps following the clone.
-
 Usage:
-    emit_agy_hooks.py --prefix <install prefix> --out <plugin dir> [--version V]
+    emit_agy_hooks.py --prefix <install prefix> --out <plugin dir> [--version V] [--agentmd PATH]
 
 Exit: 0 wrote the plugin; 3 no installed hook declares antigravity (nothing to
 register); 1 a declared hook cannot be registered; 2 argument or setup error.
@@ -68,11 +64,9 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ADAPTER_SRC = REPO_ROOT / "adapters" / "antigravity" / "hooks" / "_agy_hook_adapter.py"
-ADAPTER_REL = "hooks/_agy_hook_adapter.py"
-# agentm's own: records a scripted run's conversation for the lesson compile.
-SCRIPTED_SRC = REPO_ROOT / "adapters" / "antigravity" / "agentm_scripted_run.py"
-SCRIPTED_REL = "hooks/agentm_scripted_run.py"
+# The release's own binary, found by the one lookup.
+AGENTMD = '"${AGENTM_HOME:-$HOME/.local/share/agentm/current}/bin/agentmd"'
+COMMAND = re.compile(r"agentmd hook [a-z-]+")  # all a fragment may run
 
 HOST = "antigravity"
 PLUGIN_NAME = "agentm"
@@ -141,27 +135,40 @@ def _ag_matcher(matcher: str | None) -> str:
     return "|".join(_AG_TOOL.get(t, t) for t in s.split("|"))
 
 
-def handler_command(event: str, script: Path) -> str:
-    """The shell line agy runs for one handler (agy runs it with `sh -c`)."""
+def agentmd_binary(prefix: Path, agentmd: str = "") -> str:
+    """The binary's path, as the shell line names it."""
+    own = Path(agentmd) if agentmd else prefix / "bin" / "agentmd"
+    return shlex.quote(str(own)) if agentmd or own.is_file() else AGENTMD
+
+
+def agentmd_command(prefix: Path, said: str, agentmd: str = "") -> str:
+    """A fragment's `agentmd hook <name>`, with the binary's path and the host."""
+    return f"{agentmd_binary(prefix, agentmd)}{said[len('agentmd'):]} --host {HOST}"
+
+
+def handler_command(event: str, run: str, agentmd: str) -> str:
+    """The shell line agy runs for one handler (agy runs it with `sh -c`): `run`,
+    with the host named and, for the recall hooks, the off switch and the budget.
+    `agentmd` is the binary, as that line names it."""
     if event in ("PreToolUse", "PostToolUse"):
-        return f"AGENTM_HOST={HOST} python3 ./{ADAPTER_REL} {event} bash {shlex.quote(str(script))}"
+        return f"AGENTM_HOST={HOST} {run}"
     budget = (
         AGY_PROMPT_SUBMIT_TOKEN_BUDGET
         if event == "UserPromptSubmit"
         else AGY_SESSION_START_TOKEN_BUDGET
     )
     # With recall off, SessionStart records the conversation as a script's
-    # (agentm_scripted_run.py prints nothing and never fails), then answers {}.
-    off = ("{ python3 ./" + SCRIPTED_REL + " >/dev/null 2>&1; echo '{}'; }"
+    # (`agentmd hook scripted-run` answers {} itself, whatever happens).
+    off = ("{ " + agentmd + " hook scripted-run 2>/dev/null || echo '{}'; }"
            if event == "SessionStart" else "echo '{}'")
     return (
         '[ "${AGENTM_AGY_RECALL:-}" = off ] && ' + off + ' || '
         f'RECALL_TOKEN_BUDGET="${{RECALL_TOKEN_BUDGET:-{budget}}}" AGENTM_HOST={HOST} '
-        f"python3 ./{ADAPTER_REL} {event} bash {shlex.quote(str(script))}"
+        f"{run}"
     )
 
 
-def build_hooks(prefix: Path) -> dict:
+def build_hooks(prefix: Path, agentmd: str = "") -> dict:
     """hooks.json content: one named hook per installed hook that declares agy."""
     hooks_dir = prefix / "hooks"
     out: dict[str, dict] = {}
@@ -171,10 +178,7 @@ def build_hooks(prefix: Path) -> dict:
         name = hook_dir.name
         if HOST not in supported_hosts(hook_dir / "hook.md"):
             continue
-        script = hook_dir / f"{name}.sh"
         frag_path = hook_dir / "settings-fragment-bash.json"
-        if not script.is_file():
-            raise EmitError(f"{name}: declares {HOST} but {script} is missing")
         if not frag_path.is_file():
             raise EmitError(f"{name}: declares {HOST} but has no settings-fragment-bash.json")
         try:
@@ -194,7 +198,17 @@ def build_hooks(prefix: Path) -> dict:
                 for h in entry.get("hooks", []):
                     if "command" not in h:
                         continue
-                    handler = {"type": "command", "command": handler_command(event, script)}
+                    if not COMMAND.fullmatch(h["command"]):
+                        raise EmitError(f"{name}: declares {HOST} but runs {h['command']!r}, not `agentmd hook <name>`")
+                    run = agentmd_command(prefix, h["command"], agentmd)
+                    command = handler_command(event, run, agentmd_binary(prefix, agentmd))
+                    if event == "PreToolUse":
+                        # This one answers for a tool call, so a binary that is not there
+                        # has no opinion: nothing on stdout, exit 0. agy blocks no call on it.
+                        binary = agentmd_binary(prefix, agentmd)
+                        command = (f"[ -x {binary} ] || {{ echo \"agentm: no program at \"{binary} >&2; exit 0; }}; "
+                                   f"{command}")
+                    handler = {"type": "command", "command": command}
                     if "timeout" in h:
                         handler["timeout"] = h["timeout"]
                     handlers.append(handler)
@@ -211,11 +225,12 @@ def build_hooks(prefix: Path) -> dict:
                         h for _, hs in handlers_by_matcher for h in hs
                     )
         if "PostToolUse" in events:
-            # agy drops a PostToolUse hook's output; the adapter queues it and
+            # agy drops a PostToolUse hook's output; the binary queues it, and
             # this handler gives it to the next model call.
+            run = agentmd_command(prefix, "agentmd hook post-tool-feedback", agentmd)
             events.setdefault("PreInvocation", []).append({
                 "type": "command",
-                "command": f"AGENTM_HOST={HOST} python3 ./{ADAPTER_REL} PostToolUseFeedback",
+                "command": f"AGENTM_HOST={HOST} {run}",
                 "timeout": 5,
             })
         if not events:
@@ -276,15 +291,13 @@ def emit_skills(prefix: Path, out_dir: Path) -> None:
         _split_long_skill(dest)
 
 
-def emit(prefix: Path, out_dir: Path, version: str) -> int:
-    hooks = build_hooks(prefix)
+def emit(prefix: Path, out_dir: Path, version: str, agentmd: str = "") -> int:
+    hooks = build_hooks(prefix, agentmd)
     if not hooks:
         return 3
-    if not ADAPTER_SRC.is_file():
-        raise EmitError(f"the vendored adapter is missing: {ADAPTER_SRC}")
     # Rebuilt from nothing, so a hook that stopped declaring antigravity does not linger.
     shutil.rmtree(out_dir, ignore_errors=True)
-    (out_dir / "hooks").mkdir(parents=True)
+    out_dir.mkdir(parents=True)
     manifest = {
         "name": PLUGIN_NAME,
         "version": version,
@@ -294,8 +307,6 @@ def emit(prefix: Path, out_dir: Path, version: str) -> int:
     }
     (out_dir / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out_dir / "hooks.json").write_text(json.dumps(hooks, indent=2) + "\n", encoding="utf-8")
-    shutil.copyfile(ADAPTER_SRC, out_dir / ADAPTER_REL)
-    shutil.copyfile(SCRIPTED_SRC, out_dir / SCRIPTED_REL)
     emit_skills(prefix, out_dir)
     return 0
 
@@ -305,15 +316,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prefix", required=True, help="the agentm install prefix (holds hooks/<name>/)")
     ap.add_argument("--out", required=True, help="directory to write the plugin into (replaced)")
     ap.add_argument("--version", default="0.0.0", help="plugin version (the harness version)")
+    ap.add_argument("--agentmd", default="", metavar="PATH",
+                    help="the binary the hooks run (default: the install's own, else the release's)")
     args = ap.parse_args(argv)
-    # Absolute: agy runs a handler from the plugin's directory, so a relative
-    # script path would resolve against the wrong place and the hook would do nothing.
+    # Absolute: agy runs a handler from the plugin's directory, so a relative path
+    # to the binary would resolve against the wrong place and the hook would do nothing.
     prefix = Path(os.path.abspath(os.path.expanduser(args.prefix)))
     if not prefix.is_dir():
         print(f"emit_agy_hooks: prefix {prefix} is not a directory", file=sys.stderr)
         return 2
     try:
-        rc = emit(prefix, Path(args.out), args.version)
+        rc = emit(prefix, Path(args.out), args.version, args.agentmd)
     except EmitError as e:
         print(f"emit_agy_hooks: {e}", file=sys.stderr)
         return 1

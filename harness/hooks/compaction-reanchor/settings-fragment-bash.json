@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/compaction-reanchor.sh",
+            "command": "agentmd hook compaction-reanchor",
             "timeout": 5
           }
         ]

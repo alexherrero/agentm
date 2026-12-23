@@ -24,7 +24,20 @@ fi
 # The tree a job's command runs from, for a command that names an engine file
 # by more than the `../harness/...` its working directory gives it.
 export AGENTM_ROOT="$REPO_ROOT"
+# The jobs are Python and their files are YAML. A memory install needs neither
+# (task 214), so ask here, before anything is written, and say what to get. Only
+# a cycle reads the YAML: `migrate`, which every update runs, must not need it.
+# Asked from this folder, so a yaml.py in the caller's cannot answer.
 cd "$HERE"
+if ! _python="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2]); sys.exit(sys.version_info < (3, 8))' 2>/dev/null)"; then
+    echo "agentm-runner: the background jobs need python3, 3.8 or newer: ${_python:+this one is }${_python:-none runs here}" >&2
+    echo "agentm-runner: get it from python.org or your package manager, then run: python3 -m pip install pyyaml" >&2
+    exit 1
+fi
+if [[ "${1:-}" == run ]] && ! python3 -c 'import yaml' 2>/dev/null; then
+    echo "agentm-runner: the background jobs need PyYAML, and $(command -v python3) has none: python3 -m pip install pyyaml" >&2
+    exit 1
+fi
 # Where the jobs and their state live is runner/home.py's to say. Neither default
 # is relative to a working directory: until 2026-07 the jobs folder was, this
 # script's `cd` above moved it, and every cycle ran clean with zero jobs found.

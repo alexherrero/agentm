@@ -1,0 +1,17 @@
+# MemoryVault — recall hits for your prompt
+
+4 notes match your prompt (by daemon lexical rank; deduped against the always-load set and what this session already has). Each line is a pointer, not the note: open the file when its summary bears on the task. Paths are relative to `{{ROOT}}/vault/agent`.
+These are candidates matched by similarity (lexical and/or dense vector), not verified answers — judge them, don't just relay them.
+
+### widget-alignment (kind: reference, score=9.31 daemon-lexical, space: memory, tags: [widget, alignment])
+
+**Widget alignment protocol** — `memory/semantic/widget-alignment.md` — Align the widget to the left datum, then torque the flange.
+### tracker (kind: tracker, score=3.27 daemon-lexical, space: projects)
+
+**Align the widget** — `../projects/demo/tasks/002-align-the-widget/tracker.md` — Align the widget.
+### tracker (kind: tracker, score=2.81 daemon-lexical, space: projects)
+
+**Demo** — `../projects/demo/tracker.md` — Demo.
+### plan (score=2.10 daemon-lexical, space: projects)
+
+**plan** — `../projects/demo/tasks/002-align-the-widget/plan.md`

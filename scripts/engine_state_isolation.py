@@ -41,7 +41,7 @@ every registered cleanup.
 The recall ledger is governed too, though it is not engine state.
 `recall_counter.default_history_path()` answers `$AGENTM_RECALL_HISTORY` and
 otherwise `~/.cache/agentm/telemetry/recall-history.jsonl`, following neither
-of the other two variables, so a test that reached `prompt_submit()` wrote the
+of the other two variables, so a test that ran the prompt hook wrote the
 operator's real ledger from inside this helper. Three suites did, found by
 running every suite by hand under a throwaway home (2026-09-13).
 """

@@ -14,7 +14,7 @@ version: 0.1.0
 
 ## Where agentm is
 
-Put this line first in every shell call that uses `$AGENTM`, since a variable set in one call is gone in the next. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+Put this line first in every shell call that uses `$AGENTM`, since a variable set in one call is gone in the next. It follows the rule every hook does, as `harness/hooks/lib/locate-agentm.sh` has it: `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
 
 ```bash
 AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"

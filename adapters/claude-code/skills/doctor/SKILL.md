@@ -13,7 +13,7 @@ You are running the `doctor` skill. Full canonical spec: `harness/skills/doctor.
 
 ## Where agentm is
 
-Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+Run this once before a command below that uses `$AGENTM`. It follows the rule every hook does, as `harness/hooks/lib/locate-agentm.sh` has it: `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
 
 ```bash
 AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
@@ -86,7 +86,7 @@ Then:
    | `hooks/` populated + `hooks` block + some `command` paths point at missing files | `[FAIL] X of N registered hook commands point at missing scripts: <list>` |
    | `hooks/` populated + `hooks` block + some installed hook dirs not registered | `[WARN] <list> installed but not registered — partial merge` (a hook dir is one carrying a `settings-fragment-*.json`; a support dir such as `lib/` and a loose script another tool installed are not counted) |
    | `<prefix>/.agentm-config.json` missing while primitives present | `[WARN] partial install — install-state file missing` |
-   | An installed release: `agentm@agentm` listed and enabled, every `command` in `$AGENTM/claude/agentm/hooks/hooks.json` names a script that exists under `$AGENTM/claude/agentm/hooks/`, and no agentm hook left under `<prefix>/hooks/` or in `<prefix>/settings.json` | `[OK] N hooks wired by the agentm plugin (<comma-list>)`. `<prefix>/hooks/` may still hold another tool's loose scripts (e.g. `rm-guard.py`); they are not agentm's and are not counted. A missing script is `[FAIL]`; the plugin listed but disabled is `[FAIL] agentm@agentm is disabled — claude plugin enable agentm@agentm` |
+   | An installed release: `agentm@agentm` listed and enabled, every `command` in `$AGENTM/claude/agentm/hooks/hooks.json` ends in `hook <name>` with a name that `"$AGENTM/bin/agentmd" hook` lists, and no agentm hook left under `<prefix>/hooks/` or in `<prefix>/settings.json` | `[OK] N hooks wired by the agentm plugin (<comma-list>)`. `<prefix>/hooks/` may still hold another tool's loose scripts (e.g. `rm-guard.py`); they are not agentm's and are not counted. A missing `bin/agentmd`, or a name it does not list, is `[FAIL]`; the plugin listed but disabled is `[FAIL] agentm@agentm is disabled — claude plugin enable agentm@agentm` |
 
    Also confirm bash-installed commands are bash-shell (not pwsh). The pre-V4 #39 behavior — treating an absent `hooks` block as "opt-in, OK" — was a **false-clean**: it masked the exact regression where hook dirs were installed but never registered.
 
@@ -149,7 +149,7 @@ Pass: verify command exits 0 on the empty file.
 
 ### 7. Synthetic SessionStart probe (V4 #39; best-effort per DC-3) — Claude Code only
 
-Skip on Antigravity/Gemini (no hook surface). **Run it from a scratch directory under `$TMPDIR`, never from the repo,** so nothing a hook writes lands in the clone. Send a synthetic SessionStart event JSON (`{"session_id":"doctor-probe","cwd":"<agentm clone>"}`) on stdin to the three hooks that only emit context — `memory-recall-session-start`, `project-brief-session-start`, `harness-context-session-start` — and capture stdout. **Never run `compaction-reanchor`** (its matcher is `compact`). Delete the scratch directory afterwards. **Best-effort:** skip gracefully (report **skip**, not fail) if a hook script can't be exercised standalone. The load-bearing gate is the structural hook-wiring check (#6 above); this probe confirms that a wired SessionStart hook actually fires.
+Skip on Antigravity/Gemini (no hook surface). **Run it from a scratch directory under `$TMPDIR`, never from the repo,** so nothing a hook writes lands in the clone. Send a synthetic SessionStart event JSON (`{"session_id":"doctor-probe","cwd":"<agentm clone>"}`) on stdin to the three hooks that only emit context — `memory-recall-session-start`, `project-brief-session-start`, `harness-context-session-start` — and capture stdout. Run each by the command its `settings.json` or plugin entry registers; none has a script: they are `agentmd hook session-start`, `agentmd hook project-brief` and `agentmd hook harness-context`. **Never run `compaction-reanchor`** (its matcher is `compact`). Delete the scratch directory afterwards. **Best-effort:** skip gracefully (report **skip**, not fail) if a hook can't be run standalone. The load-bearing gate is the structural hook-wiring check (#6 above); this probe confirms that a wired SessionStart hook actually fires.
 
 The project-state block belongs to `project-brief-session-start` whenever that hook is registered: confirm it emits a non-empty `[agentm] …` / `Project state:` block. `harness-context-session-start` is silent on purpose in that case (it says so on stderr); it emits the block itself only when the brief is not registered.
 

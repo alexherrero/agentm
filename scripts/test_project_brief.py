@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The opening brief (agentm-vault plan 09, task 6).
 
-A bound session opens on its trackers' State and Next, the last three progress
-lines and two counts, in at most twenty lines. With no tracker there is no brief
-and the brief hook prints the plan block harness-context-session-start renders,
-byte for byte. While the brief hook is registered the context hook leaves its
-plan block to it, so the block never prints twice.
+A bound project opens on its trackers' State and Next, the last three progress
+lines and two counts, in at most twenty lines. With no tracker there is no brief.
+This is the script crickets' `/open` runs. The hook a session opens on is Go's
+(task 214), tested in daemon/internal/planhook/brief_test.go and held to this one
+by test_plan_state_differential.py.
 
 Run directly:
 
@@ -18,7 +18,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -33,10 +32,6 @@ for _p in (str(_HERE), str(_TOOLKIT)):
 
 import project_brief as pb  # noqa: E402
 import tracker as tk  # noqa: E402
-
-_HOOKS = _REPO / "harness" / "hooks"
-_BRIEF = _HOOKS / "project-brief-session-start" / "project-brief-session-start"
-_CONTEXT = _HOOKS / "harness-context-session-start" / "harness-context-session-start"
 
 # Sandbox the install prefix so the in-process resolver never reads the operator's
 # real ~/.claude/.agentm-config.json (a state_mode there would move plan state).
@@ -181,6 +176,33 @@ class TheCounts(unittest.TestCase):
             self.assertEqual(pb.count_unfiled(root, "agentm"), 1)
 
 
+class TheProgress(unittest.TestCase):
+    MARKER = ("\n## compaction event — 2026-09-12T10:30:00Z\n- trigger: auto\n- branch: main\n"
+              "- /compact instructions: keep the plan\n"
+              "- The session was compacted at this point. Entries above this marker\n"
+              "  were written before the context was lost; the compaction summary\n"
+              "  alone does not carry the per-file specifics /work needs.\n")
+
+    def _last(self, text: str) -> list:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.md"
+            path.write_text(text, encoding="utf-8")
+            return pb.last_progress_lines(path)
+
+    def test_a_compaction_marker_is_not_progress(self) -> None:
+        self.assertEqual(self._last("one\ntwo\nthree\nfour\n" + self.MARKER + self.MARKER), ["two", "three", "four"])
+
+    def test_a_marker_an_editor_put_a_blank_line_in_is_not_progress(self) -> None:
+        self.assertEqual(self._last("one\n" + self.MARKER.replace("Z\n", "Z\n\n") + "\ntwo\n"), ["one", "two"])
+
+    def test_what_is_written_right_after_a_marker_is_progress(self) -> None:
+        self.assertEqual(self._last("one\n" + self.MARKER + "- two\n## three\n"), ["one", "- two", "## three"])
+
+    def test_the_markers_words_elsewhere_are_progress(self) -> None:
+        self.assertEqual(self._last("- branch: main\nand a ## compaction event in prose\n"),
+                         ["- branch: main", "and a ## compaction event in prose"])
+
+
 class TheCommandLine(unittest.TestCase):
     """Device-local state: the task's tracker sits beside its flat pair in `.harness/`."""
 
@@ -273,88 +295,6 @@ class AFolderRuledProject(unittest.TestCase):
     def test_an_unmarked_project_is_unaffected(self) -> None:
         self.rule.write_text("slug: demo\n", encoding="utf-8")
         self.assertTrue(self.brief(self.repo("elsewhere")))
-
-
-class _Hooks(unittest.TestCase):
-    """Both hooks as subprocesses, against a fake HOME whose config resolves this
-    repo's scripts, over device-local plan state."""
-
-    suffix = ""
-
-    def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="agentm-brief-hooks-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        self.proj = self.root / "proj"
-        harness = self.proj / ".harness"
-        harness.mkdir(parents=True)
-        (harness / "project.json").write_text(json.dumps({"vault_project": "demo"}), encoding="utf-8")
-        (harness / "active-plan").write_text("foo\n", encoding="utf-8")
-        (harness / "PLAN-foo.md").write_text("# Plan: foo\n", encoding="utf-8")
-        (harness / "progress-foo.md").write_text("2026-09-12 10:00 /work — one\n", encoding="utf-8")
-        self.harness = harness
-        self.home = self.root / "home"
-        (self.home / ".claude").mkdir(parents=True)
-        (self.home / ".claude" / ".agentm-config.json").write_text(
-            json.dumps({"schema_version": 2}), encoding="utf-8")
-        # An installed release, reached through `current` (task 211: no clone record).
-        (self.home / ".local" / "share" / "agentm").mkdir(parents=True)
-        (self.home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
-
-    def _env(self, **over) -> dict:
-        env = {**os.environ, "HOME": str(self.home)}
-        for key in ("AGENTM_INSTALL_PREFIX", "MEMORY_ROOT", "MEMORY_VAULT_PATH", "AGENTM_PLAN_BLOCK_ONLY"):
-            env.pop(key, None)
-        env.update(over)
-        return env
-
-    def _command(self, script: Path) -> list:
-        raise NotImplementedError
-
-    def _run(self, script: Path, **env) -> subprocess.CompletedProcess:
-        payload = json.dumps({"session_id": "brief", "cwd": str(self.proj)})
-        # Read as UTF-8, the way a host reads a hook's output. The platform's locale
-        # codec (cp1252 on a Windows runner) is not what any host reads with, and it
-        # cannot read a correct brief's `·` back.
-        return subprocess.run(self._command(script), input=payload, env=self._env(**env),
-                              capture_output=True, encoding="utf-8")
-
-    def test_with_a_tracker_the_session_opens_on_the_brief(self) -> None:
-        tk.write(self.harness / "tracker-foo.md",
-                 tk.new(title="Foo", project="demo", task="foo", objective="Done.",
-                        next_step="Read the hook.", today="2026-09-12"))
-        out = self._run(_BRIEF).stdout
-        self.assertIn("[agentm] demo · task foo", out)
-        self.assertNotIn("[agentm] Project state for this repo", out)
-        self.assertLessEqual(len(out.splitlines()), 20)
-
-    def test_without_a_tracker_the_fallback_is_the_context_hooks_own_block(self) -> None:
-        brief = self._run(_BRIEF).stdout
-        block = self._run(_CONTEXT, AGENTM_PLAN_BLOCK_ONLY="1").stdout
-        self.assertIn("[agentm] Project state for this repo lives in .harness/", brief)
-        self.assertEqual(brief, block)
-
-    def test_the_context_hook_leaves_its_block_to_a_registered_brief(self) -> None:
-        self.assertIn("[agentm] Project state for this repo", self._run(_CONTEXT).stdout)
-        (self.home / ".claude" / "settings.json").write_text(
-            json.dumps({"hooks": {"SessionStart": [{"matcher": ".*", "hooks": [{"type": "command",
-                "command": "bash ~/.claude/hooks/project-brief-session-start/project-brief-session-start.sh"}]}]}}),
-            encoding="utf-8")
-        self.assertNotIn("[agentm] Project state for this repo", self._run(_CONTEXT).stdout)
-
-
-@unittest.skipIf(os.name == "nt", "bash hooks — POSIX only")
-class TheBashHooks(_Hooks):
-    def _command(self, script: Path) -> list:
-        return ["bash", str(script) + ".sh"]
-
-
-@unittest.skipIf(shutil.which("pwsh") is None, "pwsh not on PATH")
-class ThePowerShellHooks(_Hooks):
-    def _command(self, script: Path) -> list:
-        return [shutil.which("pwsh"), "-NoProfile", "-File", str(script) + ".ps1"]
-
-
-del _Hooks  # only its subclasses run
 
 
 if __name__ == "__main__":

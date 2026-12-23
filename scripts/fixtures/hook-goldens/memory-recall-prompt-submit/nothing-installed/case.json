@@ -1,0 +1,5 @@
+{
+  "event": "UserPromptSubmit",
+  "host": "claude",
+  "no_release": true
+}

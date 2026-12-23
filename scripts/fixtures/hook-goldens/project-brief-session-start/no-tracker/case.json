@@ -1,0 +1,7 @@
+{
+  "event": "SessionStart",
+  "host": "claude",
+  "without": [
+    "vault/projects/demo/tracker.md"
+  ]
+}

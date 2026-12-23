@@ -287,7 +287,7 @@ def sweep(vault: Path, yaml_mod=None) -> list:
 
 # The templates the vault's `.harness/` gets, by the name each is installed as.
 # Both twins go in on every host: the vault syncs between machines, and
-# verify-dispatch.ps1 runs `verify.ps1` in preference to `verify.sh`.
+# on Windows verify-dispatch runs `verify.ps1` in preference to `verify.sh`.
 VERIFY_TEMPLATES = (("verify.sh", "vault-verify.sh"), ("verify.ps1", "vault-verify.ps1"))
 # A verify script whose head carries this is AgentM's to rewrite.
 MARKER = "vault-verify (AgentM)"

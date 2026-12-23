@@ -1,0 +1,16 @@
+{
+  "event": "PostToolUse",
+  "host": "claude",
+  "prelude": [
+    {
+      "cwd": "{{ROOT}}/proj",
+      "hook_event_name": "PostToolUse",
+      "session_id": "00000000-0000-0000-0000-000000000214",
+      "tool_input": {
+        "content": "x",
+        "file_path": "{{ROOT}}/home/.claude/projects/demo/memory/feedback.md"
+      },
+      "tool_name": "Write"
+    }
+  ]
+}

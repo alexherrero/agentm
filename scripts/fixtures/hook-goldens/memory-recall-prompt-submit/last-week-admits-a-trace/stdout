@@ -1,0 +1,8 @@
+# MemoryVault — recall hits for your prompt
+
+1 notes match your prompt (by daemon lexical rank; deduped against the always-load set and what this session already has). Each line is a pointer, not the note: open the file when its summary bears on the task. Paths are relative to `{{ROOT}}/vault/agent`.
+These are candidates matched by similarity (lexical and/or dense vector), not verified answers — judge them, don't just relay them.
+
+### 2026-06-10-align-the-widget-aaaa1111 (kind: session-trace, score=0.98 daemon-lexical, space: memory)
+
+**Align the widget** — `memory/episodic/2026-06-10-align-the-widget-aaaa1111.md` — Align the widget and torque the flange.

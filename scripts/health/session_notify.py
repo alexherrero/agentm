@@ -2,8 +2,8 @@
 """session_notify.py — the opt-in daily on-device notification
 (`wiki/designs/agentm-autonomy.md`'s "Delivery" subsection, second channel).
 
-Unlike `session_brief.py` (fires every session boot, cooldown-gated in
-hours), this channel is runner-scheduled — once per calendar day — and
+Unlike the session-start line (fires every session boot, cooldown-gated in
+hours by `agentmd hook harness-context`), this channel is runner-scheduled — once per calendar day — and
 fires a native OS notification (macOS `osascript`) carrying the same
 headline and clauses `session_brief.build_brief()` already computes. Absent-by-default: silent, zero-cost no-op unless the operator
 explicitly opts in via `agentm_config.py --notify-enabled true`
@@ -18,7 +18,7 @@ Contract, mirroring `session_brief.py`:
   - Calendar-day anti-fatigue, not cooldown-hours: this fires at most once
     per calendar day regardless of how many times the runner invokes it
     that day, mirroring `inbox_digest.py`'s idempotent-per-day contract
-    rather than `session_brief.py`'s hours-based cooldown (session-start
+    rather than the session-start line's hours-based cooldown (session-start
     events don't have "once a day" semantics; a runner-scheduled job does).
 """
 from __future__ import annotations

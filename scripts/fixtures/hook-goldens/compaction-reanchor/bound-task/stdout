@@ -1,0 +1,12 @@
+[agentm] This session resumed from a **compaction** — the previous conversation
+was discarded, not paused.
+
+Read the durable state before continuing. The compaction summary preserves
+themes and loses specifics: which files were mid-edit, which assertion was
+failing, which decision was already settled and should not be reopened.
+
+Look for the most recent `## compaction event` marker in progress.md —
+everything above it was written by the session whose context is now gone.
+
+(The session-start context block printed alongside this one names where the
+plan and progress log actually live.)

@@ -26,15 +26,15 @@ If you want the full spec/plan/work/build-it/create-it/release loop in Antigravi
 
 Claude Code gets the vault's session-start brief and a recall before each prompt from agentm's hooks. `agy` 1.4 has a file-based hook surface (a `hooks.json` at a plugin's root, six events, answers as JSON on stdout), so `install.sh` registers five of those hooks there too, as a small plugin named `agentm`: `memory-recall-session-start` and `project-brief-session-start` on `SessionStart`, `memory-recall-prompt-submit` on `PreInvocation`, `vault-worktree-guard` on `PreToolUse` (for shell commands), and `verify-dispatch` on `PostToolUse`. A hook is registered when its `hook.md` lists `antigravity` in `supported_hosts`; [`scripts/emit_agy_hooks.py`](../../scripts/emit_agy_hooks.py) builds the plugin from the installed hooks' settings fragments and `agy plugin install` puts it in place. It runs under the same gate as the MCP step (`~/.gemini/` exists and `agy` is on the path), and needs no daemon.
 
-Each handler runs the *installed* hook script, the one Claude Code runs, through [`hooks/_agy_hook_adapter.py`](hooks/_agy_hook_adapter.py). That adapter is crickets' (`scripts/agy_hook_adapter.py`), copied byte for byte so agentm needs no crickets on the machine; [`hooks/UPSTREAM`](hooks/UPSTREAM) records the commit and sha256 it came from, and the `agy-adapter` mode of `scripts/check-vendored-parity.sh` fails if the copy is edited. It rebuilds Claude's stdin payload from agy's, runs the script from the workspace root, and turns the script's output into agy's JSON.
+`memory-recall-session-start` is `agentmd hook session-start --host antigravity`, `project-brief-session-start` is `agentmd hook project-brief --host antigravity`, `memory-recall-prompt-submit` is `agentmd hook prompt-submit --host antigravity`, and the two tool hooks are `agentmd hook vault-worktree-guard` and `agentmd hook verify-dispatch`, with the same `--host`: the program reads agy's payload and answers in agy's JSON itself. No hook agentm registers there needs Python, and the generator refuses one that runs anything but `agentmd hook <name>`.
 
 What differs from Claude Code, each measured on `agy` 1.4.12:
 
 - **No crash-recovery marker, no pending-state briefing.** No host writes a session marker since task 199, and the idle hook that read them retired on 2026-12-12. The session-start hook still knows it is off Claude Code (the registration sets `AGENTM_HOST=antigravity`; a transcript under `.gemini` counts too), and skips the briefing for that reason: the briefing records that it was shown, so a run nobody reads would use up the operator's showing. Reflection stays Claude Code's: `memory-reflect-stop` is not registered on agy.
-- **A workspace cannot supply the hook scripts.** On Claude Code the hooks look for `.claude/skills/memory/scripts/` under the project first. agy runs a plugin's hooks without asking whether to trust the folder that was opened, so off Claude Code the hooks skip that lookup and use the install prefix and the recorded source clone only.
+- **The hooks run one thing a workspace supplies: its check script.** Every handler names `agentmd` by its path, in the install or in the release that `AGENTM_HOME` or `current` names, never by a name looked up in the folder you opened. But `verify-dispatch` runs the `.harness/verify.sh` of the project a saved file is in, and agy does not ask first whether you trust that folder. In a repository you don't trust, read that script before you let the agent save a file, or turn the plugin off with `agy plugin disable agentm`.
 - **One injected message is cut at 49,309 characters.** The handlers set `RECALL_TOKEN_BUDGET=10000` for session-start (so the ~25 KB always-load set is not truncated) and `RECALL_TOKEN_BUDGET=5000` for prompt recall (to conserve context budget per turn), so the recall engine drops whole entries and names them rather than agy cutting one mid-sentence.
-- **Per-message recall lasts one model call.** agy has no `UserPromptSubmit`; the recall rides on `PreInvocation` as an `ephemeralMessage`, which the model sees on the first call after a message and not after a tool call. The adapter lets the hook through once per message.
-- **A `PostToolUse` hook speaks on the next model call.** agy rejects any answer but `{}` from one (measured on 1.5.18), so the adapter queues what `verify-dispatch` says, and a second handler on `PreInvocation` hands it over once.
+- **Per-message recall lasts one model call.** agy has no `UserPromptSubmit`; the recall rides on `PreInvocation` as an `ephemeralMessage`, which the model sees on the first call after a message and not after a tool call. The hook answers once per message.
+- **A `PostToolUse` hook speaks on the next model call.** agy rejects any answer but `{}` from one (measured on 1.5.18), so `agentmd` queues what `verify-dispatch` says, and a second handler on `PreInvocation`, `agentmd hook post-tool-feedback`, hands it over once.
 - **It can be turned off.** `AGENTM_AGY_RECALL=off` in an `agy` run's environment silences the recall and brief handlers for that run; the two tool hooks still run (set it in a script that shells out to `agy -p`, such as a cross-model review); `agy plugin disable agentm` turns the plugin off, and a later `install.sh` leaves it disabled.
 
 The PowerShell installer has no counterpart: agy runs a hook through `sh -c`.
@@ -44,9 +44,6 @@ The PowerShell installer has no counterpart: agy runs a hook through `sh -c`.
 ```
 adapters/antigravity/
 ├── README.md                             (this file)
-├── hooks/
-│   ├── _agy_hook_adapter.py              (crickets' hook adapter, vendored byte for byte)
-│   └── UPSTREAM                          (the crickets commit and sha256 it was taken from)
 └── rules/
     ├── harness.md                        (trigger: always_on — operating contract)
     └── agentmemory-context.md            (trigger: always_on — AgentMemory vault context)

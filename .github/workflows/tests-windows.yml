@@ -66,9 +66,6 @@ jobs:
         run: python scripts/check-governs-index.py
       - name: "check-agent-tools (every agent states tools:; read-only grants no write tool)"
         run: python scripts/check-agent-tools.py
-      - name: check-vendored-parity (hook-config mode — 4 hook _resolve_vault_path copies)
-        shell: bash
-        run: bash scripts/check-vendored-parity.sh hook-config
       # verify-hook-resolution.sh, verify-state-routing.sh, verify-phases.sh,
       # and verify-memory-roundtrip.sh ALL ESCALATED-AND-PARKED (Loose Ends
       # Release 3, GH #70) rather than added here. Root cause, confirmed via

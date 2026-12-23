@@ -190,3 +190,69 @@ func TestIssueFloorsMapEachListedRepositoryToItsProjectsFloor(t *testing.T) {
 		}
 	}
 }
+
+func TestASessionsProjectIsTheVaultsAndThenTheFoldersOwn(t *testing.T) {
+	vault, code := fixture(t)
+	for body, want := range map[string]string{
+		`{"vault_project": "mine", "github": {"repo": "o/other"}}`:  "mine",
+		`{"vault_project": " ", "github": {"repo": "o/thing.git"}}`: "thing",
+		`{"vault_project": 3, "github": {"repo": " o/thing "}}`:     "thing",
+		`{"vault_project": "a/b", "github": {"repo": ".."}}`:        "",
+		`{"github": "o/thing"}`:                                     "",
+		`["mine"]`:                                                  "",
+		`not json`:                                                  "",
+	} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, ".harness"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".harness", "project.json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := SessionProject(vault, dir); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+	// The vault's own claim on the folder comes first.
+	dir := filepath.Join(code, "crickets")
+	if err := os.MkdirAll(filepath.Join(dir, ".harness"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".harness", "project.json"), []byte(`{"vault_project": "mine"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := SessionProject(vault, dir); got != "crickets" {
+		t.Errorf("a claimed folder is %q", got)
+	}
+	t.Chdir(dir)
+	if got := SessionProject(t.TempDir(), ""); got != "" {
+		t.Errorf("no folder is %q", got)
+	}
+	if got := SessionProject(vault, filepath.Join(code, "downloads")); got != "" {
+		t.Errorf("a folder nobody names is %q", got)
+	}
+}
+
+// session_binding.py's project_for_transcript_folder, which names a session by
+// where the host filed it when nothing in it names a folder.
+func TestATranscriptsFolderNamesItsProject(t *testing.T) {
+	vault := t.TempDir()
+	writeYAML(t, vault, "city", "slug: city\ncode_paths:\n  - /nowhere/u/city\n")
+	writeYAML(t, vault, "city-hall", "code_paths:\n  - /nowhere/u/city/.parts/hall_1/\n")
+	for folder, want := range map[string]string{
+		"-nowhere-u-city":                          "city",
+		"-nowhere-u-city--claude-worktrees-slot":   "city",
+		"-nowhere-u-city--parts-hall-1":            "city-hall", // the longest
+		"-nowhere-u-city--parts-hall-1--claude-w-": "city-hall",
+		"-nowhere-u-city-poc":                      "", // another folder, or one below: the name cannot say
+		"-nowhere-u":                               "",
+		"":                                         "",
+	} {
+		if got := TranscriptProject(vault, folder); got != want {
+			t.Errorf("TranscriptProject(%q) = %q, want %q", folder, got, want)
+		}
+	}
+	if got := TranscriptProject("", "-nowhere-u-city"); got != "" {
+		t.Errorf("with no vault: %q", got)
+	}
+}

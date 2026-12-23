@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Tests for recall.py's stream-admission contract (GH #92).
 
+`recall.py query` runs this engine. The prompt hook did too when the bug was
+found, and has searched the memory index in `agentmd` since task 214.
+
 The bug these pin: on any machine with `sentence-transformers` installed --
 `embed.py`'s documented DEFAULT mode -- `memory-recall-prompt-submit` returned
 ZERO entries for every prompt, taking ~4s to do it. The hook still fired, still
@@ -92,43 +95,6 @@ def _write_entry(directory: Path, slug: str, body: str, *, tags: str = "") -> Pa
         encoding="utf-8",
     )
     return path
-
-
-class _EmbedSpy:
-    """Stands in for `embed.embed_text`, recording whether it ran.
-
-    Deliberately returns a valid-shaped vector rather than raising: a spy that
-    blew up would pass these tests for the wrong reason (the caller bailing on
-    an exception rather than declining to call it in the first place).
-    """
-
-    def __init__(self):
-        self.calls = 0
-
-    def __call__(self, text, *, mode=None):
-        self.calls += 1
-        return [0.0] * embed.EMBEDDING_DIM
-
-
-class _FakeConn:
-    """Minimal stand-in for an open sqlite-vec connection with an empty index.
-
-    Returning no rows is the point: these tests assert on whether the embedder
-    ran, not on ranking, and an empty result set keeps them from accidentally
-    depending on vec0 semantics that aren't available in this environment.
-    """
-
-    def execute(self, *_args, **_kwargs):
-        return self
-
-    def fetchall(self):
-        return []
-
-    def fetchone(self):
-        return None
-
-    def close(self):
-        pass
 
 
 class _FakeClock:
@@ -324,164 +290,6 @@ class LexicalCompletenessTests(unittest.TestCase):
         self.assertEqual(status["total"], 120)
         self.assertGreater(status["walked"], 0)
         self.assertLess(status["walked"], status["total"])
-
-
-class TransparencyTests(unittest.TestCase):
-    """Rule 3: zero results must say whether a search actually happened."""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name)
-        self.vault = self.tmp / "vault"
-        _write_entry(
-            self.vault / "memory", "zorbulax",
-            "The zorbulax subsystem requires a manual reset after a cold boot.",
-        )
-        self.addCleanup(self._tmp.cleanup)
-
-    def _run(self, prompt: str, budget_ms: int):
-        import io
-        import unittest.mock
-
-        out, err = io.StringIO(), io.StringIO()
-        # This class is about the in-process engine's own admission contract
-        # (module docstring: "hermetic... no network"), so the daemon fast
-        # path recall.py tries first has to be forced to decline rather than
-        # left to whatever `agentmd` happens to be on the test runner's PATH.
-        # Before the hybrid-retrieval cutover, an installed daemon that
-        # rejected `-mode`/`-question` as unknown flags made this true by
-        # accident; a daemon that recognizes them (and finds a real answer in
-        # whatever vault it resolves — never this test's tempdir fixture) no
-        # longer declines on its own, so the fixture now says so directly.
-        with unittest.mock.patch.object(
-            recall.subprocess, "run", side_effect=FileNotFoundError()
-        ):
-            recall.prompt_submit(
-                vault=self.vault, prompt=prompt, budget_ms=budget_ms,
-                stdout=out, stderr=err,
-            )
-        return out.getvalue(), err.getvalue()
-
-    def _require_a_completed_search(self, stderr: str) -> None:
-        """Precondition for the tests below whose subject is a search that RAN.
-
-        Those tests say something about what a completed search reports. A host
-        too slow to complete one has not met their precondition, and whatever
-        they would assert next is then a statement about the runner.
-        `_GENEROUS_BUDGET_MS` is what makes that vanishingly unlikely; this is
-        what stops it being silent on the day it happens anyway. It fails with
-        the starvation named, rather than leaving the downstream assertion to
-        fail with a message that reads like a real defect -- which is how the
-        Windows install-smoke failures at f5f2307 were first read.
-
-        Keyed on the discarded walk rather than on the overrun warning, which
-        is the broader signal and would over-trigger: a run that crossed its
-        budget on the final check but walked the whole corpus has met the
-        precondition, and failing it would trade one flake for another.
-        """
-        if "lexical: discarded" in stderr:
-            self.fail(
-                "budget-starved run, not a defect in the code under test: "
-                f"{_GENEROUS_BUDGET_MS}ms was not enough for this host to walk "
-                "a one-entry vault, so the lexical half was discarded and no "
-                "search completed -- there is nothing here to assert about. "
-                "Re-run on an idle machine, or widen _GENEROUS_BUDGET_MS "
-                f"(staying under {recall.VEC_COLD_EMBED_MIN_BUDGET_MS}ms, or the "
-                "vec half stops being declined on affordability and these become "
-                f"different tests). stderr:\n{stderr}"
-            )
-
-    def test_a_matching_entry_is_injected_when_the_budget_is_sufficient(self):
-        """The end-to-end repro from GH #92, inverted into a passing case.
-
-        Reported symptom: this exact shape returned zero entries and took ~4s.
-
-        This used to run at `PROMPT_SUBMIT_BUDGET_MS` and was renamed off it,
-        because "within the default budget" is a claim about how fast the host
-        is, not about what recall does, and a shared CI runner cannot honor it.
-        It failed exactly that way on Linux (PR #418): stdout empty, same
-        signature as the Windows hook flake, with no hook or subprocess in the
-        picture — a recall pays a fixed cost before the corpus walk starts, and
-        under load that alone exhausts 300ms, so the walk is discarded before
-        entry 0. Asserting injection under a budget the machine can actually
-        meet keeps the behavior and drops the performance claim.
-
-        """
-        stdout, stderr = self._run("how do I reset zorbulax", _GENEROUS_BUDGET_MS)
-        self._require_a_completed_search(stderr)
-        self.assertIn("zorbulax", stdout)
-        self.assertIn("Loaded 1 relevant entries", stderr)
-        # There is one stream now that the vector half is gone, so a run that
-        # loaded an entry must not report any stream as blocked.
-        self.assertNotIn("NOTHING WAS SEARCHED", stderr)
-
-    def test_an_overrun_is_reported_even_when_no_stream_was_attempted(self):
-        """The forced-overrun path still has to announce its overrun.
-
-        `budget_ms <= 0` short-circuits before `query()` is called, so no
-        stream reports back and there are no blocked streams to name -- the
-        overrun warning is the only signal the operator gets, and it has to be
-        there. The blocked-stream wording is a different path, pinned by
-        `test_a_blocked_search_is_labelled_unsearched` below; this test was
-        named for it and never reached it.
-        """
-        _, stderr = self._run("how do I reset zorbulax", budget_ms=-1)
-        self.assertIn("Loaded 0 relevant entries", stderr)
-        self.assertIn("WARNING", stderr)
-
-    def test_a_blocked_search_is_labelled_unsearched(self):
-        """The observability half of the bug, pinned positively.
-
-        `Loaded 0` read identically whether the vault was genuinely empty of
-        matches or no stream had run at all, which is why GH #92 survived
-        months of green CI. A zero caused by a blocked stream must say so, and
-        must name which streams and why -- the reason is what tells the
-        operator whether to widen a budget or repair an index.
-
-        This is the assertion the converse below is the converse OF. Without it
-        `NOTHING WAS SEARCHED` is only ever asserted absent, and deleting the
-        wording from recall.py outright would keep this suite green: the same
-        shape of gap the wording exists to close.
-
-        Runs at the production budget and exhausts it on a fake clock, so this
-        is the operator's real interactive scenario rather than an invented
-        one, reproduced without asking anything of the host. The budget still
-        has to be positive: a non-positive one takes the forced-overrun branch
-        above, which never calls `query()` and so has no blocked streams to
-        report -- which is why a matching entry that IS found here would be the
-        interesting failure, not a stray zero.
-        """
-        with _an_exhausted_budget():
-            _, stderr = self._run(
-                "how do I reset zorbulax", recall.PROMPT_SUBMIT_BUDGET_MS,
-            )
-        self.assertIn("Loaded 0 relevant entries", stderr)
-        self.assertIn("NOTHING WAS SEARCHED", stderr)
-        self.assertIn("this is not an empty vault", stderr)
-        self.assertIn("lexical:", stderr)
-        self.assertIn("WARNING", stderr)
-
-    def test_genuine_no_match_does_not_claim_nothing_was_searched(self):
-        """The converse, so the wording above can't just always fire.
-
-        A search that really ran and really found nothing must NOT be labelled
-        as un-searched, or the distinction is decorative.
-
-        Runs at the fixture budget rather than `PROMPT_SUBMIT_BUDGET_MS`, which
-        is what it used to do. At 300ms it asserted on a state it had not
-        established: on the Windows install-smoke runner the fixed pre-walk
-        setup alone exhausted the budget, the walk was discarded before entry 0
-        of 1, and `NOTHING WAS SEARCHED` was then the CORRECT output for a
-        search that genuinely had not run. Twice on 2026-08-09, on two
-        unrelated PRs, green on re-run both times. The wording it guards is
-        real behavior, so the precondition moves rather than the assertion --
-        and the starved case it was accidentally exercising is now pinned on
-        purpose, above.
-        """
-        _, stderr = self._run("entirely unrelated aardvark topic", _GENEROUS_BUDGET_MS)
-        self._require_a_completed_search(stderr)
-        self.assertIn("Loaded 0 relevant entries", stderr)
-        self.assertNotIn("NOTHING WAS SEARCHED", stderr)
 
 
 # Every test here gets its own engine state directory. A served recall records

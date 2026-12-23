@@ -1,0 +1,8 @@
+{
+  "event": "PreToolUse",
+  "git": [
+    "vault",
+    "proj"
+  ],
+  "host": "antigravity"
+}

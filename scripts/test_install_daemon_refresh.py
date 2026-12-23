@@ -4,7 +4,8 @@
 The daemon is compiled from `daemon/`, so a harness refresh that does not rebuild
 it leaves stale code resident with nothing saying so. `--daemon` installs the
 launchd agent once; after that every install run refreshes it. This file pins
-which of those two things happens, and — the part that matters — that a refresh
+which of those two things happens, that an install without Go stops before it
+changes anything, and — the part that matters — that a refresh
 which cannot run says so instead of failing the project install or silently
 skipping.
 
@@ -313,18 +314,22 @@ class TestRefreshFiresOnlyWhenAlreadyInstalled(DaemonRefreshBase):
         )
 
 
-class TestRefreshFailsLoudlyNotFatally(DaemonRefreshBase):
-    """A refresh that cannot run must warn and let the install finish.
+class TestAnInstallWithoutGoStopsFirst(DaemonRefreshBase):
+    """The session hooks run from agentmd, so a source install needs Go.
 
-    Both halves are asserted, because either one alone is a bug: a refresh that
-    aborts the run breaks an unrelated project install over a missing toolchain,
-    and a refresh that skips quietly is how a daemon ends up running code nobody
-    can account for.
+    Until task 214 a missing toolchain was a warning about the daemon, and the
+    install went on. Now it would leave hooks registered to nothing, so it is an
+    error that names the fix, raised before anything changes: neither the prefix
+    nor the daemon that is already running.
     """
 
     @unittest.skipUnless(platform.system() == "Darwin", "launchd is macOS-only")
-    def test_missing_go_warns_but_the_install_succeeds(self) -> None:
+    def test_missing_go_stops_the_install_and_touches_nothing(self) -> None:
         self.preinstall_plist()
+        resident = self.home / ".local/bin/agentmd"
+        resident.parent.mkdir(parents=True, exist_ok=True)
+        resident.write_text("the resident daemon", encoding="utf-8")
+        before = sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*"))
 
         # A PATH with no `go` on it, keeping the tools install.sh itself needs.
         bin_dir = self.root / "nogo-bin"
@@ -347,28 +352,14 @@ class TestRefreshFailsLoudlyNotFatally(DaemonRefreshBase):
 
         r = self.run_install(env=self.install_env(PATH=str(bin_dir)))
 
-        self.assertEqual(
-            r.returncode, 0,
-            "a missing Go toolchain aborted the whole install; refreshing the "
-            f"daemon is not what the run was for.\n{r.stdout}\n{r.stderr}",
-        )
-        combined = r.stdout + r.stderr
-        self.assertIn(
-            "NOT refreshed", combined,
-            f"the skipped refresh was silent, which is the failure mode this "
-            f"whole project exists to end.\n{combined}",
-        )
-        self.assertIn("brew install go", combined,
-                      "the warning does not name the fix")
-        # The other half of the two-state message. This failure happens before
-        # anything is stopped, so "it keeps running" is true here — and here is
-        # the only kind of place it is. Asserted so the sentence stays where it
-        # belongs rather than being deleted along with the case it was wrong in.
-        self.assertIn(
-            "keeps running whatever binary it already has", combined,
-            "a refresh that failed before touching launchd no longer says the "
-            f"daemon it left alone is still running.\n{combined}",
-        )
+        self.assertEqual(r.returncode, 1, f"{r.stdout}\n{r.stderr}")
+        self.assertIn("Go is not on PATH", r.stderr)
+        self.assertIn("Install Go", r.stderr, "the error does not name the fix")
+        self.assertIn("--release", r.stderr, "the error does not name the way without Go")
+        self.assertEqual(self.launchctl_calls(), "", "launchd was touched")
+        self.assertEqual(resident.read_text(encoding="utf-8"), "the resident daemon")
+        self.assertEqual(sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*")), before,
+                         "the install changed something before it stopped")
 
 
 class TestTheMachinesCachesAreReused(DaemonRefreshBase):

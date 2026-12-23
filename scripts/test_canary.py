@@ -6,9 +6,9 @@ wall, and the canary's ask recording nothing.
 Every stage is broken in turn in a scratch vault, and the record must name that
 stage. The session, trace and card stages run the real reader, trace writer and
 compile (the model calls answered by a fake runner); the ask and the ordinary
-session's ask run the real recall.py prompt-submit in a subprocess, which falls
-back to its in-process walk because the `agentmd` on its PATH is a stub that
-fails. Only the daemon's search is simulated, by a fake index over the files.
+session's ask run this tree's `agentmd hook prompt-submit` over an index of the
+scratch vault. Only the canary's own search is simulated, by a fake index over
+the files.
 
 No test reaches a model, the live daemon or the live vault: `claude` on PATH is
 a stub that records any call and fails, and tearDown asserts it was never run.
@@ -23,7 +23,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -38,6 +37,7 @@ for p in (str(_SKILL), str(_REPO / "scripts" / "health"), str(_REPO / "scripts")
 
 import canary  # noqa: E402
 import episodic_trace  # noqa: E402
+import go_hook  # noqa: E402
 import lesson_compile as lc  # noqa: E402
 import recall  # noqa: E402
 import spend_ledger as sl  # noqa: E402
@@ -54,9 +54,13 @@ def _envelope(result: str, cost: float = 0.05) -> str:
                        "usage": {"input_tokens": 100, "output_tokens": 50}}) + "\n"
 
 
+def is_ask(argv: list) -> bool:
+    return argv[1:] == ["hook", "prompt-submit"]
+
+
 class World:
     """The canary's outside: a model that drafts the planted lesson, a fake
-    index over the vault's files, and the real recall.py. Each switch breaks
+    index over the vault's files, and the real prompt hook. Each switch breaks
     one link."""
 
     def __init__(self, root: Path, memory: Path, vault: Path):
@@ -71,11 +75,6 @@ class World:
         self.embedded: set = set()
         self.embed_calls: list = []
         self.claude_calls = 0
-        self.stub_bin = root / "ask-bin"
-        self.stub_bin.mkdir(exist_ok=True)
-        stub = self.stub_bin / "agentmd"
-        stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-        stub.chmod(0o755)
 
     # the compile's runner: the model and the compile's neighbour search
     def compile_runner(self, argv, input_text=None, cwd=None, timeout=60, env=None):
@@ -109,6 +108,22 @@ class World:
 
     # the canary's runner: the daemon's search and the recall hook
     def runner(self, argv, input_text=None, timeout=60, env=None):
+        if is_ask(argv):
+            if not self.recall_works:
+                return 0, "", "[memory-recall-prompt-submit] Loaded 0 relevant entries: (none)\n"
+            # The daemon's hybrid ranking: a card with words and no embedding
+            # loses to older notes that have both, so it is not handed over.
+            if env.get(canary.ASK_ENV) == WORD and not (self.embedded & set(self._scan())):
+                return 0, "", "[memory-recall-prompt-submit] Loaded 5 relevant entries: older notes\n"
+            home = self.root / "home"
+            home.mkdir(exist_ok=True)
+            env = dict(env, HOME=str(home), USERPROFILE=str(home), AGENTM_HOME=str(_REPO))
+            env["RECALL_BUDGET_MS"] = "60000"  # a loaded machine is not what these tests are about
+            if not self.wall_holds and env.get(canary.ASK_ENV) == canary.NO_WORD:
+                env[canary.ASK_ENV] = WORD
+            go_hook.reindex(env)
+            p = go_hook.run("prompt-submit", input_text, env)
+            return p.returncode, p.stdout, p.stderr
         if Path(argv[0]).stem == "agentmd" and argv[1] == "embed":
             self.embed_calls.append(list(argv))
             scope = argv[argv.index("-embed-scope") + 1].split(",")
@@ -127,19 +142,6 @@ class World:
             if self.forgets:
                 self.indexed &= now
             return 0, json.dumps({"results": [{"path": p} for p in sorted(self.indexed)]}), ""
-        if argv[1].endswith("recall.py"):
-            if not self.recall_works:
-                return 0, "", "[memory-recall-prompt-submit] Loaded 0 relevant entries: (none)\n"
-            # The daemon's hybrid ranking: a card with words and no embedding
-            # loses to older notes that have both, so it is not handed over.
-            if env.get(canary.ASK_ENV) == WORD and not (self.embedded & set(self._scan())):
-                return 0, "", "[memory-recall-prompt-submit] Loaded 5 relevant entries: older notes\n"
-            env = dict(env)
-            env["PATH"] = f"{self.stub_bin}{os.pathsep}{env.get('PATH', '')}"
-            if not self.wall_holds and env.get(canary.ASK_ENV) == canary.NO_WORD:
-                env[canary.ASK_ENV] = WORD
-            p = subprocess.run(argv, input=input_text, capture_output=True, text=True, timeout=timeout, env=env)
-            return p.returncode, p.stdout, p.stderr
         raise AssertionError(f"unexpected program: {argv}")
 
 
@@ -370,7 +372,7 @@ class TestReviewFindings(_Base):
         real = self.world.runner
 
         def runner(argv, input_text=None, timeout=60, env=None):
-            if argv[1].endswith("recall.py") and env.get(canary.ASK_ENV) == canary.NO_WORD:
+            if is_ask(argv) and env.get(canary.ASK_ENV) == canary.NO_WORD:
                 return 1, "", "Traceback (most recent call last):\n  ...\nTypeError: boom\n"
             return real(argv, input_text=input_text, timeout=timeout, env=env)
         c = canary.Canary(memory_root=self.memory, state_dir=self.state, runner=runner,
@@ -569,7 +571,7 @@ class TestSlowAsk(_Base):
         self.asks: list = []
 
         def runner(argv, input_text=None, timeout=60, env=None):
-            if argv[1].endswith("recall.py") and env.get(canary.ASK_ENV) == WORD:
+            if is_ask(argv) and env.get(canary.ASK_ENV) == WORD:
                 self.asks.append(env.get("RECALL_BUDGET_MS"))
                 if not left.pop(0):
                     return 0, "", self.LATE
@@ -612,33 +614,23 @@ class TestSlowAsk(_Base):
         world = self.world.runner
 
         def runner(argv, input_text=None, timeout=60, env=None):
-            if argv[1].endswith("recall.py") and env.get(canary.ASK_ENV) == canary.NO_WORD:
+            if is_ask(argv) and env.get(canary.ASK_ENV) == canary.NO_WORD:
                 seen.append(env.get("RECALL_BUDGET_MS"))
             return world(argv, input_text=input_text, timeout=timeout, env=env)
         self.assertTrue(self.run_canary(runner=runner)["passed"])
         self.assertEqual(seen, [str(canary.ASK_BUDGET_MS)])
 
     def test_an_ordinary_ask_that_searched_nothing_proves_nothing(self) -> None:
-        # The words are recall's own: a daemon that hangs for the whole budget
-        # leaves the slower search no time, and the hook still says "Loaded 0".
+        # The words are the hook's own, here with no time left to search in.
         err = io.StringIO()
-
-        def hang(argv, **kw):
-            # Well past the limit: a coarse clock (Windows) can end an exact
-            # sleep a few milliseconds early, and the walk then finishes.
-            time.sleep(kw["timeout"] + 0.3)
-            raise subprocess.TimeoutExpired(argv, kw["timeout"])
-        (self.memory / "memory/semantic/a.md").write_text("---\ntitle: a\n---\nThe relay.\n", encoding="utf-8")
-        with mock.patch.dict(os.environ, {recall.CANARY_ASK_ENV: canary.NO_WORD}), \
-                mock.patch.object(recall.subprocess, "run", hang):
-            recall.prompt_submit(vault=self.memory, prompt="what about the relay queue",
-                                 budget_ms=recall.PROMPT_SUBMIT_BUDGET_MS + 100,
-                                 stdout=io.StringIO(), stderr=err)
+        with mock.patch.dict(os.environ, {canary.ASK_ENV: canary.NO_WORD}):
+            go_hook.prompt_submit(vault=self.memory, prompt="what about the relay queue", budget_ms=0,
+                                  stdout=io.StringIO(), stderr=err)
         self.assertIn(canary.UNSEARCHED, err.getvalue())
         world = self.world.runner
 
         def runner(argv, input_text=None, timeout=60, env=None):
-            if argv[1].endswith("recall.py") and env.get(canary.ASK_ENV) == canary.NO_WORD:
+            if is_ask(argv) and env.get(canary.ASK_ENV) == canary.NO_WORD:
                 return 0, "", err.getvalue()
             return world(argv, input_text=input_text, timeout=timeout, env=env)
         rec = self.run_canary(runner=runner)
@@ -655,27 +647,6 @@ class TestSlowAsk(_Base):
                  "in-process — daemon declined: x")):
             with self.subTest(line=line):
                 self.assertEqual(canary._ANSWER.search(canary.LOADED_LINE + line).group(1), want)
-
-    def daemon_limit(self, budget_ms: int, ask: str) -> float:
-        """How long recall would let the daemon take, in seconds."""
-        seen = []
-
-        def run(argv, **kw):
-            seen.append(kw["timeout"])
-            return subprocess.CompletedProcess(argv, 0, json.dumps({"results": []}), "")
-        with mock.patch.dict(os.environ, {recall.CANARY_ASK_ENV: ask}), \
-                mock.patch.object(recall.subprocess, "run", run):
-            recall.prompt_submit(vault=self.memory, prompt="what about the relay queue", budget_ms=budget_ms,
-                                 stdout=io.StringIO(), stderr=io.StringIO())
-        return seen[0]
-
-    def test_only_the_canarys_longer_ask_outlasts_a_sessions_limit(self) -> None:
-        limit = recall.DAEMON_BUDGET_MS / 1000
-        longer = self.daemon_limit(canary.ASK_BUDGET_MS, WORD)
-        self.assertGreater(longer, limit * 4)
-        self.assertLessEqual(longer, canary.ASK_BUDGET_MS / 1000)
-        self.assertEqual(self.daemon_limit(canary.ASK_BUDGET_MS, ""), limit, "a session, whatever its budget")
-        self.assertLessEqual(self.daemon_limit(recall.PROMPT_SUBMIT_BUDGET_MS, WORD), limit, "the first ask")
 
 
 class TestCli(_Base):

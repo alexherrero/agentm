@@ -1,0 +1,13 @@
+[agentm] demo · task 002-align-the-widget — pass both as project and task when you capture
+Project state: 2 open · 1 done
+  - [ ] 002-align-the-widget — active
+Project next: 002-align-the-widget (active)
+Task state (active): Step 1 is under way.
+  The jig is on the bench.
+Task next: Step 2: torque the flange
+Recent progress:
+  2026-06-13 10:00 /work — step 1 started
+  2026-06-14 11:00 /work — step 1 half done
+  2026-06-14 12:00 /work — jig found
+Open follow-ups: 2 · unfiled captures with project demo: 0
+Plan: {{ROOT}}/vault/projects/demo/tasks/002-al…

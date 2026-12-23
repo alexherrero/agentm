@@ -35,6 +35,8 @@ _SKILL_SCRIPTS = _REPO / "harness" / "skills" / "memory" / "scripts"
 if str(_SKILL_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SKILL_SCRIPTS))
 
+sys.path.insert(0, str(_REPO / "scripts"))
+import go_hook  # noqa: E402
 import dreaming_budget as db  # noqa: E402
 import lesson_compile as lc  # noqa: E402
 import session_binding  # noqa: E402
@@ -43,7 +45,6 @@ sys.path.insert(0, str(_REPO / "scripts" / "health"))
 import spend_ledger as sl  # noqa: E402
 
 _NOW = datetime(2026, 11, 7, 10, 0, 0, tzinfo=timezone.utc)
-_HOOK = _REPO / "harness" / "hooks" / "memory-automemory-note" / "memory-automemory-note.sh"
 
 
 def _user(text, **extra):
@@ -1024,17 +1025,15 @@ class TestAutomemory(_Base):
         self.assertIn("Warm the widget cache before a build.", draft)
         self.assertEqual(lc._read_jsonl(lc.automemory_queue()), [], "consumed once compiled")
 
-    @unittest.skipIf(os.name == "nt", "bash hook")
-    def test_the_hook_queues_through_the_shell(self) -> None:
+    def test_the_hook_queues_what_the_compile_reads(self) -> None:
         p = self.note("-x", "lesson.md", "x")
-        payload = json.dumps({"session_id": "s", "tool_name": "Write", "tool_input": {"file_path": str(p)}})
-        r = subprocess.run(["bash", str(_HOOK)], input=payload, capture_output=True, text=True,
-                           env={**os.environ, "AGENTM_INSTALL_PREFIX": str(self.root / "no-prefix"),
-                                "AGENTM_HOME": str(_REPO)})
+        env = {**os.environ, "AGENTM_INSTALL_PREFIX": str(self.root / "no-prefix"), "AGENTM_HOME": str(_REPO)}
+        r = go_hook.run("automemory-note", {"session_id": "s", "tool_name": "Write",
+                                            "tool_input": {"file_path": str(p)}}, env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([q["path"] for q in lc._read_jsonl(lc.automemory_queue())], [str(p)])
-        other = json.dumps({"tool_name": "Write", "tool_input": {"file_path": str(self.root / "a.py")}})
-        subprocess.run(["bash", str(_HOOK)], input=other, capture_output=True, text=True)
+        r = go_hook.run("automemory-note", {"tool_name": "Write", "tool_input": {"file_path": str(self.root / "a.py")}}, env)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
         self.assertEqual(len(lc._read_jsonl(lc.automemory_queue())), 1)
 
     def test_the_backfill_folds_every_note_once(self) -> None:

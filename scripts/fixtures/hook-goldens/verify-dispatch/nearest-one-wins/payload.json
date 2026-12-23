@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "00000000-0000-0000-0000-000000000214",
+  "cwd": "{{ROOT}}/proj",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "{{ROOT}}/proj/sub/deep/f.txt",
+    "content": "x"
+  }
+}

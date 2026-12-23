@@ -12,18 +12,18 @@ After every Write or Edit, runs `.harness/verify.sh <file>`. Lets the harness's 
 
 ## PreCompact — write a marker before context is wiped
 
-Compaction (manual `/compact` or automatic) wipes most of the conversation. The hook appends a timestamped "compaction event" entry to `.harness/progress.md` so the post-compaction session has an explicit anchor in the durable state.
+Compaction (manual `/compact` or automatic) wipes most of the conversation. The hook appends a timestamped "compaction event" entry to the active plan's progress log so the post-compaction session has an explicit anchor in the durable state.
 
-- Script: `harness/hooks/compaction-marker/`
+- Command: `agentmd hook compaction-marker` ([contract](hooks/compaction-marker/hook.md))
 - Matcher: `manual|auto`
 - Pure side-effect — never blocks compaction
 - stdin payload: `{ trigger: "manual"|"auto", custom_instructions: "..." }`
 
 ## SessionStart (matcher: `compact`) — re-anchor Claude on the state files
 
-Fires once when a session resumes after compaction. Outputs a reminder that points Claude at the active plan file (`.harness/PLAN.md`, or a named `PLAN-<name>.md`) and `.harness/progress.md`. Claude Code injects the stdout into the post-compaction context.
+Fires once when a session resumes after compaction. Outputs a reminder that the conversation is gone, and which progress log holds the marker. Claude Code injects the stdout into the post-compaction context.
 
-- Script: `harness/hooks/compaction-reanchor/`
+- Command: `agentmd hook compaction-reanchor` ([contract](hooks/compaction-reanchor/hook.md))
 - Matcher: `compact` (does not fire on normal session start)
 
 ## Why both `PreCompact` and `SessionStart`

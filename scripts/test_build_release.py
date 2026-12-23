@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -118,7 +119,7 @@ class TestContents(_Package):
             self.assertNotIn(base, (".agentm-config.json", "check-all.sh", ".DS_Store"), n)
             self.assertFalse(base.endswith(".pyc"), n)
         gates = {n for n in self.names if PurePosixPath(n).name.startswith("check-")}
-        self.assertEqual(gates, {"scripts/check-always-load-budget.py", "scripts/check-payload-parity.py",
+        self.assertEqual(gates, {"scripts/check-payload-parity.py",
                                  "scripts/check-retrieval-regression.sh", "scripts/check-tracker-schema.py",
                                  "scripts/check-vault-frontmatter.py"})
 
@@ -228,10 +229,34 @@ class TestNothingIsMissing(_Package):
             return "" if r.returncode == 0 else f"{n}: {r.stderr.strip().splitlines()[-1]}"
 
         files = [n for n in sorted(self.names) if n.endswith(".py") and not n.startswith("claude/")]
-        if os.name == "nt":  # the updater is for macOS and Linux, and locks with fcntl
-            files.remove("scripts/agentm_update.py")
         with ThreadPoolExecutor(max_workers=8) as pool:
             self.assertEqual([e for e in pool.map(load, files) if e], [])
+
+
+class TestAntigravitysParts(_Package):
+    """What `agentmd update` hands agy, made with the release (task 214 step 13)."""
+
+    def test_the_plugin_is_there_and_starts_no_python(self) -> None:
+        plugin = self.tree / "antigravity" / "agentm"
+        there = {n for n in self.names if n.startswith("antigravity/")}
+        self.assertLessEqual({"antigravity/GEMINI.md", "antigravity/agentm/hooks.json", "antigravity/agentm/plugin.json",
+                              "antigravity/agentm/skills/memory/SKILL.md"}, there)
+        self.assertEqual([n for n in there if n.endswith((".py", ".sh"))], [])
+        self.assertEqual(json.loads((plugin / "plugin.json").read_text(encoding="utf-8"))["version"], _VERSION)
+        lines = [h["command"] for hook in json.loads((plugin / "hooks.json").read_text(encoding="utf-8")).values()
+                 for groups in hook.values() if isinstance(groups, list) for g in groups for h in g.get("hooks", [g])]
+        self.assertGreaterEqual(len(lines), 5)
+        for line in lines:
+            self.assertIn("/bin/agentmd", line)
+            self.assertNotIn("python", line)
+
+    def test_the_rules_are_what_a_source_install_writes(self) -> None:
+        import payload_render
+        body = payload_render.render_local((_REPO / "templates" / "agentmemory-context.md").read_text(encoding="utf-8"))
+        self.assertEqual((self.tree / "antigravity" / "GEMINI.md").read_text(encoding="utf-8"), body)
+
+    def test_the_python_updater_is_gone(self) -> None:
+        self.assertNotIn("scripts/agentm_update.py", self.names)
 
 
 class TestRefusals(unittest.TestCase):

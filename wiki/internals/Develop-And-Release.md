@@ -15,7 +15,7 @@ A change goes through five stages after it is written: a dev session, the pull r
    python3 scripts/dev_session.py on --agentm . --crickets ../crickets
    ```
 
-   Either working copy may be given alone. Claude Code sessions started in this folder now load the dev plugins, and sessions anywhere else keep the installed ones. The session gets a vault, an index and a daemon port of its own. `--vault scratch`, the default, is a small sample vault; `--vault copy` is a snapshot of your vault with no git history, remote or plugin settings. The folder's `.claude/settings.local.json` holds the switch, and it is kept out of git.
+   Either working copy may be given alone. Claude Code sessions started in this folder now load the dev plugins, and sessions anywhere else keep the installed ones. The agentm working copy's `agentmd`, which runs its session hooks, is built into the session's data folder, so this needs Go. Run the command again after you change a hook's Go code. The session gets a vault, an index and a daemon port of its own. `--vault scratch`, the default, is a small sample vault; `--vault copy` is a snapshot of your vault with no git history, remote or plugin settings. The folder's `.claude/settings.local.json` holds the switch, and it is kept out of git.
 
 2. Start the dev daemon, so the session's memory tools have something to talk to:
 

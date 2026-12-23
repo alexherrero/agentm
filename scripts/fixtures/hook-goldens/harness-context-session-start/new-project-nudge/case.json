@@ -1,0 +1,10 @@
+{
+  "event": "SessionStart",
+  "git": [
+    "proj"
+  ],
+  "host": "claude",
+  "without": [
+    "proj/.harness"
+  ]
+}

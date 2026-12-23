@@ -1,0 +1,2 @@
+{"type": "user", "sessionId": "00000000-0000-0000-0000-000000000214", "cwd": "{{ROOT}}/proj", "uuid": "m00", "timestamp": "2026-06-15T11:00:00.000Z", "message": {"role": "user", "content": "hello"}}
+{"type": "assistant", "sessionId": "00000000-0000-0000-0000-000000000214", "cwd": "{{ROOT}}/proj", "uuid": "m01", "timestamp": "2026-06-15T11:01:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Hello."}]}}

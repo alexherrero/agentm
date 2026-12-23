@@ -1,6 +1,6 @@
 ---
 name: vault-worktree-guard
-description: "PreToolUse hook, registered once machine-wide, that refuses a tool call which would create a git worktree in the vault: a background-task chip whose session would start there, EnterWorktree, a subagent with worktree isolation, or a Bash command that adds a worktree. Keys strictly on the vault, resolved through harness_memory.vault_path(): its repository by git common dir and its root by resolved path. Worktrees anywhere else, agentm's and crickets' included, pass untouched. Fails open."
+description: "PreToolUse hook, registered once machine-wide, that refuses a tool call which would create a git worktree in the vault: a background-task chip whose session would start there, EnterWorktree, a subagent with worktree isolation, or a Bash command that adds a worktree. Keys strictly on the vault, found from the install's config: its repository by git common dir and its root by resolved path. Worktrees anywhere else, agentm's and crickets' included, pass untouched. Fails open."
 kind: hook
 supported_hosts: [claude-code, antigravity]
 version: 0.1.0
@@ -38,7 +38,7 @@ The refusal is exit 2, with a reason on stderr that Claude reads. The reason nam
 
 Everything else, and in particular every worktree outside the vault. agentm and crickets use worktrees by design, and a guard keyed on worktrees in general would break their `/work` flow.
 
-The vault is located by `harness_memory.vault_path()`, so the hook holds no path of its own and follows `$MEMORY_ROOT` like every other reader. The repository is identified by its git common dir, which is the same for a repository and every worktree of it. Both sides are compared after resolving symlinks and as paths, never as strings. A directory that only looks like the vault, such as a sibling named `<vault>-copy`, is therefore not the vault.
+The vault is found as every hook finds it, from the install's config, so the hook holds no path of its own and follows `$MEMORY_ROOT` like every other reader. It is looked for only once a call would make a worktree. The repository is identified by its git common dir, which is the same for a repository and every worktree of it. Both sides are compared after resolving symlinks and as paths, never as strings. A directory that only looks like the vault, such as a sibling named `<vault>-copy`, is therefore not the vault.
 
 ## What it can't reach
 
@@ -52,8 +52,8 @@ The `WorktreeCreate` hook event would catch some of these, but it replaces workt
 
 A payload it can't read, a vault that doesn't resolve, git missing from `PATH`, or the guard's own error all mean "allow". The hook fires on every Bash call on the machine, and a guard that blocked them all on its own failure would cost far more than the worktree it exists to stop.
 
-The same reasoning sets the pre-filter in `vault-worktree-guard.sh`. A payload that mentions neither a worktree nor a chip exits before any Python starts, so an ordinary Bash call costs one string match.
+A wrong `AGENTM_HOME` is said and blocks nothing. With no program there, the command Claude Code runs names the folder and exits 1, which is shown on every Bash call until it is put right. On `agy` it exits 0 with nothing on stdout, because `agy` takes what is printed there as the answer.
 
-## Dependencies
+## How it runs
 
-`python3` and `git`. `vault_worktree_guard.py` uses only the standard library, plus `harness_memory` from the agentm tree the shared lookup ([`../lib/locate_agentm.py`](../lib/locate_agentm.py)) names.
+`agentmd hook vault-worktree-guard`. It needs `git`, and nothing else. An ordinary Bash call costs one start of the program, about 20 ms: a command with no `worktree` in it is not read any further.

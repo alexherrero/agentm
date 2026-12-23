@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/alexherrero/agentm/daemon/internal/vaultlock"
 )
 
 // Decay: a memory nobody has needed in years ranks lower, and never disappears.
@@ -195,7 +197,8 @@ type AccessLog struct {
 	modTime      time.Time
 }
 
-// NewAccessLog reads the sidecar from the first of `dirs` that holds one. The
+// NewAccessLog reads the sidecar from the first of `dirs` that holds one; the
+// last is the memory root, which the vault's lock is named for. The
 // memory-root trims (agentm-vault plan 05) moved `.lifecycle.json` into the
 // engine state directory, so a caller passes that first and the memory root
 // second, and a vault on either side of the move reads the same file; an
@@ -232,11 +235,7 @@ func (a *AccessLog) SidecarPath() string {
 
 // Refresh re-reads the sidecar when it has changed on disk.
 func (a *AccessLog) Refresh() {
-	path := a.SidecarPath()
-	if path == "" {
-		return
-	}
-	info, err := os.Stat(path)
+	info, err := os.Stat(a.SidecarPath())
 	if err != nil {
 		return
 	}
@@ -246,17 +245,29 @@ func (a *AccessLog) Refresh() {
 	if unchanged {
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_ = a.read()
+}
 
+// read loads the sidecar, and fails only when there is one and it will not open.
+// The caller holds a.mu from before the file is opened: a slower reader would
+// otherwise put an older copy back over a newer one.
+func (a *AccessLog) read() error {
+	path := a.SidecarPath()
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	blob, err := os.ReadFile(path)
 	if err != nil {
-		return
+		return err
 	}
 	var rec accessRecord
-	if err := json.Unmarshal(blob, &rec); err != nil {
-		return
-	}
-	if rec.Version != accessRecordV1 && rec.Version != accessRecordV2 {
-		return
+	if json.Unmarshal(blob, &rec) != nil || (rec.Version != accessRecordV1 && rec.Version != accessRecordV2) {
+		return nil
 	}
 
 	parsed := make(map[string]time.Time, len(rec.Entries))
@@ -270,13 +281,12 @@ func (a *AccessLog) Refresh() {
 		}
 	}
 
-	a.mu.Lock()
 	a.byKey = parsed
 	a.fingerprints = prints
 	a.version = rec.Version
 	a.loaded = true
 	a.modTime = info.ModTime()
-	a.mu.Unlock()
+	return nil
 }
 
 // LastAccess returns the recorded genuine-recall date for one note.
@@ -321,6 +331,11 @@ func (a *AccessLog) Len() int {
 // anchor, and refusing to answer a search because a cache could not be written
 // would trade a ranking inaccuracy for no answer at all.
 //
+// The prompt hook and Python write this file too, so it is read again and
+// written under the vault's lock: without it, whoever renamed last dropped the
+// other's dates. A lock that is not free within recordWait costs this search its
+// dates, and the note's next search today stamps them.
+//
 // A version-1 sidecar is upgraded on first write rather than appended to: its
 // keys are slugs, 26 of which matched more than one file, and adding path keys
 // beside them would leave a file that is two schemas at once.
@@ -333,24 +348,51 @@ func (a *AccessLog) Record(rels []string, now time.Time) {
 		return
 	}
 	day := now.UTC().Truncate(24 * time.Hour)
+	if !a.anyBefore(rels, day) {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	dir, err := vaultlock.Dir(os.Getenv("XDG_CACHE_HOME"), home, a.dirs[len(a.dirs)-1])
+	if err != nil {
+		return
+	}
+	lock, err := vaultlock.Acquire(dir, vaultlock.VaultStale, recordWait)
+	if err != nil {
+		return
+	}
+	defer lock.Release()
 
 	a.mu.Lock()
-	fresh := false
+	defer a.mu.Unlock()
+	if a.read() != nil {
+		return // what it holds would be lost
+	}
+	before := map[string]time.Time{}
 	for _, rel := range rels {
 		rel = strings.TrimSpace(rel)
 		if rel == "" {
 			continue
 		}
-		if prev, ok := a.byKey[rel]; ok && !prev.Before(day) {
-			continue
+		if prev, ok := a.byKey[rel]; !ok || prev.Before(day) {
+			before[rel] = prev
+			a.byKey[rel] = day
 		}
-		a.byKey[rel] = day
-		fresh = true
 	}
-	if !fresh {
-		a.mu.Unlock()
+	if len(before) == 0 || a.write(path) == nil {
 		return
 	}
+	// Not on disk, so not here either, or no search would try again today.
+	for rel, prev := range before {
+		if prev.IsZero() {
+			delete(a.byKey, rel)
+		} else {
+			a.byKey[rel] = prev
+		}
+	}
+}
+
+// write saves the dates, whole. The caller holds a.mu and the vault's lock.
+func (a *AccessLog) write(path string) error {
 	out := accessRecord{Version: accessRecordV2}
 	out.Entries = make(map[string]struct {
 		LastAccess  string `json:"last_access"`
@@ -362,32 +404,48 @@ func (a *AccessLog) Record(rels []string, now time.Time) {
 		e.Fingerprint = a.fingerprints[k]
 		out.Entries[k] = e
 	}
-	a.version = accessRecordV2
-	a.loaded = true
-	a.mu.Unlock()
-
 	blob, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
+		return err
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(blob, '\n'), 0o644); err != nil {
-		return
+		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
-		return
+		return err
 	}
+	a.version = accessRecordV2
+	a.loaded = true
 	// The write is ours, so the next Refresh must not read it back as a change
 	// somebody else made and discard the in-memory map for a re-parse.
 	if info, err := os.Stat(path); err == nil {
-		a.mu.Lock()
 		a.modTime = info.ModTime()
-		a.mu.Unlock()
 	}
+	return nil
+}
+
+// recordWait is how long a search's answer is held for the lock. A writer has it
+// for a few milliseconds.
+const recordWait = 100 * time.Millisecond
+
+// anyBefore is whether any of the notes was last read before this day.
+func (a *AccessLog) anyBefore(rels []string, day time.Time) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, rel := range rels {
+		if rel = strings.TrimSpace(rel); rel == "" {
+			continue
+		}
+		if prev, ok := a.byKey[rel]; !ok || prev.Before(day) {
+			return true
+		}
+	}
+	return false
 }
 
 // ElapsedDays resolves a note's age by the anchor chain the design specifies:

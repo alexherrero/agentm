@@ -1,8 +1,8 @@
 # vault-verify (AgentM) — the vault's verify script: check a note when it is saved.
 #
 # PowerShell twin of templates/vault-verify.sh, installed beside it to
-# <vault>/.harness/verify.ps1, which verify-dispatch.ps1 runs in preference to
-# the bash one. The reasoning is the bash twin's; read that file. Exit 0 and
+# <vault>/.harness/verify.ps1, which verify-dispatch runs on Windows in
+# preference to the bash one. The reasoning is the bash twin's; read that file. Exit 0 and
 # silence on a clean note or anything out of scope, exit 2 with the problem on
 # stderr on a finding.
 
@@ -27,17 +27,16 @@ if (-not $root) { exit 0 }
 $check = Join-Path $root 'scripts/vault_note_check.py'
 if (-not (Test-Path -LiteralPath $check)) { exit 0 }
 
+# The first name that runs as Python 3. Windows often has only `python`, or a
+# `python3` that is the Store's stand-in and runs nothing.
 $py = $null
-$resolver = Join-Path $lib 'resolve-python.ps1'
-if (Test-Path -LiteralPath $resolver) {
-    try { $py = & $resolver 2>$null | Select-Object -First 1 } catch { $py = $null }
+foreach ($name in 'python3', 'python') {
+    if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { continue }
+    # One that will not start throws, and leaves the last exit code as it was.
+    try { & $name -c 'import sys; sys.exit(sys.version_info[0] != 3)' *> $null } catch { continue }
+    if ($LASTEXITCODE -eq 0) { $py = $name; break }
 }
-if (-not $py) {
-    $cmd = Get-Command python3 -ErrorAction SilentlyContinue
-    if (-not $cmd) { $cmd = Get-Command python -ErrorAction SilentlyContinue }
-    if (-not $cmd) { exit 0 }
-    $py = $cmd.Source
-}
+if (-not $py) { exit 0 }
 
 if (-not $env:AGENTMD) {
     foreach ($name in 'agentmd.exe', 'agentmd') {

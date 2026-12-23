@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+AgentM no longer needs Python for its everyday work. On macOS and Linux the one-line install, every session hook, the settings command and the updater all run from the `agentmd` binary. Python 3.8 or newer is needed only for the optional background jobs and for the skills that run scripts: memory, console and doctor.
+
+**Updating from 10.30.0 or earlier: run `agentm-update --version 10.30.1` first, then `agentm-update`.** The older updater doesn't recognize the new hooks. It stops with an error and changes nothing. Running the install one-liner again works too; it updates in place and keeps your settings and memory. From 10.30.1, `agentm-update` is all you need.
+
+### Added
+
+- **`agentmd hook <name>`** runs each session hook, for Claude Code and Antigravity (task 214). Memory at session start, recall on each prompt, the project brief, the worktree guard and the rest work on a machine with no Python.
+- **`agentmd config`** reads and changes the settings file: `--get`, `--set`, `--unset` and `--vault-path`. It writes what `agentm_config.py` writes. A settings file it can't read is left as it is, where the Python started it again from nothing.
+- **`agentmd update`** installs, updates, rolls back and uninstalls. `agentm-update` is now a short command that calls it, with the same options.
+- **A check that nothing starts Python.** `scripts/verify-no-python.sh` installs a release into an empty home where `python3` only logs and fails, runs every hook on both hosts, changes a setting and updates. It fails on a single call, in `check-all.sh` and in CI on macOS and Linux.
+
+### Changed
+
+- **The one-line install needs `curl`, `tar` and a SHA-256 program**, plus Claude Code or Antigravity. On Linux, `tar` also needs `gzip`. It checks both downloads before it opens either.
+- **Turning on the background jobs checks for Python out loud.** The runner names what is missing, Python or PyYAML, and writes nothing.
+- **A prompt's recall is quicker**: 120 ms where it took 166 ms, over 100 real prompts that got the same notes.
+- **With no index, recall says so once** and names the command that builds one. It used to read every note on each prompt.
+- **Search counts fall.** The Python hook ran its search as a command, so each prompt also counted as a search of yours. The scorecard's `cli` count drops sharply with this release, and what is left is real.
+- **A source install needs Go or a prebuilt `agentmd`**, and stops when it has neither. On Windows, `install.ps1` builds `agentmd.exe`, or downloads it and checks its SHA-256.
+
+### Fixed
+
+- **A recalled note says what kind it is.** Most headers said "unknown", because a card names its kind under `type:`.
+- **A session in your vault is no longer offered setup** as a new project.
+- **A session resumed from a compaction opens on its last progress**, not on the compaction marker's own text.
+- **A cloned repository can't read other projects' notes into a session.** It could spell a project's name to get the brief of one kept to its own folders, or link its log to any of your files.
+- **Traces are kept for more sessions**: a folder with a space or an underscore in its name, a broken character in a message, a damaged row in the recall history.
+- **Two writers no longer lose each other's read dates.** The daemon's search wrote them without the vault's lock.
+- **A note cut from a long answer no longer counts as sent**, so it can come up again.
+- **The updater finishes what it started.** It recorded a rollback only when nothing went wrong, didn't retry a daemon restart that had failed, and made a new memory folder when it couldn't read your settings.
+- **Uninstall says what it left behind.** It passed over a host that couldn't list its plugins, and could remove a marketplace that wasn't AgentM's. `--purge` now also recognizes your memory folder when a setting spells it with other capitals.
+
+### Removed
+
+- The hooks' shell, PowerShell and Python scripts, the search for an interpreter that chose their Python, and `agentm_update.py`. The Python modules that background jobs, crickets and the memory skill use stay.
+
 ## [10.30.1] - 2026-12-23
 
 A small release that prepares `agentm-update` for the next one, whose hooks, settings and updater run without Python.

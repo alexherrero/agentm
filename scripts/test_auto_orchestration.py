@@ -3,7 +3,7 @@
 
 Covers the state + config primitives that the push-surface (the briefing and
 the phase dispatch) builds on: state round-trip + corruption tolerance, cooldown logic,
-the "only when state shifted" guard, and the operator-editable config
+and the operator-editable config
 (seed-is-idempotent / never-clobbers / parse + type-coercion).
 
 Run: python3 scripts/test_auto_orchestration.py
@@ -42,7 +42,7 @@ class TestState(unittest.TestCase):
     def test_save_load_round_trip(self) -> None:
         st = ao.load_state(self.vault)
         ao.record_fire(st, "idle_chain", _NOW)
-        ao.record_shown(st, {"inbox": 12})
+        st["last_shown"] = {"inbox": 12}
         ao.save_state(self.vault, st)
         again = ao.load_state(self.vault)
         self.assertEqual(again["last_shown"], {"inbox": 12})
@@ -118,27 +118,6 @@ class TestCooldown(unittest.TestCase):
         self.assertTrue(ao.should_fire(st, "briefing", _NOW, 24))
 
 
-class TestShiftedGuard(unittest.TestCase):
-    def test_identical_signals_not_shifted(self) -> None:
-        st = ao.record_shown({}, {"inbox": 12, "watchlist_high": 3})
-        self.assertFalse(ao.state_shifted_since_last_shown(st, {"inbox": 12, "watchlist_high": 3}))
-
-    def test_changed_count_is_shifted(self) -> None:
-        st = ao.record_shown({}, {"inbox": 12})
-        self.assertTrue(ao.state_shifted_since_last_shown(st, {"inbox": 13}))
-
-    def test_new_signal_is_shifted(self) -> None:
-        st = ao.record_shown({}, {"inbox": 12})
-        self.assertTrue(ao.state_shifted_since_last_shown(st, {"inbox": 12, "watchlist_high": 1}))
-
-    def test_cleared_signal_is_shifted(self) -> None:
-        st = ao.record_shown({}, {"inbox": 12, "watchlist_high": 3})
-        self.assertTrue(ao.state_shifted_since_last_shown(st, {"inbox": 12}))  # watchlist cleared
-
-    def test_first_time_is_shifted(self) -> None:
-        self.assertTrue(ao.state_shifted_since_last_shown({}, {"inbox": 1}))
-
-
 class TestConfig(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -162,6 +141,36 @@ class TestConfig(unittest.TestCase):
         p.write_text(edited, encoding="utf-8")
         ao.seed_config(self.vault)  # re-seed
         self.assertEqual(ao.load_config(self.vault)["inbox_threshold"], 99)  # edit survived
+
+    def test_a_config_still_carrying_the_retired_keys_loads(self) -> None:
+        # An operator's config seeded before agentm-vault part 13 carries the
+        # three idea keys. They are ignored, and everything else still reads.
+        ao.seed_config(self.vault)
+        p = ao.config_path(self.vault)
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "inbox_threshold = 10",
+            "inbox_threshold = 7\nenable_promote_suggest = false\n"
+            "idea_ledger_stale_months = 6\npromote_mention_threshold = 3"), encoding="utf-8")
+        cfg = ao.load_config(self.vault)
+        self.assertEqual(cfg["inbox_threshold"], 7)
+        for retired in ("enable_promote_suggest", "idea_ledger_stale_months", "promote_mention_threshold"):
+            self.assertNotIn(retired, cfg)
+
+    def test_a_config_still_carrying_the_skill_discovery_keys_loads(self) -> None:
+        # A settings note seeded before 2026-12-12 carries the skill-discovery
+        # keys (GH #840). They are ignored, and everything else still reads.
+        ao.seed_config(self.vault)
+        p = ao.config_path(self.vault)
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "inbox_threshold = 10",
+            "inbox_threshold = 7\nenable_idle_chain = true\nidle_chain_cooldown_hours = 24\n"
+            "watchlist_high_threshold = 1\nenable_stale_promotion_nudge = true\nstale_promotion_days = 30"),
+            encoding="utf-8")
+        cfg = ao.load_config(self.vault)
+        self.assertEqual(cfg["inbox_threshold"], 7)
+        for retired in ("enable_idle_chain", "idle_chain_cooldown_hours", "watchlist_high_threshold",
+                        "enable_stale_promotion_nudge", "stale_promotion_days"):
+            self.assertNotIn(retired, cfg)
 
     def test_operator_override_merges_over_defaults(self) -> None:
         ao.seed_config(self.vault)

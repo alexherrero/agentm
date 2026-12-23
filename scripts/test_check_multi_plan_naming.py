@@ -8,13 +8,12 @@ The gate locks three halves of the named-plan naming contract:
   2. no curated `harness/*.md` doc hard-asserts a singleton plan ("the `PLAN.md`" /
      "`PLAN.md`'s"), while still PERMITTING legitimate `PLAN-<name>.md` / `PLAN*.md`
      / CLI-example mentions;
-  3. both session-start hook twins (`harness-context-session-start.{sh,ps1}`) keep a
-     `PLAN-*.md` glob so named-plan discovery at session boot can't silently regress
-     (added task 5).
+  3. the session hooks' plan reader, in Go, still lists `PLAN-<name>.md`, so named-plan
+     discovery at session boot can't silently regress (added task 5).
 
 These tests drive the real gate via subprocess: it passes against the live repo,
 **fails** on a re-introduced singleton assertion (the mandatory negative test),
-fails when the resolver surface goes missing, fails when a hook loses its glob, and
+fails when the resolver surface goes missing, fails when the reader loses named plans, and
 still passes when a curated doc mentions a named plan. The `--root` flag points the
 gate at a throwaway fixture tree so the negative cases never touch the repo.
 
@@ -61,11 +60,9 @@ _HM_WITHOUT_SURFACE = "def something_else():\n    return None\n"
 
 _CLEAN_DOC = "# placeholder\n\nNo singleton assertion here.\n"
 
-# Session-start hook dir + stubs for assertion 3. The gate only greps for the
-# glob token, so the stub bodies are minimal — one carries `PLAN-*.md`, one omits it.
-_HOOK_DIR = "harness/hooks/harness-context-session-start"
-_HOOK_WITH_GLOB = '#!/usr/bin/env bash\n# stub\nfor f in "$D"/PLAN-*.md; do :; done\n'
-_HOOK_WITHOUT_GLOB = "#!/usr/bin/env bash\n# stub — singleton-only, no named-plan glob\necho hi\n"
+# What assertion 3 reads, and a stand-in that passes it.
+_READER = "daemon/internal/planstate/plans.go"
+_READER_WITH_NAMED_PLANS = 'package planstate\n\nconst named = "PLAN-"\n'
 
 
 def _run_gate(root: Path | None = None) -> subprocess.CompletedProcess:
@@ -89,12 +86,8 @@ class _FixtureRoot:
             p = self.root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(_CLEAN_DOC, encoding="utf-8")
-        # Both session-start hook twins, each carrying the PLAN-*.md glob so
-        # assertion 3 passes for the clean fixture (and only the mutated branch fails).
-        hook_dir = self.root / _HOOK_DIR
-        hook_dir.mkdir(parents=True, exist_ok=True)
-        for fn in ("harness-context-session-start.sh", "harness-context-session-start.ps1"):
-            (hook_dir / fn).write_text(_HOOK_WITH_GLOB, encoding="utf-8")
+        (self.root / _READER).parent.mkdir(parents=True)
+        (self.root / _READER).write_text(_READER_WITH_NAMED_PLANS, encoding="utf-8")
 
     def write(self, rel: str, body: str) -> None:
         (self.root / rel).write_text(body, encoding="utf-8")
@@ -171,26 +164,14 @@ class CheckMultiPlanNaming(unittest.TestCase):
         proc = _run_gate(self.fx.root)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
-    # --- negative: a session-start hook lost its PLAN-*.md glob (assertion 3) ---
+    # --- negative: the session hooks' reader lost the named plans (assertion 3) ---
 
-    def test_bash_hook_without_glob_fails(self) -> None:
-        self.fx.write(
-            f"{_HOOK_DIR}/harness-context-session-start.sh", _HOOK_WITHOUT_GLOB
-        )
+    def test_a_reader_without_named_plans_fails(self) -> None:
+        self.fx.write(_READER, "package planstate\n")
         proc = _run_gate(self.fx.root)
         self.assertEqual(proc.returncode, 1, proc.stdout)
-        self.assertIn("harness-context-session-start.sh", proc.stderr)
+        self.assertIn(_READER, proc.stderr)
         self.assertIn("named-plan discovery lost", proc.stderr)
-
-    def test_ps1_hook_without_glob_fails(self) -> None:
-        # The pwsh twin is held to the same contract — a drift between the twins
-        # (bash globs, pwsh doesn't) must fail just as loudly.
-        self.fx.write(
-            f"{_HOOK_DIR}/harness-context-session-start.ps1", _HOOK_WITHOUT_GLOB
-        )
-        proc = _run_gate(self.fx.root)
-        self.assertEqual(proc.returncode, 1, proc.stdout)
-        self.assertIn("harness-context-session-start.ps1", proc.stderr)
 
     # --- setup error: a curated file is missing → exit 2 (distinct from 1) ---
 
@@ -199,13 +180,11 @@ class CheckMultiPlanNaming(unittest.TestCase):
         proc = _run_gate(self.fx.root)
         self.assertEqual(proc.returncode, 2, proc.stdout)
 
-    def test_missing_hook_is_setup_error(self) -> None:
-        # A vanished session-start hook is a setup error (exit 2), distinct from a
-        # present-but-glob-less hook (exit 1).
-        (self.fx.root / _HOOK_DIR / "harness-context-session-start.ps1").unlink()
+    def test_a_missing_reader_is_a_setup_error(self) -> None:
+        (self.fx.root / _READER).unlink()
         proc = _run_gate(self.fx.root)
         self.assertEqual(proc.returncode, 2, proc.stdout)
-        self.assertIn("missing session-start hook", proc.stderr)
+        self.assertIn("missing the session hooks' plan reader", proc.stderr)
 
 
 if __name__ == "__main__":

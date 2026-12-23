@@ -1,52 +1,67 @@
 ---
 name: harness-context-session-start
-description: SessionStart hook that injects the project's vault-resident PLAN.md + progress.md paths into session context. Fires on every session boot in any cwd; resolves the active project's harness state via `harness_memory.py vault-state-path` and emits a short 4-line block only when both files exist. Enumerates `PLAN-<name>.md` siblings and, when ≥1 exists, emits a named-plan block listing every active plan + the `.harness/active-plan` binding instead — falling through to the byte-identical singleton block when none exist (V5-10). When state does NOT resolve but the cwd is an unconfigured git repo, emits a one-line auto-detect nudge instead (V4 #32, via `project_config.py should-nudge`). Silent no-op for non-harness/non-git cwds. Also appends the observability session brief — one visible line (latest digest headline + last-cycle age, or a deadman "no digest in N days — ladder stalled") via `scripts/health/session_brief.py`, the autonomy design's Delivery workhorse channel, kept off the memory-recall hook's unread <persisted-output> blob (2026-07-17). Hard 500ms budget; degraded-graceful. V4 #39 + #32 + V5-10.
+description: SessionStart hook that tells a session where its repository's plans are, and which one it is bound to. In a git repository agentm does not know, it offers to set it up instead. Then one line about the night: the morning note's headline, or how long there has been none. Runs in `agentmd`, and leaves the plan block to the opening brief wherever that hook is registered. It never blocks a session.
 kind: hook
 supported_hosts: [claude-code]
-version: 0.1.0
+version: 0.2.0
 ---
 
-# harness-context-session-start — surface vault PLAN.md / progress.md on session boot
+# harness-context-session-start — tell a session where its plans are
 
-A `SessionStart` event hook — installed machine-wide, so it fires in every project the operator works in. Post-V4 #26, a project's plan state lives in the MemoryVault — since the projects migration as its tasks, `<vault>/projects/<slug>/tasks/<name>/` — not in the repo's `.harness/`. Nothing told the agent that at session boot — it had to *think* to call the resolver, and sometimes didn't (the gap that motivated V4 #39). This hook closes it: on every SessionStart it reads the event's `cwd`, resolves the active project's vault state paths via `harness_memory.py vault-state-path`, and — **only when both `PLAN.md` and `progress.md` resolve and exist on disk** — injects a 4-line context block telling the agent where they live and to read `PLAN.md` before plan-status questions or phase commands.
+The hook is `agentmd hook harness-context`. There is no script in this folder: the settings fragments register the command, and the code is `daemon/internal/planhook/` (task 214 moved it out of bash, PowerShell and Python).
 
-## Behavior
+A project's plans are its tasks in the vault, or, in a repository with no vault, files in its own `.harness/`. A session cannot guess which. At every session start this hook works it out from the folder the session is in and says so before any user input.
 
-- **Reads `cwd` from the SessionStart event JSON on stdin** (not the script's `pwd` — Claude Code's hook-firing cwd may differ from the project cwd; DC-6).
-- **Resolves `harness_memory.py`** through the shared lookup, [`../lib/locate-agentm.sh`](../lib/locate-agentm.sh).
-- **Injects only when both state files exist** — otherwise a silent `exit 0` with a one-line stderr reason. Non-harness cwds, an unreachable vault, or a missing resolver all degrade gracefully (DC-3).
-- **Named-plan discovery (V5-10).** Before the singleton check, the hook enumerates the plans `harness_memory.py list-plans` names — a project's open tasks on a synced backend, or the repo-local `PLAN-<name>.md` files — (pure path construction, so it resolves even when the unnamed `PLAN.md` is absent), skipping GDrive `*(conflicted copy*` copies. When ≥1 named plan exists it emits the **named-plan block** (below) listing every `PLAN*.md` and the `.harness/active-plan` binding; when zero exist it falls through to the **locked singleton block**, byte-identical to pre-V5-10 — so a solo repo is unchanged (back-compat). A present `.harness/active-plan` marker naming an absent `PLAN-<name>.md` is surfaced as `DANGLING`, never fatal (the hook reports; `resolve_active_plan` is the loud-error enforcer at bind time).
-- **Auto-detect nudge (V4 #32).** When state does NOT resolve, the hook asks `project_config.py should-nudge` whether this cwd is an unconfigured project worth offering setup to (gate: has `.git` AND not registered AND no `.agentm-no-register` marker AND not a harness-source bypass). If so, it emits a single line — `[agentm] New project — I haven't configured this repo. Say 'configure this project' or run /setup --detect.` — instead of staying silent. All nudge logic lives in testable Python; the hook only emits. The nudge fires each unconfigured session until the repo is registered or `.agentm-no-register` is dropped.
-- **Named plans are listed up to 25** (`... and N more`), so a project with hundreds of task plans cannot pass the host's 10,000-character hook limit on that list alone. The active plan is named whether or not it is listed.
-- **Observability session brief (2026-07-17).** After the plan-state block, the hook runs `scripts/health/session_brief.py` (resolved as a sibling of `harness_memory.py`) and appends its single line: the latest digest headline + how long ago the last cycle ran, or a deadman `[agentm] ⚠ Observability — no digest in N days, ladder stalled` when the digest ladder has gone quiet. This is the autonomy design's [Delivery → Session-start line](../../../wiki/designs/agentm-autonomy.md) workhorse channel. It lives on **this** visible hook — not appended to the memory-recall hook, whose multi-KB always-load dump the host collapses into an unread `<persisted-output>` blob, so a briefing line there is emitted into context but never *seen*. The script self-resolves the vault + telemetry paths, honest-quiets when the ladder never ran, and anti-fatigues itself (a short cooldown + semantic signature) so `/clear`/resume in the same window doesn't repeat it. Own 2s budget, `|| true`-guarded — never blocks boot.
-- **Leaves its plan block to the opening brief (agentm-vault plan 09).** The check runs first, before the plan lookup, so a registered brief costs no Python start here. While `project-brief-session-start` is registered in the user or project settings, this hook prints no plan block; that hook prints a tracker brief, or this block by running this hook with `AGENTM_PLAN_BLOCK_ONLY=1`, which prints the plan block and nothing after it. The observability line below still prints here.
-- **Hard 500ms budget** for the plan lookup (and the nudge check), 2s for the session brief. `gtimeout`/`timeout` when installed; otherwise a built-in watchdog kills the call, since macOS has neither by default (2026-12-11, audit U36).
-- **Fires on matcher `.*`** (every SessionStart — startup / resume / clear / compact). Idempotent: re-injecting the same block on resume is harmless (DC-8).
-- **Output block — singleton** (4 lines, locked DC-7; emitted when zero named plans exist):
+## What it prints
 
-  ```
-  [agentm] Project state for this repo lives in the vault, not in .harness/:
-    PLAN.md:     <resolved path>
-    progress.md: <resolved path>
-  Read PLAN.md before answering plan-status questions or running /work or /release.
-  ```
+**Named plans**, when there is at least one. Each open plan is listed, then the one the session is bound to:
 
-- **Output block — named-plan mode** (additive; emitted when ≥1 `PLAN-<name>.md` exists). Keeps the `[agentm] Project state` opening (the `--live` doctor probe asserts that substring), then lists every plan and the active binding:
+```
+[agentm] Project state for this repo lives in .harness/:
+Named-plan mode - this repo has more than one active plan:
+  PLAN.md                <path>
+  tasks/001-foo          <path>
+  PLAN-bar.md            <path>
+Active plan (.harness/active-plan -> 001-foo): <path>
+Read the plan you own (or the .harness/active-plan one) before /work or /release.
+```
 
-  ```
-  [agentm] Project state for this repo lives in the vault, not in .harness/:
-  Named-plan mode - this repo has more than one active plan:
-    PLAN.md                <resolved path>          (only if the unnamed singleton also exists)
-    PLAN-foo.md            <resolved path>
-    PLAN-bar.md            <resolved path>
-  Active plan (.harness/active-plan -> foo): <resolved path>   (or "DANGLING - PLAN-foo.md not found" when unresolvable)
-  Read the plan you own (or the .harness/active-plan one) before /work or /release.
-  ```
+A binding that names no open plan reads `DANGLING - …; run doctor.` and stops nothing. At most 25 plans are listed, fewer where their paths are very long (`... and N more`), so a project with hundreds of tasks stays under the host's limit on a hook's output. The bound plan is named whether or not it is listed.
 
-## Antigravity equivalent
+**The unnamed plan**, when `.harness/PLAN.md` and `progress.md` are both there and no plan has a name: the two paths, and a line that says to read the plan first.
 
-Not registered on `agy` by itself. [`project-brief-session-start`](../project-brief-session-start/hook.md#antigravity-equivalent) is, and it runs this hook as its fallback for the plan block. What registering this one would add is the observability line, which records that it was shown, so a session that only injects it into a model would use up the showing the operator is owed.
+**An offer to set the repository up**, when there is no plan and the folder is a git repository that agentm does not know:
 
-## Install
+```
+[agentm] New project — I haven't configured this repo. Say 'configure this project' or run /setup --detect.
+```
 
-Universal — installs to `~/.claude/hooks/harness-context-session-start/` under `--scope user`; the installer merges `settings-fragment-bash.json` into `~/.claude/settings.json` and absolutizes the command to `bash ~/.claude/hooks/harness-context-session-start/harness-context-session-start.sh` (V4 #39 task 1). Never blocks session boot.
+It comes back at every session until the repository is registered, or has a `.agentm-no-register` file. The vault, and a repository kept inside it, are never offered this.
+
+Anywhere else it prints nothing about plans.
+
+**One line about the night**, last, in every folder:
+
+```
+[agentm] Morning — <headline> (written 5h ago).
+```
+
+When the newest morning note is two days old, the line says that instead (`AGENTM_DIGEST_DEADMAN_DAYS` changes the two). It also says how many runs are parked, which job files the runner refused and which jobs its watchdog stopped. With no morning note at all it reads the digest, and with neither it says nothing. The same line is not printed again for four hours (`AGENTM_SESSION_BRIEF_COOLDOWN_HOURS`; `0` prints it every time).
+
+## How it works
+
+- **The folder** is the event's `cwd`, not the hook's own.
+- **Finding the engine:** `AGENTM_HOME`, then the installed release, and nothing else. With neither it exits 0 and says so on stderr. An `AGENTM_HOME` that names no agentm tree is an error, exit 1, which the host shows without blocking.
+- **Which plans are open:** a task whose tracker says it is done or dropped is left out. A task whose tracker cannot be read is listed.
+- **Python reads the same state** for the commands that plan and do the work (`harness_memory.py list-plans` and `resolve-active-plan`). `scripts/test_plan_state_differential.py` holds the two readers to one answer.
+- **The line about the night** is also what the desktop notification sends, from Python (`scripts/health/session_brief.py`). `scripts/test_morning_line_differential.py` holds the two to one answer.
+- **Time:** half a second for the plans, half a second for the offer, and two for the line about the night. A vault in a synced folder can stall, and a session does not wait for it.
+- **git** is run only in a repository, to read its remote for the project's name.
+
+## The opening brief
+
+While [`project-brief-session-start`](../project-brief-session-start/hook.md) is registered, in the user's settings, the project's or the plugin this hook is in, this hook prints no plan block. That hook opens the session on the project's trackers, or prints the block above itself. So a session never sees it twice. `AGENTM_PLAN_BLOCK_ONLY=1` makes this hook print the block and nothing else. The check comes first, before any plan is looked for.
+
+## On Antigravity
+
+It is not registered on `agy`. The brief is, and it prints the plan block when there is no brief.

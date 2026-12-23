@@ -1,0 +1,13 @@
+{
+  "conversationId": "00000000-0000-0000-0000-000000000214",
+  "workspacePaths": [
+    "{{ROOT}}/proj"
+  ],
+  "transcriptPath": "{{ROOT}}/home/.gemini/antigravity/brain/00000000-0000-0000-0000-000000000214/t.jsonl",
+  "toolCall": {
+    "name": "write_to_file",
+    "args": {
+      "TargetFile": "{{ROOT}}/proj/README.md"
+    }
+  }
+}

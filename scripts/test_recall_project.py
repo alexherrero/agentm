@@ -10,7 +10,6 @@ installed binary that predates the flag is asked again without it.
 """
 from __future__ import annotations
 
-import io
 import json
 import shutil
 import subprocess
@@ -137,19 +136,6 @@ class TheDaemonPath(_Vault):
         seen, out = self._argv_seen(returns=[broken], project="agentm")
         self.assertEqual(len(seen), 1)
         self.assertIsNone(out)
-
-
-class ThePromptHookReadsTheSessionDirectory(unittest.TestCase):
-    def test_the_payload_carries_the_prompt_and_the_directory(self):
-        payload = io.StringIO(json.dumps({"prompt": "what is next", "cwd": "/repo"}))
-        self.assertEqual(recall._read_prompt_payload(payload), ("what is next", "/repo"))
-
-    def test_a_payload_without_a_directory_binds_nothing(self):
-        self.assertEqual(recall._read_prompt_payload(io.StringIO(json.dumps({"prompt": "x"}))), ("x", None))
-        self.assertEqual(recall._read_prompt_payload(io.StringIO("not json")), (None, None))
-
-    def test_the_old_reader_still_returns_the_prompt_alone(self):
-        self.assertEqual(recall._read_prompt_from_stdin(io.StringIO(json.dumps({"prompt": "x", "cwd": "/r"}))), "x")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,30 @@
+[agentm] Project state for this repo lives in .harness/:
+Named-plan mode - this repo has more than one active plan:
+  tasks/002-align-the-widget {{ROOT}}/vault/projects/demo/tasks/002-align-the-widget/plan.md
+  tasks/003-paint-the-case {{ROOT}}/vault/projects/demo/tasks/003-paint-the-case/plan.md
+  tasks/010-task         {{ROOT}}/vault/projects/demo/tasks/010-task/plan.md
+  tasks/011-task         {{ROOT}}/vault/projects/demo/tasks/011-task/plan.md
+  tasks/012-task         {{ROOT}}/vault/projects/demo/tasks/012-task/plan.md
+  tasks/013-task         {{ROOT}}/vault/projects/demo/tasks/013-task/plan.md
+  tasks/014-task         {{ROOT}}/vault/projects/demo/tasks/014-task/plan.md
+  tasks/015-task         {{ROOT}}/vault/projects/demo/tasks/015-task/plan.md
+  tasks/016-task         {{ROOT}}/vault/projects/demo/tasks/016-task/plan.md
+  tasks/017-task         {{ROOT}}/vault/projects/demo/tasks/017-task/plan.md
+  tasks/018-task         {{ROOT}}/vault/projects/demo/tasks/018-task/plan.md
+  tasks/019-task         {{ROOT}}/vault/projects/demo/tasks/019-task/plan.md
+  tasks/020-task         {{ROOT}}/vault/projects/demo/tasks/020-task/plan.md
+  tasks/021-task         {{ROOT}}/vault/projects/demo/tasks/021-task/plan.md
+  tasks/022-task         {{ROOT}}/vault/projects/demo/tasks/022-task/plan.md
+  tasks/023-task         {{ROOT}}/vault/projects/demo/tasks/023-task/plan.md
+  tasks/024-task         {{ROOT}}/vault/projects/demo/tasks/024-task/plan.md
+  tasks/025-task         {{ROOT}}/vault/projects/demo/tasks/025-task/plan.md
+  tasks/026-task         {{ROOT}}/vault/projects/demo/tasks/026-task/plan.md
+  tasks/027-task         {{ROOT}}/vault/projects/demo/tasks/027-task/plan.md
+  tasks/028-task         {{ROOT}}/vault/projects/demo/tasks/028-task/plan.md
+  tasks/029-task         {{ROOT}}/vault/projects/demo/tasks/029-task/plan.md
+  tasks/030-task         {{ROOT}}/vault/projects/demo/tasks/030-task/plan.md
+  tasks/031-task         {{ROOT}}/vault/projects/demo/tasks/031-task/plan.md
+  tasks/032-task         {{ROOT}}/vault/projects/demo/tasks/032-task/plan.md
+  ... and 7 more (the active plan is named below)
+Active plan (.harness/active-plan -> 002-align-the-widget): {{ROOT}}/vault/projects/demo/tasks/002-align-the-widget/plan.md
+Read the plan you own (or the .harness/active-plan one) before /work or /release.

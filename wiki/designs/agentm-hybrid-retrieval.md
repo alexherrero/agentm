@@ -399,6 +399,16 @@ it.
   — the cross-system findings this design absorbs and corrects.
 
 ## Amendment log
+- **2026-12-23 · A hit's header says what the note says it is (task 214).** A card
+  names its kind under `type:` and every other note under `kind:`, and the header
+  read only the second. The harness re-audit (task 237) counted 370 of 441 hits
+  since 2026-12-14 labelled "unknown". It now reads `type:`, then `kind:`, and a note with neither has no
+  kind in its header. The always-loaded notes' headers follow the same rule. The
+  space of a note outside the memory root read `..`; it is now the note's top
+  folder in the vault, such as `projects`.
+  - **Why not "unknown".** It told the model nothing, and read as a fault in the
+    note.
+  - **Re-audit trigger:** cards stop naming their kind under `type:`.
 - **2026-12-22 · A retrieval change runs the paired run as well as the gold-set
   gate (task 215).** The tool existed and nothing said when to use it. The body
   now makes it part of every retrieval change, says the cost is recorded with that
@@ -1126,7 +1136,7 @@ it.
   manufactured empty.** Each daemon-sourced hit's header now reports its
   effective mode (`daemon-hybrid`, or `daemon-lexical` when the dense arm
   had nothing to embed with mid-query — the daemon's own `note`, matched
-  rather than inferred) and its space (`memory`/`desk`/`external`/… — the
+  rather than inferred) and its space (`memory`/`desk`/`external`/`projects`/… — the
   literal top-level directory, honest about hits outside the vector arm's
   own three-space scope). The whole injection carries one disclaimer
   sentence when the daemon answered: these are candidates matched by

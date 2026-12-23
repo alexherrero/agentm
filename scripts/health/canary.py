@@ -218,7 +218,7 @@ class Canary:
                  ledger=None, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], None] = time.sleep, wait_s: float = WAIT_SECONDS,
                  poll_s: float = POLL_SECONDS, word: Optional[str] = None,
-                 agentmd: Optional[str] = None, python: str = sys.executable):
+                 agentmd: Optional[str] = None):
         self.memory_root = pathlib.Path(memory_root)
         self.vault_root = vault_root(self.memory_root)
         self.state_dir = pathlib.Path(state_dir) if state_dir else spend_ledger.default_state_dir()
@@ -230,7 +230,6 @@ class Canary:
         self.wait_s, self.poll_s = wait_s, poll_s
         self.word = word or make_word()
         self.agentmd = agentmd or os.environ.get("AGENTMD", "").strip() or "agentmd"
-        self.python = python
         self.session_id = str(uuid.uuid4())
         self.night = spend_ledger.night_of(self.clock())
         self.work = record_dir(self.state_dir) / f"work-{self.night}-{self.word}"
@@ -435,15 +434,15 @@ class Canary:
         return True, "the card was embedded"
 
     def ask(self, *, as_canary: bool, patient: bool) -> tuple:
-        """The recall hook's prompt-submit, run as a new session would run it:
+        """`agentmd hook prompt-submit`, run as a new session would run it:
         `(exit code, stdout, stderr)`. The canary's own ask names the word; an
         ordinary session's does not. A `patient` ask has `ASK_BUDGET_MS`; any
         other has the hook's own limits, whatever this process inherited."""
         env = dict(os.environ)
         env["MEMORY_ROOT"] = str(self.memory_root)
         env.pop(ASK_ENV, None)
-        # The ask records nothing (recall.canary_asking); the history is
-        # pointed at scratch as well, in case an older recall.py runs it.
+        # The ask records nothing; the history is pointed at scratch as well,
+        # in case an older agentmd runs it.
         env["AGENTM_RECALL_HISTORY"] = str(self.work / "recall-history.jsonl")
         env.pop("RECALL_BUDGET_MS", None)
         if patient:
@@ -454,7 +453,7 @@ class Canary:
         env[ASK_ENV] = self.word if as_canary else NO_WORD
         payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "",
                               "cwd": str(self.work / "session"), "prompt": question_for(self.word)})
-        argv = [self.python, str(_MEMORY / "recall.py"), "prompt-submit"]
+        argv = [self.agentmd, "hook", "prompt-submit"]
         try:
             code, out, err = self.runner(argv, input_text=payload, timeout=60, env=env)
         except Exception as e:

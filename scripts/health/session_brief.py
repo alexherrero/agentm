@@ -1,53 +1,29 @@
 #!/usr/bin/env python3
-"""session_brief.py — the VISIBLE session-start observability line
-(`wiki/designs/agentm-autonomy.md`'s "Delivery → Session-start line", the
-workhorse channel).
+"""session_brief.py — the one line about the night, for the jobs that send it.
 
-The autonomy design's delivery layer rests on one line at every session open:
-the day's digest headline, how long ago the last cycle ran, and — the point —
-a **deadman** variant that says so when the digest
-ladder has gone quiet ("no digest in N days — ladder stalled"). The 2026-07-17
-diagnosis found the line had never actually appeared: the only session-start
-briefing (`harness/skills/memory/scripts/orchestration_briefing.py`) is
-tail-appended to the memory-recall hook's multi-KB always-load dump, which the
-host collapses into a single unread `<persisted-output>` blob — so a briefing
-line there is emitted into context but never *seen*. #320 added the deadman
-*logic* (`orchestration_briefing.py`'s `digest_stale_days` signal) but on that
-same invisible surface.
+A session opens on this line, and `agentmd hook harness-context` prints that one
+from Go (task 214, `daemon/internal/planhook/morning.go`). This module composes
+the same line for the desktop notification (`session_notify.py`), and finds the
+morning note and the digest for the email (`session_email.py`).
+`test_morning_line_differential.py` holds the two copies to one answer, so a
+change to the line is made in both. The design is
+`wiki/designs/agentm-autonomy.md`, Delivery.
 
-Since agentm-vault plan 04 the line reads the morning note first: its headline
-is the note's first section, what ran last night, in one line, and a note that
-stops arriving is the deadman. The digest ladder is the fallback for an install
-that runs no morning note.
-
-This module is the visible half: a tight one-liner emitted by the ALREADY-VISIBLE
-`harness-context-session-start` hook (the "[agentm] Project state" line the
-operator does see), reading the digest ladder's own delivered artifacts —
-`<vault>/desk/briefs/*-digest-*.md` (the notes `inbox_digest.py` writes) and the
-park-state files (`window_park.py`) — never a new telemetry source.
-
-Contract, mirroring every other hook-invoked script here:
-  - Never raises. Any unexpected error yields an empty line (the hook `|| true`s
-    around it anyway; belt and suspenders).
-  - Honest-quiet: a vault that never ran the digest ladder (no digest note AND
-    no digest-history rows) emits nothing — a deadman is for a ladder that WAS
-    running, not a nag for an install that never opted in.
-  - Anti-fatigue: a short cooldown + a semantic signature so a `/clear` or
-    resume in the same working window doesn't repeat the line, while a genuine
-    change (a new digest, the stall day-count ticking, a run parking) shows
-    immediately. State lives in a small device-local file, never the vault.
+The line is the morning note's headline and how long ago the note was written.
+When notes stop arriving, the line says that instead. An install with no morning
+note gets the digest's line, from the notes `inbox_digest.py` writes and the
+park-state files `window_park.py` writes, and one that never ran either gets
+nothing: the alarm is for a night that stopped, not for one that never was.
 """
 from __future__ import annotations
 
-import argparse
 import os as _os_engine
 from pathlib import Path as _P_engine
 
 
 def _engine_state_dir():
     """The engine state directory (filing-v2 part 2a). A deliberate tiny copy
-    of the family resolver — this is a hook-context script and stays
-    hermetic — pinned equal to the others by
+    of the family resolver, pinned equal to the others by
     `scripts/test_engine_state_parity.py`."""
     override = _os_engine.environ.get("AGENTM_STATE_DIR", "").strip()
     return _P_engine(override).expanduser() if override else _P_engine.home() / ".local" / "state" / "agentm"
@@ -77,7 +53,6 @@ _MONTHLY_TOTAL_RE = re.compile(r"\*\*Total spend, last 30 days:\s*\$([0-9][0-9.]
 _H1_RE = re.compile(r"^#\s+(.+)$", re.MULTILINE)
 
 _DEFAULT_DEADMAN_DAYS = 2  # matches #320's digest_ladder_stale_days_threshold
-_DEFAULT_COOLDOWN_HOURS = 4.0
 
 
 # ── resolution (device-local telemetry + vault) ──────────────────────────────
@@ -88,8 +63,7 @@ def _cache_root() -> Path:
 def _runner_watchdog():
     """The runner's watchdog module, imported late and defensively.
 
-    `session_brief` is on the session-start path, so an import error here would
-    cost a session its brief rather than cost the brief a clause.
+    An import error here costs the line a clause, and not the line.
     """
     import sys as _sys
     scripts = Path(__file__).resolve().parent.parent
@@ -145,8 +119,7 @@ def runner_refusals(path: "Path | None" = None) -> list:
             p = default_runner_cycle_path()
         except Exception:
             # The runner package is out of reach, so there is no cycle to
-            # read. The brief is a line in a session start and never fails
-            # one, as `parked_jobs` says of the watchdog.
+            # read, and the line does without the clause.
             return []
     if not p.is_file():
         return []
@@ -184,7 +157,7 @@ def parked_jobs(state_root: "Path | None" = None) -> list:
     try:
         return [name for name, _ in watchdog_mod.stopped_jobs(state_root=state_root)]
     except Exception:
-        # The brief is a line in a session start. It never fails a session.
+        # The line does without the clause.
         return []
 
 
@@ -197,23 +170,18 @@ def _parked_clause(parked: list) -> str:
             " (they do not run until resumed: agentm-runner.sh resume <job>)")
 
 
-def default_state_path() -> Path:
-    return _cache_root() / "session-brief-state.json"
-
-
 def resolve_vault(arg_path: "str | None" = None) -> "Path | None":
     """arg → $MEMORY_ROOT → ~/.claude/.agentm-config.json → None.
 
-    Mirrors `memory-recall-session-start.sh`'s own resolver: the host does not
-    inject MEMORY_ROOT into the hook environment, so fall back to the
-    config's dual key (the V5-8 `plugins.obsidian-vault.vault_path`, then the
-    legacy flat `vault_path`).
+    A job may run with no MEMORY_ROOT, so fall back to the config's dual key
+    (the V5-8 `plugins.obsidian-vault.vault_path`, then the legacy flat
+    `vault_path`).
 
     What every reader here wants is the memory root — the directory holding
     `diagnostics/` — which is what `$MEMORY_ROOT` names. The config's
     vault path is the vault root, so the fallback joins the configured
     `plugins.obsidian-vault.memory_root` onto it when there is one. Without the
-    join the hook looked for `<vault>/diagnostics/` beside `agent/` and reported
+    join the line looked for `<vault>/diagnostics/` beside `agent/` and reported
     "no digest note delivered" over a ladder that was delivering fine."""
     if arg_path:
         p = Path(arg_path).expanduser()
@@ -451,8 +419,8 @@ def build_brief(
 ) -> "dict | None":
     """Compose the observability line, or None when there is honestly nothing
     to say (the ladder was never configured on this vault). Returns
-    {"line": str, "signature": str}; the signature omits fine-grained age so the
-    anti-fatigue guard suppresses only genuinely-unchanged repeats."""
+    {"line": str, "signature": str}; the signature is what the line says without
+    how long ago, so a caller can tell a repeat."""
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     park_dir = Path(park_dir) if park_dir is not None else default_park_dir()
@@ -538,116 +506,3 @@ def build_brief(
     )
     signature = f"deadman-nonote|{hist_str}|{parked}{refusal_sig}"
     return {"line": line, "signature": signature}
-
-
-# ── anti-fatigue state (device-local, never the vault) ───────────────────────
-def load_state(state_path: Path) -> dict:
-    p = Path(state_path)
-    if not p.is_file():
-        return {}
-    try:
-        d = json.loads(p.read_text(encoding="utf-8", errors="replace") or "{}")
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def should_show(state: dict, signature: str, now: datetime, cooldown_hours: float) -> bool:
-    """Show unless the identical line was shown within the cooldown window.
-    A changed signature (new digest, ticked stall count, a run parked) always
-    shows; only an unchanged repeat inside the window is suppressed."""
-    if state.get("signature") != signature:
-        return True
-    if cooldown_hours <= 0:
-        return True
-    last = state.get("shown_ts")
-    if not last:
-        return True
-    try:
-        last_dt = datetime.fromisoformat(str(last))
-    except (ValueError, TypeError):
-        return True
-    if last_dt.tzinfo is None:
-        last_dt = last_dt.replace(tzinfo=timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    return (now - last_dt).total_seconds() / 3600.0 >= cooldown_hours
-
-
-def record_shown(state_path: Path, signature: str, now: datetime) -> None:
-    p = Path(state_path)
-    try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"signature": signature, "shown_ts": now.isoformat()}, sort_keys=True) + "\n"
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(payload, encoding="utf-8")
-        os.replace(tmp, p)
-    except OSError:
-        pass
-
-
-def emit(
-    *, vault: "Path | None", now: "datetime | None" = None,
-    deadman_days: int = _DEFAULT_DEADMAN_DAYS, cooldown_hours: float = _DEFAULT_COOLDOWN_HOURS,
-    park_dir: "Path | None" = None, history_path: "Path | None" = None,
-    state_path: "Path | None" = None,
-) -> str:
-    """The hook entry point. Returns the line to print (no trailing newline), or
-    "" when there is nothing to say or the cooldown suppresses a repeat.
-    Records a shown line so the next boot stays quiet until something changes.
-    Swallows any unexpected error → "" (never blocks session boot)."""
-    if now is None:
-        now = datetime.now(timezone.utc)
-    if vault is None:
-        return ""
-    state_path = Path(state_path) if state_path is not None else default_state_path()
-    try:
-        brief = build_brief(
-            vault=vault, now=now, deadman_days=deadman_days,
-            park_dir=park_dir, history_path=history_path,
-        )
-        if brief is None:
-            return ""
-        state = load_state(state_path)
-        if not should_show(state, brief["signature"], now, cooldown_hours):
-            return ""
-        record_shown(state_path, brief["signature"], now)
-        return brief["line"]
-    except Exception:
-        return ""
-
-
-def _main(argv: "list[str]") -> int:
-    parser = argparse.ArgumentParser(prog="session_brief.py", add_help=True)
-    parser.add_argument("--vault-path", default=None)
-    parser.add_argument("--deadman-days", type=int, default=None)
-    parser.add_argument("--cooldown-hours", type=float, default=None)
-    parser.add_argument("--park-dir", default=None)
-    parser.add_argument("--history-path", default=None)
-    parser.add_argument("--state-path", default=None)
-    parser.add_argument("--no-cooldown", action="store_true",
-                        help="ignore the anti-fatigue guard (for a one-shot check)")
-    args = parser.parse_args(argv[1:])
-
-    vault = resolve_vault(args.vault_path)
-    deadman = args.deadman_days if args.deadman_days is not None else int(
-        os.environ.get("AGENTM_DIGEST_DEADMAN_DAYS", _DEFAULT_DEADMAN_DAYS)
-    )
-    cooldown = 0.0 if args.no_cooldown else (
-        args.cooldown_hours if args.cooldown_hours is not None else float(
-            os.environ.get("AGENTM_SESSION_BRIEF_COOLDOWN_HOURS", _DEFAULT_COOLDOWN_HOURS)
-        )
-    )
-    line = emit(
-        vault=vault, deadman_days=deadman, cooldown_hours=cooldown,
-        park_dir=Path(args.park_dir) if args.park_dir else None,
-        history_path=Path(args.history_path) if args.history_path else None,
-        state_path=Path(args.state_path) if args.state_path else None,
-    )
-    if line:
-        print(line)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(_main(sys.argv))

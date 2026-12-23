@@ -105,13 +105,5 @@ func (x *Index) recordLedger(surface, text string, rows []Result) {
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.Write(append(blob, '\n'))
+	_ = note.AppendRow(path, string(blob))
 }

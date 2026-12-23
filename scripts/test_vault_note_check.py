@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import itertools
 import json
 import os
 import shutil
@@ -319,7 +320,7 @@ class VerifyScriptEndToEnd(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def _save(self, rel: str, text: str) -> subprocess.CompletedProcess:
+    def _save(self, rel: str, text: str, script: tuple = ("bash", "verify.sh"), **over) -> subprocess.CompletedProcess:
         path = self.vault / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -327,7 +328,8 @@ class VerifyScriptEndToEnd(unittest.TestCase):
                if k not in ("MEMORY_ROOT", "MEMORY_VAULT_PATH", "AGENTM_STATE_DIR", "AGENTM_HOME")}
         env["AGENTM_INSTALL_PREFIX"] = str(self.prefix)
         env["HOME"] = str(self.root)
-        return subprocess.run(["bash", str(self.vault / ".harness" / "verify.sh"), str(path)],
+        env.update(over)
+        return subprocess.run([*script[:-1], str(self.vault / ".harness" / script[-1]), str(path)],
                               capture_output=True, text=True, env=env, timeout=60)
 
     def test_a_bad_save_exits_2_with_the_message_and_a_good_one_is_silent(self) -> None:
@@ -339,6 +341,41 @@ class VerifyScriptEndToEnd(unittest.TestCase):
         good = self._save("projects/home-tech-next/tasks/003-stand-up-the-runner/tracker.md",
                           TRACKER.format(status="active"))
         self.assertEqual((good.returncode, good.stdout, good.stderr), (0, "", ""))
+
+    def _tools(self, **stubs: str) -> str:
+        """A PATH where these names are what is given, before the machine's own."""
+        tools = Path(tempfile.mkdtemp(dir=self.root))
+        for name, text in stubs.items():
+            (tools / name).write_text(text, encoding="utf-8")
+            (tools / name).chmod(0o755)
+        return f"{tools}{os.pathsep}{os.environ['PATH']}"
+
+    def _scripts(self) -> list:
+        pwsh = shutil.which("pwsh")
+        return [("bash", "verify.sh")] + ([(pwsh, "-NoProfile", "-File", "verify.ps1")] if pwsh else [])
+
+    def test_a_python3_that_runs_nothing_gives_way_to_python(self) -> None:
+        # Windows' Store stand-in, and Apple's with no developer tools; and one
+        # that will not start at all.
+        real = f"#!/bin/sh\nexec '{sys.executable}' \"$@\"\n"
+        paths = [self._tools(python3=t, python=real) for t in ("#!/bin/sh\nexit 127\n", "#!/no/such/interpreter\n")]
+        for script, path in itertools.product(self._scripts(), paths):
+            with self.subTest(script=script[-1], stub=paths.index(path)):
+                good = self._save("projects/home-tech-next/tasks/003-stand-up-the-runner/tracker.md",
+                                  TRACKER.format(status="active"), script, PATH=path)
+                self.assertEqual((good.returncode, good.stdout, good.stderr), (0, "", ""))
+                bad = self._save("projects/x/tasks/003-y/tracker.md", TRACKER.format(status="open"), script, PATH=path)
+                self.assertEqual(bad.returncode, 2, bad.stderr)
+                self.assertIn("`status: open` is not one of", bad.stderr)
+
+    def test_with_no_python_that_runs_a_save_is_silent(self) -> None:
+        # The second is asked, and answers as Python 2 would.
+        old = f"""#!/bin/sh\nexec '{sys.executable}' -c 'import sys; sys.version_info = (2, 7, 0); exec(sys.argv[1])' "$2"\n"""
+        path = self._tools(python3="#!/bin/sh\nexit 127\n", python=old)
+        for script in self._scripts():
+            with self.subTest(script=script[-1]):
+                done = self._save("projects/x/tasks/003-y/tracker.md", TRACKER.format(status="open"), script, PATH=path)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
     def test_a_file_that_is_not_markdown_is_silent(self) -> None:
         done = self._save("projects/x/data.json", "{not json")

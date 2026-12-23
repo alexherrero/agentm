@@ -83,7 +83,7 @@ window?" without reading the file.
 
 Measured on the real 185 KB production ledger: `os.stat` plus a first-line read
 costs **11.9 µs**, and a full read — what the prune itself pays — costs
-**0.12 ms**. Both vanish inside `prompt_submit()`, which already runs vector
+**0.12 ms**. Both vanish inside a recall, which already runs vector
 search, BM25, and a file read per hit. The check is unconditional; there is
 nothing to gain by gating something this cheap.
 
@@ -171,8 +171,8 @@ monthly rewrite is the wrong trade.
 
 ### Test isolation
 
-`recall.py`'s `prompt_submit()` calls `record_recall` with no `history_path`,
-so anything exercising it writes the real ledger. Three suites did, and the
+The prompt hook writes to the ledger's default path unless
+`AGENTM_RECALL_HISTORY` moves it, so anything exercising it writes the real one. Three suites did, and the
 result is visible in production: the operator's ledger holds
 `personal/recall-entry-00.md`, `recall-entry-01.md`, and `test-convention.md` —
 test fixtures, not real notes.
@@ -228,7 +228,8 @@ isolation fix lands.
 
 `recall_counter.py` (the ledger and its writer — the whole surface this design
 changes) · `vault_lock.atomic_write` (the canonical writer the prune's rewrite
-goes through) · `recall.py`'s `prompt_submit()` (the call site that triggers the
+goes through) · `agentmd hook prompt-submit`, in
+`daemon/internal/recallhook/records.go` (the call site that triggers the
 check, and the integration tests that must stop writing the real ledger) ·
 [recall trace](agentm-recall-trace.md) (the design whose named gap this closes).
 
@@ -281,6 +282,12 @@ check, and the integration tests that must stop writing the real ledger) ·
 ## Amendment log
 
 *Newest first.*
+
+**2026-12-22 — The prompt hook writes the row, and trims, from `agentmd`
+(task 214).** `daemon/internal/recallhook/records.go` appends the row and runs
+the same 90-day and size sweep; `recall_counter.py` keeps the shape and the
+readers. Why not call the Python writer from Go: the hook must run where there
+is no Python. Re-audit if a second writer of the ledger appears.
 
 **2026-09-13 — The override is set for every test.** Running every suite by
 hand under a throwaway home
