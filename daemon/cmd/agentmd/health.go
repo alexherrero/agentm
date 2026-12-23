@@ -66,7 +66,8 @@ func watchHealth(
 	prober *probe.Runner, report func() health.Report,
 ) {
 	mailer := notify.New(cfg.Email, cfg.StateDir)
-	if !mailer.Configured() {
+	drop := notify.NewDrop(cfg.MailDrop, cfg.StateDir)
+	if !mailer.Configured() && !drop.Configured() {
 		// Absent-by-default, and said once at startup rather than discovered the
 		// first time something goes red at 3am with nowhere to go.
 		log.Info("alert email is not configured; red status will be logged only",
@@ -99,14 +100,27 @@ func watchHealth(
 		for _, a := range rep.Alerts {
 			log.Warn("RED", "code", a.Code, "detail", a.Detail)
 		}
-		// Only the urgent lane's alerts email now; the rest are the weekly
-		// summary's to report, from the same status.
-		urgent := rep.Urgent()
-		if !mailer.Configured() || len(urgent.Alerts) == 0 {
-			continue
-		}
-		now := time.Now()
-		sent, err := mailer.Send(now, urgent.Fingerprint(), alertSubject(urgent), renderReport(rep, cfg))
+		alertUrgent(time.Now(), rep, cfg, log, mailer, drop)
+	}
+}
+
+// alertUrgent tells the operator about a red report by each route there is: this
+// machine's own mail, and the mail drop, whose machine does the mailing. Each
+// keeps its own record, so one failing does not silence the other.
+//
+// Only the urgent lane's alerts go; the rest are the weekly summary's to report,
+// from the same status.
+func alertUrgent(
+	now time.Time, rep health.Report, cfg *config.Config, log *slog.Logger,
+	mailer *notify.Mailer, drop *notify.Drop,
+) {
+	urgent := rep.Urgent()
+	if len(urgent.Alerts) == 0 {
+		return
+	}
+	told := false
+	if mailer.Configured() {
+		sent, err := mailer.Send(now, urgent.Fingerprint(), "[agentm] "+alertSubject(urgent), renderReport(rep, cfg))
 		switch {
 		case err != nil:
 			// A failed send is itself worth a line. The whole point of this
@@ -115,9 +129,22 @@ func watchHealth(
 			log.Error("could not send the alert email", "err", err)
 		case sent:
 			log.Info("alert email sent", "to", cfg.Email.To, "conditions", urgent.Fingerprint())
-			if err := notify.LogUrgent(cfg.EngineStateDir, now, urgent.Codes()); err != nil {
-				log.Warn("could not record the alert for the weekly email", "err", err)
-			}
+			told = true
+		}
+	}
+	if drop.Configured() {
+		sent, err := drop.Send(now, urgent.Fingerprint(), alertSubject(urgent), renderReport(rep, cfg))
+		switch {
+		case err != nil:
+			log.Error("could not hand the alert to the mail drop", "err", err)
+		case sent:
+			log.Info("alert handed to the mail drop", "conditions", urgent.Fingerprint())
+			told = true
+		}
+	}
+	if told {
+		if err := notify.LogUrgent(cfg.EngineStateDir, now, urgent.Codes()); err != nil {
+			log.Warn("could not record the alert for the weekly email", "err", err)
 		}
 	}
 }
@@ -127,7 +154,7 @@ func alertSubject(rep health.Report) string {
 	for _, a := range rep.Alerts {
 		codes = append(codes, a.Code)
 	}
-	return "[agentm] memory daemon is red: " + strings.Join(codes, ", ")
+	return "memory daemon is red: " + strings.Join(codes, ", ")
 }
 
 // renderReport is the status surface, for a person. It is what `agentmd status`

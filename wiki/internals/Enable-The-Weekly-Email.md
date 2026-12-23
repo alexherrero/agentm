@@ -35,9 +35,9 @@
    - `token_command` prints a token to stdout. The token goes straight into the request and is never stored.
    - `wait_until` is how long the email waits on Sunday for a report that has not landed. Until then the job exits 75 and the runner tries again next cycle; after it, the email goes out with the line saying "not in yet". Without it, the email never waits.
 
-2. **Register the two jobs.** Copy `templates/jobs/weekly-email.yaml` and `templates/jobs/urgent-lane.yaml` into `.harness/jobs/`. The weekly job runs on Sunday between 07:00 and 13:00, as soon as it can (or, with `wait_until`, as soon as the outside report is in); the urgent lane checks daily between 06:00 and 09:00.
+2. **Register the two jobs.** Copy `templates/jobs/weekly-email.yaml` and `templates/jobs/urgent-lane.yaml` into `~/.agentm/runner/jobs/`. The weekly job runs on Sunday between 07:00 and 13:00, as soon as it can (or, with `wait_until`, as soon as the outside report is in); the urgent lane checks daily between 06:00 and 09:00.
 
-3. **Turn the old emails off.** Set `enabled: false` in `.harness/jobs/observability-email-daily.yaml`, and add `--no-mail` to the command in `.harness/jobs/field-brief-weekly.yaml`. The morning note and the field brief keep being written; the weekly email reads them.
+3. **Turn the old emails off.** Set `enabled: false` in `~/.agentm/runner/jobs/observability-email-daily.yaml`, and add `--no-mail` to the command in `~/.agentm/runner/jobs/field-brief-weekly.yaml`. The morning note and the field brief keep being written; the weekly email reads them.
 
 ## Verify
 
@@ -46,6 +46,39 @@ python3 harness/skills/memory/scripts/weekly_email.py --no-mail --no-push
 ```
 
 It prints where it wrote the report and the week's verdict. Open the report to see every card. Run without `--no-mail` to send one; add `--no-wait` to send before the outside report is in.
+
+## Let another machine send it
+
+A laptop that sleeps on Sunday morning sends late or not at all. If you have a machine that is always on, this one can build the report and hand it over to be sent.
+
+1. **Give the other machine a door.** Make an SSH key for this alone, and limit it there to one forced command that takes a message on stdin and does nothing else. The command it is asked for is `report` or `urgent`. It prints `accepted` when it has stored the message, or `refused: <why>` and exits 1. The script's own header, `harness/skills/memory/scripts/mail_drop.py`, documents both messages. Sending them is that machine's job: the newest report on Sunday, an urgent message straight away.
+
+2. **Configure the drop** in `~/.claude/.agentm-config.json`, then restart the daemon so its alerts go there too:
+
+   ```json
+   "plugins.autonomy.mail_drop": {
+     "host": "drop@example.com",
+     "identity_file": "~/.ssh/id_ed25519_drop",
+     "only_sender": false
+   }
+   ```
+
+   `to` is optional and defaults to `email_to`. Connect to the host once by hand first: the jobs never accept a host key they haven't met.
+
+3. **Register the daily build.** Copy `templates/jobs/weekly-report.yaml` into `~/.agentm/runner/jobs/`. Once a day it builds the week so far, writes it over the same week's note, and hands it over. If the other machine is out of reach, the job keeps the report, and any urgent message that could not go, and tries again each cycle. If the other machine refuses, the job fails; after eight failures in a row the runner stops it until you clear it, as it does any job.
+
+4. **Prove it.** Hand over an urgent message marked TEST, with the fault made up in a scratch folder:
+
+   ```bash
+   mkdir -p /tmp/drop-test
+   echo '{"at": "2026-12-23T10:00:00Z", "model_calls": 1, "errors": ["Not logged in"]}' > /tmp/drop-test/enrich-runs.jsonl
+   AGENTM_STATE_DIR=/tmp/drop-test AGENTMD=/usr/bin/false \
+     python3 harness/skills/memory/scripts/weekly_email.py --urgent --test
+   ```
+
+5. **Compare, then switch.** Both machines send for now, and Sunday's email here hands over the very report it mails, so the two should match. When they do, set `only_sender` to `true` and restart the daemon. No scheduled job, nor the daemon, mails from this machine after that. Set it back to `false` to undo it.
+
+While a drop is configured, the report leaves out the `report` line from step 1 and never waits for it.
 
 ## A project's own card
 
@@ -61,7 +94,7 @@ A feed older than the week is ignored.
 
 ## The urgent lane
 
-The daemon emails straight away only for a stopped runner, a backup not landing, a stale index, a failed self-probe or a stalled committer. The daily check emails for a lapsed `claude` login or a daemon that does not answer, once until it clears. Every urgent send is logged to `urgent-log.jsonl` in the engine state dir, and the weekly email shows "Emailed you …" on the matching tile.
+The daemon emails straight away only for a stopped runner, a backup not landing, a stale index, a failed self-probe or a stalled committer. The daily check emails for a lapsed `claude` login or a daemon that does not answer, once until it clears. With a [mail drop](#let-another-machine-send-it), each of these is handed over as well. Every urgent send is logged to `urgent-log.jsonl` in the engine state dir, and the weekly email shows "Emailed you …" on the matching tile.
 
 ## See also
 

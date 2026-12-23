@@ -32,6 +32,17 @@ when the `claude` login has lapsed or the daemon does not answer, and logs the
 send where the weekly email reads it ("Emailed you …"). The daemon logs its
 own urgent alerts to the same file.
 
+With a mail drop configured (`mail_drop.py`), another machine sends too.
+`--daily` builds the week so far, writes it over the same week's note and hands
+the finished report over; Sunday's email hands over the very report it mails;
+and `--urgent` hands over each new condition as well as mailing it. The daily
+run owns delivery: it sends again what an earlier run could not hand over, and
+it alone fails or waits because of the drop, so a drop that is away never costs
+the urgent check or Sunday's email a run. The report
+then leaves out the outside report and never waits for it, since the machine it
+comes from reports for itself. When the drop is the only sender, nothing here
+mails. With no drop configured, `--daily` does nothing and exits 0.
+
 Never raises out of a collector: a card whose source will not read becomes a
 yellow card saying so.
 """
@@ -56,6 +67,7 @@ if str(_HERE) not in sys.path:
 import claude_login  # noqa: E402
 import corpus_scorecard  # noqa: E402
 import engine_state  # noqa: E402
+import mail_drop  # noqa: E402
 import morning_note  # noqa: E402
 import needs_review  # noqa: E402
 import runner_pulse  # noqa: E402
@@ -64,6 +76,8 @@ import write_meter  # noqa: E402
 WEEKLY_DIR = Path("diagnostics") / "weekly"
 URGENT_LOG = "urgent-log.jsonl"
 URGENT_STATE = "urgent-sent.json"
+URGENT_DROPPED = "urgent-dropped.json"      # the same, for what the mail drop was handed
+PENDING_REPORT = "mail-drop-report.json"    # a built report the drop has not taken yet
 # The runner's "not ready yet" exit (scripts/runner/cycle.py NOT_READY_EXIT):
 # the job stays due and runs again next cycle.
 NOT_READY = 75
@@ -199,15 +213,21 @@ def _rel(vault_root: Path, path: Path) -> str:
 
 # ── the clock ────────────────────────────────────────────────────────────────
 
-def week_of(now: datetime) -> tuple:
+def week_of(now: datetime, *, so_far: bool = False) -> tuple:
     """(start, end): the Monday 00:00 before the latest Sunday, and that Sunday.
     Run on a Sunday, the week is this one; run any other day (a hand run, a
-    catch-up), it is the last full week."""
+    catch-up), it is the last full week. With `so_far` it is the week `now` is
+    in, up to the Sunday still to come: a daily build's week."""
     local = now.astimezone()
     days_back = (local.weekday() + 1) % 7      # Sunday → 0, Monday → 1 …
-    end = (local - timedelta(days=days_back)).replace(hour=23, minute=59, second=59, microsecond=0)
+    if so_far and days_back:
+        days_back -= 7
+    # Calendar steps on the bare date, then the zone: a week that holds a clock
+    # change still starts and ends at local midnight.
+    day = (local - timedelta(days=days_back)).replace(tzinfo=None)
+    end = day.replace(hour=23, minute=59, second=59, microsecond=0)
     start = (end - timedelta(days=6)).replace(hour=0, minute=0, second=0)
-    return start, end
+    return start.astimezone(), end.astimezone()
 
 
 def _day(dt: datetime) -> str:
@@ -909,9 +929,10 @@ def _guard(name: str, fn: Callable, *a, **kw) -> Optional[Card]:
                     items=[Item(_short(f"could not read: {type(exc).__name__}", 8))])
 
 
-def collect(src: Sources, *, now: Optional[float] = None, fetch: Callable = _fetch) -> Week:
+def collect(src: Sources, *, now: Optional[float] = None, fetch: Callable = _fetch,
+            so_far: bool = False) -> Week:
     now = now if now is not None else time.time()
-    start, end = week_of(datetime.fromtimestamp(now, tz=timezone.utc))
+    start, end = week_of(datetime.fromtimestamp(now, tz=timezone.utc), so_far=so_far)
     week = Week(end=end, start=start, now=datetime.fromtimestamp(now).astimezone())
     week.report_rel = _rel(src.vault_root, src.vault / WEEKLY_DIR / f"{end:%Y-%m-%d}.md")
     week.report_link = src.link(week.report_rel)
@@ -1016,26 +1037,116 @@ def build_sources(vault: Path, config: dict) -> Sources:
                    link=Links(config.get("link_base")), config=config, ask=corpus_scorecard._agentmd, gh=_gh)
 
 
+def _write_report(src: Sources, week: Week) -> Path:
+    import weekly_render
+    out = src.vault / WEEKLY_DIR / f"{week.end:%Y-%m-%d}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(weekly_render.markdown(week), encoding="utf-8")
+    print(f"weekly-email: wrote {out} — {VERDICT[week.status]}")
+    return out
+
+
+def _drop_message(drop: mail_drop.Drop, week: Week, built_at: float) -> dict:
+    import weekly_render
+    return mail_drop.report(drop, built_at=built_at, subject=subject(week), text=weekly_render.text(week),
+                            html=weekly_render.html(week))
+
+
+def _hand_over(drop: mail_drop.Drop, message: dict, push: Callable) -> mail_drop.Result:
+    result = push(drop, message)
+    print(f"weekly-email: mail drop {result.outcome}" + (f" ({result.detail})" if result.detail else ""))
+    return result
+
+
+def _without_outside_report(config: dict) -> dict:
+    return {k: v for k, v in config.items() if k != "report"}
+
+
+def run_daily(vault: Path, *, now: Optional[float] = None, install_prefix: Optional[Path] = None,
+              push: Callable = mail_drop.push) -> int:
+    """Build the week so far and hand it to the mail drop. Never mails.
+
+    A drop out of reach keeps the built report beside the engine's records and
+    asks for another cycle; the next run that day sends that one rather than
+    reading the whole week again. Urgent messages the morning's check could not
+    hand over go first. A drop that says no is a fault, and fails the job."""
+    drop = mail_drop.load(install_prefix)
+    if drop is None:
+        why = mail_drop.status(install_prefix)[1]
+        print("weekly-email: no mail drop configured; nothing to do" + (f" ({why})" if why else ""))
+        return 0
+    now = now if now is not None else time.time()
+    engine_dir = Path(engine_state.engine_state_dir())
+    outcomes = _resend_urgent(drop, engine_dir, now, push)
+    pending = engine_dir / PENDING_REPORT
+    message = _read_pending(pending, drop, now)
+    if message is None:
+        src = build_sources(vault, _without_outside_report(load_config(install_prefix)))
+        week = collect(src, now=now, so_far=True)
+        _write_report(src, week)
+        message = _drop_message(drop, week, now)
+    result = _hand_over(drop, message, push)
+    if result.outcome == mail_drop.UNREACHABLE:
+        _write_private(pending, json.dumps(message))
+    else:
+        pending.unlink(missing_ok=True)
+    outcomes.append(result.outcome)
+    if mail_drop.REFUSED in outcomes:
+        return 1
+    return NOT_READY if mail_drop.UNREACHABLE in outcomes else 0
+
+
+def _read_pending(path: Path, drop: mail_drop.Drop, now: float) -> Optional[dict]:
+    """The report kept from an earlier run today, if it is still for this drop."""
+    try:
+        message = json.loads(path.read_text(encoding="utf-8"))
+        built = datetime.fromtimestamp(message["built_at"]).date()
+        same = message["kind"] == "report" and message["to"] == drop.to
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return None
+    return message if same and built == datetime.fromtimestamp(now).date() else None
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Whole or not at all, and readable by its owner only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def run_weekly(vault: Path, *, mail: bool = True, push: bool = True, now: Optional[float] = None,
-               install_prefix: Optional[Path] = None, wait: bool = True) -> int:
+               install_prefix: Optional[Path] = None, wait: bool = True,
+               hand_over: Callable = mail_drop.push) -> int:
     import weekly_render
     config = load_config(install_prefix)
+    drop = mail_drop.load(install_prefix)
+    if drop is not None:
+        config = _without_outside_report(config)
     src = build_sources(vault, config)
     now = now if now is not None else time.time()
     week = collect(src, now=now)
     if mail and wait and report_pending(src, week, now):
         print("weekly-email: the outside report is not in yet; the runner asks again next cycle")
         return NOT_READY
-    out = src.vault / WEEKLY_DIR / f"{week.end:%Y-%m-%d}.md"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(weekly_render.markdown(week), encoding="utf-8")
-    print(f"weekly-email: wrote {out} — {VERDICT[week.status]}")
+    out = _write_report(src, week)
     if push:
         if config.get("push_command") and not wait_for_commit(src.vault_root, _rel(src.vault_root, out)):
             print("weekly-email: the report is not committed yet; pushing anyway")
         pushed = push_vault(config.get("push_command"))
         print(f"weekly-email: vault push {'done' if pushed else 'skipped or failed'}")
     if not mail:
+        return 0
+    # The drop gets the report this run mails, so the two emails can be laid
+    # side by side. Only on the week's own Sunday: a catch-up on a later day is
+    # last week's report, and it would be newer than the daily build. A failure
+    # is only said here; the daily run is the one that waits or fails over it.
+    if drop is not None and datetime.fromtimestamp(now).date() == week.end.date():
+        _hand_over(drop, _drop_message(drop, week, now), hand_over)
+    if drop is not None and drop.only_sender:
+        print("weekly-email: not mailed from here; the mail drop is the only sender")
         return 0
     se = _session_email()
     if se is None:
@@ -1047,48 +1158,170 @@ def run_weekly(vault: Path, *, mail: bool = True, push: bool = True, now: Option
     return 0 if res.get("sent") or not res.get("configured") else 1
 
 
+# How each condition reads as a subject line on the drop's own urgent email.
+KEEP_URGENT_DAYS = 7                # an undelivered urgent message is news for this long
+URGENT_SUBJECT = {
+    "claude-login": "the Claude login has lapsed",
+    "daemon-down": "the memory daemon does not answer",
+}
+
+
+def _read_state(path: Path) -> dict:
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _push_urgent(drop: mail_drop.Drop, name: str, message: dict, push: Callable) -> mail_drop.Result:
+    result = push(drop, message)
+    print(f"urgent-lane: mail drop {result.outcome} for {name}"
+          + (f" ({result.detail})" if result.detail else ""))
+    return result
+
+
+def _drop_urgent(drop: mail_drop.Drop, found: dict, path: Path, now: float, *, push: Callable,
+                 test: bool = False) -> list:
+    """Hand each new condition to the drop, one message each, and return the
+    codes that arrived. What did not is kept, message and all, for the daily
+    run, even when the condition clears first: it happened, and nobody has been
+    told.
+
+    A condition keeps the message it was first given until it clears, id
+    included, so one whose answer got lost is the same message when it is tried
+    again, and the drop mails it once. So the record is written before the
+    first hand-over as well as after."""
+    old = {} if test else _read_state(path)
+    state = {name: rec for name, rec in old.items()
+             if _undelivered(rec) and now - rec["message"]["at"] < KEEP_URGENT_DAYS * 86400}
+    for name, text in found.items():
+        rec = old.get(name)
+        if isinstance(rec, dict) and rec.get("handed") is True or _undelivered(rec):
+            state[name] = rec
+            continue
+        title, key = URGENT_SUBJECT.get(name, name), name
+        if test:
+            # A key of its own each time: a test must never hold back a real
+            # alert, or the next test, inside the drop's cool-down.
+            title, key = f"TEST · {title} · nothing is wrong", f"test-{name}-{int(now)}"
+            text = "This is a test of the urgent lane. Nothing is wrong.\n\n" + text
+        state[name] = {"handed": False, "message": mail_drop.urgent(
+            drop, at=now, id=f"{name}-{int(now)}", key=key, subject=title, text=text)}
+    _keep(path, state)
+    handed = []
+    for name in found:
+        rec = state[name]
+        if rec["handed"] is True:
+            continue
+        rec["message"]["to"] = drop.to
+        rec["handed"] = _push_urgent(drop, name, rec["message"], push).ok
+        if rec["handed"]:
+            handed.append(name)
+    _keep(path, state)
+    return handed
+
+
+def _undelivered(rec) -> bool:
+    """A whole message that is still to be handed over. Anything else in the
+    state file, damage included, is built again if its condition still holds."""
+    if not isinstance(rec, dict) or rec.get("handed") is not False:
+        return False
+    m = rec.get("message")
+    return (isinstance(m, dict) and m.get("kind") == "urgent" and isinstance(m.get("at"), int)
+            and all(isinstance(m.get(k), str) and m[k] for k in ("id", "key", "subject", "text")))
+
+
+def _keep(path: Path, state: dict) -> None:
+    """Write the record, or say it could not be: a full disk must not stop the
+    message itself."""
+    try:
+        _write_private(path, json.dumps(state))
+    except OSError as exc:
+        print(f"urgent-lane: could not write {path.name} ({type(exc).__name__})", file=sys.stderr)
+
+
+def _resend_urgent(drop: mail_drop.Drop, engine_dir: Path, now: float, push: Callable) -> list:
+    """Hand over what the urgent check could not. Returns each outcome."""
+    path = Path(engine_dir) / URGENT_DROPPED
+    state = _read_state(path)
+    outcomes, handed = [], []
+    for name, rec in state.items():
+        if not _undelivered(rec):
+            continue
+        rec["message"]["to"] = drop.to
+        result = _push_urgent(drop, name, rec["message"], push)
+        outcomes.append(result.outcome)
+        if result.ok:
+            rec["handed"] = True
+            handed.append(name)
+    if handed:
+        _keep(path, state)
+        log_urgent(engine_dir, handed, source="urgent-lane", at=now)
+    return outcomes
+
+
 def run_urgent(vault: Path, *, now: Optional[float] = None, install_prefix: Optional[Path] = None,
-               ask: Optional[Callable] = None, send: Optional[Callable] = None) -> int:
+               ask: Optional[Callable] = None, send: Optional[Callable] = None,
+               push: Callable = mail_drop.push, test: bool = False) -> int:
     """The urgent lane's daily check, for what the daemon cannot see or say:
     a lapsed `claude` login, and the daemon itself not answering. Once per
-    condition until it clears."""
+    condition until it clears, by each route: this machine's mail, and the mail
+    drop when one is configured. Neither route's failure stops the other, and
+    neither fails the job: this check has to run again tomorrow. `test` marks
+    the messages as a test, uses the drop alone, and exits 1 if one did not
+    arrive."""
     now = now if now is not None else time.time()
     engine_dir = engine_state.engine_state_dir()
     state_path = Path(engine_dir) / URGENT_STATE
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {}
     runs = morning_note.enrich_runs(engine_dir)
-    codes, lines = [], []
+    found = {}
     refused = claude_login.lapsed(runs[-1].get("errors") or []) if runs else 0
     if refused:
-        codes.append("claude-login")
         # The evidence rides with the claim, so a wrong alarm can be seen for one.
-        lines.append(f"The claude login has lapsed, so the nightly work cannot reach the model: the enrichment "
-                     f"run at {_stamp(runs[-1]['_at'])} had {refused} of its "
-                     f"{runs[-1].get('model_calls') or len(runs[-1].get('errors') or [])} call(s) refused. "
-                     "Run `claude`, then `/login`, in a terminal.")
+        found["claude-login"] = (
+            f"The claude login has lapsed, so the nightly work cannot reach the model: the enrichment "
+            f"run at {_stamp(runs[-1]['_at'])} had {refused} of its "
+            f"{runs[-1].get('model_calls') or len(runs[-1].get('errors') or [])} call(s) refused. "
+            "Run `claude`, then `/login`, in a terminal.")
     try:
         (ask or corpus_scorecard._agentmd)(["status"])
     except Exception:
-        codes.append("daemon-down")
-        lines.append("The memory daemon did not answer `agentmd status`.")
-    fresh = [c for c in codes if c not in state]
-    state = {c: state.get(c, now) for c in codes}       # a cleared condition may page again
+        found["daemon-down"] = "The memory daemon did not answer `agentmd status`."
+    codes = list(found)
+
+    drop = mail_drop.load(install_prefix)
+    handed = []
+    if drop is not None:
+        try:
+            handed = _drop_urgent(drop, found, Path(engine_dir) / URGENT_DROPPED, now, push=push, test=test)
+        except Exception as exc:
+            print(f"urgent-lane: the mail drop step failed ({type(exc).__name__}); this machine's mail goes on",
+                  file=sys.stderr)
+
     emailed = []
-    if fresh:
-        send = send or (lambda s, b: (_session_email() or object()).send(s, b, install_prefix=install_prefix))
-        res = send(f"[agentm] urgent: {', '.join(fresh)}", "\n\n".join(lines) + "\n")
-        if isinstance(res, dict) and res.get("sent"):
-            log_urgent(engine_dir, fresh, source="urgent-lane", at=now)
-            emailed = fresh
-        else:
-            state = {c: v for c, v in state.items() if c not in fresh}
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state), encoding="utf-8")
-    print(f"urgent-lane: {', '.join(codes) or 'nothing urgent'}; emailed {', '.join(emailed) or 'nothing'}")
-    return 0
+    if not test:
+        mails = drop is None or not drop.only_sender
+        state = _read_state(state_path)
+        fresh = [c for c in codes if c not in state]
+        # A cleared condition may page again. One this machine did not mail,
+        # because the drop is the only sender, is not recorded as mailed.
+        state = {c: state.get(c, now) for c in codes if mails or c in state}
+        if fresh and mails:
+            send = send or (lambda s, b: (_session_email() or object()).send(s, b, install_prefix=install_prefix))
+            res = send(f"[agentm] urgent: {', '.join(fresh)}", "\n\n".join(found.values()) + "\n")
+            if isinstance(res, dict) and res.get("sent"):
+                emailed = fresh
+            else:
+                state = {c: v for c, v in state.items() if c not in fresh}
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+    told = [c for c in codes if c in emailed or c in handed]
+    if told:
+        log_urgent(engine_dir, told, source="urgent-lane", at=now)
+    print(f"urgent-lane: {', '.join(codes) or 'nothing urgent'}; emailed {', '.join(emailed) or 'nothing'}"
+          + (f"; handed over {', '.join(handed) or 'nothing'}" if drop is not None else ""))
+    return 1 if test and len(handed) < max(1, len(codes)) else 0
 
 
 def main(argv: Optional[list] = None) -> int:
@@ -1098,13 +1331,29 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--no-push", action="store_true", help="do not push the vault before sending")
     ap.add_argument("--no-wait", action="store_true", help="send now, even if the outside report is not in")
     ap.add_argument("--urgent", action="store_true", help="run the urgent lane's daily check instead")
+    ap.add_argument("--daily", action="store_true",
+                    help="build the week so far and hand it to the mail drop; mail nothing")
+    ap.add_argument("--test", action="store_true",
+                    help="with --urgent: mark the messages TEST and use the mail drop alone. "
+                         "Needs $AGENTM_STATE_DIR set to a scratch folder that holds the fault")
     args = ap.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.test:
+        live = Path.home() / ".local" / "state" / "agentm"
+        scratch = os.environ.get("AGENTM_STATE_DIR", "").strip()
+        if not args.urgent or not scratch or Path(scratch).expanduser().resolve() == live.resolve():
+            print("weekly-email: --test goes with --urgent and a scratch $AGENTM_STATE_DIR", file=sys.stderr)
+            return 2
+        return run_urgent(Path(), test=True)        # reads the scratch folder, and no vault
+    if args.daily and mail_drop.load() is None:
+        return run_daily(Path())        # says why, and needs no vault to do nothing
     vault = args.vault_path or os.environ.get("MEMORY_ROOT") or corpus_scorecard.memory_root_from_daemon()
     if not vault:
         print("weekly-email: no memory root. Set $MEMORY_ROOT, or start the daemon.", file=sys.stderr)
         return 2
     if args.urgent:
         return run_urgent(Path(vault))
+    if args.daily:
+        return run_daily(Path(vault))
     return run_weekly(Path(vault), mail=not args.no_mail, push=not args.no_push, wait=not args.no_wait)
 
 

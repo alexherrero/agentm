@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -139,6 +140,10 @@ type Config struct {
 	// existing digest email uses. Zero value means unconfigured, which is a
 	// silent skip rather than an error.
 	Email EmailConfig
+
+	// MailDrop is where urgent alerts are handed over for another machine to
+	// send. Zero value means there is none.
+	MailDrop MailDropConfig
 
 	// --- the vector arm -----------------------------------------------------
 
@@ -327,12 +332,16 @@ type EmailConfig struct {
 	To      string
 	SMTPURL string
 	From    string
+	// Off is set while a mail drop is the only sender: this machine then sends
+	// no mail, whatever relay is configured (task 212).
+	Off bool
 }
 
 // Configured reports whether mail can actually be sent. Both the recipient and
 // the relay are required; either one absent means the channel is unconfigured,
-// matching session_email.py's contract exactly.
-func (e EmailConfig) Configured() bool { return e.To != "" && e.SMTPURL != "" }
+// matching session_email.py's contract exactly. A mail drop that does all the
+// sending makes it unconfigured too.
+func (e EmailConfig) Configured() bool { return !e.Off && e.To != "" && e.SMTPURL != "" }
 
 // Sender is the address mail goes out as, falling back to the recipient — some
 // relays require a domain-verified From distinct from the auth username, and
@@ -342,6 +351,48 @@ func (e EmailConfig) Sender() string {
 		return e.From
 	}
 	return e.To
+}
+
+// MailDropConfig is another machine of the operator's that sends the mail, read
+// from plugins.autonomy.mail_drop. The memory skill's mail_drop.py is the
+// contract; a zero value means there is none.
+type MailDropConfig struct {
+	Host         string
+	To           string
+	IdentityFile string
+	OnlySender   bool
+}
+
+// Configured reports whether a message can be handed over.
+func (d MailDropConfig) Configured() bool { return d.Host != "" && d.To != "" }
+
+// mailDropHost is what ssh may be asked to connect to: no leading dash, which
+// ssh would read as an option, and no spaces.
+var mailDropHost = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@:%-]*$`)
+
+// mailDrop reads the drop, or a zero value when it is absent or unusable. An
+// unusable one never counts as the only sender, so a half-written
+// configuration does not leave nobody sending.
+func mailDrop(raw map[string]any) MailDropConfig {
+	m, ok := raw["plugins.autonomy.mail_drop"].(map[string]any)
+	if !ok {
+		return MailDropConfig{}
+	}
+	d := MailDropConfig{
+		Host: strings.TrimSpace(strVal(m, "host")),
+		To:   strings.TrimSpace(strVal(m, "to")),
+	}
+	if d.To == "" {
+		d.To = strings.TrimSpace(strVal(raw, "plugins.autonomy.email_to"))
+	}
+	if d.To == "" || !mailDropHost.MatchString(d.Host) {
+		return MailDropConfig{}
+	}
+	if id := strings.TrimSpace(strVal(m, "identity_file")); id != "" {
+		d.IdentityFile = expandHome(id)
+	}
+	d.OnlySender, _ = m["only_sender"].(bool)
+	return d
 }
 
 // Options are the command-line overrides, applied over the config file.
@@ -886,6 +937,8 @@ func Load(opts Options) (*Config, error) {
 		SMTPURL: strings.TrimSpace(strVal(raw, "plugins.autonomy.email_smtp_url")),
 		From:    strings.TrimSpace(strVal(raw, "plugins.autonomy.email_from")),
 	}
+	c.MailDrop = mailDrop(raw)
+	c.Email.Off = c.MailDrop.Configured() && c.MailDrop.OnlySender
 
 	c.BackupRemote = DefaultBackupRemote
 	if v := strings.TrimSpace(strVal(raw, "daemon.backup_remote")); v != "" {

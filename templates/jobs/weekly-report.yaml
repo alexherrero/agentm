@@ -1,0 +1,37 @@
+# weekly-report.yaml — the week's report, built daily for a mail drop
+# (agentm task 212).
+#
+# For a machine that sleeps: another machine of yours sends the mail, and this
+# one hands it the finished report once a day. It builds the week so far, writes
+# it over the same week's note (diagnostics/weekly/<Sunday>.md under the memory
+# root, so a week is one note), and hands the report over as
+# `plugins.autonomy.mail_drop` in .agentm-config.json says. It mails nothing
+# itself, and it never waits for the outside report in the weekly settings. It
+# also hands over any urgent message the morning's check could not.
+#
+# With no mail drop configured it does nothing and exits 0.
+#
+# Register it by copying it to ~/.agentm/runner/jobs/weekly-report.yaml on the
+# machine that runs the runner (see weekly-email.yaml).
+schedule: daily
+
+# A drop that is out of reach keeps this job due (exit 75, below), for days if
+# need be, and a run past the lookback is dropped rather than caught up.
+# A day that ends with the report still here is recorded as a missed run.
+lookback: 7d
+
+# From the morning, after the night's batch has written what the report reads,
+# until late: a machine opened at noon still builds that day's. When the other
+# machine is out of reach the script keeps the report and exits 75, and the
+# runner asks again next cycle until the window closes.
+window: "06:00-23:00"
+
+# After the morning's other jobs, so a slow hand-over holds nothing up.
+order: 1
+
+command: python3 ../harness/skills/memory/scripts/weekly_email.py --daily
+
+# No model calls: it reads records, `gh` and the daemon's status.
+tier: T2
+
+dry_run: false

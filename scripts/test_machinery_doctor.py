@@ -550,6 +550,22 @@ class JobConfigTests(unittest.TestCase):
         })
         self.assertEqual(self._check("observability-email-daily").status, "WARN")
 
+    def test_a_drop_that_does_all_the_sending_is_not_a_lost_email_key(self):
+        """`only_sender` turns the email channel off on purpose (task 212)."""
+        self._register("observability-email-daily")
+        cfg = {"plugins.autonomy.email_to": "ops@example.com",
+               "plugins.autonomy.email_smtp_url": "smtp://relay@localhost:587",
+               "plugins.autonomy.mail_drop": {"host": "mail.example.com", "only_sender": True}}
+        self._write_config(cfg)
+        self.assertEqual(self._check("observability-email-daily").status, "OK")
+
+    def test_the_daily_report_warns_until_its_drop_is_usable(self):
+        self._register("weekly-report")
+        for drop, status in (({"host": "mail.example.com"}, "OK"), ({"only_sender": True}, "WARN"), (None, "WARN")):
+            self._write_config({"plugins.autonomy.email_to": "ops@example.com",
+                                "plugins.autonomy.mail_drop": drop})
+            self.assertEqual(self._check("weekly-report").status, status, drop)
+
     def test_corrupt_config_reads_as_unconfigured_not_crash(self):
         self._register("observability-notify-daily")
         (self.prefix / ".agentm-config.json").write_text("{not json", encoding="utf-8")
