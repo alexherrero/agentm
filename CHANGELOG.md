@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.31.0] - 2026-12-23
+
 AgentM no longer needs Python for its everyday work. On macOS and Linux the one-line install, every session hook, the settings command and the updater all run from the `agentmd` binary. Python 3.8 or newer is needed only for the optional background jobs and for the skills that run scripts: memory, console and doctor.
 
 **Updating from 10.30.0 or earlier: run `agentm-update --version 10.30.1` first, then `agentm-update`.** The older updater doesn't recognize the new hooks. It stops with an error and changes nothing. Running the install one-liner again works too; it updates in place and keeps your settings and memory. From 10.30.1, `agentm-update` is all you need.
