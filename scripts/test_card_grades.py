@@ -228,6 +228,15 @@ class WhichCards(Vault):
         self.put("_index", card("Facts", "All of them.", "2030-05-02", kind="dir-index"))
         self.assertNotIn("_index", self.picked()[0])
 
+    def test_the_daemons_own_test_card_is_no_card(self):
+        # It writes one a day, so it would take one of the ten places every night.
+        for name, value in (("probe-a", "self-probe"), ("probe-b", '"self-probe"')):
+            self.put(name, card("A self-probe", "This note is not a memory.", "2030-05-02", probe=value))
+        self.put("kept", card("A lesson", "About a probe.", "2030-05-02", probe="water"))
+        picked = self.picked()[0]
+        self.assertEqual([k for k in picked if k.startswith("probe-")], [])
+        self.assertIn("kept", picked)
+
     def test_the_next_night_reads_other_cards_and_a_second_run_the_same_ones(self):
         first = self.grader().run()
         again = self.grader().run()

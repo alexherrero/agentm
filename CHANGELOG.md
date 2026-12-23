@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.27.0] - 2026-12-22
+
+The daily model check says when a model you rely on goes away. The nightly card grades no longer count a card that isn't a memory, and the night no longer skips archiving a note whose name is taken.
+
 ### Added
 
 - **The daily model check says when a model is removed.** It only ever reported new models, so when Antigravity stopped listing one, nothing said so. A model that leaves the list is now a line in the morning note for two days and in the doctor's `model-release-watch` row for a week.
@@ -18,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The nightly card checks skip the daemon's own test card.** The memory daemon writes one a day to prove that a note can be found again. The card grades counted it among the ten new cards and marked it down, and the dreaming check counted it as a change made by the night.
+- **A note is archived even when its place in the archive is taken** (#897). The night used to skip the move every time when an older note already held that name. The note now goes in as `-2`, `-3` and so on. Nothing is overwritten, and a copy that is already there isn't filed twice.
 - **The recall health report reads today's recall line again.** Since 14 August the line names the search mode, and `scripts/health/recall_traffic.py` could not read past it. The engine count, the daemon latency and the searched words were missing for almost every recall.
 
 ## [10.26.0] - 2026-12-22
