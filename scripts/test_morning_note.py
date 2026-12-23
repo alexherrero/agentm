@@ -454,6 +454,36 @@ class TheNote(_Night):
                       "2 run(s) · $6.21", text)
         self.assertIn("- Sessions, the last day: $1.50 across 7 event(s)", text)
 
+    def _price_notes(self, *rows):
+        conn = sqlite3.connect(self.rollup)
+        conn.execute("CREATE TABLE price_notes (day TEXT, reason TEXT, model TEXT, cost_usd REAL)")
+        conn.executemany("INSERT INTO price_notes VALUES (?, ?, ?, ?)", rows)
+        conn.commit()
+        conn.close()
+
+    @staticmethod
+    def _utc_day(at):
+        return datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%d")
+
+    def test_session_spend_says_why_it_stepped_up(self):
+        self.full_night()
+        today, yesterday = self._utc_day(NOW), self._utc_day(NOW - 86400)
+        self._price_notes((yesterday, "priced-later", "claude-new", 2.5), (today, "priced-later", "claude-new", 4.0),
+                          (today, "hour-long-cache", "", 0.0),
+                          (self._utc_day(NOW - 3 * 86400), "priced-later", "claude-new", 100.0))
+        text, *_ = self.build()
+        self.assertIn("across 7 event(s)\n"
+                      "  - totals step up: $6.50 was first recorded at $0, before its model had a price "
+                      "(claude-new $6.50)\n"
+                      f"  - totals step up from {today}: hour-long cache writes now count at twice", text)
+
+    def test_no_step_up_is_mentioned_outside_the_last_day_or_on_an_older_rollup(self):
+        self.full_night()
+        self.assertNotIn("step up", self.build()[0])
+        old = self._utc_day(NOW - 3 * 86400)
+        self._price_notes((old, "priced-later", "claude-new", 100.0), (old, "hour-long-cache", "", 0.0))
+        self.assertNotIn("step up", self.build()[0])
+
     def test_a_run_three_days_ago_is_not_last_night(self):
         self.runs(_run(THREE_DAYS_AGO))
         text, *_ = self.build()

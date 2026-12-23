@@ -17,7 +17,7 @@ if str(_HERE) not in sys.path:
 import inbox_digest as idg  # noqa: E402
 
 
-def _make_rollup(path: Path, *, window_rows=(), day_rows=None) -> None:
+def _make_rollup(path: Path, *, window_rows=(), day_rows=None, note_rows=None) -> None:
     conn = sqlite3.connect(str(path))
     try:
         conn.executescript(
@@ -33,6 +33,9 @@ def _make_rollup(path: Path, *, window_rows=(), day_rows=None) -> None:
                          "event_count INTEGER NOT NULL, PRIMARY KEY (day, kind))")
             for day, kind, cost in day_rows:
                 conn.execute("INSERT INTO by_day VALUES (?, ?, ?, 1)", (day, kind, cost))
+        if note_rows is not None:  # None: a rollup built before price_notes existed
+            conn.execute("CREATE TABLE price_notes (day TEXT, reason TEXT, model TEXT, cost_usd REAL)")
+            conn.executemany("INSERT INTO price_notes VALUES (?, ?, ?, ?)", note_rows)
         for ws, cost, count in window_rows:
             conn.execute("INSERT INTO by_window VALUES (?, ?, ?)", (ws, cost, count))
         conn.commit()
@@ -320,6 +323,30 @@ class RunDigestEndToEndTests(unittest.TestCase):
         self.assertIn("Total spend, last 30 days: $10.0000", content)
         self.assertIn("list prices", content)
         self.assertNotIn("$30.0000", content)
+
+    def test_the_digest_says_why_its_total_stepped_up(self):
+        notes = [("2026-07-01", "priced-later", "claude-new", 100.0),
+                 ("2026-07-05", "hour-long-cache", "", 0.0),
+                 ("2026-07-05", "priced-later", "claude-new", 2.5), ("2026-07-06", "priced-later", "claude-new", 4.0),
+                 ("2026-07-06", "priced-later", "claude-other", 1.0)]
+        _make_rollup(self.db_path, window_rows=[("2026-07-07T10:00:00Z", 9.0, 4)], note_rows=notes)
+        content = idg.run_digest("3day", self.db_path, self.vault, now=_NOW,
+                                 history_path=self.history_path).read_text(encoding="utf-8")
+        self.assertIn("- Totals step up: $7.50 was first recorded at $0, before its model had a price "
+                      "(claude-new $6.50, claude-other $1.00)", content)
+        self.assertIn("- Totals step up from 2026-07-05: hour-long cache writes now count at twice", content)
+        # The monthly page covers the first day too.
+        content = idg.run_digest("monthly", self.db_path, self.vault, now=_NOW,
+                                 history_path=self.history_path).read_text(encoding="utf-8")
+        self.assertIn("$107.50 was first recorded at $0", content)
+
+    def test_no_step_up_is_mentioned_outside_its_days_or_on_an_older_rollup(self):
+        for notes in (None, [("2026-07-01", "hour-long-cache", "", 0.0), ("2026-07-01", "priced-later", "m", 1.0)]):
+            self.db_path.unlink(missing_ok=True)
+            _make_rollup(self.db_path, window_rows=[("2026-07-07T10:00:00Z", 9.0, 4)], note_rows=notes)
+            content = idg.run_digest("3day", self.db_path, self.vault, now=_NOW,
+                                     history_path=self.history_path).read_text(encoding="utf-8")
+            self.assertNotIn("step up", content)
 
     def test_missing_rollup_is_a_clean_noop(self):
         target = idg.run_digest("daily", self.tmp / "nope.db", self.vault, now=_NOW, history_path=self.history_path)
