@@ -37,8 +37,15 @@ import json
 import math
 import re
 import subprocess
+import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "harness" / "skills" / "memory" / "scripts"))
+
+import claude_call  # noqa: E402
 
 # Excerpt geometry, carried over verbatim from the corrected probe instrument.
 # The head is what a note declares itself to be, the tail is an append-only
@@ -225,21 +232,25 @@ def call_model(prompt: str, timeout: float = 120.0) -> tuple[str, float, str]:
     `--system-prompt` plus `--tools none` also took the probe from 33,631 input
     tokens to 3,813 — $0.0296 to $0.0048 a call, which is the difference between
     affordable and not at this call volume.
+
+    It runs from an empty folder with `claude_call.UNATTENDED`, so no instruction
+    file, a repo's or the operator's own, is read before the candidates.
     """
     cmd = [
         "claude", "-p",
         "--no-session-persistence",
         "--model", MODEL,
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-        "--settings", '{"disableAllHooks":true}',
+        "--settings", '{"disableAllHooks":true}', *claude_call.UNATTENDED,
         "--output-format", "json",
         "--system-prompt", "You are a precise retrieval filter. "
                            "Answer only with the requested JSON.",
         "--tools", "none",
     ]
     try:
-        proc = subprocess.run(cmd, input=prompt, capture_output=True,
-                              text=True, timeout=timeout)
+        with tempfile.TemporaryDirectory(prefix="answerhood-") as empty:
+            proc = subprocess.run(cmd, input=prompt, capture_output=True,
+                                  text=True, timeout=timeout, cwd=empty)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return "", 0.0, f"{type(exc).__name__}: {exc}"
     if proc.returncode != 0:

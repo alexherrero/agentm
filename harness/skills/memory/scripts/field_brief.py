@@ -447,7 +447,7 @@ def claude_settings() -> dict:
 def claude_argv(model: str, budget: float) -> "list[str]":
     return ["claude", "-p", "--model", model, "--no-session-persistence",
             f"--tools={','.join(ALLOWED_TOOLS)}",
-            "--settings", json.dumps(claude_settings()),
+            "--settings", json.dumps(claude_settings()), *claude_call.UNATTENDED,
             "--strict-mcp-config", "--disable-slash-commands",
             "--output-format", "stream-json", "--verbose", "--include-hook-events",
             "--max-budget-usd", str(budget)]

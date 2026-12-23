@@ -7,9 +7,22 @@ reads the full id from the reply, the only place it is stated, and `count` keeps
 a run's tally for its record: `{"claude-opus-5-6": 12}`. The daemon keeps the
 same shape in Go (`daemon/internal/enrich/usage.go`).
 
+`UNATTENDED` is the flags every such call passes, whatever else it needs. Run it
+from an empty folder too: the CLI loads the instruction files above its working
+folder. `scripts/test_unattended_calls_isolated.py` holds every caller to both.
+
 Stdlib only.
 """
 from __future__ import annotations
+
+UNATTENDED = (
+    # The user's settings stay out, and with them the operator's global
+    # `~/.claude/CLAUDE.md`, which the CLI loads whatever the folder.
+    "--setting-sources", "project,local",
+    # What the calls already ran at. Unstated, it is the CLI's own default, which
+    # can change with a release (vault task 237, decision D-O3).
+    "--effort", "medium",
+)
 
 # A reply that named no model. Counted, so a CLI that stops saying shows up.
 UNKNOWN = "unknown"

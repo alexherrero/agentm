@@ -1151,13 +1151,11 @@ def claude_argv(model: str, budget: float) -> list:
     """The shape `field_brief.py` uses, with no tools at all: the compile
     reads what it is given and answers in JSON.
 
-    `--setting-sources project,local` leaves the user's settings out, and with
-    them the operator's global `~/.claude/CLAUDE.md`: the scratch directory keeps
-    out a project's instruction files, but the CLI loads the global one from the
-    user's settings home whatever the directory."""
+    `claude_call.UNATTENDED` leaves out the operator's global `~/.claude/CLAUDE.md`,
+    which the scratch directory does not, and states the effort."""
     settings = {"disableAllHooks": True}
     return ["claude", "-p", "--model", model, "--no-session-persistence", "--tools=",
-            "--settings", json.dumps(settings), "--setting-sources", "project,local",
+            "--settings", json.dumps(settings), *claude_call.UNATTENDED,
             "--strict-mcp-config", "--disable-slash-commands",
             "--output-format", "json", "--max-budget-usd", f"{budget:.2f}"]
 

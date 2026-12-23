@@ -35,7 +35,13 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from typing import Callable, Optional
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "harness" / "skills" / "memory" / "scripts"))
+
+import claude_call  # noqa: E402
 
 MODEL = "sonnet"
 TIMEOUT_SEC = 120
@@ -93,21 +99,24 @@ def _call_claude_json(prompt: str, *, model: str = MODEL,
     MCP is stripped and hooks are disabled for the same two reasons the
     answerhood labeller gives: the servers cost roughly a minute of startup per
     call, and a live reflect hook would write into the operator's real vault from
-    a grading run — a scorer that mutates the corpus it is scoring.
+    a grading run — a scorer that mutates the corpus it is scoring. It runs from
+    an empty folder with `claude_call.UNATTENDED`, so no instruction file, a
+    repo's or the operator's own, sits in front of the judge.
     """
     cmd = [
         "claude", "-p",
         "--no-session-persistence",
         "--model", model,
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-        "--settings", '{"disableAllHooks":true}',
+        "--settings", '{"disableAllHooks":true}', *claude_call.UNATTENDED,
         "--output-format", "json",
         "--system-prompt", system,
         "--tools", "none",
     ]
     try:
-        proc = subprocess.run(cmd, input=prompt, capture_output=True,
-                              text=True, timeout=timeout)
+        with tempfile.TemporaryDirectory(prefix="completeness-grade-") as empty:
+            proc = subprocess.run(cmd, input=prompt, capture_output=True,
+                                  text=True, timeout=timeout, cwd=empty)
     except (OSError, subprocess.TimeoutExpired):
         return {}
     if proc.returncode != 0:

@@ -178,6 +178,11 @@ const hookIsolation = `{"disableAllHooks":true}`
 // before the first note was read.
 const mcpIsolation = `{"mcpServers":{}}`
 
+// effort is how hard the model thinks, stated on every call. It is what the
+// night already ran at; unstated, it is the CLI's own default, which can change
+// with a release (vault task 237, decision D-O3).
+const effort = "medium"
+
 // settingIsolation keeps the operator's own Claude Code setup out of the call:
 // the setting sources it names are the only ones loaded, and the user's is not
 // among them.
@@ -299,6 +304,7 @@ func (c *Caller) build(ctx context.Context, cwd string, input []string, output .
 		"--settings", hookIsolation,
 		// Load-bearing. See settingIsolation.
 		"--setting-sources", settingIsolation,
+		"--effort", effort,
 		// Load-bearing, and the cheapest tokens in the night. See mcpIsolation.
 		"--strict-mcp-config", "--mcp-config", mcpIsolation,
 		"--system-prompt", c.SystemPrompt,
