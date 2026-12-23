@@ -106,6 +106,7 @@ def _idea_into_inbox(vault: Path, content: str, *, title: str, slug: str, transp
     same folder. The same words already in the inbox are that card, unchanged."""
     import hashlib
     import card_shape  # same skill dir
+    import dedup_guard  # same skill dir
     import filing_engine  # same skill dir
     import inbox_review  # same skill dir
     import save  # same skill dir
@@ -117,8 +118,14 @@ def _idea_into_inbox(vault: Path, content: str, *, title: str, slug: str, transp
     words = card_shape.kebab(f"{title} {content}").split("-")
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     field_name, mtype, _note = save._resolve_vocabulary("idea")
+    fingerprint = compute_fingerprint(content)
     with vault_mutex(vault, timeout=lock_timeout):
-        dest_rel, _flags = filing_engine._settle_dest(vault, rel_dir, slug, compute_fingerprint(content),
+        # By the words, not the name: an idea with no name is named for the
+        # second it arrived, so its repeat has another one.
+        for card in sorted(folder.glob("*.md")):
+            if dedup_guard.live_content_fingerprint(card) == fingerprint:
+                return CaptureResult(success=True, path=card, slug=card.stem, deduplicated=True)
+        dest_rel, _flags = filing_engine._settle_dest(vault, rel_dir, slug, fingerprint,
                                                       words=words, digest=digest)
         target = vault / dest_rel
         if target.exists():
