@@ -277,6 +277,15 @@ class TestInstall(_Case):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.state()[0], _V2)
 
+    def test_what_the_updater_of_10_30_1_asks_of_a_release(self) -> None:
+        """agentm-update 10.30.1 runs these before it hands a release over, and is
+        on people's machines as it is: a change here strands them there."""
+        for ask in (["version"], ["update", "-h"]):
+            r = subprocess.run([self.agentmd, *ask], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state(), (None, None, None), "asking for help installed something")
+        self.assertFalse((_REPO / "scripts" / "agentm_update.py").exists(), "that file is how it tells an older release")
+
     def test_updating_again_changes_nothing(self) -> None:
         self.ok()
         before = os.stat(self.share / "releases" / _V4).st_ino
