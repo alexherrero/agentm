@@ -25,12 +25,28 @@ A model is a *key*: its id with a trailing date, `-latest` and any effort suffix
 (`-low`, `-medium`, `-high`, `-xhigh`) removed. A re-dated snapshot, or another
 effort level of a model already seen, is the same key and fires nothing. The
 first successful read of a provider seeds its list and fires nothing. A read
-that finds more than `MAX_AT_ONCE` new keys is treated as a changed source (a
-page redesign, a renamed id scheme), recorded as such, and fires nothing.
+that finds more than `MAX_AT_ONCE` new models, or that many gone, is treated as a
+changed source (a page redesign, a renamed id scheme) and recorded as such: many
+new ones fire nothing at all, many gone ones silence only the removals.
 
-State, in `<engine state>/model-releases/`: `seen.json` (every key seen, with
-its first-seen date), `releases.json` (one record per release, newest last) and
-`status.json` (whether each source could be read last time, for the doctor).
+A model that gets a new id is not a release: `gemini-4-neon` becoming
+`gemini-neon` is the same Neon. Reads are compared as models, a family and a
+version, not as ids; `versions_in` says which version an id with no number in it
+stands for. So `gemini-5-neon` is still a release, and so is any version its
+family never had, even under a name already seen.
+
+A model that leaves the list is reported too (crickets task 113): `agy` stopped
+serving one and nothing said so. A removal counts only when every source for
+that provider was read. And each *preference*, the Gemini and Claude families
+agentm's digest and crickets' reviews ask for, is checked against what `agy`
+serves now: `missing` when none of its families is served, `fallback` when only
+a later choice is.
+
+State, in `<engine state>/model-releases/`: `seen.json` (every key seen with its
+first-seen date, the lineup of models with the date each one left, and what each
+id stood for in the last read), `releases.json` (one record per
+release, newest last) and `status.json` (whether each source could be read last
+time, and the state of each preference, for the doctor and the morning note).
 
 Usage:
     python3 model_release_watch.py check [--dry-run] [--state-dir DIR] [--tasks-dir DIR]
@@ -45,6 +61,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -80,6 +97,13 @@ _EFFORT = re.compile(r"-(?:low|medium|high|xhigh)$")
 _DATED = re.compile(r"-(?:\d{8}|latest)$")
 _EFFORT_NAME = re.compile(r"\s*\((?:low|medium|high|xhigh)\)\s*$", re.IGNORECASE)
 _CLAUDE_ID = re.compile(r"`(claude-[a-z0-9]+(?:-[a-z0-9]+)*)`")
+
+# How long a removal is news: in the morning note, and in the doctor's row.
+REMOVED_NOTE_DAYS = 2
+REMOVED_DOCTOR_DAYS = 7
+TIERS_TIMEOUT = 20
+
+_VERSION = re.compile(r"\d+(?:\.\d+)*")
 
 TASK_PREFIX = "re-audit-the-harness-for-"
 
@@ -122,6 +146,67 @@ def pretty(key: str) -> str:
     return " ".join(words)
 
 
+def version_of(key: str, name: str) -> str:
+    """The version in a model's id, else in its name, else "".
+
+    `gemini-4-5-neon` and `Gemini 4.5 Neon` are both 4.5. The id goes first: a
+    name can drop its number while the id keeps it."""
+    nums: list = []
+    for part in key.split("-"):
+        if _VERSION.fullmatch(part):
+            nums.append(part)
+        elif nums:
+            break
+    return ".".join(nums) or next((w for w in name.split() if _VERSION.fullmatch(w)), "")
+
+
+def _newer(version: str) -> tuple:
+    """Sorts versions oldest first; a model with no version is its family's newest."""
+    return version == "", tuple(int(n) for n in version.split(".") if n)
+
+
+def family_of(name: str) -> str:
+    """The name with its version number dropped, for comparing models."""
+    return " ".join(w for w in name.split() if not _VERSION.fullmatch(w)).lower()
+
+
+def versions_in(live: dict, last: dict, lineup: dict, ids: dict, page: frozenset = frozenset()) -> dict:
+    """`{id: version}` for one read, "" for a model that has none.
+
+    Most ids or names carry a number. One that carries none and was in the last
+    read stands for what it stood for then, or for a higher version now listed
+    under the same name. One that is new, or back, stands for its family's newest
+    model still about, since `agy` drops the number from that one, or for what it
+    stood for before if that is newer. When that model is listed beside it under
+    another name, a new id is a model of its own.
+
+    `page` holds the ids named by the Claude page. Each source writes names its
+    own way, so a name on one never sets a model apart from an id on the other."""
+    def same(a: str, b: str) -> bool:
+        return live[a] == live[b] or ((a in page) != (b in page) and family_of(live[a]) == family_of(live[b]))
+
+    own = {k: version_of(k, n) for k, n in live.items()}
+    out = dict(own)
+    for key, name in live.items():
+        family = family_of(name)
+        if own[key]:
+            continue
+        if key in last:
+            twins = [own[k] for k in live if own[k] and same(k, key)]
+            out[key] = max([last[key][1], *twins], key=lambda v: _newer(v)[1])
+            continue
+        listed = {}
+        for k, n in live.items():
+            if own[k] and family_of(n) == family:
+                listed[own[k]] = listed.get(own[k], False) or same(k, key)
+        about = [v for v, e in lineup.get(family, {}).items() if not e.get("removed")]
+        kept = str(ids.get(key, {}).get("version") or "")
+        kept = [kept] if _VERSION.fullmatch(kept) else []
+        newest = max([*about, *listed, *kept], key=_newer, default="")
+        out[key] = newest if listed.get(newest, True) else kept[0] if kept else ""
+    return out
+
+
 def parse_agy_models(text: str) -> dict:
     """`{provider: {key: display name}}` from `agy models` output.
 
@@ -140,6 +225,74 @@ def parse_agy_models(text: str) -> dict:
         name = _EFFORT_NAME.sub("", display.strip()) or pretty(key)
         out[provider].setdefault(key, name)
     return out
+
+
+def served_names(text: str) -> list:
+    """Every id and display name `agy models` lists, effort included."""
+    return [cell.strip() for line in text.splitlines() if "\t" in line for cell in line.split("\t", 1)]
+
+
+def parse_tiers(text: str) -> list:
+    """The preferences `cross-review.sh --tiers` prints: a use, its families in
+    order of preference (comma-separated) and one effort, tab-separated."""
+    out = []
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.split("\t")]
+        families = [f.strip() for f in cells[1].split(",") if f.strip()] if len(cells) == 3 else []
+        if not families or not cells[0] or not cells[2]:
+            continue
+        host, _, tier = cells[0].rpartition(" ")
+        use = "wording reviews and prose passes" if cells[0] == "wording" else f"{tier} reviews"
+        out.append({"use": use + (" from Antigravity" if host == "antigravity" else ""),
+                    "families": families, "effort": cells[2]})
+    return out
+
+
+def _wanted(family: str, effort: str) -> str:
+    """The name asked for; a preference with no effort is one exact name."""
+    return f"{family} ({effort})" if effort else family
+
+
+def check_pin(pin: dict, served: list) -> dict:
+    """`pin` with its `state`: `ok` when its first family is served at its effort,
+    `fallback` when only a later one is (named in `using`), `missing` when none is.
+    `unserved` lists its families with nothing served, a second choice included.
+    With no effort it is one exact name or id, served as written or not."""
+    have = {family_of(n) for n in served} if pin["effort"] else set(served)
+    fits = [f for f in pin["families"] if (family_of(_wanted(f, pin["effort"])) if pin["effort"] else f) in have]
+    using = _wanted(fits[0], pin["effort"]) if fits else ""
+    state = "missing" if not fits else "ok" if fits[0] == pin["families"][0] else "fallback"
+    return {**pin, "state": state, "using": using, "unserved": [f for f in pin["families"] if f not in fits]}
+
+
+def pin_problems(checks: list) -> list:
+    """One `{"state", "line"}` per preference that is not served as asked. Uses
+    that ask for the same models share a line."""
+    grouped: dict = {}
+    for c in checks:
+        if c.get("state") in ("missing", "fallback"):
+            grouped.setdefault((c["state"], tuple(c["families"]), c["effort"], c.get("using", "")), []).append(c["use"])
+    out = []
+    for (state, families, effort, using), uses in grouped.items():
+        who = " and ".join(uses)
+        if state == "missing":
+            wanted = " or ".join(_wanted(f, effort) for f in families)
+            line = f"agy serves no {wanted}, which {who} ask for"
+        else:
+            line = f"agy serves no {_wanted(families[0], effort)}; {who} use {using} instead"
+        out.append({"state": state, "line": line})
+    return out
+
+
+def removal_line(removal: dict, checks: list) -> str:
+    """What to say about one model that left the list, and which preferences it
+    leaves without one of their families."""
+    name, version = removal["name"], removal.get("version") or ""
+    label = name if not version or version in name.split() else f"{name} (version {version})"
+    uses = [c["use"] for c in checks
+            if family_of(name) in (family_of(_EFFORT_NAME.sub("", f)) for f in c.get("unserved") or [])]
+    return (f"{label} is no longer listed (gone {removal['removed']})"
+            + (f"; asked for by {' and '.join(uses)}" if uses else ""))
 
 
 def parse_claude_overview(text: str) -> dict:
@@ -217,7 +370,40 @@ def _write_json(path: Path, data) -> None:
 def read_seen(state_dir: Path) -> dict:
     data = _read_json(Path(state_dir) / SEEN, {})
     providers = data.get("providers") if isinstance(data, dict) else None
-    return providers if isinstance(providers, dict) else {}
+    out = {}
+    for provider, have in (providers.items() if isinstance(providers, dict) else ()):
+        if isinstance(have, dict) and isinstance(have.get("models"), dict):
+            # A damaged entry still says its id was seen.
+            models = {k: e if isinstance(e, dict) else {} for k, e in have["models"].items()}
+            out[provider] = {"seeded": have.get("seeded"), "models": models, **_history(have, models)}
+    return out
+
+
+def _history(have: dict, models: dict) -> dict:
+    """The provider's `lineup`, `{family: {version: {"name", "key", "first_seen",
+    "removed"?, "quiet"?}}}`, and its `last` read, `{id: [family, version]}`.
+
+    Built from the ids when the file is from before it kept them, or is damaged."""
+    lineup, last = have.get("lineup"), have.get("last")
+    try:
+        if (all(isinstance(e["name"], str) and isinstance(e["key"], str) and (not v or _VERSION.fullmatch(v))
+                for versions in lineup.values() for v, e in versions.items())
+                and all(lineup[f][v] for f, v in last.values())):
+            return {"lineup": lineup, "last": last}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        pass
+    lineup, last = {}, {}
+    for key, entry in models.items():
+        name = str(entry.get("name") or pretty(key))
+        last[key] = [family_of(name), version_of(key, name)]
+        lineup.setdefault(last[key][0], {}).setdefault(last[key][1], {
+            "name": name, "key": key, "first_seen": entry.get("first_seen")})
+    return {"lineup": lineup, "last": last}
+
+
+def listed_count(have: dict) -> int:
+    """How many models the provider lists now, those that left not counted."""
+    return sum(not e.get("removed") for versions in have["lineup"].values() for e in versions.values())
 
 
 def read_releases(state_dir: Path) -> list:
@@ -228,6 +414,33 @@ def read_releases(state_dir: Path) -> list:
 def read_status(state_dir: Path) -> dict:
     data = _read_json(Path(state_dir) / STATUS, {})
     return data if isinstance(data, dict) else {}
+
+
+def read_pins(state_dir: Path) -> list:
+    """The preferences as last checked."""
+    pins = read_status(state_dir).get("pins")
+    checks = pins.get("checks") if isinstance(pins, dict) else None
+    return [c for c in (checks if isinstance(checks, list) else []) if isinstance(c, dict)
+            and all(isinstance(c.get(k), str) for k in ("use", "effort", "state", "using"))
+            and all(isinstance(c.get(k), list) and all(isinstance(f, str) for f in c[k]) for k in ("families", "unserved"))
+            and c["families"]]
+
+
+def recent_removals(state_dir: Path, today: date, days: int) -> list:
+    """`{"provider", "key", "name", "version", "removed"}` for each model that left
+    the list in the last `days` days, today included."""
+    out = []
+    for provider, have in read_seen(state_dir).items():
+        for versions in have["lineup"].values():
+            for version, entry in versions.items():
+                try:
+                    age = (today - date.fromisoformat(entry.get("removed") or "")).days
+                except (ValueError, TypeError):
+                    continue
+                if 0 <= age < days and not entry.get("quiet"):
+                    out.append({"provider": provider, "key": entry["key"], "name": entry["name"],
+                                "version": version, "removed": entry["removed"]})
+    return sorted(out, key=lambda r: (r["removed"], r["key"]))
 
 
 # ── reading the two sources (injectable) ─────────────────────────────────────
@@ -247,14 +460,19 @@ def run_agy_models() -> str:
 
 
 def read_sources(fetch: Callable = fetch_text, agy: Callable = run_agy_models) -> dict:
-    """`{provider: {"models": {key: name}, "page": {...}|None, "error": str}}`.
+    """`{provider: {"models": {key: name}, "ok", "error", "complete"}, "served": [name]|None}`.
 
-    Never raises: a source that cannot be read leaves `error` set."""
-    result = {p: {"models": {}, "error": "", "ok": False} for p in PROVIDERS}
+    `complete` is whether every source for that provider was read, so a model
+    absent from `models` has really left. `served` is every name `agy` lists,
+    None when it could not be read. Never raises: a source that cannot be read
+    leaves `error` set."""
+    result: dict = {p: {"models": {}, "error": "", "ok": False, "complete": False} for p in PROVIDERS}
+    result["served"] = None
     agy_models: dict = {p: {} for p in PROVIDERS}
     agy_error = ""
     try:
-        agy_models = parse_agy_models(agy())
+        listing = agy()
+        agy_models = parse_agy_models(listing)
         if not agy_models["gemini"]:
             agy_error = "agy models listed no gemini model"
     except FileNotFoundError:
@@ -262,8 +480,10 @@ def read_sources(fetch: Callable = fetch_text, agy: Callable = run_agy_models) -
     except Exception as exc:  # noqa: BLE001 — a source that will not read is data
         agy_error = f"agy models failed: {exc}"
     result["gemini"]["models"] = dict(agy_models["gemini"])
-    result["gemini"]["ok"] = not agy_error
+    result["gemini"]["ok"] = result["gemini"]["complete"] = not agy_error
     result["gemini"]["error"] = agy_error
+    if not agy_error:
+        result["served"] = served_names(listing)
 
     page: dict = {}
     page_error = ""
@@ -277,9 +497,73 @@ def read_sources(fetch: Callable = fetch_text, agy: Callable = run_agy_models) -
     claude = dict(agy_models["claude"])
     claude.update(page)
     result["claude"]["models"] = claude
+    result["claude"]["page"] = frozenset(page)
     result["claude"]["ok"] = bool(page)
+    result["claude"]["complete"] = bool(page) and not agy_error
     result["claude"]["error"] = page_error
     return result
+
+
+def _crickets_plugins():
+    """agentm's scripts/crickets_plugins.py, the one lookup of an installed
+    crickets plugin, loaded by path once (as the doctor and the console do)."""
+    import importlib.util  # noqa: PLC0415
+    module = sys.modules.get("agentm_crickets_plugins")
+    if module is None:
+        path = _HERE.parents[3] / "scripts" / "crickets_plugins.py"
+        spec = importlib.util.spec_from_file_location("agentm_crickets_plugins", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules["agentm_crickets_plugins"] = module
+    return module
+
+
+def _bash() -> str:
+    """The bash to run a plugin's script with. On Windows a plain `bash` finds
+    System32's, which starts WSL and cannot read the path; Git's own is used."""
+    git = shutil.which("git") if os.name == "nt" else None
+    if git:
+        for root in Path(git).parents:
+            if (root / "bin" / "bash.exe").is_file():
+                return str(root / "bin" / "bash.exe")
+    return "bash"
+
+
+def read_preferences() -> tuple:
+    """`(pins, note)`: the model families agentm and crickets ask for.
+
+    agentm's come from the digest's own list, or the one model its config names;
+    crickets' from the installed code-review plugin's `cross-review.sh --tiers`.
+    A plugin that is absent, or too old to print them, is a note: its
+    preferences go unchecked."""
+    pins, notes = [], []
+    try:
+        import lesson_compile  # noqa: PLC0415
+        named = lesson_compile.Settings.from_config(lesson_compile.load_config()).flash_model
+        if named:
+            # Asked for exactly as written, so a rename is enough to stop the digests.
+            pins.append({"use": "the nightly Antigravity digests (`lesson_compile.flash_model`)", "effort": "",
+                         "families": [named]})
+        else:
+            pins.append({"use": "the nightly Antigravity digests", "effort": "Medium",
+                         "families": [f"Gemini {f}" for f in lesson_compile.AGY_DIGEST_FAMILIES]})
+    except Exception as exc:  # noqa: BLE001 — an unread preference is data
+        notes.append(f"the digest's families did not read: {exc}")
+    try:
+        script = _crickets_plugins().find("code-review", "scripts/cross-review.sh")
+        if script is None:
+            notes.append("the code-review plugin is not installed, so its tiers are not checked")
+        else:
+            res = subprocess.run([_bash(), str(script), "--tiers"], stdin=subprocess.DEVNULL, capture_output=True,
+                                 text=True, timeout=TIERS_TIMEOUT, check=False)
+            tiers = parse_tiers(res.stdout) if res.returncode == 0 else []
+            if not tiers:
+                notes.append("the installed code-review plugin does not print its tiers, so they are not checked "
+                             "(code-review 2.6.0 does)")
+            pins.extend(tiers)
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"the code-review plugin's tiers did not read: {exc}")
+    return pins, "; ".join(notes)
 
 
 # ── the staged task ──────────────────────────────────────────────────────────
@@ -483,20 +767,67 @@ def open_reminders(state_dir: Path, tasks_dir: Optional[Path], today: date) -> l
 
 # ── the check ────────────────────────────────────────────────────────────────
 
+def note_read(have: dict, live: dict, today: date, *, complete: bool, page: frozenset = frozenset()) -> tuple:
+    """Record one read in `have`; return `(new ids, gone)`, one per model, where
+    `gone` pairs the lineup's own entry for each model that left with its version.
+
+    A model is new when its family never had that version, and gone when a
+    `complete` read lists no id for it."""
+    lineup, last = have.setdefault("lineup", {}), dict(have.get("last") or {})
+    versions = versions_in(live, last, lineup, have["models"], page)
+    now = {key: [family_of(name), versions[key]] for key, name in live.items()}
+
+    # An id already listed whose name changed around the same version is the
+    # same model under a new label.
+    for key, (family, version) in now.items():
+        was = last.get(key)
+        if was and was[1] == version and was not in now.values() and version not in lineup.get(family, {}):
+            lineup.setdefault(family, {})[version] = lineup[was[0]].pop(version)
+            last = {k: now[key] if v == was else v for k, v in last.items()}
+
+    fresh = {}
+    for key in sorted(live, key=lambda k: (bool(version_of(k, live[k])), k)):      # an id with a number names the model
+        family, version = now[key]
+        if version not in lineup.setdefault(family, {}) or (family, version) in fresh:
+            fresh[family, version] = key
+        entry = lineup[family].setdefault(version, {"first_seen": today.isoformat()})
+        entry.update(name=live[key], key=key)
+        entry.pop("removed", None)
+        entry.pop("quiet", None)
+    for key in model_bumped(set(have["models"]), set(live)):
+        have["models"][key] = {"name": live[key], "first_seen": today.isoformat()}
+    for key in live:
+        have["models"][key]["version"] = versions[key]
+    have["last"] = now if complete else {**last, **now}      # an id not read still stands for what it did
+
+    gone = []
+    for family, version, entry in [(f, v, e) for f, vs in lineup.items() for v, e in vs.items()] if complete else ():
+        if [family, version] in now.values() or entry.get("removed"):
+            continue
+        entry["removed"] = today.isoformat()
+        if not version and (entry["name"] in live.values() or now.get(entry["key"], [""])[0] == family):
+            entry["quiet"] = True       # its name, or its id in the same family, is still listed with a number
+        else:
+            gone.append((entry, version))
+    return sorted(fresh.values()), gone
+
+
 def run_check(*, now: Optional[datetime] = None, state_dir: Optional[Path] = None,
               tasks_dir: Optional[Path] = None, dry_run: bool = False,
-              fetch: Callable = fetch_text, agy: Callable = run_agy_models) -> dict:
+              fetch: Callable = fetch_text, agy: Callable = run_agy_models,
+              preferences: Callable = read_preferences) -> dict:
     """One daily pass. Returns a report; writes state unless `dry_run`.
 
-    `{"seeded": [provider], "new": [release], "source_change": [provider],
-      "status": {provider: {"ok", "error"}}}`."""
+    `{"seeded": [provider], "new": [release], "removed": [removal],
+      "source_change": [provider], "status": {provider: {"ok", "error"},
+      "pins": {"ok", "error", "checks"}}}`."""
     now = now or datetime.now(timezone.utc)
     today = now.astimezone().date() if now.tzinfo else now.date()
     state_dir = Path(state_dir) if state_dir else default_state_dir()
     sources = read_sources(fetch, agy)
     seen = read_seen(state_dir)
     releases = read_releases(state_dir)
-    report: dict = {"seeded": [], "new": [], "source_change": [], "status": {}}
+    report: dict = {"seeded": [], "new": [], "removed": [], "source_change": [], "status": {}}
 
     for provider in PROVIDERS:
         src = sources[provider]
@@ -507,19 +838,24 @@ def run_check(*, now: Optional[datetime] = None, state_dir: Optional[Path] = Non
             # Only a full read seeds: a Claude read with the page down would
             # seed a partial list, and the page's models would fire as new later.
             if src["ok"] and models:
-                seen[provider] = {"seeded": today.isoformat(), "models": {
-                    k: {"name": n, "first_seen": today.isoformat()} for k, n in models.items()}}
+                seen[provider] = have = {"seeded": today.isoformat(), "models": {}}
+                note_read(have, models, today, complete=False, page=src.get("page", frozenset()))
                 report["seeded"].append(provider)
             continue
-        new = model_bumped(set(have["models"]), set(models))
-        if not new:
-            continue
-        for key in new:
-            have["models"][key] = {"name": models[key], "first_seen": today.isoformat()}
-        if len(new) > MAX_AT_ONCE:
+        new, gone = note_read(have, models, today, complete=src["complete"], page=src.get("page", frozenset()))
+        if max(len(new), len(gone)) > MAX_AT_ONCE:
+            # A changed source. What it added and dropped stays recorded, so none
+            # of it is announced tomorrow either. Few new models among many gone
+            # still fire: those are named.
+            for entry, _ in gone:
+                entry["quiet"] = True
+            what = f"{len(new)} new models" if len(new) > MAX_AT_ONCE else f"{len(gone)} models gone"
             report["source_change"].append(provider)
-            report["status"][provider]["error"] = (
-                f"{len(new)} new models at once; treated as a changed source, nothing fired")
+            report["status"][provider]["error"] = f"{what} at once; treated as a changed source, nothing fired for them"
+            gone, new = [], [] if len(new) > MAX_AT_ONCE else new
+        report["removed"].extend({"provider": provider, "key": e["key"], "name": e["name"], "removed": e["removed"],
+                                  "version": version} for e, version in gone)
+        if not new:
             continue
         rel = {
             "id": f"{today.isoformat()}-{provider}-{new[0]}",
@@ -533,6 +869,15 @@ def run_check(*, now: Optional[datetime] = None, state_dir: Optional[Path] = Non
         }
         releases.append(rel)
         report["new"].append(rel)
+
+    if sources["served"] is None:
+        # Nothing to check against: keep what the last good read found.
+        checks, note = read_pins(state_dir), "not checked: " + sources["gemini"]["error"]
+    else:
+        pins, note = preferences()
+        checks = [check_pin(p, sources["served"]) for p in pins]
+    report["status"]["pins"] = {"ok": not any(c.get("state") == "missing" for c in checks), "error": note,
+                                "checks": checks}
 
     if dry_run:
         return report
@@ -589,14 +934,22 @@ def _main(argv: Optional[list] = None) -> int:
         print(f"model-release-watch: the state could not be written: {exc}", file=sys.stderr)
         return 1
     for provider, st in report["status"].items():
-        if not st.get("ok", True):
+        if provider != "pins" and not st.get("ok", True):
             print(f"model-release-watch: {provider}: {st.get('error')}", file=sys.stderr)
     for provider in report["seeded"]:
         print(f"model-release-watch: seeded {provider}; nothing fires on a first run")
     for rel in report["new"]:
         print(f"model-release-watch: {rel['name']} first seen {rel['first_seen']}; "
               f"audit due {rel['due']}; task {rel.get('task_dir') or '(not staged)'}")
-    print(json.dumps({"total_cost_usd": 0.0, "new": len(report["new"]), "seeded": report["seeded"]}))
+    pins = report["status"]["pins"]
+    for removal in report["removed"]:
+        print(f"model-release-watch: {removal_line(removal, pins['checks'])}")
+    for problem in pin_problems(pins["checks"]):
+        print(f"model-release-watch: {problem['state']}: {problem['line']}")
+    if pins["error"]:
+        print(f"model-release-watch: preferences: {pins['error']}")
+    print(json.dumps({"total_cost_usd": 0.0, "new": len(report["new"]), "removed": len(report["removed"]),
+                      "seeded": report["seeded"]}))
     return 0
 
 
