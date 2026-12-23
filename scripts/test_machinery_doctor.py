@@ -1341,6 +1341,57 @@ class ModelReleaseWatchRow(unittest.TestCase):
                     self.assertIn("Gemini Old is no longer listed", row.detail)
                     self.assertEqual("agy serves no Gemini Helium (High)" in row.detail, want == "WARN")
 
+    def lacks(self, d, *behind, needs=None, error=""):
+        """What the check found about Claude releases (task 244)."""
+        status = json.loads((d / "status.json").read_text(encoding="utf-8"))
+        status["claude_code"] = {"ok": not error, "error": error,
+                                 "needs": needs or {}, "behind": [{"what": w, "line": l} for w, l in behind]}
+        (d / "status.json").write_text(json.dumps(status), encoding="utf-8")
+
+    def test_a_new_model_with_no_table_row_is_a_warn_and_an_old_claude_is_the_other_rows(self):
+        d = self.state(claude={})
+        self.lacks(d, ("price", "X has no price"), ("routing", "X has no routing row"), ("claude", "X needs claude 9"))
+        row = md.check_model_release_watch(state_dir=d, now=self.NOW)
+        self.assertEqual((row.status, row.detail), ("WARN", "X has no price; X has no routing row"))
+        self.lacks(d, ("claude", "X needs claude 9"))
+        self.assertEqual(md.check_model_release_watch(state_dir=d, now=self.NOW).status, "OK")
+
+    def test_a_table_that_did_not_read_is_unverified_and_named_beside_a_warn(self):
+        d = self.state(claude={})
+        for behind, want in (((), "UNVERIFIED"), ((("routing", "X has no routing row"),), "WARN")):
+            self.lacks(d, *behind, error="pricing.py did not load")
+            row = md.check_model_release_watch(state_dir=d, now=self.NOW)
+            self.assertEqual(row.status, want)
+            self.assertIn("pricing.py did not load", row.detail)
+
+    NEEDS = {"claude-opus-5-6": "2.1.354", "claude-sonnet-5-6": "2.1.354", "claude-fable-5-2": "2.1.99"}
+
+    def runner_row(self, d, installed, why=""):
+        return md.check_runner_claude_version(state_dir=d, claude=lambda: (installed, why))
+
+    def test_the_runners_claude_is_compared_with_the_newest_models_need(self):
+        d = self.state(claude={})
+        self.lacks(d, needs=self.NEEDS)
+        row = self.runner_row(d, "2.1.339")
+        self.assertEqual(row.status, "WARN")
+        self.assertIn("claude 2.1.339; Claude Opus 5.6 and Claude Sonnet 5.6 need 2.1.354 or later", row.detail)
+        for new_enough in ("2.1.354", "2.1.1000", "2.2.0"):
+            self.assertEqual(self.runner_row(d, new_enough).status, "OK")
+
+    def test_a_version_that_cannot_be_read_on_either_side_is_unverified(self):
+        d = self.state(claude={})
+        row = self.runner_row(d, "2.1.339")
+        self.assertEqual(row.status, "UNVERIFIED")
+        self.assertIn("has not been read", row.detail)
+        self.lacks(d, needs=self.NEEDS)
+        row = self.runner_row(d, "", "no `claude` on the runner's PATH")
+        self.assertEqual((row.status, row.detail), ("UNVERIFIED", "no `claude` on the runner's PATH"))
+        for damaged in ("x", {"needs": ["x"], "behind": 7}, {"needs": {"a": "new"}, "behind": [{"what": 1}]}):
+            with self.subTest(damaged=damaged):
+                (d / "status.json").write_text(json.dumps({"claude_code": damaged}), encoding="utf-8")
+                self.assertEqual(self.runner_row(d, "2.1.339").status, "UNVERIFIED")
+                self.assertIn(md.check_model_release_watch(state_dir=d, now=self.NOW).status, ("OK", "UNVERIFIED"))
+
     def test_damaged_state_is_a_row_and_never_raises(self):
         for seen, pins in ((None, "x"), ({}, {"checks": [{"families": ["A"]}]}), ({"removed": 7}, {"checks": "x"})):
             with self.subTest(seen=seen, pins=pins):
@@ -1371,7 +1422,7 @@ class ModelReleaseWatchRow(unittest.TestCase):
 
     def test_the_rows_are_in_the_inventory_and_the_job_is_listed_as_shipped(self):
         names = [c.name for c in md.run_inventory()]
-        for n in ("memory-reached-model", "cross-review-fallback-rate", "model-release-watch"):
+        for n in ("memory-reached-model", "cross-review-fallback-rate", "model-release-watch", "runner-claude-version"):
             self.assertIn(n, names)
         self.assertIn("model-release-watch", md.job_names(md.repo_root()))
 
