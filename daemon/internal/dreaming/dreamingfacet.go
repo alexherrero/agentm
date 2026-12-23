@@ -19,7 +19,9 @@ import (
 // was deleted and the manifest that recorded it, what was consolidated, what
 // retention removed, what `sequence` numbered, and every file that moved by
 // hand while the run was working. It is written from what the pass actually
-// did, not from what it planned: a line here is a file that changed.
+// did, not from what it planned: a line here is a file that changed. One
+// section is not an act and is counted apart: the cards recall may have missed
+// (task 215).
 //
 // It is one page, `diagnostics/dreaming/latest_night.md`, rewritten on a night
 // that did something: that night in full, then one line for each earlier
@@ -58,7 +60,9 @@ type FacetPlan struct {
 	Intents []Intent `json:"-"`
 	Rel     string   `json:"rel,omitempty"`
 	Acts    int      `json:"acts"`
-	Skipped string   `json:"skipped,omitempty"`
+	// RecallMissed is how many cards the page lists as possible recall misses.
+	RecallMissed int    `json:"recall_missed,omitempty"`
+	Skipped      string `json:"skipped,omitempty"`
 	// History is `history.jsonl` as it reads once this night's row is in it;
 	// nil when the page did not change. It is written beside the page, outside
 	// the journal: the journal keeps a before and an after of every file it
@@ -70,16 +74,19 @@ type FacetPlan struct {
 
 // PlanDreamingFacet renders the night's log from what this pass did.
 //
-// Nothing to say is nothing written: a night that moved nothing leaves the
-// page as the last night that did, and adds no row.
+// Nothing to say is nothing written: a night that moved nothing and has no
+// possible recall miss leaves the page as the last night that did, and adds no
+// row.
 func PlanDreamingFacet(root string, _ *rules.Rules, rep *Report, now time.Time) FacetPlan {
 	var plan FacetPlan
 	if rep == nil {
 		return plan
 	}
 	sections, acts := renderNightSections(rep)
-	plan.Acts = acts
-	if acts == 0 {
+	misses, missed := renderRecallMisses(rep.RecallMisses)
+	sections += misses
+	plan.Acts, plan.RecallMissed = acts, missed
+	if acts == 0 && missed == 0 {
 		return plan
 	}
 	day := now.UTC().Format("2006-01-02")
@@ -89,6 +96,11 @@ func PlanDreamingFacet(root string, _ *rules.Rules, rep *Report, now time.Time) 
 	plan.HistoryRel = NightLogDir + "/" + NightLogHistory
 
 	rows := readNightHistory(filepath.Join(dir, NightLogHistory))
+	if acts == 0 && actsOn(rows, day) > 0 {
+		// A later pass that moved nothing reads the same misses. The page holds
+		// what the first pass moved, and them; it stays.
+		return plan
+	}
 	body := renderNightPage(day, sections, earlierNights(rows, day))
 
 	cur, readErr := os.ReadFile(abs)
@@ -96,19 +108,43 @@ func PlanDreamingFacet(root string, _ *rules.Rules, rep *Report, now time.Time) 
 		return plan
 	}
 	intent := Intent{Job: JobFacet, Rel: plan.Rel, After: []byte(body),
-		Summary: fmt.Sprintf("the night's own record of %d act(s)", acts),
+		Summary: "the night's own record of " + nightCounts(acts, missed),
 		Meta:    map[string]string{"from": "", "to": "written", "reason": "the night's log"}}
 	if readErr == nil {
 		// A creation is an intent with no `before`; the journal derives it.
 		intent.Before = cur
 	}
 	plan.Intents = append(plan.Intents, intent)
-	plan.History = withNightRow(rows, map[string]any{
+	row := map[string]any{
 		"date": day, "report": NightLogReport, "acts": acts,
 		"at":   now.UTC().Format("2006-01-02T15:04:05Z"),
 		"body": nightTitle(day) + sections,
-	})
+	}
+	if missed > 0 {
+		row["recall_missed"] = missed
+	}
+	plan.History = withNightRow(rows, row)
 	return plan
+}
+
+// nightCounts is a night in a few words.
+func nightCounts(acts, missed int) string {
+	s := fmt.Sprintf("%d act(s)", acts)
+	if missed > 0 {
+		s += fmt.Sprintf(", %d possible recall miss(es)", missed)
+	}
+	return s
+}
+
+// actsOn is how many acts the history records for a day.
+func actsOn(rows []map[string]any, day string) int {
+	for _, r := range rows {
+		if r["date"] == day && r["report"] == NightLogReport {
+			acts, _ := r["acts"].(float64)
+			return int(acts)
+		}
+	}
+	return 0
 }
 
 // WriteNightHistory writes the history a plan carries, through a temporary
@@ -216,7 +252,8 @@ func earlierNights(rows []map[string]any, day string) []string {
 			continue
 		}
 		acts, _ := r["acts"].(float64)
-		out = append(out, fmt.Sprintf("%s — %.0f act(s)", date, acts))
+		missed, _ := r["recall_missed"].(float64)
+		out = append(out, date+" — "+nightCounts(int(acts), int(missed)))
 	}
 	return out
 }
