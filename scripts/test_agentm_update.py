@@ -490,6 +490,140 @@ class TestRollback(_Case):
         self.refused("--rollback", saying="no earlier release")
 
 
+class TestAReleaseThatUpdatesItself(_Case):
+    """A release with no Python updater: its own agentmd is run to install it. The
+    stand-in here says how it was called, and whether the update lock was free."""
+
+    LOCKED = ("import fcntl, sys\ntry: fcntl.flock(open(sys.argv[1], 'w'), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+              "except OSError: print('held')\nelse: print('free')")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("--version", _V1)
+        d, top = self.site / "download" / f"v{_V2}", f"agentm-{_V2}"
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            with tarfile.open(d / _NAMES[_V2]) as tar:
+                tar.extractall(tmp)
+            (Path(tmp) / top / "scripts" / "agentm_update.py").unlink()
+            with tarfile.open(d / _NAMES[_V2], "w:gz") as tar:
+                tar.add(Path(tmp) / top, arcname=top)
+        build_release.add_checksum(d, d / _NAMES[_V2])
+        self.agentmd(f"""[ "$1" = update ] || {{ echo 'agentmd v{_V2}'; exit 0; }}
+[ "$2" != -h ] || exit 0
+{{ echo "$@"; echo "home=${{AGENTM_HOME:-unset}} $HOME"; "{sys.executable}" -c "{self.LOCKED}" "{self.share}/.update.lock"
+[ "$2" != --from ] || ls "$(dirname "$3")"; }} >> "{self.calls}"
+[ -z "${{SWITCHES:-}}" ] || ln -sfn "releases/$SWITCHES" "{self.share}/current"
+[ -z "${{KILLED:-}}" ] || kill -9 $$
+exit "${{ENDS:-0}}"
+""")
+
+    def agentmd(self, body: str) -> None:
+        d, name = self.site / "download" / f"v{_V2}", f"agentm-{_V2}-{au.host_target()}"
+        with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
+            for b in au.BINARIES:
+                data = ("#!/bin/sh\n" + body).encode()
+                info = tarfile.TarInfo(f"{name}/{b}")
+                info.size, info.mode = len(data), 0o755
+                tar.addfile(info, io.BytesIO(data))
+        build_release.add_checksum(d, d / f"{name}.tar.gz")
+
+    def keep(self) -> None:
+        """The new release as its own updater leaves it: kept, and the one before."""
+        d, kept = self.site / "download" / f"v{_V2}", self.share / "releases" / _V2
+        au.extract(d / _NAMES[_V2], kept, f"agentm-{_V2}")
+        au.extract(d / f"agentm-{_V2}-{au.host_target()}.tar.gz", kept / "bin", f"agentm-{_V2}-{au.host_target()}")
+        au.point(self.share / "previous", _V2)
+
+    def test_a_download_is_handed_over_whole(self) -> None:
+        os.environ["AGENTM_HOME"] = "/nowhere"
+        del os.environ["HOME"]  # agentmd does not look any further for it
+        folder = self.root / "my notes"
+        self.ok("--version", _V2, "--memory-folder", str(folder))
+        called, home, lock, *beside = self.calls.read_text().splitlines()
+        self.assertRegex(called, rf"^update --from \S+/{_NAMES[_V2]} --memory-folder {folder}$")
+        self.assertEqual((home, lock), (f"home=unset {self.home}", "free"))
+        self.assertLessEqual({"SHA256SUMS.txt", _NAMES[_V2], f"agentm-{_V2}-{au.host_target()}.tar.gz"}, set(beside))
+        self.assertEqual(self.state(), (_V1, None, f"agentmd v{_V1}"), "the switch is the new updater's")
+        self.assertEqual(list(self.share.glob(".download-*")), [])
+
+    def test_a_file_already_downloaded_is_handed_over(self) -> None:
+        package = self.site / "download" / f"v{_V2}" / _NAMES[_V2]
+        self.ok("--from", str(package))
+        self.assertEqual(self.calls.read_text().splitlines()[0], f"update --from {package}")
+
+    def test_how_it_ended_is_how_this_ends(self) -> None:
+        for code in ("1", "3"):
+            os.environ["ENDS"] = code
+            self.assertEqual(self.run_it("--version", _V2)[0], int(code))
+
+    def test_one_stopped_by_a_signal_says_so_and_whether_it_had_switched(self) -> None:
+        os.environ["KILLED"] = "1"
+        self.refused("--version", _V2, saying="updater was stopped by signal 9")
+        os.environ["SWITCHES"] = _V2
+        rc, _, err = self.run_it("--version", _V2)
+        self.assertEqual(rc, 3, err)
+        self.assertIn("not finished: the new release's updater was stopped by signal 9", err)
+
+    def test_a_download_that_does_not_match_is_not_run(self) -> None:
+        for name in (_NAMES[_V2], f"agentm-{_V2}-{au.host_target()}.tar.gz"):
+            f = self.site / "download" / f"v{_V2}" / name
+            good = f.read_bytes()
+            f.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
+            self.refused("--version", _V2, saying=f"{name} does not match its checksum")
+            f.write_bytes(good)
+        self.assertFalse(self.calls.exists(), "it ran an agentmd it had not checked")
+
+    def test_one_that_does_not_start_changes_nothing(self) -> None:
+        self.agentmd("")
+        d, name = self.site / "download" / f"v{_V2}", f"agentm-{_V2}-{au.host_target()}"
+        with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
+            info = tarfile.TarInfo(f"{name}/agentmd")
+            info.size, info.mode = 4, 0o755
+            tar.addfile(info, io.BytesIO(b"\x7fELF"))
+        build_release.add_checksum(d, d / f"{name}.tar.gz")
+        self.refused("--version", _V2, saying=f"health check of {_V2} failed: bin/agentmd version said")
+
+    def test_going_back_to_one_that_is_kept(self) -> None:
+        self.keep()
+        shutil.rmtree(self.site / "download")
+        self.ok("--rollback")
+        self.ok("--version", _V2)
+        self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith("update")],
+                         ["update --rollback", f"update --version {_V2}"])
+
+    def test_a_kept_one_that_does_not_work_is_refused_or_downloaded_again(self) -> None:
+        self.keep()
+        agentmd = self.share / "releases" / _V2 / "bin" / "agentmd"
+        older = "#!/bin/sh\n[ \"$1\" = version ] || exit 2\necho 'agentmd v%s'\n" % _V2
+        for damage in ("", "#!/bin/sh\nkill -9 $$\n", "#!/bin/sh\necho 'agentmd v9.9.9'\n", older, None):
+            with self.subTest(damage=damage):
+                self.calls.unlink(missing_ok=True)
+                agentmd.unlink() if damage is None else agentmd.write_text(damage)
+                self.refused("--rollback", saying=f"health check of {_V2} failed")
+                self.ok("--version", _V2)
+                self.assertRegex(self.calls.read_text(), "^update --from ")
+
+    def test_a_sound_copy_is_used_when_the_newest_is_damaged(self) -> None:
+        self.keep()
+        other = self.share / "releases" / f"{_V2}-0123abcd"
+        shutil.copytree(self.share / "releases" / _V2, other)
+        (other / "bin" / "agentmd").write_text("")
+        os.utime(self.share / "releases" / _V2, (1, 1))
+        self.ok("--version", _V2)
+        self.assertRegex(self.calls.read_text(), f"^update --version {_V2}\n")
+
+    def test_a_release_that_ships_the_updater_under_another_spelling_is_not_handed_over(self) -> None:
+        d = self.site / "download" / f"v{_V3}"
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            with tarfile.open(d / _NAMES[_V3]) as tar:
+                tar.extractall(tmp)
+            with tarfile.open(d / _NAMES[_V3], "w:gz") as tar:
+                tar.add(Path(tmp) / f"agentm-{_V3}", arcname=f"./agentm-{_V3}")
+        build_release.add_checksum(d, d / _NAMES[_V3])
+        self.ok("--version", _V3)
+        self.assertEqual(self.state()[0], _V3)
+
+
 _CLAUDE = r'''
 echo "claude $*" >> "$CALLS"
 S="$HOME/.claude-plugins"

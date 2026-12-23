@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.30.1] - 2026-12-23
+
+A small release that prepares `agentm-update` for the next one, whose hooks, settings and updater run without Python.
+
+### Added
+
+- **`agentm-update` can install a release that brings its own updater.** It checks both downloads against their checksums, as before, then runs that release's `agentmd update` to finish. Going back to such a release with `--rollback` or `--version` works the same way.
+
+Update to 10.30.1 before the next release. The `agentm-update` in 10.30.0 and earlier refuses that one and changes nothing. If you skipped this release, run `agentm-update --version 10.30.1` first, or run the install one-liner again.
+
 ## [10.30.0] - 2026-12-22
 
 Updating a memory card no longer loses part of it, and the text agentm gives a model matches what the code does. The local checks finish in a fraction of the time.
