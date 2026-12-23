@@ -31,6 +31,7 @@ sys.path.insert(0, str(_SCRIPTS))
 import deep_search  # noqa: E402
 import recall  # noqa: E402
 import recall_exclusion  # noqa: E402
+import session_binding  # noqa: E402
 from recall_exclusion import Exclusion  # noqa: E402
 
 PROMPT_HOOK = _REPO / "harness/hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh"
@@ -509,6 +510,60 @@ class DeepSearch(_Hooks):
 
     def test_search_defaults_to_no_rule(self):
         self.assertEqual(len(deep_search.search(self.memory, self.vault, "zoning floodplain")["archived"]), 2)
+
+
+class KeptApartForAJob(unittest.TestCase):
+    """The two rules as a scheduled job reads them, on the table the Go side
+    answers too (`projectbind.ReadKeptApart`)."""
+
+    TABLE = json.loads((_REPO / "daemon/internal/projectbind/testdata/kept_apart.json").read_text(encoding="utf-8"))
+
+    def kept(self, file=None, text=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.vault = vault = Path(tmp.name).resolve() / "Vault"
+        (vault / ".obsidian").mkdir(parents=True)
+        for rel, body in {**self.TABLE["files"], **({file: text} if file else {})}.items():
+            path = vault / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        return recall_exclusion.kept_apart(vault / "agent")
+
+    def test_the_shared_table(self):
+        kept = self.kept()
+        for case in self.TABLE["hidden_from"]:
+            with self.subTest(case["why"]):
+                self.assertEqual(kept.hidden_from(case["project"]), Exclusion(slugs=tuple(case["hidden"])))
+        for project, ruled in self.TABLE["ruled"].items():
+            with self.subTest(project=project):
+                self.assertIs(kept.ruled(project), ruled)
+
+    def test_an_unreadable_rule_is_a_problem_for_every_project(self):
+        for case in self.TABLE["unreadable"]:
+            with self.subTest(case["why"]):
+                self.assertTrue(self.kept(case["file"], case["text"]).hidden_from("other").problem)
+
+    def test_a_rule_claims_a_session_in_its_projects_vault_folder(self):
+        # `session_binding` knows a project by its code alone, so a session in
+        # the project's own vault folder belonged to nobody (task 240).
+        kept = self.kept()
+        for where, project in (("projects/sealed-work", "sealed"), ("projects/sealed-work/docs/deep", "sealed"),
+                               ("projects/clean", "clean"), ("projects/other", None),
+                               ("projects/completed/port", None), ("agent", None)):
+            with self.subTest(where):
+                directory = self.vault / where
+                directory.mkdir(parents=True, exist_ok=True)
+                self.assertEqual(recall_exclusion.ruled_project(self.vault, kept, (directory,)), project)
+        for folder, project in (("projects/sealed-work", "sealed"), ("projects/clean/.claude/worktrees/x", "clean"),
+                                ("projects/other", None), ("projects/cleaner", None)):
+            with self.subTest(folder=folder):
+                name = session_binding.host_folder_name(str(self.vault / folder))
+                self.assertEqual(recall_exclusion.ruled_project(self.vault, kept, folder=name), project)
+
+    def test_no_vault_and_no_rule_hide_nothing(self):
+        self.assertEqual(recall_exclusion.kept_apart(None).hidden_from(""), recall_exclusion.NONE)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(recall_exclusion.kept_apart(d).hidden_from(""), recall_exclusion.NONE)
 
 
 if __name__ == "__main__":
