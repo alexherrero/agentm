@@ -162,9 +162,16 @@ identical.
    fresh `pull_request` events and produces new run IDs, which is the reliable
    fix. Note it also **clears auto-merge**, so re-arm with `gh pr merge --auto`
    afterwards.
-3. Re-run `ci-all` **last**, never alongside the OS workflows. It polls
-   `tests-linux`/`tests-mac`/`tests-windows` and requires `success` from each, so
-   starting it while they are queued makes it fail waiting on its own inputs.
+3. Re-run `ci-all` **last**. It requires `success` from every gated workflow,
+   so one that still shows its old failure fails it again at once. It waits up
+   to 90 minutes for one that is queued or running.
+
+`ci-all` runs `scripts/ci_aggregate.py`, which asks for every gated workflow in
+one request a minute. It waits out an outage and GitHub's hourly request limit, so
+a refused request in its log is not a failure. It fails when a workflow did not
+pass, when one is unfinished after 90 minutes, or when GitHub keeps refusing for a
+reason waiting can't mend, such as a bad token.
+The `FAIL:` line in its log says which.
 
 **Reading the aftermath.** GitHub keeps orphaned runs in the commit's history,
 so the PR page shows old red beside new green. Trust `gh pr checks` and

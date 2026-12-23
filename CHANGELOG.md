@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The vault lock leaves no empty folder behind.** Each vault path that took a lock left one empty folder in `~/.cache/agentm/locks` for good, and every scratch vault a test makes is a new path; one machine had collected 188,000. Releasing the lock now removes the folder too, and a waiter that finds it gone makes it again. Folders left by earlier versions stay until you remove them.
+- **A good pull request no longer fails because GitHub was busy.** The `aggregate` check asked GitHub twelve questions every half minute, and a few open pull requests used up the repository's hourly limit. The first refusal failed the check. It now asks once a minute, waits out a refusal or an outage, and gives slow macOS jobs 90 minutes. When it does fail, the `FAIL:` line in its log says why. The loop is now `scripts/ci_aggregate.py`, with tests.
 
 ## [10.27.0] - 2026-12-22
 
