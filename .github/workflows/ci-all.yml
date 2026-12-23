@@ -31,86 +31,34 @@ jobs:
   aggregate:
     name: aggregate
     runs-on: ubuntu-latest
-    timeout-minutes: 40  # safety net; usually completes in ~3-8 min
+    timeout-minutes: 95  # longer than ci_aggregate.py's own 90-minute deadline, which says what was missing
     permissions:
       actions: read
+      contents: read  # the checkout
 
     steps:
-      - name: Wait for and verify the 3 OS workflows
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci_aggregate.py
+          sparse-checkout-cone-mode: false
+
+      - name: Wait for and verify the gated workflows
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           # On pull_request, github.sha is the ephemeral merge commit, but the
           # per-OS workflow runs are recorded under the PR *head* SHA — so
-          # `gh run list --commit github.sha` matches nothing and times out.
+          # a query by github.sha matches nothing and times out.
           # Use the PR head SHA on pull_request; fall back to github.sha on push.
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # L7 follow-up: a bot-pushed branch carries BOTH a stale
           # pull_request-triggered run (action_required, GITHUB_TOKEN pushes
           # can't clear that gate) and health-nightly.yml's own
-          # workflow_dispatch run for the same SHA — `--commit` alone can
+          # workflow_dispatch run for the same SHA — the SHA alone can
           # match either one non-deterministically. Filter by this run's own
           # trigger kind so we always poll our sibling, not the stale one
           # (caught live: the first proof-run's poll picked up a stale
           # action_required tests-mac run instead of the real dispatch).
           EVENT: ${{ github.event_name }}
         run: |
-          set -e
-          WORKFLOWS="tests-linux tests-mac tests-windows daemon clone-free release"
-
-          # Poll until all of them reach 'completed' status, or timeout via job-level setting.
-          for attempt in $(seq 1 60); do
-            all_done=true
-            for wf in $WORKFLOWS; do
-              status=$(gh run list \
-                --repo "$REPO" \
-                --workflow "${wf}.yml" \
-                --commit "$SHA" \
-                --event "$EVENT" \
-                --limit 1 \
-                --json status \
-                --jq '.[0].status // "missing"')
-              if [ "$status" != "completed" ]; then
-                all_done=false
-                echo "  $wf: $status"
-              else
-                echo "  $wf: completed"
-              fi
-            done
-            if $all_done; then
-              break
-            fi
-            echo "  ... waiting 30s (attempt $attempt / 60)"
-            sleep 30
-          done
-
-          if ! $all_done; then
-            echo ""
-            echo "FAIL: not every gated workflow completed within timeout."
-            exit 1
-          fi
-
-          echo ""
-          echo "All gated workflows completed — checking conclusions:"
-          fail=0
-          for wf in $WORKFLOWS; do
-            conclusion=$(gh run list \
-              --repo "$REPO" \
-              --workflow "${wf}.yml" \
-              --commit "$SHA" \
-              --event "$EVENT" \
-              --limit 1 \
-              --json conclusion \
-              --jq '.[0].conclusion')
-            echo "  $wf: $conclusion"
-            [ "$conclusion" = "success" ] || fail=1
-          done
-
-          if [ $fail -ne 0 ]; then
-            echo ""
-            echo "FAIL: at least one gated workflow did not pass."
-            exit 1
-          fi
-
-          echo ""
-          echo "PASS: every gated workflow succeeded on $SHA"
+          WORKFLOWS="tests-linux tests-mac tests-windows daemon clone-free release" python3 scripts/ci_aggregate.py
