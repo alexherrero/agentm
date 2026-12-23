@@ -283,13 +283,6 @@ def _prebuilt_agentmd() -> str:
 _BUILT = None
 
 
-def _pgrep_agentmd() -> set:
-    if os.name == "nt" or shutil.which("pgrep") is None:
-        return set()
-    r = subprocess.run(["pgrep", "agentmd"], capture_output=True, text=True)
-    return set(r.stdout.split())
-
-
 class _Session(_Home):
     """A dev session turned on (stand-in CLI) in a scratch folder, with the
     agentm working copy this suite sits in."""
@@ -317,8 +310,16 @@ class DevDaemon(_Session):
         if not _prebuilt_agentmd():
             self.skipTest("no agentmd: set $AGENTMD or install Go")
         os.environ["AGENTM_DEV_AGENTMD"] = _prebuilt_agentmd()
-        self.pids_before = _pgrep_agentmd()
         super().setUp()
+        # Another daemon, standing in for the live one, which stopping this
+        # session's must leave alone. Counting the machine's agentmd processes
+        # also counted the short-lived ones other tests start.
+        folder, self.other = self.root / "another-worktree", self.root / "another-dev-data"
+        folder.mkdir()
+        dev_session.on(folder, _SCRIPTS.parent, None, "scratch", self.other, dev_session.free_port())
+        self.addCleanup(dev_session.off, folder)
+        self.other_pid = dev_session.daemon_start(self.other)["pid"]
+        self.addCleanup(dev_session.daemon_stop, self.other)
 
     def test_memory_tools_reach_a_daemon_of_its_own(self) -> None:
         state = json.loads((self.home / ".claude.json").read_text(encoding="utf-8"))
@@ -340,9 +341,10 @@ class DevDaemon(_Session):
         self.assertTrue(landed, "the capture is not in the dev vault")
         self.assertTrue(dev_session.daemon_stop(self.data))
         self.assertFalse(dev_session.daemon_status(self.data)["running"])
-        # Any daemon that was running before (the live one, on a machine that
-        # has one) is still running, under the same process id.
-        self.assertLessEqual(self.pids_before, _pgrep_agentmd())
+        # The other daemon is still running, under the same process id.
+        other = dev_session.daemon_status(self.other)
+        self.assertTrue(other["running"])
+        self.assertEqual(other["pid"], self.other_pid)
 
     def test_stop_never_signals_a_process_that_is_not_its_daemon(self) -> None:
         other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])

@@ -33,6 +33,10 @@ if str(_SKILL_SCRIPTS) not in sys.path:
 import dream  # noqa: E402
 
 
+# Slow, so run_unit_suite.py gives each class here a process of its own.
+RUN_CLASSES_APART = True
+
+
 class _DreamTestBase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
