@@ -1337,6 +1337,13 @@ class UnpricedModelsRow(unittest.TestCase):
         self.assertEqual(row.status, "OK")
         self.assertIn("no model use recorded", row.detail)
 
+    def test_an_event_log_that_cannot_be_read_is_unverified(self):
+        root = self.telemetry(self.event("a"))
+        (root / "events-202611.jsonl").mkdir()  # opening a directory raises OSError
+        row = self.row(root, "a")
+        self.assertEqual(row.status, "UNVERIFIED")
+        self.assertIn("did not read", row.detail)
+
     def test_no_event_log_or_no_plugin_is_unverified(self):
         self.assertEqual(self.row(self.telemetry()).status, "UNVERIFIED")
         from runner import aggregator

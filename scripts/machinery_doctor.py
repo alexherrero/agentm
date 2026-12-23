@@ -1722,8 +1722,11 @@ def check_unpriced_models(*, telemetry_root: Optional[Path] = None, analyzer=Non
     try:
         from runner import aggregator  # noqa: PLC0415
         root = Path(telemetry_root) if telemetry_root is not None else _telemetry_dir()
-        if not any(root.glob("events-*.jsonl")):
+        logs = sorted(root.glob("events-*.jsonl"))
+        if not logs:
             return Check(name, "UNVERIFIED", f"no cost events in {root} yet")
+        for log in logs:
+            log.open("rb").close()  # `load_events` skips a file it can't read; this row must not
         if analyzer is None:
             analyzer = aggregator.load_analyzer_module()
         if analyzer is None:
