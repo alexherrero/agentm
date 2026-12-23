@@ -350,8 +350,9 @@ class Grader:
     def __init__(self, *, memory_root: pathlib.Path, state_dir: Optional[pathlib.Path] = None,
                  runner: Optional[Callable] = None, ledger=None, clock: Callable[[], float] = time.time,
                  model: Optional[str] = None, agentmd: Optional[str] = None, trying: bool = False):
+        import claude_call
         import lesson_compile as lc
-        self.lc = lc
+        self.lc, self.count, self.add_tally = lc, claude_call.count, claude_call.add
         self.memory_root = pathlib.Path(memory_root)
         self.vault_root = canary.vault_root(self.memory_root)
         self.state_dir = pathlib.Path(state_dir) if state_dir else spend_ledger.default_state_dir()
@@ -364,6 +365,7 @@ class Grader:
         self.today = datetime.date.fromtimestamp(self.clock())
         self.cost_usd = 0.0    # the night's, earlier runs included
         self.spent_now = 0.0   # this run's
+        self.answered: dict = {}  # the night's replies, by the full id of the model that wrote them
         self.calls = self.failures = 0
         self.unsettled = ""  # why a call could not be booked; set, nothing more is asked
 
@@ -387,6 +389,7 @@ class Grader:
         try:
             res = self.lc.run_claude(prompt, model=self.model, budget=HOLD_USD, runner=self.runner)
             envelope, answered = res.envelope, bool(res.envelope)
+            self.count(self.answered, envelope)
         except (TypeError, ValueError) as e:  # it answered, with a price that is no number
             answered = not isinstance(e, UnicodeError)
             raise
@@ -535,13 +538,14 @@ class Grader:
                 return had
             lines = {k: had[k] for k in ("new", "older")}
             self.cost_usd, self.calls = float(had["cost_usd"]), had["calls"]
+            self.add_tally(self.answered, had.get("answered"))
         else:
             lines = self.picked(cards)
         by_path = {c.rel: c for c in cards}
 
         def save(stopped: str) -> dict:
             rec = {"night": self.night, "at": self.clock(), "seconds": round(self.clock() - began, 1),
-                   "model": self.model, "calls": self.calls, "cost_usd": round(self.cost_usd, 4),
+                   "model": self.model, "answered": self.answered, "calls": self.calls, "cost_usd": round(self.cost_usd, 4),
                    "stopped": stopped, **lines}
             nr.write(nr.path(CHECK, self.night, self.state_dir), rec)
             return rec

@@ -79,6 +79,9 @@ type BatchReport struct {
 	// morning note can say what the deep pass cost beside what the light one
 	// did rather than reporting one number for the night.
 	ByJob map[string]Usage `json:"by_job,omitempty"`
+	// Answered counts the night's replies by the full id of the model that
+	// wrote them.
+	Answered map[string]int `json:"answered,omitempty"`
 	// Tokens is the night's total across tiers.
 	Tokens int64 `json:"tokens"`
 	// TotalCostUSD is the night's cost as the calls reported it. The field
@@ -333,6 +336,7 @@ func (r *BatchReport) fillUsage(m *Meter) {
 	}
 	r.Usage = m.ByTier()
 	r.ByJob = m.ByJob()
+	r.Answered = m.Answered()
 	total := m.Total()
 	r.ModelCalls = total.Calls
 	r.Tokens = total.Tokens()

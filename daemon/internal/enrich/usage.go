@@ -91,6 +91,45 @@ type envelope struct {
 	} `json:"usage"`
 }
 
+// UnknownModel stands in the record for a reply that named no model, so a CLI
+// that stops saying shows up as a count rather than as nothing.
+const UnknownModel = "unknown"
+
+// answeredBy is the full id of the model that wrote a reply, or "" when the
+// reply names none.
+//
+// A call asks for a short name ("opus"), and the CLI decides what that means:
+// the day the CLI updates, the same request is answered by another model at the
+// same price, and a record of what was asked for shows no change (vault task
+// 237, finding O5). When a reply used several models, the one that wrote the
+// most counts, and a tie goes to the first by name so the answer is stable.
+//
+// Read apart from the envelope: a `modelUsage` this cannot read leaves the
+// model unnamed, and must not cost the night an answer it has paid for.
+func answeredBy(answer string) string {
+	var e struct {
+		ModelUsage map[string]struct {
+			OutputTokens   float64 `json:"outputTokens"`
+			CanonicalModel string  `json:"canonicalModel"`
+		} `json:"modelUsage"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(answer)), &e) != nil {
+		return ""
+	}
+	best, most := "", -1.0
+	for key, u := range e.ModelUsage {
+		id := u.CanonicalModel
+		if id == "" {
+			// "claude-opus-5-6[1m]" is the same model with a longer window.
+			id, _, _ = strings.Cut(key, "[")
+		}
+		if id != "" && (u.OutputTokens > most || (u.OutputTokens == most && id < best)) {
+			best, most = id, u.OutputTokens
+		}
+	}
+	return best
+}
+
 // parseEnvelope reads a call's stdout as the JSON envelope.
 //
 // Anything else is refused rather than read as plain text. A call whose usage
@@ -127,11 +166,15 @@ func parseEnvelope(stdout string) (string, Usage, error) {
 type CallRecord struct {
 	Label string
 	// Job is the tier-table job the call belongs to, when the route named one.
-	Job   string
+	Job string
+	// Model is the name the call asked for, often a short one.
 	Model string
-	Tier  string
-	Usage Usage
-	Err   error
+	// Answered is the full id of the model that replied: UnknownModel when the
+	// reply named none, empty when there was no reply.
+	Answered string
+	Tier     string
+	Usage    Usage
+	Err      error
 }
 
 // Meter adds up what every call spent, by tier.
@@ -146,6 +189,8 @@ type Meter struct {
 	// name. A call whose route named no job is counted in the tier totals and
 	// nowhere here, because a job line labelled "" tells a reader nothing.
 	byJob map[string]Usage
+	// answered counts the replies by the model that wrote them.
+	answered map[string]int
 	// OnCall, when set, is told about every call as it finishes. The batch
 	// prints a line per call from it.
 	OnCall func(CallRecord)
@@ -168,6 +213,12 @@ func (m *Meter) Record(r CallRecord) {
 			m.byJob = map[string]Usage{}
 		}
 		m.byJob[r.Job] = m.byJob[r.Job].Add(r.Usage)
+	}
+	if r.Answered != "" {
+		if m.answered == nil {
+			m.answered = map[string]int{}
+		}
+		m.answered[r.Answered]++
 	}
 	cb := m.OnCall
 	m.mu.Unlock()
@@ -223,6 +274,21 @@ func (m *Meter) ByJob() map[string]Usage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, v := range m.byJob {
+		out[k] = v
+	}
+	return out
+}
+
+// Answered is a copy of the replies counted by the full id of the model that
+// wrote them, for the run records.
+func (m *Meter) Answered() map[string]int {
+	out := map[string]int{}
+	if m == nil {
+		return out
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, v := range m.answered {
 		out[k] = v
 	}
 	return out

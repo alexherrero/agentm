@@ -327,6 +327,7 @@ func main() {
 		"total_cost_usd": 0.001,
 		"usage": map[string]any{"input_tokens": 1000, "output_tokens": 100,
 			"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+		"modelUsage": map[string]any{"claude-" + model + "-5-6": map[string]any{"outputTokens": 100}},
 	})
 	if stream {
 		fmt.Println(` + "`" + `{"type":"system","subtype":"init"}` + "`" + `)

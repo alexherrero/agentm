@@ -51,7 +51,8 @@ def stage(rec: dict, name: str) -> dict:
 
 def _envelope(result: str, cost: float = 0.05) -> str:
     return json.dumps({"type": "result", "result": result, "total_cost_usd": cost, "is_error": False,
-                       "usage": {"input_tokens": 100, "output_tokens": 50}}) + "\n"
+                       "usage": {"input_tokens": 100, "output_tokens": 50},
+                       "modelUsage": {"claude-sonnet-5-6": {"outputTokens": 50}}}) + "\n"
 
 
 def is_ask(argv: list) -> bool:
@@ -226,6 +227,9 @@ class TestAPassingNight(_Base):
         self.assertEqual(saved, rec)
         self.assertEqual([p.name for p in (self.state / "canary").iterdir()], [f"{rec['night']}.json"])
         self.assertEqual(canary.last_record(self.state), rec)
+
+    def test_the_record_names_the_model_that_answered(self) -> None:
+        self.assertEqual(self.run_canary()["answered"], {"claude-sonnet-5-6": 2})
 
     def test_the_spend_is_booked_under_canary_and_asked_for_first(self) -> None:
         self.run_canary()

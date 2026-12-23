@@ -30,6 +30,7 @@ type crystallizeRun struct {
 	At           time.Time               `json:"at"`
 	Job          string                  `json:"job"`
 	Model        string                  `json:"model"`
+	Answered     map[string]int          `json:"answered,omitempty"`
 	Tier         string                  `json:"tier"`
 	Why          string                  `json:"why"`
 	Sources      int                     `json:"sources"`
@@ -52,6 +53,14 @@ type crystallizeRun struct {
 	// Recheck is a `-recheck` run's findings: per lesson, the stamped cards it
 	// is true of and the ones it releases (#749).
 	Recheck []crystallize.RecheckLesson `json:"recheck,omitempty"`
+}
+
+// spent copies what the meter counted into the record: the calls, their cost,
+// and the full id of the model that answered them.
+func (r *crystallizeRun) spent(m *enrich.Meter) {
+	total := m.Total()
+	r.ModelCalls, r.Tokens, r.TotalCostUSD = total.Calls, total.Added(), total.CostUSD
+	r.Usage, r.ByJob, r.Answered = m.ByTier(), m.ByJob(), m.Answered()
 }
 
 // CrystallizeRunsFile is where the record lives, beside `enrich-runs.jsonl`.
@@ -184,17 +193,15 @@ func cmdCrystallize(args []string) error {
 		return err
 	}
 
-	total := meter.Total()
 	rec := crystallizeRun{
 		At: now.UTC(), Job: string(tiers.Crystallize), Model: route.Model,
 		Tier: string(route.Tier), Why: route.Why,
 		Sources: rep.Sources, Clusters: rep.Clusters, Considered: rep.Considered,
-		ModelCalls: total.Calls, Tokens: total.Added(), TotalCostUSD: total.CostUSD,
-		Usage: meter.ByTier(), ByJob: meter.ByJob(),
 		Lessons: rep.Lessons, Skipped: rep.Skipped, NearMisses: rep.NearMisses,
 		Linked: rep.Linked, Errors: rep.Errors, ElapsedSec: time.Since(started).Seconds(),
 		DryRun: rep.DryRun, StoppedBy: rep.StoppedBy,
 	}
+	rec.spent(meter)
 	// A dry run leaves no record: the file is the night's spend ledger, and a
 	// zero-cost line in it would dilute the seven-day total with runs that were
 	// never the night's work.
@@ -272,11 +279,10 @@ func runRecheck(cfg *config.Config, caller *enrich.Caller, meter *enrich.Meter, 
 	if err != nil {
 		return err
 	}
-	total := meter.Total()
 	rec := crystallizeRun{At: now.UTC(), Job: string(tiers.Crystallize), Model: route.Model,
-		Tier: string(route.Tier), Why: route.Why, ModelCalls: total.Calls, Tokens: total.Added(),
-		TotalCostUSD: total.CostUSD, Usage: meter.ByTier(), ByJob: meter.ByJob(), Recheck: found, DryRun: dryRun,
+		Tier: string(route.Tier), Why: route.Why, Recheck: found, DryRun: dryRun,
 		StoppedBy: stoppedBy}
+	rec.spent(meter)
 	manifest := ""
 	if !dryRun {
 		if err := appendCrystallizeRun(cfg, rec); err != nil {

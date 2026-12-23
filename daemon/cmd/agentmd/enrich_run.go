@@ -105,13 +105,16 @@ func journalSink(cfg *config.Config, rel string, previous []byte, at time.Time) 
 
 // enrichRun is one line of the record.
 type enrichRun struct {
-	At          time.Time `json:"at"`
-	Model       string    `json:"model"`
-	PassVersion string    `json:"pass_version"`
-	Considered  int       `json:"considered"`
-	Enriched    int       `json:"enriched"`
-	Skipped     int       `json:"skipped"`
-	Failed      int       `json:"failed"`
+	At time.Time `json:"at"`
+	// Model is the name the run asked for, often a short one ("opus"); Answered
+	// counts its replies by the full id of the model that wrote them.
+	Model       string         `json:"model"`
+	Answered    map[string]int `json:"answered,omitempty"`
+	PassVersion string         `json:"pass_version"`
+	Considered  int            `json:"considered"`
+	Enriched    int            `json:"enriched"`
+	Skipped     int            `json:"skipped"`
+	Failed      int            `json:"failed"`
 	// Refused is the part of Skipped the refusal record accounts for — cards a
 	// post-gate rejected on an earlier night and this one declined for free.
 	Refused int `json:"refused"`
@@ -151,7 +154,7 @@ type enrichRun struct {
 func newEnrichRun(rep enrich.BatchReport, v enrichVerdicts, model string,
 	b enrich.Budget) enrichRun {
 	return enrichRun{
-		At: time.Now().UTC(), Model: model, PassVersion: enrich.PassVersion,
+		At: time.Now().UTC(), Model: model, Answered: rep.Answered, PassVersion: enrich.PassVersion,
 		Considered: rep.Considered, Enriched: rep.Enriched, Skipped: rep.Skipped,
 		Refused: rep.Refused,
 		Failed:  rep.Failed, NotesSent: rep.Calls, ModelCalls: rep.ModelCalls,

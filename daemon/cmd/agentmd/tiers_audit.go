@@ -369,6 +369,7 @@ type tierAuditRecord struct {
 	Drawn        int                     `json:"drawn"`
 	Report       tiers.AuditReport       `json:"report"`
 	Saved        bool                    `json:"saved"`
+	Answered     map[string]int          `json:"answered,omitempty"`
 	Usage        map[string]enrich.Usage `json:"usage,omitempty"`
 	Tokens       int64                   `json:"tokens"`
 	TotalCostUSD float64                 `json:"total_cost_usd"`
@@ -448,6 +449,7 @@ func runTierAudit(ctx context.Context, cfg *config.Config, a tierAudit,
 	if calls.meter != nil {
 		total := calls.meter.Total()
 		rec.Usage = calls.meter.ByTier()
+		rec.Answered = calls.meter.Answered()
 		rec.Tokens = total.Tokens()
 		rec.TotalCostUSD = total.CostUSD
 	}

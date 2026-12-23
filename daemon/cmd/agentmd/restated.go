@@ -68,6 +68,7 @@ type restatedRun struct {
 	At           time.Time               `json:"at"`
 	Job          string                  `json:"job"`
 	Model        string                  `json:"model"`
+	Answered     map[string]int          `json:"answered,omitempty"`
 	Tier         string                  `json:"tier"`
 	Line         float64                 `json:"line"`
 	Notes        int                     `json:"notes"`
@@ -87,6 +88,14 @@ type restatedRun struct {
 	// StoppedBy is set when the dreaming budget refused a call (task 229):
 	// the pairs after it stay unjudged and wait for the next run.
 	StoppedBy string `json:"stopped_by,omitempty"`
+}
+
+// spent copies what the meter counted into the record: the calls, their cost,
+// and the full id of the model that answered them.
+func (r *restatedRun) spent(m *enrich.Meter) {
+	total := m.Total()
+	r.ModelCalls, r.Tokens, r.TotalCostUSD = total.Calls, total.Added(), total.CostUSD
+	r.Usage, r.ByJob, r.Answered = m.ByTier(), m.ByJob(), m.Answered()
 }
 
 func restatedStateDir(cfg *config.Config) string {
@@ -279,9 +288,7 @@ func cmdRestated(args []string) error {
 			return err
 		}
 	}
-	total := meter.Total()
-	run.ModelCalls, run.Tokens, run.TotalCostUSD = total.Calls, total.Added(), total.CostUSD
-	run.Usage, run.ByJob = meter.ByTier(), meter.ByJob()
+	run.spent(meter)
 	if !*dryRun {
 		// Beside the enrichment and crystallize records, where the morning note
 		// reads a night's spend and acts.

@@ -464,7 +464,7 @@ func TestATierAuditNamesWhatFailedAndStops(t *testing.T) {
 		ask: func(_ context.Context, r enrich.Route, label, _ string) (string, error) {
 			calls++
 			meter.Record(enrich.CallRecord{Label: label, Model: r.Model, Tier: r.Tier,
-				Usage: enrich.Usage{Calls: 1}, Err: lapsed})
+				Answered: "claude-opus-5-6", Usage: enrich.Usage{Calls: 1}, Err: lapsed})
 			return "", lapsed
 		},
 		judge: func(_ context.Context, _, _ string) (string, error) {
@@ -485,6 +485,9 @@ func TestATierAuditNamesWhatFailedAndStops(t *testing.T) {
 	}
 	if rec.Saved || rec.Report.Sampled != 0 {
 		t.Errorf("a run that scored nothing saved something: %+v", rec.Report)
+	}
+	if rec.Answered["claude-opus-5-6"] != calls {
+		t.Errorf("the record reads answered %v, want %d", rec.Answered, calls)
 	}
 	if len(rec.Report.Failures) == 0 ||
 		!strings.Contains(rec.Report.Failures[0].Reason, "OAuth session expired") {
