@@ -253,7 +253,8 @@ reachable once the dense arm is queried with the natural question.
 
 The offline verdict stands. Nothing below revises it — the gold-set ladder is
 still how a retrieval change is accepted or refused, and this section adds a
-second instrument beside it rather than a replacement for it.
+second instrument beside it rather than a replacement for it. A retrieval change
+runs both.
 
 **What it measures.** For each turn of real work where recall injected
 something, one question: could those notes alone have answered what was asked?
@@ -302,6 +303,19 @@ was enough and the other was not, so a small net gain does not pass for an
 improvement. A pair in which either search was cut short is set aside: it would
 measure the deadline, not the ranking. The tool is
 `scripts/health/online_recall_ab.py`; a full run costs at most about $30.
+
+**The rule: a change to retrieval runs both.** A change to which notes recall
+finds, or to how it ranks them, runs the paired run as well as the gold-set gate.
+The gate asks fixed questions with known answers; the paired run asks prompts
+people really typed. Someone starts it by hand, and nothing schedules it. Without
+`--judge` it calls no model and prints the most the full run could cost. What the
+run did cost is written down with the change it measured, beside its result, and
+not in the nightly spend ledger: it is a price of that change, not of the night.
+
+**What the paired run can't show.** A change that only makes recall faster or
+slower. Each side gets five seconds to answer, far longer than a live session
+allows, so an answer that would arrive too late in real use still counts here.
+Time a change like that instead.
 
 **Re-audit triggers.** Re-measure the drift when the judge's model, its prompt,
 or its replicate count changes — the five-point figure is a property of that
@@ -385,6 +399,15 @@ it.
   — the cross-system findings this design absorbs and corrects.
 
 ## Amendment log
+- **2026-12-22 · A retrieval change runs the paired run as well as the gold-set
+  gate (task 215).** The tool existed and nothing said when to use it. The body
+  now makes it part of every retrieval change, says the cost is recorded with that
+  change, and says it can't show a change in speed.
+  - **Why not the nightly spend ledger.** That ledger holds the nightly jobs to a
+    limit. A run someone chose to start would use up that limit and hide what the
+    change cost.
+  - **Re-audit** if several paired runs in a row show no difference where the
+    gold-set gate shows one, or a full run costs more than $30.
 - **2026-12-22 · The paired run asks both sides the same prompts (task 215).**
   `online_recall_ab.py` judged turns from before a date against different turns
   from after it, so whatever else changed between those dates counted as the
