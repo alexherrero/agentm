@@ -183,14 +183,17 @@ func auditPool(ctx context.Context, cfg *config.Config, idx *index.Index) ([]str
 // way the pass renders it, neighbours included — and the card with its
 // neighbours for the judge.
 func auditSamples(ctx context.Context, cfg *config.Config, idx *index.Index,
-	drawn []string) []tiers.Sample {
+	drawn []string) ([]tiers.Sample, error) {
 	var types []string
 	rubric := ""
 	if loaded, err := cfg.Rules.Get(); err == nil {
 		types = loaded.TypesSorted()
 		rubric = loaded.ImportanceRubric
 	}
-	neighbours := enrichNeighbours(cfg, idx, modelMayRead(cfg))
+	neighbours, err := enrichNeighbours(cfg, idx, modelMayRead(cfg))
+	if err != nil {
+		return nil, err
+	}
 	out := make([]tiers.Sample, 0, len(drawn))
 	for _, rel := range drawn {
 		raw, err := os.ReadFile(filepath.Join(cfg.VaultPath, filepath.FromSlash(rel)))
@@ -208,7 +211,7 @@ func auditSamples(ctx context.Context, cfg *config.Config, idx *index.Index,
 			Card:   judgeCard(req),
 		})
 	}
-	return out
+	return out, nil
 }
 
 // judgeCard is the card as the judge reads it: its own text, and the
@@ -692,7 +695,11 @@ func cmdTiersAudit(cfg *config.Config, job, cheap, strong, judge, version string
 		printAuditProjection(deps.out, proj)
 	}
 
-	rec, err := runTierAudit(ctx, cfg, a, auditSamples(ctx, cfg, idx, drawn),
+	shown, err := auditSamples(ctx, cfg, idx, drawn)
+	if err != nil {
+		return err
+	}
+	rec, err := runTierAudit(ctx, cfg, a, shown,
 		deps.calls(a.Strong, a.Judge, lines), deps.now())
 	if err != nil {
 		return err

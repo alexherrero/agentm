@@ -2,9 +2,12 @@ package restated
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 )
 
 const sacred = "---\ntitle: Tests are sacred\ntype: convention\nsummary: \"Tests check real behaviour.\"\n" +
@@ -62,7 +65,7 @@ func TestShortlistScoresByTheBestChunkPairAboveTheLine(t *testing.T) {
 		"b": {{0, 0.8, 0.6}},
 		"c": {{0, 0, 1}},
 	}
-	got := Shortlist([]Note{a, b, c}, vecs, 0.5)
+	got := Shortlist([]Note{a, b, c}, vecs, 0.5, projectbind.KeptApart{})
 	// a~b is 0.8 through a's second chunk; b~c is 0.6; a~c is 0.
 	if len(got) != 2 || got[0].A.Rel != "a" || got[0].B.Rel != "b" || got[1].A.Rel != "b" || got[1].B.Rel != "c" {
 		t.Fatalf("shortlist %+v", got)
@@ -70,7 +73,7 @@ func TestShortlistScoresByTheBestChunkPairAboveTheLine(t *testing.T) {
 	if d := got[0].Similarity - 0.8; d > 1e-6 || d < -1e-6 {
 		t.Errorf("a~b = %v, want 0.8 from a's second chunk", got[0].Similarity)
 	}
-	if len(Shortlist([]Note{a, b, c}, vecs, 0.9)) != 0 {
+	if len(Shortlist([]Note{a, b, c}, vecs, 0.9, projectbind.KeptApart{})) != 0 {
 		t.Error("pairs under the line were shortlisted")
 	}
 }
@@ -119,5 +122,50 @@ func TestAMergeKeepsTheOlderNoteWithTheNewerWording(t *testing.T) {
 		if !strings.Contains(superseded, want) {
 			t.Errorf("superseded lacks %q:\n%s", want, superseded)
 		}
+	}
+}
+
+// Two rules a recall rule keeps apart are never a pair, by folder or by label;
+// two of one project's own still are (agentm-vault § Projects and tasks,
+// 2026-12-22).
+func TestShortlistNeverPairsWhatARuleKeepsApart(t *testing.T) {
+	vault := t.TempDir()
+	for slug, text := range map[string]string{
+		"clean": "recall_excludes:\n  - port\n", "port": "", "sealed": "recall_cwd_match:\n  - /sealed/\n"} {
+		writeNote(t, filepath.Join(vault, "projects", slug), "project.yaml", "slug: "+slug+"\n"+text)
+	}
+	apart, err := projectbind.ReadKeptApart(vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := []Note{{Rel: "a", Project: "other"}, {Rel: "b"}, {Rel: "c", Project: "port"},
+		{Rel: "d", Project: "port"}, {Rel: "e", Project: "sealed"},
+		// clean's notes are hidden from nobody, but a merge into another note
+		// would lose the label its rule knows them by.
+		{Rel: "f", Project: "clean"}, {Rel: "g", Project: "clean"},
+		// And one stamped untrusted would lose the stamp.
+		{Rel: "h", Trust: "untrusted"}, {Rel: "i", Trust: "untrusted"},
+		// A project's folder says whose a note is when its label doesn't.
+		{Rel: "projects/port/j"}, {Rel: "projects/port/k"}}
+	vecs := map[string][][]float32{}
+	for _, n := range notes {
+		vecs[n.Rel] = [][]float32{{1, 0}}
+	}
+	var got []string
+	for _, p := range Shortlist(notes, vecs, 0.5, apart) {
+		got = append(got, path.Base(p.A.Rel)+path.Base(p.B.Rel))
+	}
+	if want := "ab cd fg hi jk"; strings.Join(got, " ") != want {
+		t.Errorf("paired %v, want %s", got, want)
+	}
+}
+
+func TestGatherReadsTheProjectLabel(t *testing.T) {
+	vault := t.TempDir()
+	writeNote(t, filepath.Join(vault, "agent", "memory", "semantic"), "a-rule.md",
+		"---\ntype: convention\nproject: sealed\ntrust: untrusted\n---\nA rule.\n")
+	notes, err := Gather(vault, "agent")
+	if err != nil || len(notes) != 1 || notes[0].Project != "sealed" || notes[0].Trust != "untrusted" {
+		t.Errorf("gathered %+v (%v)", notes, err)
 	}
 }

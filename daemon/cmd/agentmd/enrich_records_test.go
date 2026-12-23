@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
@@ -245,7 +246,11 @@ func TestAProjectCardsNeighboursLeadWithItsProjectsRecords(t *testing.T) {
 	putNote(t, x, vault, "projects/agentm/decisions/git-drive-ruling.md",
 		"---\ntitle: Git drive ruling\nsummary: The project's ruling.\n---\n\ngit drive\n")
 
-	got := enrichNeighbours(cfg, x, func(string) bool { return true })(context.Background(),
+	neighbours, err := enrichNeighbours(cfg, x, func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := neighbours(context.Background(),
 		enrich.Request{Rel: "agent/memory/semantic/keep-git-out-of-drive.md", Raw: card})
 	if len(got) == 0 || len(got) > enrich.MaxRelated {
 		t.Fatalf("offered %d neighbours, want between 1 and %d", len(got), enrich.MaxRelated)
@@ -256,7 +261,7 @@ func TestAProjectCardsNeighboursLeadWithItsProjectsRecords(t *testing.T) {
 
 	// Without `project:` the card gets the ranker's order, and nothing is lifted.
 	plain := "---\ntitle: Keep git out of Google Drive\ntags: [git, drive]\n---\n\nDrive corrupts git.\n"
-	unbound := enrichNeighbours(cfg, x, func(string) bool { return true })(context.Background(),
+	unbound := neighbours(context.Background(),
 		enrich.Request{Rel: "agent/memory/semantic/keep-git-out-of-drive.md", Raw: plain})
 	if len(unbound) == 0 {
 		t.Fatal("an unbound card was offered no neighbours")
@@ -527,5 +532,67 @@ func TestAWalledNoteIsNeverOfferedToThePassThatNamesPeople(t *testing.T) {
 	}
 	if !reflect.DeepEqual(records, []string{"projects/agentm/decisions/open.md"}) || len(ideas) != 0 {
 		t.Errorf("records %v, ideas %v: a walled note was offered", records, ideas)
+	}
+}
+
+// What the model writes on a card goes wherever the card can be recalled, so
+// the card is shown no note a recall rule keeps apart from its project
+// (agentm-vault § Projects and tasks, 2026-12-22).
+func TestACardsNeighboursLeaveOutKeptApartProjects(t *testing.T) {
+	vault := t.TempDir()
+	cfg := configOverRules(t, vault, "preference", "workflow")
+	cfg.MemoryRoot = "agent"
+	x := openRecordIndex(t, vault)
+	rule := func(slug, text string) {
+		t.Helper()
+		p := filepath.Join(vault, "projects", slug, "project.yaml")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("slug: "+slug+"\n"+text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule("clean", "recall_excludes:\n  - port\n")
+	rule("port", "")
+	rule("sealed", "recall_cwd_match:\n  - /sealed/\n")
+	const portNote, portCard = "projects/port/decisions/zoning.md", "agent/memory/semantic/zoning-port.md"
+	const sealedNote, shared = "projects/sealed/decisions/zoning.md", "agent/memory/semantic/zoning-shared.md"
+	const body = "title: Zoning floods\nsummary: About zoning floods.\n---\n\nzoning floods\n"
+	putNote(t, x, vault, portNote, "---\n"+body)
+	putNote(t, x, vault, portCard, "---\nproject: port\n"+body)
+	putNote(t, x, vault, sealedNote, "---\n"+body)
+	putNote(t, x, vault, shared, "---\n"+body)
+	// A page that lists other projects' notes by name has no label to go by.
+	putNote(t, x, vault, "projects/moc-zoning.md", "---\nkind: moc\n"+body)
+
+	offered := func(label string) ([]string, error) {
+		neighbours, err := enrichNeighbours(cfg, x, func(string) bool { return true })
+		if err != nil {
+			return nil, err
+		}
+		raw := "---\ntitle: Zoning floods the valley\n" + label + "---\n\nzoning\n"
+		var rels []string
+		for _, n := range neighbours(context.Background(),
+			enrich.Request{Rel: "agent/memory/semantic/the-card.md", Raw: raw}) {
+			rels = append(rels, n.Rel)
+		}
+		sort.Strings(rels)
+		return rels, err
+	}
+	for label, want := range map[string][]string{
+		"":                  {shared},
+		"project: other\n":  {shared},
+		"project: clean\n":  {shared},
+		"project: port\n":   {portCard, shared, portNote},
+		"project: sealed\n": {shared, sealedNote},
+	} {
+		if got, err := offered(label); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q was offered %v (%v), want %v", label, got, err, want)
+		}
+	}
+	rule("clean", "recall_excludes: port\n")
+	if got, err := offered(""); err == nil || len(got) != 0 {
+		t.Errorf("a rule that can't be read offered %v (%v)", got, err)
 	}
 }

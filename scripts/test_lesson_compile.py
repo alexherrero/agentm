@@ -1906,5 +1906,489 @@ class TestQuotaBudget(_Base):
         self.assertTrue(db.falling_behind([out["backlog"]]))
 
 
+class TestProjectsKeptApart(_Base):
+    """The vault's two recall rules in the night's compile (task 240). `clean`
+    excludes `port`, `sealed` keeps its notes to its own folder, and `alpha`,
+    `zeta` and the general bucket have no rule."""
+
+    SHARED = {"path": "memory/procedural/shared.md", "title": "Shared", "type": "workflow", "summary": "shared words"}
+    ROWS = [
+        SHARED,
+        {"path": "projects/port/docs/design.md", "title": "Port design", "kind": "reference", "summary": "port folder"},
+        {"path": "memory/semantic/port-card.md", "title": "Port card", "type": "fix", "project": "port",
+         "summary": "port label"},
+        {"path": "memory/semantic/sealed-card.md", "title": "Sealed card", "type": "fix", "project": "sealed",
+         "summary": "sealed label"},
+        {"path": "memory/semantic/clean-card.md", "title": "Clean card", "type": "fix", "project": "clean",
+         "summary": "clean label"},
+    ]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.rule("clean", "recall_excludes:\n  - port\n")
+        self.rule("sealed", "recall_cwd_match:\n  - /sealed/\n")
+        self.rule("port")
+        self.rule("zeta")
+
+    def rule(self, slug: str, text: str = "") -> None:
+        path = self.vault / "projects" / slug / "project.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"slug: {slug}\n{text}", encoding="utf-8")
+
+    def stage(self, *projects, collected=_NOW, host=lc.CLAUDE) -> None:
+        for project in projects:
+            lc._append_jsonl(lc.pending_dir() / f"{project}.jsonl", {
+                "host": host, "session": f"s-{project}", "project": project, "cwd": "",
+                "collected": collected.isoformat(), "text": "OPERATOR: the widget failed cold. " * 30,
+                "hints": [], "relayed": False})
+
+    def lesson(self, mtype="fix", title="Widgets need a warm cache", body="A cold cache makes the widget build fail."):
+        return [{"candidate": 1, "action": "new", "title": title, "type": mtype, "body": body}]
+
+    def each_project_says(self, **by_project):
+        """A runner whose lesson is worded a little differently per project,
+        so no two are exact twins; `by_project` gives a project other actions."""
+        case = self
+
+        class PerProject(FakeRunner):
+            def __call__(self, argv, input_text=None, **kw):
+                m = re.search(r"for project `(\w+)`", input_text or "")
+                if m:
+                    self.actions = by_project.get(m.group(1)) or case.lesson(
+                        body="A cold cache makes the widget build fail, so warm it before every build and check "
+                             f"that it stayed warm. Seen by {m.group(1)}.")
+                return super().__call__(argv, input_text, **kw)
+        return PerProject(candidates=[_cand()])
+
+    def card(self, rel: str, text: str) -> Path:
+        path = self.vault / rel
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_the_search_shows_no_note_a_rule_keeps_apart(self) -> None:
+        everyone = {"shared words", "clean label"}
+        for project, shown in (("alpha", everyone), (lc.GENERAL, everyone), ("clean", everyone),
+                               ("port", everyone | {"port folder", "port label"}),
+                               ("sealed", everyone | {"sealed label"})):
+            with self.subTest(project=project):
+                self.stage(project)
+                runner = FakeRunner(candidates=[_cand()], search={"widget": self.ROWS})
+                self.compile(runner)
+                (prompt,) = runner.prompts("deciding")
+                self.assertEqual({r["summary"] for r in self.ROWS if r["summary"] in prompt}, shown)
+                searches = [argv for argv, _ in runner.calls if Path(argv[0]).stem == "agentmd"]
+                flag = "-note-project=" + ("" if project == lc.GENERAL else project)
+                self.assertTrue(searches and all(flag in argv for argv in searches))
+
+    def test_a_lesson_written_earlier_tonight_is_shown_only_where_it_may_be(self) -> None:
+        self.stage("alpha", "port", "sealed", "zeta")
+        runner = self.each_project_says()
+        self.compile(runner)
+        tonight = [p.split("=== WRITTEN TONIGHT ===")[1] for p in runner.prompts("deciding")]
+        self.assertEqual([t.count("Widgets need a warm cache") for t in tonight], [0, 0, 0, 1],
+                         "port and sealed write only in their own cards, and zeta sees alpha's lesson alone")
+        labels = sorted(lc._frontmatter(p.read_text(encoding="utf-8"))[0].get("project") for p in self.cards())
+        self.assertEqual(labels, ["alpha", "port", "sealed"], "zeta's is alpha's lesson again; the others stand")
+
+    def test_t_numbers_count_the_lessons_shown(self) -> None:
+        self.stage("alpha", "port", "zeta")
+        runner = self.each_project_says(zeta=[
+            {"candidate": 1, "action": "augment", "target": t, "kind": "evidence", "added": f"Seen again as {t}."}
+            for t in ("T1", "T2")])
+        self.compile(runner)
+        texts = {lc._frontmatter(t)[0].get("project"): t
+                 for t in (p.read_text(encoding="utf-8") for p in self.cards())}
+        self.assertIn("Seen again as T1.", texts["alpha"])
+        self.assertNotIn("Seen again", texts["port"])
+
+    def test_a_ruled_projects_lesson_is_labelled_whatever_its_type(self) -> None:
+        for project, label in (("clean", "clean"), ("port", "port"), ("sealed", "sealed"), ("zeta", None)):
+            for mtype in ("preference", "convention", "fix"):
+                with self.subTest(project=project, type=mtype):
+                    self.stage(project)
+                    before = set(self.cards())
+                    self.compile(FakeRunner(candidates=[_cand()], actions=self.lesson(
+                        mtype, f"{project} {mtype}", f"What {project} learned as a {mtype}.")))
+                    (card,) = set(self.cards()) - before
+                    want = label or ("zeta" if mtype == "fix" else None)
+                    self.assertEqual(lc._frontmatter(card.read_text(encoding="utf-8"))[0].get("project"), want)
+
+    def test_a_ruled_project_adds_only_to_its_own_cards(self) -> None:
+        for project, rel, label in (("sealed", "memory/semantic/sealed-card.md", "sealed"),
+                                    ("sealed", "memory/procedural/shared.md", None),
+                                    ("clean", "memory/procedural/shared.md", None),
+                                    ("alpha", "memory/procedural/shared.md", None)):
+            with self.subTest(project=project, card=rel):
+                card = self.card(rel, "---\ntitle: t\ntype: fix\n" + (f"project: {label}\n" if label else "")
+                                 + "---\n\nWarm the cache.\n")
+                self.stage(project)
+                self.compile(FakeRunner(
+                    candidates=[_cand()], search={"widget": [r for r in self.ROWS if r["path"] == rel]},
+                    actions=[{"candidate": 1, "action": "augment", "target": "N1.1", "kind": "evidence",
+                              "added": "Seen again."}]))
+                self.assertEqual("Seen again." in card.read_text(encoding="utf-8"),
+                                 project in ("alpha", label))
+
+    def test_a_lesson_never_supersedes_a_card_across_a_rule(self) -> None:
+        # The engine files by a structural key: "never X" against "always X" is
+        # a contradiction, and it would link each card to the other by name.
+        old = "---\ntitle: Old rule\ntype: convention\n{}lifecycle: active\n---\n\nAlways warm the widget cache.\n"
+        for project, label, crosses in (("alpha", "sealed", True), ("sealed", "", True), ("alpha", "", False)):
+            with self.subTest(project=project, label=label):
+                card = self.card("memory/semantic/old-rule.md", old.format(f"project: {label}\n" if label else ""))
+                self.stage(project)
+                self.compile(FakeRunner(candidates=[_cand()], actions=self.lesson(
+                    "convention", "Widget cache rule", "Never warm the widget cache.")))
+                (new,) = [p for p in self.cards() if p != card]
+                linked = "old-rule" in new.read_text(encoding="utf-8")
+                marked = "superseded_by" in card.read_text(encoding="utf-8")
+                new.unlink()
+                self.assertEqual((linked, marked), (not crosses, not crosses))
+
+    def test_an_unreadable_rule_holds_every_session_back(self) -> None:
+        self.rule("clean", "recall_excludes: port\n")
+        self.stage("alpha", collected=_NOW - timedelta(days=9))
+        self.stage("zeta", host=lc.AGY)
+        runner = FakeRunner(candidates=[_cand()], actions=self.lesson())
+        out = self.compile(runner)
+        self.assertEqual([argv[0] for argv, _ in runner.calls if argv[1:2] != ["models"]], [],
+                         "nothing is asked and no digest is bought")
+        self.assertEqual(self.cards(), [])
+        for rep in out["projects"]:
+            self.assertTrue(rep["error"].startswith(lc.RULES_UNREAD), rep["error"])
+            self.assertIn("clean", rep["error"])
+        self.assertEqual(out["dropped"], [], "a slice is not dropped for waiting on a rule")
+        self.assertEqual([self.pending(p)[0]["deferred"] for p in ("alpha", "zeta")], ["rule", "rule"])
+
+        self.rule("clean", "recall_excludes:\n  - port\n")
+        out = self.compile(FakeRunner(candidates=[_cand()], actions=self.lesson()), now=_NOW + timedelta(days=1))
+        self.assertIn("alpha", [r["project"] for r in out["projects"] if r["new"]], "it compiles once the rule reads")
+
+    def test_a_failed_search_is_not_an_empty_one(self) -> None:
+        # Decided without its neighbours, a lesson is filed again beside the
+        # card that holds it. One slow answer is asked for twice.
+        for failures, ran in ((1, True), (99, False)):
+            with self.subTest(failures=failures):
+                self.stage("alpha")
+                case = {"left": failures}
+
+                class Failing(FakeRunner):
+                    def __call__(self, argv, input_text=None, **kw):
+                        if Path(argv[0]).stem == "agentmd" and case["left"]:
+                            case["left"] -= 1
+                            return 2, "", "flag provided but not defined: -note-project"
+                        return super().__call__(argv, input_text, **kw)
+                runner = Failing(candidates=[_cand()], actions=self.lesson())
+                rep = self.compile(runner)["projects"][0]
+                self.assertEqual(bool(self.cards()), ran)
+                self.assertEqual(len(self.pending("alpha")), 0 if ran else 1, "the sessions wait")
+                self.assertEqual("the memory search failed: flag provided" in rep["error"], not ran)
+                for c in self.cards():
+                    c.unlink()
+
+    def test_a_session_in_a_projects_vault_folder_is_filed_under_it(self) -> None:
+        # `session_binding` goes by the code alone (task 240): a Claude session,
+        # an Antigravity one and a note the agent saved were nobody's.
+        folders = {p: (self.vault / "projects" / p).resolve() for p in ("sealed", "clean", "zeta")}
+        self.collect()
+        for project, folder in folders.items():
+            self.transcript(f"-{project}", f"c-{project}", [
+                _user("Where do we keep the plan? " * 20), _assistant("Here.", [("Read", {"file_path": "x"})])], cwd=folder)
+            self.agy_transcript(f"a-{project}", [
+                {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Where do we keep the plan? " * 20},
+                {"type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Here.",
+                 "tool_calls": [{"name": "run_command", "args": {"CommandLine": "ls", "Cwd": str(folder)}}]}])
+        self.collect()
+        for project, bucket in (("sealed", "sealed"), ("clean", "clean"), ("zeta", lc.GENERAL)):
+            with self.subTest(project=project):
+                sessions = {r["session"] for r in self.pending(bucket)}
+                self.assertLessEqual({f"c-{project}", f"a-{project}"}, sessions)
+        saved = [{"folder": session_binding.host_folder_name(str(f)), "path": p} for p, f in folders.items()]
+        by = lc._automemory_by_project(saved, self.vault, lc.recall_exclusion.kept_apart(self.vault))
+        self.assertEqual({k: [e["path"] for e in v] for k, v in by.items()},
+                         {"sealed": ["sealed"], "clean": ["clean"], lc.GENERAL: ["zeta"]})
+
+    def test_a_saved_note_goes_to_its_projects_compile(self) -> None:
+        note = self.root / "saved.md"
+        note.write_text("The sealed rule.", encoding="utf-8")
+        lc._append_jsonl(lc.automemory_queue(), {
+            "path": str(note), "folder": session_binding.host_folder_name(str((self.vault / "projects/sealed").resolve()))})
+        runner = FakeRunner(candidates=[])
+        self.compile(runner)
+        shown = {p.split("`")[1]: "The sealed rule." in p for p in runner.prompts("Draft the durable lessons")}
+        self.assertEqual(shown, {"sealed": True})
+
+    SAID = [_user("The sealed plan. " * 20), _assistant("Here.", [("Read", {"file_path": "x"})])]
+
+    def test_every_folder_of_a_session_can_place_it(self) -> None:
+        sealed = (self.vault / "projects/sealed").resolve()
+        scratch, clone = self.root / "scratch", self.root / "elsewhere" / "sealed"
+        for folder in (scratch, clone):
+            folder.mkdir(parents=True)
+        opened = [{"type": "system", "cwd": str(scratch)}]
+        self.collect()
+        for name, folder, rows, cwd in (
+                ("moved", "-v-scratch", [*opened, {"type": "system", "cwd": str(sealed)}, *self.SAID], None),
+                ("folder", session_binding.host_folder_name(str(sealed)), [*opened, *self.SAID], None),
+                ("admitted", "-elsewhere-sealed", self.SAID, clone)):  # by `recall_cwd_match` alone
+            with self.subTest(name):
+                self.transcript(folder, f"s-{name}", rows, cwd=cwd)
+                # The vault of a test is under a temp root, whose folders are skipped.
+                with mock.patch.object(lc, "temp_folder", return_value=False):
+                    self.assertEqual(self.collect()["by_project"], {"sealed": 1})
+
+    def test_a_folder_rule_takes_no_session_from_another_project(self) -> None:
+        self.rule("sealed", f"recall_cwd_match:\n  - {self.repo}/\n")
+        self.collect()
+        self.transcript("-repo", "s-1", self.SAID, cwd=self.repo)
+        self.assertEqual(self.collect()["by_project"], {"alpha": 1})
+
+    def test_one_path_in_a_ruled_project_places_an_antigravity_conversation(self) -> None:
+        def reads(*paths):
+            return [{"tool_calls": [{"name": "view_file", "args": {"AbsolutePath": str(p)}} for p in paths]}]
+        kept = lc.recall_exclusion.kept_apart(self.vault)
+        most = [self.repo / "a.md", self.repo / "sub" / "b.md"]
+        sealed = self.vault / "projects/sealed/plan.md"
+        self.assertEqual(lc.project_for_agy(reads(*most, sealed), self.vault, kept)[0], "sealed")
+        self.assertEqual(lc.project_for_agy(reads(*most), self.vault, kept)[0], "alpha")
+
+    def test_a_requeued_session_is_placed_the_same_way(self) -> None:
+        sealed = (self.vault / "projects/sealed").resolve()
+        self.transcript("-v-sealed", "s-1", self.SAID, cwd=sealed)
+        self.collect()
+        (lc.pending_dir() / "sealed.jsonl").unlink()
+        lc._append_jsonl(lc.state_dir() / "runs.jsonl", {"at": _NOW.isoformat(), "dropped": [
+            {"project": "sealed", "host": lc.CLAUDE, "session": "s-1"}]})
+        again = lambda: lc.requeue_dropped(memory_root=self.vault, since="2026-11-01", now=_NOW)  # noqa: E731
+        self.rule("clean", "recall_excludes: port\n")
+        out = again()
+        self.assertEqual(out["queued"], [])
+        self.assertIn(lc.RULES_UNREAD, out["error"])
+        self.rule("clean", "recall_excludes:\n  - port\n")
+        self.assertEqual([q["project"] for q in again()["queued"]], ["sealed"])
+
+    def test_a_note_goes_with_the_session_that_saved_it(self) -> None:
+        sealed = (self.vault / "projects/sealed").resolve()
+        self.transcript("-v-sealed", "s-1", self.SAID, cwd=sealed)
+        self.collect()
+        root = session_binding.host_folder_name(str(self.vault.resolve()))
+        saved = [{"path": f"{sid}.md", "folder": root, "session": sid} for sid in ("s-1", "s-unknown")]
+        by = lc._automemory_by_project(saved, self.vault, lc.recall_exclusion.kept_apart(self.vault), self.vault)
+        self.assertEqual({p: [e["session"] for e in es] for p, es in by.items()},
+                         {"sealed": ["s-1"], lc.GENERAL: ["s-unknown"]})
+
+    def test_the_backfill_places_notes_the_same_way(self) -> None:
+        sealed = session_binding.host_folder_name(str((self.vault / "projects/sealed").resolve()))
+        note = self.claude / sealed / "memory" / "n.md"
+        note.parent.mkdir(parents=True)
+        note.write_text("The sealed rule.", encoding="utf-8")
+        runner = FakeRunner(candidates=[])
+        lc.backfill_automemory(memory_root=self.vault, runner=runner, settings=lc.Settings(), now=_NOW)
+        self.assertEqual([p.split("`")[1] for p in runner.prompts("Draft the durable lessons")], ["sealed"])
+
+    def test_a_failed_search_keeps_its_sessions_past_three_days(self) -> None:
+        self.stage("alpha")
+
+        class Broken(FakeRunner):
+            def __call__(self, argv, input_text=None, **kw):
+                if Path(argv[0]).stem == "agentmd":
+                    return 1, "", "database is locked"
+                return super().__call__(argv, input_text, **kw)
+        for days in (0, 2, 4):
+            out = self.compile(Broken(candidates=[_cand()]), now=_NOW + timedelta(days=days))
+            self.assertEqual((out["dropped"], out["pending"]), ([], {"alpha": 1}))
+        out = self.compile(self.each_project_says(), now=_NOW + timedelta(days=5))
+        self.assertEqual(([len(r["new"]) for r in out["projects"]], out["pending"]), ([1], {}))
+
+    def test_a_trace_goes_with_its_session(self) -> None:
+        episodic = self.vault / "memory" / "episodic"
+        for sid, label in (("s-sealed", ""), ("s-general", ""), ("s-beta", "project: beta\n")):
+            (episodic / f"{sid}.md").write_text(
+                f'---\ntitle: A plan\nday: {_NOW.date().isoformat()}\nsession: "{sid}"\n{label}---\n\n'
+                f"## Asked\n\nAsked in {sid}.\n", encoding="utf-8")
+
+        def shown(*staged) -> dict:
+            self.stage(*staged)
+            runner = FakeRunner(candidates=[])
+            self.compile(runner)
+            return {p.split("`")[1]: re.findall(r"Asked in (s-\w+)", p)
+                    for p in runner.prompts("Draft the durable lessons")}
+        self.assertEqual(shown("sealed", lc.GENERAL), {"sealed": ["s-sealed"], lc.GENERAL: ["s-general"]})
+        # The next night the sealed session is done with, and its trace, which
+        # names no project, is still inside the window. It is nobody's.
+        self.assertEqual(shown(lc.GENERAL), {lc.GENERAL: ["s-general"]})
+        for slug in ("clean", "sealed"):
+            self.rule(slug, "")
+        self.assertEqual(shown(lc.GENERAL), {lc.GENERAL: ["s-general", "s-sealed"]}, "with no rule, as before")
+
+    def test_nothing_is_collected_while_a_rule_is_unreadable(self) -> None:
+        self.rule("clean", "recall_excludes: port\n")
+        out = lc.collect(memory_root=self.vault, claude_root=self.vault / "none", agy=[])
+        self.assertTrue(out["error"].startswith(lc.RULES_UNREAD), out)
+        self.assertIsNone(lc.load_bookmarks(), "no mark moves, so every session is read once the rule is")
+        # With nothing waiting, the night's record still says why.
+        (rep,) = self.compile(FakeRunner())["projects"]
+        self.assertTrue(rep["error"].startswith(lc.RULES_UNREAD), rep)
+        self.assertEqual(self.pending(lc.GENERAL), [])
+
+    def test_a_search_with_no_rule_to_read_shows_nothing(self) -> None:
+        runner = FakeRunner(search={"widget": self.ROWS})
+        found = lc.search_neighbours("widget", vault_root=self.vault, memory_root=self.vault, runner=runner,
+                                     kept=lc.recall_exclusion.KeptApart(problem="unreadable"))
+        self.assertEqual((found, runner.calls), ([], []))
+
+
+class TestFromTheWeb(_Base):
+    """A lesson that rests on a web page is filed as fetched text (task 240)."""
+
+    def rows(self, *tools) -> list:
+        def said(text, *uses):
+            return {"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "text", "text": text}, *({"type": "tool_use", "name": n, "input": i} for n, i in uses)]}}
+        ask = {"type": "user", "message": {"role": "user", "content": "Who sells the floor?"}}
+        return [ask, said("Looking.", *tools), said("It is sold to the trade."), ask, said("Asked again.")]
+
+    def test_prose_after_the_web_is_marked_until_the_next_request(self) -> None:
+        mark = "AGENT (after a web page or search this turn): "
+        for tool, web in ((("WebSearch", {"query": "floors"}), True),
+                          (("Agent", {"subagent_type": "web-fetch", "prompt": "read"}), True),  # root-casing: a tool's name
+                          (("Agent", {"subagent_type": "Explore", "prompt": "read"}), False),  # root-casing: a tool's name
+                          (("mcp__Claude_Browser__navigate", {"url": "https://floors.example/x"}), True),
+                          (("mcp__Claude_Browser__navigate", {"url": "http://localhost:5173/"}), False),
+                          (("mcp__claude-in-chrome__browser_batch",
+                            {"actions": [{"name": "navigate", "input": {"url": "https://floors.example"}}]}), True),
+                          (("mcp__claude-in-chrome__get_page_text", {"tabId": 1}), True),
+                          (("mcp__claude-in-chrome__javascript_tool", {"text": "document.body.innerText"}), True),
+                          (("mcp__Claude_Browser__navigate", {"url": "floors.example/x"}), True),
+                          (("mcp__Claude_Browser__navigate", {"url": "https://10.floors.example/"}), True),
+                          (("mcp__Claude_Browser__navigate", {"url": "http://10.0.0.7:8080/"}), False),
+                          (("mcp__Claude_Browser__navigate", {"url": "back"}), False),
+                          (("Bash", {"command": "curl https://floors.example"}), False)):
+            with self.subTest(tool=tool):
+                text, _ = lc.condense_claude(self.rows(tool))
+                self.assertIn("AGENT: Looking.", text)
+                self.assertIn(("" if not web else mark) + ("AGENT: " if not web else "") + "It is sold to the trade.", text)
+                self.assertIn("AGENT: Asked again.", text)
+
+    def test_what_a_helper_read_on_the_web_is_marked(self) -> None:
+        transcript = self.root / "s-1.jsonl"
+        helpers = self.root / "s-1" / "subagents"
+        helpers.mkdir(parents=True)
+        for agent, tool in (("aweb", "WebFetch"), ("acode", "Read")):
+            (helpers / f"agent-{agent}.jsonl").write_text(_lines([_assistant("Reading.", [(tool, {})])]), encoding="utf-8")
+
+        def marked(*between) -> bool:
+            rows = [_user("Who sells the floor?"), *between, _assistant("It is sold to the trade.")]
+            text, _ = lc.condense_claude(rows, lambda agent: lc.helper_read_web(transcript, agent))
+            return "AGENT (after a web page or search this turn): It is sold" in text
+
+        def answered(agent, **more):
+            return {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "Done."}]},
+                    "toolUseResult": {"agentId": agent, **more}}
+
+        def finished(agent):
+            return {"type": "user", "origin": {"kind": "task-notification"}, "message": {
+                "role": "user", "content": f"<task-notification>\n<task-id>{agent}</task-id>\n</task-notification>"}}
+        for between, want in ((answered("aweb"), True), (answered("acode"), False),
+                              (answered("aweb", isAsync=True), False), (finished("aweb"), True),
+                              (finished("acode"), False), (finished("agone"), False)):
+            with self.subTest(between=between):
+                self.assertEqual(marked(between), want)
+
+    def test_any_answer_but_an_empty_one_marks_the_lesson(self) -> None:
+        for value, want in (("trade only", "trade only"), (["trade", " only "], "trade; only"), (True, "part of this lesson"),
+                            ({"part": "x"}, "part of this lesson"), ("", ""), (None, ""), ([], ""), ([""], ""),
+                            (False, ""), ("None.", "")):
+            with self.subTest(value=value):
+                self.assertEqual(lc._web_part(value), want)
+
+    def test_antigravity_prose_is_marked_too_and_its_digest_keeps_it(self) -> None:
+        said = {"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Trade only."}
+        rows = [{"type": "USER_INPUT", "content": "Who?"},
+                {**said, "content": "Looking.", "tool_calls": [{"name": "search_web", "args": {"query": "floors"}}]}, said,
+                {"type": "USER_INPUT", "content": "And?"}, said]
+        text = lc.condense_agy(rows, relayed=False)
+        self.assertEqual(text.count("AGENT (after a web page or search this turn): Trade only."), 1)
+        self.assertEqual(text.count("AGENT: Trade only."), 1)
+        self.assertIn('write "from the web" beside', " ".join(lc.AGY_DIGEST_PROMPT.split()))
+
+    def file(self, candidates, action) -> dict:
+        lc._append_jsonl(lc.pending_dir() / "alpha.jsonl", {
+            "host": lc.CLAUDE, "session": "s-alpha", "project": "alpha", "cwd": "", "collected": _NOW.isoformat(),
+            "text": "OPERATOR: who sells the floor?", "hints": [], "relayed": False})
+        before = set(self.cards())
+        runner = FakeRunner(candidates=candidates, actions=[action], cost=0.0, search={"widget": [
+            {"path": "memory/semantic/floors.md", "title": "Floors", "type": "reference", "summary": "floors"}]})
+        out = self.compile(runner)["projects"][0]
+        for c in set(self.cards()) - before:
+            out["text"] = c.read_text(encoding="utf-8")
+            c.unlink()
+        return out
+
+    def test_a_web_lesson_is_filed_untrusted_and_says_which_part(self) -> None:
+        ours, web = _cand(), {**_cand(lesson="Floors are sold to the trade only."), "web": "sold to the trade only"}
+        other = {**_cand(lesson="The mill closed for good in spring."), "web": "the mill closed"}
+        new = {"action": "new", "title": "Who sells the floor", "type": "reference", "body": "Floors are sold to the trade only."}
+        both = "sold to the trade only; the mill closed"
+        for why, cands, named, part in (
+                ("its candidate's", [ours, web], 2, "sold to the trade only"),
+                ("not another candidate's", [ours, web], 1, ""),
+                ("both candidates'", [web, other], [1, 2], both),
+                ("no candidate named: any may be in it", [ours, web, other], None, both),
+                ("a repeated lesson keeps its twin's", [{**web, "web": ""}, web], 1, "sold to the trade only"),
+                ("an answer given as a list", [{**web, "web": [web["web"]]}], 1, "sold to the trade only"),
+                ("none", [ours], 1, "")):
+            with self.subTest(why):
+                out = self.file(cands, {**new, "candidate": named})
+                note = f"- From the web, not checked here: {part}\n"
+                self.assertEqual("source: external-fetch" in out["text"], bool(part))
+                self.assertEqual("trust: untrusted" in out["text"], bool(part))
+                self.assertEqual("From the web" in out["text"], bool(part))
+                self.assertEqual(out["actions"][0].get("web", ""), part)
+                if part:
+                    self.assertIn("## Evidence\n\n" + note, out["text"])
+
+    def test_a_web_claim_added_to_a_card_is_marked_where_it_is_added(self) -> None:
+        card = self.vault / "memory" / "semantic" / "floors.md"
+        for web in ("sold to the trade only", ""):
+            with self.subTest(web=web):
+                card.write_text("---\ntitle: Floors\ntype: reference\ntrust: trusted\n---\n\nOak.\n", encoding="utf-8")
+                self.file([{**_cand(), "web": web}], {"candidate": 1, "action": "augment", "target": "N1.1",
+                                                      "kind": "evidence", "added": "Dealers only."})
+                text = card.read_text(encoding="utf-8")
+                self.assertIn("trust: trusted", text)
+                self.assertIn("Dealers only." + (f" (From the web, not checked here: {web})" if web else "") + "\n", text)
+
+    def test_a_web_lesson_never_supersedes_a_card(self) -> None:
+        card = self.vault / "memory" / "semantic" / "old-rule.md"
+        text = "---\ntitle: Old rule\ntype: convention\nlifecycle: active\n---\n\nAlways warm the widget cache.\n"
+        for web in ("never warm it", ""):
+            with self.subTest(web=web):
+                card.write_text(text, encoding="utf-8")
+                self.file([{**_cand(), "web": web}], {"candidate": 1, "action": "new", "title": "Widget cache rule",
+                                                      "type": "convention", "body": "Never warm the widget cache."})
+                self.assertEqual(text == card.read_text(encoding="utf-8"), bool(web))
+
+
+class TestTheDigestHasNoTools(_Base):
+    def test_it_runs_from_a_folder_whose_hook_refuses_every_tool(self) -> None:
+        seen = {}
+
+        def runner(argv, cwd=None, **kw):
+            agents = Path(cwd) / ".agents"
+            hooks = json.loads((agents / "hooks.json").read_text(encoding="utf-8"))
+            (entry,) = [e for h in hooks.values() for e in h["PreToolUse"]]
+            (hook,) = entry["hooks"]
+            seen.update(cwd=cwd, matcher=entry["matcher"], files=sorted(p.name for p in Path(cwd).rglob("*")))
+            seen["said"] = subprocess.run(hook["command"], shell=True, cwd=agents, input='{"tool": "x"}',
+                                          capture_output=True, text=True).stdout
+            return 0, "A digest.", ""
+        self.assertEqual(lc.digest_agy("x", model="m", runner=runner).text, "A digest.")
+        self.assertEqual(seen["matcher"], "*")
+        self.assertEqual(json.loads(seen["said"])["decision"], "deny")
+        self.assertEqual(seen["files"], [".agents", "deny.json", "hooks.json"], "and nothing to read there")
+        self.assertFalse(Path(seen["cwd"]).exists())
+
+
 if __name__ == "__main__":
     unittest.main()

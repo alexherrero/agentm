@@ -14,6 +14,7 @@ import (
 	"github.com/alexherrero/agentm/daemon/internal/dreaming"
 	"github.com/alexherrero/agentm/daemon/internal/enrich"
 	"github.com/alexherrero/agentm/daemon/internal/index"
+	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 	"github.com/alexherrero/agentm/daemon/internal/restated"
 	"github.com/alexherrero/agentm/daemon/internal/tiers"
 )
@@ -162,6 +163,10 @@ func cmdRestated(args []string) error {
 			"(pass -yes to merge this once)")
 	}
 
+	apart, err := projectbind.ReadKeptApart(cfg.VaultPath)
+	if err != nil {
+		return fmt.Errorf("restated: no rules were compared: %w", err)
+	}
 	notes, err := restated.Gather(cfg.VaultPath, cfg.MemoryRoot)
 	if err != nil {
 		return err
@@ -183,7 +188,7 @@ func cmdRestated(args []string) error {
 	if err != nil {
 		return err
 	}
-	pairs := restated.Shortlist(notes, vecs, *line)
+	pairs := restated.Shortlist(notes, vecs, *line, apart)
 
 	name := strongModel(cfg)
 	if *model != "" {

@@ -29,6 +29,18 @@ moves the work to the night (task 199):
     everything already there; the text above it and the frontmatter are never
     touched. Lessons written earlier in the night are shown to each later
     project, so two projects do not file the same lesson twice.
+  * **Projects kept apart.** A project's `project.yaml` can keep another
+    project's notes from it, or its own from everyone else
+    (`recall_exclusion`). No other project's compile is shown a note such a
+    rule keeps apart, in the search or in the list of the night's lessons.
+    What a project a rule names teaches always carries its label, preferences
+    and conventions included, and is added only to that project's own cards.
+    While a rule will not read nothing compiles, and the slices wait.
+  * **From the web.** Agent prose that follows a web search or a page in the
+    same turn is labelled, and the draft says which part of a lesson the
+    session knows only from there. Such a lesson is filed `external-fetch`, so
+    it is stamped `untrusted`, and its Evidence names the part; added to a card
+    already on file, the part is named in the added paragraph.
   * **Antigravity.** agy transcripts are read with their own bookmarks and
     pre-digested through `agy -p` by a model `agy models` serves (the newest
     of the first family in AGY_DIGEST_FAMILIES, or `lesson_compile.flash_model`
@@ -80,6 +92,7 @@ import engine_state  # noqa: E402
 import markup_gate  # noqa: E402
 import plain_check  # noqa: E402
 import plain_english  # noqa: E402
+import recall_exclusion  # noqa: E402
 
 STATE_SUBDIR = "lesson-compile"
 GENERAL = "general"
@@ -102,6 +115,8 @@ NIGHT_CAP_USD = 4.00
 # The most a single call may hold from the night's share of the Claude week.
 PER_CALL_HOLD_USD = 0.75
 CHECK = "lesson-compile"
+# How a project's error starts when the vault's recall rules would not read.
+RULES_UNREAD = "the privacy rules could not be read"
 # A call is not started with less than this left: it would stop half-way and
 # the money spent on it would buy nothing.
 MIN_CALL_USD = 0.05
@@ -459,16 +474,70 @@ def _fit(text: str, limit: int = SLICE_CHARS) -> str:
     return f"{text[:head]}\n[… {len(text) - limit} characters left out …]\n{text[-tail:]}"
 
 
-def condense_claude(rows: list) -> "tuple[str, list]":
+_WEB_TOOLS = frozenset({"WebSearch", "WebFetch", "search_web", "read_url_content", "webview_browser"})
+_BROWSER_TOOL = re.compile(r"chrome|browser", re.I)
+_URL_HOST = re.compile(r"https?://(\[[^\]]*\]|[^/\s\"'\\:?#]+)", re.I)
+# This machine and the house: a page there is our own work, not the web.
+_LOCAL_HOST = re.compile(r"localhost|.*\.(?:localhost|test|local|lan)|(?:127|10|192\.168)\.[\d.]+|\[::1\]|0\.0\.0\.0",
+                         re.I)
+# A browser takes an address with no scheme too: `floors.example/x`.
+_BARE_URL = re.compile(r'"url": "(?!\w+:)(?=[^"/]+\.)')
+# What reads the page the operator's own Chrome is already on.
+_CHROME_READS = ("get_page_text", "read_page", "get_page_content", "javascript_tool", "execute_javascript")
+_TASK_ID = re.compile(r"<task-id>([\w-]+)</task-id>")
+
+
+def _reads_web(name: str, args) -> bool:
+    """Whether a tool call brought in text from the web."""
+    args = args if isinstance(args, dict) else {}
+    if name in _WEB_TOOLS or args.get("subagent_type") == "web-fetch":
+        return True
+    if not _BROWSER_TOOL.search(name):
+        return False
+    hosts = _URL_HOST.findall(_BARE_URL.sub('"url": "https://', json.dumps(args)))
+    if hosts:
+        return any(not _LOCAL_HOST.fullmatch(h) for h in hosts)
+    return "chrome" in name.lower() and name.lower().endswith(_CHROME_READS)
+
+
+def helper_read_web(transcript: Path, agent: str) -> bool:
+    """Whether a helper agent this session started read the web, by the helper's
+    own transcript. The session holds only what the helper told it."""
+    path = Path(transcript).with_suffix("") / "subagents" / f"agent-{agent}.jsonl"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"tool_use"' not in line:
+                    continue
+                try:
+                    content = json.loads(line)["message"]["content"]
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if any(isinstance(b, dict) and b.get("type") == "tool_use"
+                       and _reads_web(str(b.get("name") or ""), b.get("input"))
+                       for b in (content if isinstance(content, list) else [])):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def _agent_line(prose: str, web: bool) -> str:
+    return f"AGENT{' (after a web page or search this turn)' if web else ''}: {_cut(prose, AGENT_CHARS)}"
+
+
+def condense_claude(rows: list, helper_web=lambda agent: False) -> "tuple[str, list]":
     """A Claude Code slice as labelled prose, and the user/assistant messages
     the regex miner reads. Labels: OPERATOR for what the operator typed,
     RELAYED for a turn the host says arrived from another session, a script
-    or a handoff, AGENT for the agent's own prose. Injected context, sidechains
+    or a handoff, AGENT for the agent's own prose, marked once the turn has read
+    the web, or heard from a helper agent that did (`helper_web`). Injected context, sidechains
     and compaction summaries are left out; tool output is left out except the
     head of an error."""
     import reflect
     lines: list = []
     messages: list = []
+    web = False
     for r in rows:
         kind = r.get("type")
         if kind not in ("user", "assistant") or r.get("isSidechain"):
@@ -481,24 +550,34 @@ def condense_claude(rows: list) -> "tuple[str, list]":
                 for b in content:
                     if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error"):
                         lines.append(f"  ! error: {_cut(_result_text(b), ERROR_HEAD)}")
+                said = r.get("toolUseResult")
+                if isinstance(said, dict) and said.get("agentId"):
+                    # One started in the background has said nothing yet.
+                    web = web or (not said.get("isAsync") and helper_web(said["agentId"]))
                 continue
             if r.get("isCompactSummary") or r.get("isMeta"):
                 continue
             if reflect.is_operator_turn(r):
+                web = False
                 lines.append(f"OPERATOR: {_cut(reflect._operator_text(r), OPERATOR_CHARS)}")
                 continue
-            raw = reflect._strip_envelopes(reflect._extract_text(r)).strip()
+            whole = reflect._extract_text(r)
+            heard = any(helper_web(agent) for agent in set(_TASK_ID.findall(whole)))
+            raw = reflect._strip_envelopes(whole).strip()
             if raw and (reflect._relayed(r) or reflect._HANDOFF_MARKER_KEY in raw
                         or (isinstance(r.get("origin"), dict) and r["origin"].get("kind") not in (None, "human"))):
+                web = False
                 lines.append(f"RELAYED (not the operator; counts only if the agent checked or acted on it): "
                              f"{_cut(raw, OPERATOR_CHARS)}")
+            web = web or heard
             continue
         prose = reflect._prose(r)
         if prose:
-            lines.append(f"AGENT: {_cut(prose, AGENT_CHARS)}")
+            lines.append(_agent_line(prose, web))
         for b in content if isinstance(content, list) else []:
             if isinstance(b, dict) and b.get("type") == "tool_use":
                 lines.append(_tool_head(str(b.get("name") or "?"), b.get("input")))
+                web = web or _reads_web(str(b.get("name") or ""), b.get("input"))
     return _fit("\n".join(lines)), messages
 
 
@@ -521,17 +600,20 @@ def condense_agy(rows: list, *, relayed: bool) -> str:
     who = ("RELAYED (another agent's request; counts only if checked or acted on)" if relayed
            else "REQUESTER (the operator or a script)")
     lines = []
+    web = False
     for r in rows:
         src, kind = r.get("source"), r.get("type")
         content = r.get("content") if isinstance(r.get("content"), str) else ""
         if kind == "USER_INPUT":
+            web = False
             lines.append(f"{who}: {_cut(_AGY_REQUEST.sub('', content), OPERATOR_CHARS)}")
         elif src == "MODEL" and kind == "PLANNER_RESPONSE":
             if content.strip():
-                lines.append(f"AGENT: {_cut(content, AGENT_CHARS)}")
+                lines.append(_agent_line(content, web))
             for call in r.get("tool_calls") or []:
                 if isinstance(call, dict):
                     lines.append(_tool_head(str(call.get("name") or "?"), call.get("args")))
+                    web = web or _reads_web(str(call.get("name") or ""), call.get("args"))
         elif src == "MODEL" and kind == "GENERIC":
             m = _AGY_EXIT.search(content)
             if (m and m.group(1) != "0") or r.get("error"):
@@ -684,9 +766,27 @@ def agy_cwd(rows: list) -> "str | None":
     return None
 
 
-def project_for_agy(rows: list, vault_root) -> "tuple[str | None, bool]":
+def _placed(bound: "str | None", vault_root, kept, *, directories=(), folder: str = "") -> "str | None":
+    """The project a session's work is filed under: the one a recall rule says
+    the session is in, else the one its folder binds it to. Filed under no
+    project, a kept-apart project's session would teach every other one."""
+    if not vault_root or kept is None or not kept.names or kept.ruled(bound):
+        return bound
+    return recall_exclusion.ruled_project(vault_root, kept, directories, folder, admitted=not bound) or bound
+
+
+def _session_project(transcript: Path, *, memory_root, vault_root, kept) -> "str | None":
+    """The project a Claude Code session's work is filed under, by every folder
+    its first lines record and the folder its transcript is in."""
+    import session_binding
+    return _placed(session_binding.for_transcript(transcript, memory_root=memory_root).project, vault_root, kept,
+                   directories=session_binding.transcript_cwds(transcript), folder=Path(transcript).parent.name)
+
+
+def project_for_agy(rows: list, vault_root, kept=None) -> "tuple[str | None, bool]":
     """(project, relayed). The project most of the conversation's paths sit
-    under. A path in a Claude session's scratch folder means that session
+    under, or the project a recall rule names when any of them is in one: no
+    count of other files makes its digest safe to show. A path in a Claude session's scratch folder means that session
     started the conversation: it counts for the project the folder is named
     for, and the requests are relayed."""
     import session_binding
@@ -701,12 +801,15 @@ def project_for_agy(rows: list, vault_root) -> "tuple[str | None, bool]":
         else:
             key = ("dir", path if Path(path).suffix == "" else str(Path(path).parent))
         if key not in seen:
-            seen[key] = (session_binding.project_for_transcript_folder(key[1], vault_root) if key[0] == "folder"
-                         else session_binding.project_for_directory(key[1], vault_root))
+            seen[key] = (_placed(session_binding.project_for_transcript_folder(key[1], vault_root), vault_root, kept,
+                                 folder=key[1]) if key[0] == "folder"
+                         else _placed(session_binding.project_for_directory(key[1], vault_root), vault_root, kept,
+                                      directories=(key[1],)))
         if seen[key]:
             votes[seen[key]] = votes.get(seen[key], 0) + 1
     if not votes:
         return None, relayed
+    votes = {p: n for p, n in votes.items() if kept is not None and kept.ruled(p)} or votes
     return max(sorted(votes), key=lambda k: votes[k]), relayed
 
 
@@ -734,19 +837,20 @@ def _bucket(project: "str | None") -> str:
     return project or GENERAL
 
 
-def stage_record(s: Source, rows: list, *, memory_root, vault_root, scripted, now: datetime) -> "dict | None":
+def stage_record(s: Source, rows: list, *, memory_root, vault_root, scripted, now: datetime,
+                 kept=None) -> "dict | None":
     """The pending slice for a transcript's rows, or None when the rows are
     not a conversation worth a digest: a scripted exchange, the compile's own
     digest call, an image run, a script's one-request agy call, or nothing
     left after condensing."""
     import session_binding
     if s.host == CLAUDE:
-        text, messages = condense_claude(rows)
+        text, messages = condense_claude(rows, lambda agent: helper_read_web(s.path, agent))
         if not scripted_exchange_ok(text):
             return None
         hints = miner_hints(messages)
-        project = session_binding.for_transcript(s.path, memory_root=memory_root).project
         cwd = session_binding.transcript_cwd(s.path)
+        project = _session_project(s.path, memory_root=memory_root, vault_root=vault_root, kept=kept)
         relayed = False
     else:
         # A script's call, while nobody has carried it on by hand.
@@ -754,7 +858,7 @@ def stage_record(s: Source, rows: list, *, memory_root, vault_root, scripted, no
         if own_agy_digest(rows) or agy_image_run(s.path) or by_script:
             return None
         cwd = agy_cwd(rows)
-        project, relayed = project_for_agy(rows, vault_root)
+        project, relayed = project_for_agy(rows, vault_root, kept)
         text, hints = condense_agy(rows, relayed=relayed), []
     if not text.strip():
         return None
@@ -774,7 +878,8 @@ def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = F
     stage the same rows again. A session already rebuilt (`requeued` and
     pending) is left alone, which makes a second run a no-op. Returns what was
     queued and what could not be, and why (task 219: the 62 slices the 12-01
-    model outage dropped)."""
+    model outage dropped). Like the collect, it queues nothing while a recall
+    rule will not read."""
     import session_binding
     now = now or datetime.now(timezone.utc)
     vault_root = session_binding._vault_root(memory_root) if memory_root else None
@@ -782,6 +887,9 @@ def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = F
         date.fromisoformat(since)
     except (TypeError, ValueError):
         raise ValueError(f"--since must be a date, YYYY-MM-DD, not {since!r}")
+    kept = recall_exclusion.kept_apart(memory_root)
+    if kept.problem:
+        return {"queued": [], "pending_already": [], "lost": [], "error": f"{RULES_UNREAD}: {kept.problem}"}
     marks = load_bookmarks() or {}
     pending = {f.stem: _read_jsonl(f) for f in sorted(pending_dir().glob("*.jsonl"))}
     rebuilt = {str(r.get("session")) for rs in pending.values() for r in rs if r.get("requeued")}
@@ -819,7 +927,7 @@ def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = F
                 out["lost"].append(dict(entry, why=f"its transcript could not be read ({type(e).__name__})"))
                 continue
             rec = stage_record(src, rows, memory_root=memory_root, vault_root=vault_root,
-                               scripted=scripted, now=now)
+                               scripted=scripted, now=now, kept=kept)
             if rec is None:
                 out["lost"].append(dict(entry, why="nothing in it is a conversation to digest"))
                 continue
@@ -827,9 +935,9 @@ def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = F
             out["queued"].append(dict(entry, project=rec["project"]))
             rebuilt.add(sid)
             for proj in list(pending):
-                kept = [r for r in pending[proj] if str(r.get("session")) != sid]
-                if len(kept) != len(pending[proj]):
-                    pending[proj] = kept
+                others = [r for r in pending[proj] if str(r.get("session")) != sid]
+                if len(others) != len(pending[proj]):
+                    pending[proj] = others
                     moved[proj] = True
             pending.setdefault(rec["project"], []).append(rec)
             moved[rec["project"]] = True
@@ -844,10 +952,17 @@ def requeue_dropped(*, memory_root: "Path | None", since: str, dry_run: bool = F
 def collect(*, memory_root: "Path | None", claude_root: "Path | None" = None, agy: "list | None" = None,
             only: "Path | None" = None, dry_run: bool = False, now: "datetime | None" = None) -> dict:
     """Read every transcript past its mark, stage the condensed slices, and
-    move the marks. `only` stages one transcript (the `/work` dispatch)."""
+    move the marks. `only` stages one transcript (the `/work` dispatch).
+
+    While one of the vault's recall rules will not read, nothing is staged and
+    no mark moves: a session read then could be filed under the wrong project."""
     import session_binding
     now = now or datetime.now(timezone.utc)
     vault_root = session_binding._vault_root(memory_root) if memory_root else None
+    kept = recall_exclusion.kept_apart(memory_root)
+    if kept.problem:
+        return {"sessions": 0, "staged": 0, "seeded": False, "by_project": {},
+                "error": f"{RULES_UNREAD}: {kept.problem}"}
     sources = everything = discover(claude_root or claude_projects_root(), agy)
     if only is not None:
         target = Path(only).resolve()
@@ -876,7 +991,7 @@ def collect(*, memory_root: "Path | None", claude_root: "Path | None" = None, ag
             continue
         report["sessions"] += 1
         rec = stage_record(s, rows, memory_root=memory_root, vault_root=vault_root,
-                           scripted=scripted, now=now)
+                           scripted=scripted, now=now, kept=kept)
         if rec is None:
             continue
         bucket = rec["project"]
@@ -985,9 +1100,14 @@ def _section(body: str, heading: str, limit: int) -> str:
     return _cut((rest[: nxt.start()] if nxt else rest).strip(), limit)
 
 
-def traces_for(memory_root: Path, project: str, days: set, limit: int = 15) -> list:
+def traces_for(memory_root: Path, project: str, days: set, limit: int = 15,
+               placed: "dict | None" = None) -> list:
     """The day's session traces for the project — what each session asked and
-    how it came out."""
+    how it came out. `placed`, given while a recall rule names a project, is
+    where the compile placed tonight's sessions: a project a rule names counts
+    over the trace's own label, and a trace with no label goes to the general
+    bucket only with its session. Otherwise nobody knows whose it is, and it is
+    shown to no project."""
     out = []
     episodic = Path(memory_root) / "memory" / "episodic"
     if not episodic.is_dir():
@@ -1001,7 +1121,8 @@ def traces_for(memory_root: Path, project: str, days: set, limit: int = 15) -> l
         fm, _ = _frontmatter(head)
         if fm.get("day", "")[:10] not in days:
             continue
-        if (fm.get("project") or GENERAL) != project:
+        at = GENERAL if placed is None else placed.get(fm.get("session"))
+        if (at if at not in (None, GENERAL) else fm.get("project") or at) != project:
             continue
         try:
             _, body = _frontmatter(p.read_text(encoding="utf-8"))
@@ -1147,21 +1268,46 @@ then is discarded.
 Write at most 1,500 characters of plain prose: what the session set out to do; what was tried; what
 failed and why; what fixed it; any conclusion the agent verified; any preference or rule the requester
 stated. A claim in a RELAYED or REQUESTER line counts only if the agent's later turns show it checked or
-acted on it, so say which claims were checked. If nothing durable happened, answer exactly: NOTHING DURABLE
+acted on it, so say which claims were checked. An AGENT line marked "after a web page or search" may repeat
+what the web said: write "from the web" beside each claim that rests on that alone. If nothing durable happened, answer exactly: NOTHING DURABLE
 
 === SESSION ===
 """
 
 
+def _agy_no_tools_dir() -> str:
+    """A new folder that turns agy's tools off for a call started in it. agy has
+    no flag for that: it reads `.agents/hooks.json` from the folder it starts in,
+    and this one refuses every tool. The session being digested is text anyone
+    may have written, and the prompt's own "use no tools" only asks. Hooks run
+    with `.agents/` as their folder: `sh -c` on macOS and Linux, `cmd /c` on
+    Windows."""
+    folder = tempfile.mkdtemp(prefix="agentm-agy-digest-")
+    agents = Path(folder) / ".agents"
+    agents.mkdir()
+    (agents / "deny.json").write_text(json.dumps({
+        "decision": "deny", "reason": "nightly digest: answer from the text alone; tools are off for this call"}),
+        encoding="utf-8")
+    command = "more > nul & type deny.json" if os.name == "nt" else "cat > /dev/null; cat deny.json"
+    (agents / "hooks.json").write_text(json.dumps({"agentm-digest-no-tools": {"PreToolUse": [
+        {"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 10}]}]}}), encoding="utf-8")
+    return folder
+
+
 def digest_agy(text: str, *, model: str, runner) -> CallResult:
     # CRICKETS_HOOKS=off: no crickets hook runs in the digest call either.
     env = dict(os.environ, AGENTM_AGY_RECALL="off", CRICKETS_HOOKS="off")
+    folder = None
     try:
+        folder = _agy_no_tools_dir()
         code, out, err = runner(["agy", "-p", AGY_DIGEST_PROMPT + text, "--model", model,
-                                 "--print-timeout", f"{AGY_TIMEOUT_SEC}s"],
+                                 "--print-timeout", f"{AGY_TIMEOUT_SEC}s"], cwd=folder,
                                 timeout=AGY_TIMEOUT_SEC + 30, env=env)
     except Exception as e:
         return CallResult(error=f"agy failed ({type(e).__name__})")
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
     if code != 0 or not out.strip():
         return CallResult(error=_head(err) or f"agy exited {code}")
     return CallResult(text=out.strip())
@@ -1228,6 +1374,11 @@ Rules:
 - Lines marked RELAYED or REQUESTER came from another session or a script. A claim there counts only if
   a later AGENT line or a tool call shows this session checked it or acted on it.
 - OPERATOR lines are the operator's own words; a preference or rule stated there is a lesson.
+- AGENT lines marked "after a web page or search", and claims a digest marks "from the web", may repeat what
+  a page said. `web` names the part of the lesson that is known only that way: a claim about the outside
+  world that the session read and did not try, measure, or see in its own files or tool output. Name just
+  that claim, in a few words. Leave `web` empty when the session tried it and saw it hold, when the operator
+  said it, and when the lesson is about our own work, code or decisions, even if the session also read the web.
 - Never include secrets, credentials, personal contact details or private data.
 - `type` is one of: preference, convention, reference, workflow, fix.
 - `lesson` is two to five plain sentences that stand alone. `evidence` lists the sessions, commits or PRs
@@ -1245,7 +1396,7 @@ Also name each session above, whether or not it taught a lesson, for its record 
 {plain_english}
 Answer with JSON only:
 {{"candidates": [{{"title": "...", "type": "...", "lesson": "...", "evidence": ["..."], "query": "...",
-"sessions": ["..."]}}],
+"sessions": ["..."], "web": ""}}],
 "sessions": [{{"session": "...", "title": "...", "outcome": "..."}}]}}
 
 === INPUTS ===
@@ -1296,13 +1447,39 @@ class Neighbour:
     augmentable: bool
 
 
+SEARCH_FAILED = "the memory search failed"
+
+
+class SearchFailed(Exception):
+    """The daemon's search gave no answer. Not the same as finding nothing: a
+    lesson decided without its neighbours is filed again beside the card that
+    already holds it."""
+
+
+def _label(project: str) -> str:
+    """The project a compile's cards may carry: none for the general bucket."""
+    return "" if project == GENERAL else project
+
+
+def _may_change(kept, project: str, label) -> bool:
+    """Whether a lesson of `project` may be written into a card labelled
+    `label`. A project a recall rule names writes only in its own: anywhere
+    else its lesson would lose the label the rule knows it by."""
+    return not kept.ruled(_label(project)) or kept.canonical(label) == kept.canonical(_label(project))
+
+
 def search_neighbours(query: str, *, vault_root: Path, memory_root: Path, runner, question: str = "",
-                      k: int = 6) -> list:
+                      k: int = 6, project: str = GENERAL, kept=recall_exclusion.KeptApart()) -> list:
     """The daemon's own search over the whole vault, in the hybrid mode recall
     uses: the query's terms on the lexical arm and the lesson itself on the
     dense one (`-surface measure`: nobody reads these hits, so none counts as a
     recall). Session traces are records of a day, not lessons, and are left
-    out."""
+    out, and so is every note a recall rule keeps apart from `project`: the
+    daemon leaves those out before it picks its best, and each row is checked
+    again here."""
+    hidden = kept.hidden_from(_label(project))
+    if hidden.problem:
+        return []
     binary = os.environ.get("AGENTMD", "").strip() or "agentmd"
     try:
         import recall
@@ -1314,14 +1491,22 @@ def search_neighbours(query: str, *, vault_root: Path, memory_root: Path, runner
     # A wide pool, because a project's own lists and plans crowd a lesson card
     # out of the top few: a card that already holds the lesson ranked 20th
     # behind six of its project's files in the first live run.
-    argv = [binary, "search", "-json", "-surface", "measure", "-mode", "hybrid", "-k", str(max(k * 4, 24))]
+    argv = [binary, "search", "-json", "-surface", "measure", "-mode", "hybrid", "-k", str(max(k * 4, 24)),
+            f"-note-project={_label(project)}"]
     if question.strip():
         argv += ["-question", question.strip()[:1000]]
-    try:
-        code, out, _ = runner(argv + [terms], timeout=30)
-        data = json.loads(out) if code == 0 and out.strip() else {}
-    except Exception:
-        return []
+    data, why = None, ""
+    for _ in range(2):  # a busy machine answers the second time
+        try:
+            code, out, err = runner(argv + [terms], timeout=30)
+            if code == 0:
+                data = json.loads(out)
+                break
+            why = _head(err) or f"exited {code}"
+        except Exception as e:
+            why = type(e).__name__
+    if data is None:
+        raise SearchFailed(why)
     rows = data.get("results", []) if isinstance(data, dict) else data if isinstance(data, list) else []
     # The daemon answers vault-relative paths; a card is written by its path
     # under the memory root, which is the vault root itself on a flat layout.
@@ -1333,14 +1518,15 @@ def search_neighbours(query: str, *, vault_root: Path, memory_root: Path, runner
     out_rows = []
     for row in rows:
         path = row.get("path") if isinstance(row, dict) else None
-        if not isinstance(path, str):
+        if not isinstance(path, str) or hidden.hides(path, row.get("project")):
             continue
         under = inner is not None and path.startswith(prefix)
         rel = path[len(prefix):] if under else path
         if rel.startswith("memory/episodic/"):
             continue
         augmentable = (under and rel.startswith(AUGMENT_CLASSES) and bool(row.get("type"))
-                       and row.get("lifecycle") not in ("superseded", "archived"))
+                       and row.get("lifecycle") not in ("superseded", "archived")
+                       and _may_change(kept, project, row.get("project")))
         summary = _cut(str(row.get("summary") or row.get("snippet") or ""), 400)
         if augmentable:
             summary = _card_text(Path(memory_root) / rel) or summary
@@ -1399,8 +1585,8 @@ def _card_text(path: Path) -> str:
     return "\n".join("      " + l for l in text.splitlines() if l.strip())
 
 
-def neighbours_for(c: dict, night, k: int = 8) -> list:
-    """A candidate's neighbours, searched three times: by the query the model
+def neighbours_for(c: dict, night, k: int = 8, project: str = GENERAL) -> list:
+    """A candidate's neighbours in the compile of `project`, searched three times: by the query the model
     wrote for it, by its own title, and by its lesson's first sentence. The
     query alone missed cards that held the same lesson under the same title
     (the first unattended night refiled three of them), and query and title
@@ -1412,7 +1598,7 @@ def neighbours_for(c: dict, night, k: int = 8) -> list:
     asks = (str(c.get("query") or ""), str(c.get("title") or ""), _first_sentence(str(c.get("lesson") or "")))
     for terms in dict.fromkeys(t for t in asks if t.strip()):
         runs.append(search_neighbours(terms, vault_root=night.vault_root, memory_root=night.memory_root,
-                                      runner=night.runner, question=question, k=k))
+                                      runner=night.runner, question=question, k=k, project=project, kept=night.kept))
     merged, seen = [], set()
     for row in (n for tier in itertools.zip_longest(*runs) for n in tier if n is not None):
         if row.rel not in seen:
@@ -1448,35 +1634,68 @@ class Written:
     title: str
     text: str
     action: str
+    project: str = GENERAL
 
 
-def _lesson_body(body: str, evidence: list) -> str:
+def _web_part(value) -> str:
+    """A candidate's `web` as text. The draft may answer with a list or a bare
+    yes; only an empty or a negative answer leaves the lesson trusted."""
+    parts = value if isinstance(value, list) else [value]
+    said = "; ".join(p.strip() for p in parts if isinstance(p, str) and p.strip())
+    if said:
+        return "" if said.lower().strip(".") in ("none", "no", "n/a", "false", "null") else said
+    return "part of this lesson" if any(p and not isinstance(p, str) for p in parts) else ""
+
+
+def _web_note(web: str) -> str:
+    return f"From the web, not checked here: {_cut(web, 300)}"
+
+
+def _lesson_body(body: str, evidence: list, web: str = "") -> str:
     out = body.strip() + "\n"
-    ev = [e for e in (evidence or []) if isinstance(e, str) and e.strip()]
+    ev = [_web_note(web)] if web else []
+    ev += [e for e in (evidence or []) if isinstance(e, str) and e.strip()]
     if ev:
         out += "\n## Evidence\n\n" + "\n".join(f"- {_cut(e, 300)}" for e in ev[:8]) + "\n"
     return out
 
 
 def file_new(memory_root: Path, *, project: str, title: str, mtype: str, body: str, evidence: list,
-             day: str, stamps: "dict | None" = None) -> "Path | None":
-    """File a new lesson. `stamps`, when given, are extra frontmatter the card
-    is born with, and they make the write add-only: a decision to update,
-    supersede or reinforce a note already on file writes nothing. The canary
-    (task 212) files its test card this way, so it is marked from its first
-    byte and can never change a real note."""
+             day: str, stamps: "dict | None" = None, kept=recall_exclusion.KeptApart(),
+             web: str = "") -> "Path | None":
+    """File a new lesson. A lesson of a project a recall rule names carries its
+    label whatever its type. `web` is the part of it known only from the web;
+    with one, the lesson is filed as fetched text and its Evidence names the
+    part. Neither a web lesson nor one the rules keep apart from a card ever
+    updates or supersedes that card: it is filed beside.
+
+    `stamps`, when given, are extra frontmatter the card is born with, and they
+    make the write add-only: a decision to update, supersede or reinforce a note
+    already on file writes nothing. The canary (task 212) files its test card
+    this way, so it is marked from its first byte and can never change a real
+    note."""
     import card_shape
     import filing_engine
     import session_binding
     mtype = mtype if mtype in LESSON_TYPES else "reference"
-    text = _lesson_body(body, evidence)
+    text = _lesson_body(body, evidence, web)
     slug = card_shape.kebab(title)[:60].strip("-") or "lesson"
-    binding = session_binding.Binding(None if project == GENERAL else project, None)
-    extra = {"captured": day, **session_binding.stamps_for_type(binding, mtype), **(stamps or {})}
+    binding = session_binding.Binding(_label(project) or None, None)
+    label = (session_binding.stamps(binding) if kept.ruled(project)
+             else session_binding.stamps_for_type(binding, mtype))
+    extra = {"captured": day, **label, **(stamps or {})}
     decision = filing_engine.decide(memory_root, title=title, body=text, slug=slug, type_hint=mtype,
-                                    confidence="medium", source="conversation")
+                                    confidence="medium",
+                                    source="external-fetch" if web else "conversation")
     if stamps and decision.op != "add":
         return None
+    if decision.op in ("update", "supersede") and decision.related:
+        # Both write the other card's name into this one, and a supersede
+        # writes this one's into the other.
+        theirs = _frontmatter(_read(Path(memory_root) / decision.related))[0].get("project")
+        if (web or kept.hidden_from(_label(project)).hides(decision.related, theirs)
+                or not _may_change(kept, project, theirs)):
+            decision.op, decision.related, decision.flags = "add", None, []
     if decision.op == "noop":
         filing_engine.apply(memory_root, decision, body=text)
         return None
@@ -1529,6 +1748,12 @@ class Night:
     # as every Claude-driven check must (task 212 step 5).
     always_ask: bool = False
     plain_words: "frozenset | None" = None  # your everyday words, read on the first write
+    # Which projects' notes the vault's recall rules keep apart, read once.
+    kept: "recall_exclusion.KeptApart | None" = None
+
+    def __post_init__(self) -> None:
+        if self.kept is None:
+            self.kept = recall_exclusion.kept_apart(self.memory_root)
 
     @property
     def quota_mode(self) -> bool:
@@ -1624,20 +1849,33 @@ def _lesson_sources(cand: dict, heads: dict) -> list:
     return out
 
 
-def _action_sources(act: dict, sources: list, every: list) -> "tuple[list, str]":
-    """The sessions one decision rests on: its candidate's, or, when the
-    candidate names none the night read (or the decision names no candidate),
-    every session of the project's night, marked `night` so a reader can tell
-    the two apart."""
+def _named(act: dict, among: list) -> list:
+    """What `among`, one item for each candidate, holds for the candidates an
+    action names."""
     cands = act.get("candidate")
-    out: list = []
+    out = []
     for c in cands if isinstance(cands, list) else [cands]:
         try:
             i = int(c) - 1
         except (TypeError, ValueError):
             continue
-        if 0 <= i < len(sources):
-            out += [s for s in sources[i] if s not in out]
+        if 0 <= i < len(among):
+            out.append(among[i])
+    return out
+
+
+def _action_web(act: dict, webs: list) -> str:
+    """The part of one decision known only from the web: its candidates', or
+    every candidate's when it names none, since any of them may be in it."""
+    return "; ".join(dict.fromkeys(w for w in _named(act, webs) or webs if w))
+
+
+def _action_sources(act: dict, sources: list, every: list) -> "tuple[list, str]":
+    """The sessions one decision rests on: its candidate's, or, when the
+    candidate names none the night read (or the decision names no candidate),
+    every session of the project's night, marked `night` so a reader can tell
+    the two apart."""
+    out = list(dict.fromkeys(s for found in _named(act, sources) for s in found))
     return (out, "draft") if out else (list(every), "night")
 
 
@@ -1646,6 +1884,9 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
     """One project's compile: draft, search, decide, write. Returns its report."""
     rep = {"project": project, "slices": len(slices), "candidates": 0, "new": [], "augmented": [],
            "corrected": [], "dropped": 0, "cost_usd": 0.0, "error": "", "actions": [], "unplain": []}
+    if night.kept.problem:
+        rep["error"] = f"{RULES_UNREAD}: {night.kept.problem}"
+        return rep
     if night.left(project_spent) < MIN_CALL_USD:
         rep["error"] = night.stop_reason()
         return rep
@@ -1684,26 +1925,39 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
     # one candidate, and it keeps the sessions of both.
     unique: list = []
     sources: list = []
+    webs: list = []
     for c in cands:
         found = _lesson_sources(c, heads)
+        web = _web_part(c.get("web"))
         twin = next((k for k, u in enumerate(unique) if _same(str(c["lesson"]), str(u["lesson"]))), None)
         if twin is None:
             unique.append(c)
             sources.append(found)
+            webs.append(web)
         else:
             sources[twin] += [s for s in found if s not in sources[twin]]
+            webs[twin] = "; ".join(dict.fromkeys(w for w in (webs[twin], web) if w))
     cands = unique
     rep["candidates"] = len(cands)
     if not cands:
         return rep
-    neighbours = [neighbours_for(c, night) for c in cands]
+    try:
+        neighbours = [neighbours_for(c, night, project=project) for c in cands]
+    except SearchFailed as e:
+        rep["error"] = f"{SEARCH_FAILED}: {e}"
+        return rep
     rep["searched"] = [{"title": _cut(str(c.get("title") or ""), 120), "query": _cut(str(c.get("query") or ""), 200),
                         "neighbours": [n.rel for n in ns]} for c, ns in zip(cands, neighbours)]
     if night.left(project_spent) < MIN_CALL_USD:
         rep["error"] = f"{night.stop_reason()} before the decision"
         return rep
+    # Tonight's lessons this project may be shown and may add to; `T` numbers
+    # count these, not every lesson of the night.
+    hidden = night.kept.hidden_from(_label(project))
+    written = [w for w in night.written if not hidden.hides(w.rel, _label(w.project))
+               and _may_change(night.kept, project, _label(w.project))]
     tonight = "\n".join(f"T{i} {w.rel} — {w.title}: {_cut(w.text, 300)}"
-                        for i, w in enumerate(night.written, 1)) or "(none)"
+                        for i, w in enumerate(written, 1)) or "(none)"
     decide = night.claude(DECIDE_PROMPT.format(project=project, max_lessons=night.settings.max_lessons,
                                                candidates=_render_candidates(cands, neighbours), tonight=tonight,
                                                plain_english=plain_english.section(
@@ -1728,9 +1982,10 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
             continue
         kind = act.get("action")
         came_from, by = _action_sources(act, sources, every)
+        web = _action_web(act, webs)
         rep["actions"].append({"action": str(kind), "title": _cut(str(act.get("title") or ""), 120),
                                "target": str(act.get("target") or ""), "why": _cut(str(act.get("why") or ""), 300),
-                               "sessions": came_from, "sessions_from": by})
+                               "sessions": came_from, "sessions_from": by, **({"web": _cut(web, 300)} if web else {})})
         if kind not in ("new", "augment") or writes >= night.settings.max_lessons \
                 or (kind == "augment" and night.stamps):
             rep["dropped"] += 1
@@ -1739,18 +1994,20 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         try:
             evidence = act.get("evidence")
             text = [act.get("added" if kind == "augment" else "body") or "",
-                    *(evidence if isinstance(evidence, list) else [])]
+                    *(evidence if isinstance(evidence, list) else []), web]
             markup_gate.check("\n".join(map(str, text)), title=str(act.get("title") or ""))
         except markup_gate.RefusedMarkup as e:
             rep["actions"][-1]["why"] = f"refused: {e}"
             rep["dropped"] += 1
             continue
         if kind == "augment":
-            target = _resolve_target(str(act.get("target") or ""), act.get("candidate"), neighbours, night.written)
+            target = _resolve_target(str(act.get("target") or ""), act.get("candidate"), neighbours, written)
             if target is None:
                 rep["dropped"] += 1
                 continue
             added = str(act.get("added") or "").strip()
+            if added and web:
+                added += f" ({_web_note(web)})"
             akind = str(act.get("kind") or "")
             if night.dry_run or augment(night.memory_root, target, added=added, kind=akind, day=night.day):
                 rep["augmented"].append(target)
@@ -1766,19 +2023,20 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         if not title or not body:
             rep["dropped"] += 1
             continue
-        if any(_same(body, w.text) for w in night.written):
+        if any(_same(body, w.text) for w in written):
             rep["dropped"] += 1
             continue
         if night.dry_run:
             rep["new"].append(title)
             _note_unplain(rep, night, title, "new", title, body)
-            night.written.append(Written("(dry run)", title, body, "new"))
+            written.append(Written("(dry run)", title, body, "new", project))
+            night.written.append(written[-1])
             writes += 1
             continue
         try:
             path = file_new(night.memory_root, project=project, title=title, mtype=str(act.get("type") or ""),
                             body=body, evidence=act.get("evidence") or [], day=night.day,
-                            stamps=night.stamps or None)
+                            stamps=night.stamps or None, kept=night.kept, web=web)
         except Exception as e:  # the volume gate, a contract that will not parse
             rep["error"] = f"filing: {e}"
             break
@@ -1788,7 +2046,8 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         rel = Path(path).resolve().relative_to(Path(night.memory_root).resolve()).as_posix()
         rep["new"].append(rel)
         _note_unplain(rep, night, rel, "new", title, body)
-        night.written.append(Written(rel, title, body, "new"))
+        written.append(Written(rel, title, body, "new", project))
+        night.written.append(written[-1])
         writes += 1
     return rep
 
@@ -1884,19 +2143,38 @@ def _resolve_target(ref: str, cand, neighbours: list, written: list) -> "str | N
     return n.rel if n.augmentable else None
 
 
-def _automemory_by_project(entries: list, vault_root) -> dict:
+def _automemory_by_project(entries: list, vault_root, kept=None, memory_root=None) -> dict:
+    """The saved notes by project: the one a recall rule names when the folder
+    the note is in, or the session that saved it, is in one."""
     import session_binding
     by: dict = {}
+    transcripts: dict = {}
+    for key, mark in ((load_bookmarks() or {}) if kept is not None and kept.names else {}).items():
+        if key.startswith(f"{CLAUDE}:") and isinstance(mark, dict) and mark.get("path"):
+            transcripts.setdefault(key.rsplit("/", 1)[-1], []).append(Path(str(mark["path"])))
     for e in entries:
-        project = session_binding.project_for_transcript_folder(str(e.get("folder") or ""), vault_root)
+        folder = str(e.get("folder") or "")
+        project = _placed(session_binding.project_for_transcript_folder(folder, vault_root), vault_root, kept,
+                          folder=folder)
+        for path in transcripts.get(str(e.get("session") or ""), []) if not (kept and kept.ruled(project)) else []:
+            of_session = _session_project(path, memory_root=memory_root, vault_root=vault_root, kept=kept)
+            if kept.ruled(of_session):
+                project = of_session
+                break
         by.setdefault(_bucket(project), []).append(e)
     return by
 
 
-def _note_text(path: str) -> str:
+def _read(path) -> str:
     try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _note_text(path: str) -> str:
+    text = _read(path)
+    if not text:
         return ""
     return f"({Path(path).name})\n" + _cut(text, AUTOMEMORY_NOTE_CHARS)
 
@@ -1914,6 +2192,9 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     `deferred`; it waits up to DEFERRED_MAX_DAYS instead of PENDING_MAX_DAYS,
     and the night records the backlog either way. Without them the night is
     bounded by `settings`' dollar limits and AGY_FALLBACK_LIMIT, as before.
+
+    While one of the vault's recall rules will not read, no project compiles:
+    every slice is stamped and waits, and none is dropped for its age.
     """
     import session_binding
     now = now or datetime.now(timezone.utc)
@@ -1935,10 +2216,12 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             for i in range((now - since).days + 2)}
     pending = {p.stem: _read_jsonl(p) for p in sorted(pending_dir().glob("*.jsonl"))}
     queue = _read_jsonl(automemory_queue())
-    auto_by = _automemory_by_project(queue, vault_root)
+    auto_by = _automemory_by_project(queue, vault_root, night.kept, memory_root)
     projects = sorted(set(pending) | set(auto_by))
     if only_project:
         projects = [p for p in projects if p == only_project]
+    if night.kept.problem and not projects:
+        projects = [GENERAL]  # nothing waits, and the morning note still says why
     flash = ""
     # Why tonight's agy digests failed as a whole: no model to choose, agy
     # refusing the chosen one, or every digest erroring. Empty on a good night.
@@ -1950,7 +2233,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     agy_digests = 0
     reports = []
     done_projects = set()
-    budget_stamped = set()
+    stamped = set()
     leftover: dict = {}
     dropped: list = []
     fresh_by: dict = {}
@@ -1976,23 +2259,31 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             deferred = bool(s.get("deferred"))
             limit = DEFERRED_MAX_DAYS if deferred else PENDING_MAX_DAYS
             if (_age_days(s.get("collected"), now) <= limit or s.get("requeued")
-                    or (agy_error and s.get("host") == AGY)):
+                    or (agy_error and s.get("host") == AGY) or night.kept.problem):
                 fresh_by[project].append(s)
             else:
                 dropped.append(_dropped(project, s, f"waited over {limit} days"
-                                        + (", deferred by the budget" if deferred else "")))
+                                        + (WAITED_ON.get(s["deferred"], WAITED_ON["budget"]) if deferred else "")))
     # Tonight's digests go to operator conversations first (oldest first), and
     # relayed unattended runs take any remaining slots under the ceiling. The
     # ceiling is only a sanity limit when `agy usage` can be measured; the
     # night's share of the week is what stops the digests then.
     # Across projects, oldest-first prevents one busy project from starving the
     # rest of the alphabet.
+    placed = {s.get("session"): p for p in projects if p == GENERAL or night.kept.ruled(p)
+              for s in fresh_by[p]} if night.kept.names else None
     agy_queue = sorted((s for p in projects for s in fresh_by[p]
                         if s.get("host") == AGY and len(s.get("text") or "") >= AGY_MIN_SLICE_CHARS),
                        key=lambda s: (bool(s.get("relayed")), str(s.get("collected") or "")))
     digest_limit = AGY_SANITY_CEILING if agy_metered else AGY_FALLBACK_LIMIT
     tonight = {id(s) for s in agy_queue[:digest_limit]}
     for project in projects:
+        if night.kept.problem:  # before any digest is bought for it
+            reports.append(compile_project(night, project, slices=[], automemory=[], history=[], traces=[]))
+            for s in fresh_by[project]:
+                s.update(_defer(s, "rule", stamp_day))
+                stamped.add(project)
+            continue
         slices = []
         for s in fresh_by[project]:
             if s.get("host") != AGY:
@@ -2062,7 +2353,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             done_projects.add(project)
             continue
         history = commits_and_prs(vault_root, project, since, runner) if project != GENERAL else []
-        traces = traces_for(memory_root, project, days)
+        traces = traces_for(memory_root, project, days, placed=placed)
         rep = compile_project(night, project, slices=slices, automemory=automemory, history=history,
                               traces=traces, project_spent=float(spend["projects"].get(project, 0.0)))
         spend["projects"][project] = round(float(spend["projects"].get(project, 0.0)) + rep["cost_usd"], 4)
@@ -2076,7 +2367,12 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             deferred_claude += len(slices)
             for s in fresh_by[project]:
                 s.update(_defer(s, "budget", stamp_day))
-            budget_stamped.add(project)
+            stamped.add(project)
+        elif rep["error"].startswith(SEARCH_FAILED):
+            # A fault of the search, not of these sessions: they get the longer wait.
+            for s in fresh_by[project]:
+                s.update(_defer(s, "search", stamp_day))
+            stamped.add(project)
     if not agy_error and agy_digests and agy_failed == agy_digests:
         agy_error = (f"all {agy_digests} Antigravity digests failed; the first said: "
                      f"{agy_first_failure}")
@@ -2106,7 +2402,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     if not dry_run:
         for project in done_projects:
             _write_lines(pending_dir() / f"{project}.jsonl", leftover.get(project, []))
-        for project in budget_stamped:
+        for project in stamped:
             _write_lines(pending_dir() / f"{project}.jsonl", pending.get(project, []))
         dreaming_budget.record_backlog(backlog)
         keep = [e for proj, es in auto_by.items() if proj not in done_projects for e in es]
@@ -2130,6 +2426,11 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             "agy_model": flash, "agy_error": agy_error, "backlog": backlog,
             "pending": waiting, "dropped": dropped,
             "total_cost_usd": round(sum(r["cost_usd"] for r in reports), 4)}
+
+
+# What kept a deferred slice waiting, as the record of a dropped one says it.
+WAITED_ON = {"budget": ", deferred by the budget", "rule": ", held while a privacy rule could not be read",
+             "search": ", held while the memory search failed"}
 
 
 def _defer(s: dict, why: str, at: str) -> dict:
@@ -2179,12 +2480,10 @@ def backfill_automemory(*, memory_root: Path, runner=subprocess_runner, claude_r
     settings = settings or Settings.from_config(load_config())
     vault_root = session_binding._vault_root(memory_root) or Path(memory_root)
     root = claude_root or claude_projects_root()
-    by: dict = {}
-    for p in sorted(root.glob("*/memory/*.md")):
-        if p.name == "MEMORY.md":
-            continue
-        project = session_binding.project_for_transcript_folder(p.parent.parent.name, vault_root)
-        by.setdefault(_bucket(project), []).append(str(p))
+    saved = [{"path": str(p), "folder": p.parent.parent.name} for p in sorted(root.glob("*/memory/*.md"))
+             if p.name != "MEMORY.md"]
+    by = {project: [e["path"] for e in entries] for project, entries in _automemory_by_project(
+        saved, vault_root, recall_exclusion.kept_apart(memory_root), memory_root).items()}
     if only_project:
         by = {k: v for k, v in by.items() if k == only_project}
     by = {k: v for k, v in by.items() if k not in done}
@@ -2274,6 +2573,8 @@ def main(argv: "list | None" = None) -> int:
     if args.command in ("collect", "night"):
         out["collect"] = collect(memory_root=memory_root, dry_run=args.dry_run,
                                  only=Path(args.transcript) if args.transcript else None)
+        if out["collect"].get("error"):
+            print(f"[lesson-compile] no session was read: {out['collect']['error']}", file=sys.stderr)
     if args.command in ("compile", "night"):
         budget, ledger = open_budget()
         out.update(compile_night(memory_root=memory_root, only_project=args.project, dry_run=args.dry_run,
@@ -2289,6 +2590,9 @@ def main(argv: "list | None" = None) -> int:
         except ValueError as e:
             print(f"[lesson-compile] {e}", file=sys.stderr)
             return 2
+        if out.get("error"):
+            print(f"[lesson-compile] {out['error']}", file=sys.stderr)
+            return 1
     if args.command == "backfill-automemory":
         out.update(backfill_automemory(memory_root=memory_root, only_project=args.project,
                                        dry_run=args.dry_run))

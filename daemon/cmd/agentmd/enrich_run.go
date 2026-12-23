@@ -18,6 +18,7 @@ import (
 	"github.com/alexherrero/agentm/daemon/internal/index"
 	"github.com/alexherrero/agentm/daemon/internal/ledger"
 	"github.com/alexherrero/agentm/daemon/internal/note"
+	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 )
 
 // The night's record of one enrichment run.
@@ -775,30 +776,41 @@ func sampleQueue(queue []string, n int, seed int64) []string {
 // long title where an all-terms match would return nothing. The dense arm is
 // the re-audit if `related` on enriched cards turns out thin.
 //
-// Three things are never offered, because the titles and summaries go into a
-// model's prompt: the card itself, a derived class, and any note in a space no
-// background model may read. A neighbour whose text carries a credential shape
-// is skipped for the same reason the privacy gate refuses a card.
+// Four things are never offered, because the titles and summaries go into a
+// model's prompt and what it writes back goes into the card: the card itself, a
+// derived class, any note in a space no background model may read, and any note
+// a recall rule keeps apart from the card's project. A neighbour whose text
+// carries a credential shape is skipped for the same reason the privacy gate
+// refuses a card.
+//
+// An error means a recall rule could not be read. The caller judges no card
+// then: one judged without its neighbours is stamped as done, and the later
+// passes that skip it would never offer them again.
 func enrichNeighbours(cfg *config.Config, idx *index.Index,
-	mayRead func(string) bool) func(context.Context, enrich.Request) []enrich.Neighbour {
+	mayRead func(string) bool) (func(context.Context, enrich.Request) []enrich.Neighbour, error) {
 	privacy := enrich.DefaultPrivacy()
+	apart, err := projectbind.ReadKeptApart(cfg.VaultPath)
+	if err != nil {
+		return nil, err
+	}
 	return func(_ context.Context, req enrich.Request) []enrich.Neighbour {
 		q := neighbourQuery(req.Raw)
 		if q == "" {
 			return nil
 		}
+		project := projectOfRequest(req)
 		// A background pass looking for neighbours, not anybody reading:
 		// `measure` so a nightly enrichment does not hold every note it
 		// considered at day zero.
 		out, err := idx.Search(index.Query{Text: q, K: 40, Mode: index.ModeFusion,
-			Surface: note.SurfaceMeasure})
+			Surface: note.SurfaceMeasure, ExcludeProjects: apart.HiddenFrom(project)})
 		if err != nil {
 			return nil
 		}
 		var ns []enrich.Neighbour
 		for _, res := range out.Results {
 			if res.Path == req.Rel || !strings.HasSuffix(res.Path, ".md") ||
-				!mayRead(res.Path) || underDerivedClass(res.Path) {
+				!mayRead(res.Path) || underDerivedClass(res.Path) || listingKinds[res.Kind] {
 				continue
 			}
 			raw, err := os.ReadFile(filepath.Join(cfg.VaultPath, filepath.FromSlash(res.Path)))
@@ -824,8 +836,8 @@ func enrichNeighbours(cfg *config.Config, idx *index.Index,
 		}
 		// The whole window is kept until here so a project's records, wherever
 		// they ranked in it, can lead before the list is cut to the nearest five.
-		return projectFirst(ns, projectOfRequest(req), enrich.MaxRelated)
-	}
+		return projectFirst(ns, project, enrich.MaxRelated)
+	}, nil
 }
 
 // neighbourQuery is a card's title and tags as search terms: lower-case words
@@ -856,6 +868,28 @@ var neighbourStopwords = map[string]bool{
 	"from": true, "into": true, "not": true, "are": true, "was": true, "its": true,
 	"you": true, "your": true, "can": true, "but": true, "how": true, "what": true,
 	"when": true, "why": true, "who": true, "one": true, "all": true, "has": true,
+}
+
+// listingKinds are the pages agentm writes to list other notes: a map, a
+// folder's index, a profile of a person or a repo. One names notes of many
+// projects and carries no single project's label, so a recall rule cannot hide
+// it, and a job reads the notes themselves instead.
+var listingKinds = map[string]bool{"moc": true, "dir-index": true, "entity-profile": true}
+
+// listingRoom is how many more results a job's search asks for, so that a page
+// left out gives its place to a note. In 120 of the lesson compile's own
+// searches the top 24 held four of them at most (2026-12-22).
+const listingRoom = 10
+
+// withoutGenerated is a job's search results less those pages.
+func withoutGenerated(results []index.Result) []index.Result {
+	out := make([]index.Result, 0, len(results))
+	for _, r := range results {
+		if !listingKinds[r.Kind] {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // underDerivedClass reports whether a path sits in a derived class directory.

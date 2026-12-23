@@ -1,0 +1,35 @@
+{
+  "about": "One table for both readers of the two recall rules: projectbind.ReadKeptApart and recall_exclusion.kept_apart. `clean` excludes `port`, which is finished; `sealed` keeps its notes to its own folder, and its folder is named `sealed-work`; `other` has no rule.",
+  "files": {
+    "projects/clean/project.yaml": "slug: clean\nrecall_excludes:\n  - port\n",
+    "projects/completed/port/project.yaml": "slug: port\n",
+    "projects/sealed-work/project.yaml": "slug: sealed\nrecall_cwd_match:\n  - /sealed-work/\n",
+    "projects/other/project.yaml": "slug: other\n"
+  },
+  "hidden_from": [
+    {"why": "a card with no project is held to every rule", "project": "", "hidden": ["port", "sealed", "sealed-work"]},
+    {"why": "a card of a project with no rule can be recalled anywhere", "project": "other", "hidden": ["port", "sealed", "sealed-work"]},
+    {"why": "the project that excludes", "project": "clean", "hidden": ["port", "sealed", "sealed-work"]},
+    {"why": "the excluded project reads its own notes", "project": "port", "hidden": ["sealed", "sealed-work"]},
+    {"why": "the sealed project reads its own notes", "project": "sealed", "hidden": ["port"]},
+    {"why": "and is itself under its folder's name", "project": "sealed-work", "hidden": ["port"]},
+    {"why": "a label as frontmatter may carry it", "project": " \"Sealed\" ", "hidden": ["port"]},
+    {"why": "a project nobody has", "project": "nobody", "hidden": ["port", "sealed", "sealed-work"]}
+  ],
+  "ruled": {"clean": true, "port": true, "sealed": true, "sealed-work": true, "other": false, "": false},
+  "owners": [
+    {"rel": "agent/memory/semantic/a.md", "label": "", "owners": []},
+    {"rel": "agent/memory/semantic/a.md", "label": "clean", "owners": []},
+    {"rel": "agent/memory/semantic/a.md", "label": "port", "owners": ["port"]},
+    {"rel": "agent/memory/semantic/a.md", "label": "sealed-work", "owners": ["sealed"]},
+    {"rel": "projects/completed/port/tasks/x/tracker.md", "label": "", "owners": ["port"]},
+    {"rel": "projects/sealed-work/docs/x.md", "label": "sealed", "owners": ["sealed"]},
+    {"rel": "projects/sealed-work/docs/x.md", "label": "port", "owners": ["port", "sealed"]},
+    {"rel": "projects/other/docs/port.md", "label": "other", "owners": []}
+  ],
+  "unreadable": [
+    {"why": "a rule that is not a list", "file": "projects/clean/project.yaml", "text": "slug: clean\nrecall_excludes: port\n"},
+    {"why": "a rule naming no project", "file": "projects/other/project.yaml", "text": "slug: other\nrecall_excludes:\n  - gone\n"},
+    {"why": "a folder rule that is not a list", "file": "projects/other/project.yaml", "text": "slug: other\nrecall_cwd_match: /other/\n"}
+  ]
+}

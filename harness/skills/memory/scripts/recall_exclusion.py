@@ -318,6 +318,110 @@ def for_session(directory, memory_root) -> Exclusion:
         return Exclusion(problem=f"{type(e).__name__}: {e}")
 
 
+class KeptApart(NamedTuple):
+    """Both rules as a scheduled job reads them. A session is placed by its
+    folder. A job has no session: it reads many projects' notes and writes into
+    one project's, and what it writes can be recalled in any session its label
+    does not hide it from. So a note of a project either rule keeps apart is
+    shown to a job only while the job works on that same project. The Go side is
+    `projectbind.ReadKeptApart`, and both are tested against its
+    `testdata/kept_apart.json`."""
+
+    # Each name a rule hides, lower case, to the project it names: a project
+    # whose folder and slug differ is hidden under both.
+    owner: dict = {}
+    # Every project a rule names, the ones that exclude others included.
+    names: frozenset = frozenset()
+    problem: Optional[str] = None
+
+    def canonical(self, label) -> str:
+        """The project a label names, under one name whichever it used."""
+        name = str(label or "").strip().strip("\"'").lower()
+        return self.owner.get(name, name)
+
+    def hidden_from(self, project) -> Exclusion:
+        """What a job working on `project` must not be shown: all that a rule
+        keeps apart, less the project itself. No project is held to every rule,
+        because every session can be served what the job writes."""
+        if self.problem:
+            return Exclusion(problem=self.problem)
+        own = self.canonical(project)
+        return Exclusion(slugs=tuple(sorted(n for n, slug in self.owner.items() if slug != own)))
+
+    def ruled(self, project) -> bool:
+        """Whether either rule names the project, so what is written for it must
+        always carry its label."""
+        return str(project or "").strip().strip("\"'").lower() in self.names
+
+
+def kept_apart(memory_root) -> KeptApart:
+    """Both rules, for a job. Never raises: a rule that could not be read is a
+    `problem`, and the caller shows no other notes rather than all of them."""
+    if not memory_root:
+        return KeptApart()
+    try:
+        vault_root = session_binding._vault_root(memory_root)
+        if vault_root is None:
+            return KeptApart()
+        rules = _read_rules(Path(vault_root).resolve())
+        every = _every_rule(rules)
+        for rule in rules:
+            # A session is told of a folder rule that can't be trusted, and only
+            # that project is hidden. A job has nobody to tell, so it stops.
+            if rule.cwd_problem and not every.problem:
+                every = Exclusion(problem=f"project {rule.slug!r}: {rule.cwd_problem}")
+        if every.problem:
+            return KeptApart(problem=every.problem)
+        owner = {s.lower(): s.lower() for s in every.slugs}
+        names = set(owner)
+        for rule in rules:
+            both = {rule.slug.lower(), rule.folder.lower()}
+            if both & set(owner):
+                owner.update({n: rule.slug.lower() for n in both})
+                names |= both
+            elif rule.excludes:
+                names |= both
+        return KeptApart(owner, frozenset(names))
+    except Exception as e:  # noqa: BLE001 — a rule nobody could evaluate is not a clear job
+        return KeptApart(problem=f"{type(e).__name__}: {e}")
+
+
+def ruled_project(vault_root, kept: KeptApart, directories=(), folder: str = "",
+                  admitted: bool = False) -> Optional[str]:
+    """The project a rule names that a session belongs to, for a job that files
+    its work: by the first of the `directories` it ran in that one claims, else
+    by the `folder` name its host files transcripts under. `session_binding`
+    knows a project by its code alone, and a rule also covers a session in the
+    project's own folder in the vault. A finished project is left out, as it is
+    there.
+
+    `admitted` also takes a folder `recall_cwd_match` lets the project's notes
+    into. It is for a session no other project claims: it was shown those notes,
+    so what it learned is filed as theirs."""
+    root = Path(vault_root).resolve()
+    rules = [r for r in _read_rules(root)
+             if kept.ruled(r.slug) and (root / "projects" / (r.folder or r.slug)).is_dir()]
+    for directory in directories:
+        here = session_binding._real(str(directory))
+        if here is None:
+            continue
+        claims = _claiming_rules(rules, root, here)
+        inside = _vault_folder_project(Path(str(root).lower()), Path(str(here).lower()))
+        found = next((r.slug for r in rules if r in claims or r.folder.lower() == inside), None)
+        if found:
+            return found
+    for rule in rules:
+        for base in {root, Path(vault_root)}:
+            name = session_binding.host_folder_name(str(base / "projects" / (rule.folder or rule.slug)))
+            if folder == name or folder.startswith(name + "--"):
+                return rule.slug
+    for directory in directories if admitted else ():
+        for rule in rules:
+            if rule.cwd_match and not _folder_walled([rule], directory):
+                return rule.slug
+    return None
+
+
 def current_directory() -> Optional[str]:
     try:
         return os.getcwd()

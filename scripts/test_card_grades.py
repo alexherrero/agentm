@@ -70,7 +70,7 @@ class Vault(unittest.TestCase):
         self.cost = 0.02
         self.reply = None       # what `claude` returns instead, when set
         self.daemon_code = 0
-        self.asked_from: list = []
+        self.asked_for: list = []
         self.found_rows = ...   # the search's rows, when a test sets them
         root = mock.patch.object(cg.canary, "vault_root", lambda m: Path(m))
         root.start()
@@ -104,7 +104,7 @@ class Vault(unittest.TestCase):
             return 0, json.dumps({"result": text, "total_cost_usd": self.cost, "is_error": False,
                                   "usage": {"input_tokens": 10}}), ""
         self.assertEqual(argv[1:5], ["search", "-json", "-surface", "measure"])
-        self.asked_from.append(argv[argv.index("-cwd") + 1])
+        self.asked_for += [a for a in argv if a.startswith("-note-project=")]
         if self.found_rows is not ...:
             return 0, json.dumps({"results": self.found_rows}), ""
         paths = ["notes/log.md"] + [p.relative_to(self.mem).as_posix() for p in sorted(self.semantic.glob("*.md"))]
@@ -365,12 +365,14 @@ class TheEvidence(Vault):
         self.grader().run()
         self.assertEqual(self.row()["state"], "FAILED")
 
-    def test_the_search_is_asked_from_an_empty_folder_that_is_gone_again(self):
+    def test_the_search_is_asked_for_the_cards_project(self):
+        """The daemon leaves out what a recall rule keeps apart from the project
+        named, and a card with none is held to every rule (task 240)."""
         self.grader().run()
-        self.assertEqual(len(self.asked_from), 5)
-        for folder in self.asked_from:
-            self.assertIn("agentm-card-grades-", folder)
-            self.assertFalse(Path(folder).exists())
+        self.assertEqual(self.asked_for, ["-note-project="] * 5)
+        self.asked_for.clear()
+        self.found(card("The relay's port", f"{CLAIM}.", "2030-04-19").replace("---\n", "---\nproject: clean\n", 1))
+        self.assertEqual(self.asked_for, ["-note-project=clean"])
 
     def test_a_card_is_no_evidence_against_itself(self):
         self.only(f"{CLAIM}.\n\n## Added by dreaming (2030-05-01)\n\nThis covers the relay.")
