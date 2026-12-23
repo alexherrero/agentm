@@ -43,7 +43,7 @@ AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
 | Keep a note out of the lifecycle entirely — never decays, never sinks | `/memory pin` |
 | Find a note that is not live any more: the archive, the deletion manifests, git | `/memory search --deep` |
 
-Auto-recall happens via the SessionStart and UserPromptSubmit hooks — operators don't invoke a recall command directly. The Stop hook keeps a trace of each session and files nothing; the nightly jobs, where they are turned on, learn from it. The manual `/memory reflect` is for one-off runs against arbitrary transcripts.
+Auto-recall happens via the SessionStart and UserPromptSubmit hooks — operators don't invoke a recall command directly. On Claude Code the Stop hook keeps a trace of each session and files nothing; the nightly jobs, where they are turned on, learn from it. On Antigravity there is no such hook: the nightly job reads those conversations directly. The manual `/memory reflect` is for one-off runs against arbitrary Claude Code transcripts.
 
 ## Sub-commands
 
@@ -218,7 +218,9 @@ Use it when what a card says has changed. A typo is an ordinary edit, and a seco
 
 ### `/memory reflect`
 
-Mine one session transcript for things worth keeping. No hook or job runs this miner; the nightly lesson compile reads finished sessions its own way. Use the command for one transcript you choose, or to see what the miner would pick out.
+Mine one Claude Code session transcript for things worth keeping. No hook or job runs this miner; the nightly lesson compile reads finished sessions its own way. Use the command for one transcript you choose, or to see what the miner would pick out.
+
+**On Antigravity, don't run it for the current conversation.** It reads only Claude Code's transcript files. The nightly job, where it is turned on, reads Antigravity conversations; to keep something now, use `/memory save`.
 
 #### Invocation
 
@@ -249,7 +251,7 @@ A line in the transcript that isn't valid JSON is skipped. A transcript with not
 
 #### `/memory reflect corpus`
 
-The same mining over every past transcript, in batches.
+The same mining over every past Claude Code transcript, in batches.
 
 ```bash
 python3 "$AGENTM/harness/skills/memory/scripts/reflect.py" corpus --vault-path <memory root> \
