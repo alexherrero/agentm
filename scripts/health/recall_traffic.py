@@ -66,9 +66,11 @@ HOOK_NAME = "UserPromptSubmit"
 HOOK_TAG = "memory-recall"
 
 # `[memory-recall-prompt-submit] Loaded 3 relevant entries: a, b, c (engine:
-#  daemon, 68ms, scope=memory-root, terms: '…') (token budget: …)`
+#  daemon, 68ms, mode=hybrid, scope=memory-root, terms: '…') (token budget: …)`
+# Lines from before 2026-08-14 have no `mode`, and it is empty when the daemon
+# sent none.
 _LOADED = re.compile(r"Loaded (\d+) relevant entries?: (.*?) \(engine:", re.S)
-_ENGINE = re.compile(r"\(engine: (\w+), (\d+)ms, scope=([\w-]+), terms: '([^']*)'")
+_ENGINE = re.compile(r"\(engine: (\w+), (\d+)ms, (?:mode=\w*, )?scope=([\w-]+), terms: '([^']*)'")
 _BUDGET = re.compile(r"(\d+) entries excerpted to fit(?:, (\d+) entries omitted)?")
 # `top 3 by daemon lexical rank` — the arm that actually ranked, which is how a
 # silent degrade from hybrid to lexical becomes visible.
