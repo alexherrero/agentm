@@ -1,0 +1,19 @@
+{
+  "_comment": "plugins.autonomy.mail_drop, read by three readers that must agree: harness/skills/memory/scripts/mail_drop.py, scripts/health/session_email.py and daemon/internal/config. `usable`: a message can be handed over. `mac_mails`: this machine still sends its own mail (a relay is configured in every case).",
+  "cases": [
+    {"name": "no drop", "config": {}, "usable": false, "mac_mails": true},
+    {"name": "a drop, both send", "config": {"host": "drop@example.com"}, "usable": true, "mac_mails": true},
+    {"name": "the drop is the only sender", "config": {"host": "drop@example.com", "only_sender": true}, "usable": true, "mac_mails": false},
+    {"name": "switched back", "config": {"host": "drop@example.com", "only_sender": false}, "usable": true, "mac_mails": true},
+    {"name": "spaces round the host", "config": {"host": "  drop@example.com ", "only_sender": true}, "usable": true, "mac_mails": false},
+    {"name": "its own recipient", "config": {"host": "mail.example.com", "to": "other@example.com", "only_sender": true}, "usable": true, "mac_mails": false},
+    {"name": "only sender with no host", "config": {"only_sender": true}, "usable": false, "mac_mails": true},
+    {"name": "only sender with an empty host", "config": {"host": " ", "only_sender": true}, "usable": false, "mac_mails": true},
+    {"name": "a host ssh would read as an option", "config": {"host": "-oProxyCommand=x", "only_sender": true}, "usable": false, "mac_mails": true},
+    {"name": "a host with a space", "config": {"host": "mail.example.com report", "only_sender": true}, "usable": false, "mac_mails": true},
+    {"name": "a host that is not text", "config": {"host": 5, "only_sender": true}, "usable": false, "mac_mails": true},
+    {"name": "a switch that is text", "config": {"host": "mail.example.com", "only_sender": "true"}, "usable": true, "mac_mails": true},
+    {"name": "a switch that is a number", "config": {"host": "mail.example.com", "only_sender": 1}, "usable": true, "mac_mails": true},
+    {"name": "not an object", "config": "mail.example.com", "usable": false, "mac_mails": true}
+  ]
+}

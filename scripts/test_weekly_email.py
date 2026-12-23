@@ -101,7 +101,12 @@ class WeeklyFixture(unittest.TestCase):
                        "link": "https://status.example/view/{date}", "wait_until": "12:30"},
         }
         self.gh_calls = []
+        # The mail settings and the mail drop are read from the install prefix.
+        # Without a scratch one, a run here hands a made-up alert to the real drop.
+        prefix = self.tmp / "claude"
+        prefix.mkdir()
         patches = [
+            mock.patch.dict(w.os.environ, {"AGENTM_INSTALL_PREFIX": str(prefix)}),
             mock.patch.object(w.engine_state, "engine_state_dir", return_value=self.engine),
             mock.patch.object(w.runner_pulse, "grade", return_value=runner_pulse.Pulse("OK", "on time")),
             mock.patch.object(w.morning_note, "vault_offenders", return_value=[]),

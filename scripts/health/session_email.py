@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import smtplib
 import sys
 from datetime import datetime, timezone
@@ -41,6 +42,8 @@ import session_brief  # noqa: E402 — reuse the canonical digest reader, don't 
 _EMAIL_TO_KEY = "plugins.autonomy.email_to"
 _EMAIL_SMTP_URL_KEY = "plugins.autonomy.email_smtp_url"
 _EMAIL_FROM_KEY = "plugins.autonomy.email_from"
+_MAIL_DROP_KEY = "plugins.autonomy.mail_drop"
+_DROP_HOST = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@:%-]*$")
 
 
 def _agentm_install_prefix() -> Path:
@@ -52,6 +55,22 @@ def _agentm_install_prefix() -> Path:
     return Path.home() / ".claude"
 
 
+def drop_is_only_sender(data: dict) -> bool:
+    """Whether the operator's mail drop (`mail_drop.py` in the memory skill)
+    does all the sending, so this machine must send nothing. Only a usable drop
+    counts: with `only_sender` set and no host, or no recipient, mail still
+    goes from here rather than from nowhere. A copy of `mail_drop.parse`'s
+    rule, which this folder does not import; `test_mail_drop.py` pins the two
+    and the daemon's to one table of cases."""
+    cfg = data.get(_MAIL_DROP_KEY)
+    if not isinstance(cfg, dict) or cfg.get("only_sender") is not True:
+        return False
+    host = cfg.get("host")
+    if not isinstance(host, str) or not _DROP_HOST.match(host.strip()):
+        return False
+    return any(isinstance(to, str) and to.strip() for to in (cfg.get("to"), data.get(_EMAIL_TO_KEY)))
+
+
 def email_config(install_prefix: "Path | None" = None) -> "tuple[str, str, str | None] | None":
     """Read (`email_to`, `email_smtp_url`, `email_from`) from
     `.agentm-config.json`. Returns None unless BOTH `email_to` and
@@ -59,6 +78,8 @@ def email_config(install_prefix: "Path | None" = None) -> "tuple[str, str, str |
     channel is unconfigured and graceful-skips. `email_from` is optional
     (some relays, e.g. Resend, require a domain-verified From distinct from
     the SMTP auth username; absent, the sender falls back to `email_to`).
+    None too while a mail drop is the only sender: every mail this machine
+    sends reads its settings here, so this is the one switch.
     Never raises."""
     if install_prefix is None:
         install_prefix = _agentm_install_prefix()
@@ -70,6 +91,8 @@ def email_config(install_prefix: "Path | None" = None) -> "tuple[str, str, str |
     except (json.JSONDecodeError, UnicodeDecodeError, OSError):
         return None
     if not isinstance(data, dict):
+        return None
+    if drop_is_only_sender(data):
         return None
     to_addr = data.get(_EMAIL_TO_KEY)
     smtp_url = data.get(_EMAIL_SMTP_URL_KEY)
@@ -256,7 +279,8 @@ def send(subject: str, body: str, *, install_prefix: "Path | None" = None,
         cfg = email_config(install_prefix)
         if cfg is None:
             return {"sent": False, "configured": False, "relay_reply": None,
-                    "skipped": "no mail path configured (plugins.autonomy.email_to and email_smtp_url)"}
+                    "skipped": "no mail path configured (plugins.autonomy.email_to and email_smtp_url), "
+                               "or the mail drop is the only sender"}
         to_addr, smtp_url, from_addr = cfg
         ok, reply = _deliver(smtp_url, to_addr, subject, body, from_addr=from_addr,
                              html=html, sender_name=sender_name)

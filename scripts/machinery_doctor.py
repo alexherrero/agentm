@@ -550,6 +550,13 @@ def _runner_pulse():
     return runner_pulse
 
 
+def _mail_drop():
+    """The memory skill's `mail_drop`, whose reader the weekly report's job uses."""
+    _skill_dir()
+    import mail_drop  # noqa: PLC0415
+    return mail_drop
+
+
 # `check_runner_job()` above asks whether a job is REGISTERED. That is not the
 # same question as whether it can do anything. The two autonomy delivery
 # channels read their settings from `<prefix>/.agentm-config.json`; strip those
@@ -565,6 +572,7 @@ def _runner_pulse():
 _JOB_CONFIG_CHECKS = (
     ("observability-notify-daily", "plugins.autonomy.notify_enabled"),
     ("observability-email-daily", "plugins.autonomy.email_to + .email_smtp_url"),
+    ("weekly-report", "plugins.autonomy.mail_drop (a host and a recipient)"),
 )
 
 
@@ -574,7 +582,13 @@ def _autonomy_config_present(job_name: str, install_prefix: Optional[Path]) -> b
     if job_name == "observability-notify-daily":
         return session_notify_mod.notify_enabled(install_prefix)
     if job_name == "observability-email-daily":
-        return session_email_mod.email_config(install_prefix) is not None
+        # A mail drop that does all the sending turns this channel off on
+        # purpose; that is a setting, not a missing one.
+        drop = _mail_drop().load(install_prefix)
+        return (session_email_mod.email_config(install_prefix) is not None
+                or (drop is not None and drop.only_sender))
+    if job_name == "weekly-report":
+        return _mail_drop().load(install_prefix) is not None
     raise KeyError(job_name)
 
 

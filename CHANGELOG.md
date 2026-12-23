@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Another machine can now send AgentM's mail, so a laptop that sleeps doesn't have to.
+
+### Added
+
+- **A mail drop.** Set `plugins.autonomy.mail_drop` to a host this machine can reach over SSH, and the finished weekly report and every urgent message are handed to it to send. A new job, `weekly-report`, builds the report once a day and writes it over the same week's note, so a week is one note. A message that can't be handed over is kept and tried again. The daemon hands over its own urgent alerts the same way. With no drop configured, nothing changes. [How to enable the weekly email](https://github.com/alexherrero/agentm/wiki/Enable-The-Weekly-Email) has the steps.
+- **One switch for who sends.** `only_sender: true` in the same key turns off every mail this machine sends: the weekly, daily and field-brief emails, the urgent check, and the daemon's alerts. It is off by default, so both machines send until you've compared the two. A drop with no usable host or recipient never counts as the sender.
+- **`weekly_email.py --urgent --test`** hands over an urgent message marked TEST from a scratch state folder, to prove the route works.
+
+### Changed
+
+- **With a mail drop configured, the weekly report leaves out the outside report** and no longer waits for it. The machine that sends the mail can report for itself.
+
 ## [10.31.0] - 2026-12-23
 
 AgentM no longer needs Python for its everyday work. On macOS and Linux the one-line install, every session hook, the settings command and the updater all run from the `agentmd` binary. Python 3.8 or newer is needed only for the optional background jobs and for the skills that run scripts: memory, console and doctor.

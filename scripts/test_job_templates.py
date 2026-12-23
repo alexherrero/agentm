@@ -146,12 +146,15 @@ class JobTemplatesLoad(unittest.TestCase):
         for name in evening:
             self.assertEqual(loaded[name].window_minutes, (18 * 60, 23 * 60), name)
         # The morning jobs (task 200) read what the night wrote: the urgent
-        # lane's check for a lapsed login, Sunday's weekly email, and the
-        # numbers push (task 212).
+        # lane's check for a lapsed login, Sunday's weekly email, the numbers
+        # push and the daily report for a mail drop (task 212). The report's
+        # window runs all day: a machine opened at noon still builds that day's.
         morning = {"urgent-lane": (6 * 60, 9 * 60), "weekly-email": (7 * 60, 13 * 60),
-                   "metrics-push": (6 * 60, 9 * 60)}
+                   "metrics-push": (6 * 60, 9 * 60), "weekly-report": (6 * 60, 23 * 60)}
         for name, window in morning.items():
             self.assertEqual(loaded[name].window_minutes, window, name)
+        for name in ("metrics-push", "urgent-lane", "weekly-email"):
+            self.assertLess((loaded[name].order, name), (loaded["weekly-report"].order, "weekly-report"))
         # Nothing else is windowed: the hourly sweep and the shepherds are not
         # night work, and a window on them would stall them all day.
         others = [n for n, j in loaded.items() if j.window and n not in night and n not in evening and n not in morning]

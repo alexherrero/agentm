@@ -80,8 +80,14 @@ func (m *Mailer) Send(now time.Time, fingerprint, subject, body string) (bool, e
 	if !m.cfg.Configured() {
 		return false, ErrUnconfigured
 	}
+	return oncePerDay(m.statePath, now, fingerprint, func() error { return m.send(m.cfg, subject, body) })
+}
+
+// oncePerDay runs deliver unless this fingerprint was already delivered today,
+// and records it only when deliver succeeds, so a failed one is tried again.
+func oncePerDay(path string, now time.Time, fingerprint string, deliver func() error) (bool, error) {
 	today := now.UTC().Format("2006-01-02")
-	st := m.load()
+	st := load(path)
 	if st.Date == today {
 		for _, seen := range st.Sent {
 			if seen == fingerprint {
@@ -92,7 +98,7 @@ func (m *Mailer) Send(now time.Time, fingerprint, subject, body string) (bool, e
 		st = state{Date: today}
 	}
 
-	if err := m.send(m.cfg, subject, body); err != nil {
+	if err := deliver(); err != nil {
 		return false, err
 	}
 
@@ -102,13 +108,13 @@ func (m *Mailer) Send(now time.Time, fingerprint, subject, body string) (bool, e
 	if len(st.Sent) > 64 {
 		st.Sent = st.Sent[len(st.Sent)-64:]
 	}
-	m.save(st)
+	save(path, st)
 	return true, nil
 }
 
-func (m *Mailer) load() state {
+func load(path string) state {
 	var st state
-	blob, err := os.ReadFile(m.statePath)
+	blob, err := os.ReadFile(path)
 	if err != nil {
 		return st
 	}
@@ -120,19 +126,19 @@ func (m *Mailer) load() state {
 	return st
 }
 
-func (m *Mailer) save(st state) {
+func save(path string, st state) {
 	blob, err := json.Marshal(st)
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(m.statePath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	tmp := m.statePath + ".tmp"
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(blob, '\n'), 0o600); err != nil {
 		return
 	}
-	_ = os.Rename(tmp, m.statePath)
+	_ = os.Rename(tmp, path)
 }
 
 // ---------------------------------------------------------------------------
