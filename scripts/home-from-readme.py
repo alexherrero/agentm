@@ -36,15 +36,43 @@ TOP_COMMENT_RE = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
 DEFINITION_RE = re.compile(r" {0,3}\[[^\]]+\]:\s")
 README_ONLY_RE = re.compile(r"## (?:Contributing|License)\b")
 TRAILING_RULE_RE = re.compile(r"\s*(?:\n---[ \t]*)?\s*\Z")
+BLOCK_RE = re.compile(r"\s*(?:$|[-*+]\s|\d+[.)]\s|#{1,6}\s|\|)")  # starts a new block, or is blank
 FENCE_RE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")  # ```x``` is inline code
 # A markdown link or image, an HTML href or src, a reference definition. Inline
 # code is matched too, so what it holds is stepped over and left as written.
-LINK_RE = re.compile(r"""(?P<ticks>(?<!`)`+(?!`)).+?(?<!`)(?P=ticks)(?!`)
+LINK_RE = re.compile(r"""(?P<ticks>(?<!`)`+(?!`))(?s:.+?)(?<!`)(?P=ticks)(?!`)
                          |(?P<open>(?P<image>!)?\[(?:[^\[\]]|\[[^\[\]]*\](?:\([^()]*\))?)*\]\(
                          |\b(?:href|(?P<src>src))="
-                         |^[ ]{0,3}\[[^\]^][^\]]*\]:[ ]+)(?P<target>[^\s)"]+)""", re.VERBOSE)
+                         |^[ ]{0,3}\[[^\]^][^\]]*\]:[ ]+)(?P<target>[^\s)"]+)""", re.VERBOSE | re.MULTILINE)
 INNER_IMAGE_RE = re.compile(r"(!\[[^\]]*\]\()([^\s)\"]+)")
 ELSEWHERE_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*:|#|/)", re.IGNORECASE)
+
+
+def outside_fences(lines: "list[str]"):
+    """(index, line) for each line that isn't in a code block."""
+    fence = ""
+    for i, line in enumerate(lines):
+        mark = FENCE_RE.match(line)
+        if mark and not fence:
+            fence = mark.group(1)
+        elif mark and line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+            fence = ""
+        elif not fence:
+            yield i, line
+
+
+def blocks_of_text(lines: "list[str]"):
+    """(start, end) of each paragraph, list item and table row outside code blocks:
+    the lines a link or inline code may wrap across."""
+    start = end = 0
+    for i, line in outside_fences(lines):
+        if i != end or BLOCK_RE.match(line):
+            if start < end:
+                yield start, end
+            start = i
+        end = i + 1
+    if start < end:
+        yield start, end
 
 
 def _rewrite(target: str, repo: str, image: bool) -> str:
@@ -71,22 +99,15 @@ def _rewrite_link(m: "re.Match[str]", repo: str) -> str:
 def home_from(readme: str, repo: str) -> str:
     """The Home page the README calls for."""
     body = TOP_COMMENT_RE.sub("", readme, count=1)
-    out, definitions, fence, cut = [], [], "", False
-    for line in body.strip("\n").split("\n"):
-        mark = FENCE_RE.match(line)
-        if mark and not fence:
-            fence = mark.group(1)
-        elif mark and line.strip().startswith(fence) and not line.strip().strip(fence[0]):
-            fence = ""
-        elif not fence:
-            cut = cut or bool(README_ONLY_RE.match(line))
-            line = LINK_RE.sub(lambda m: _rewrite_link(m, repo), line)
-            if cut and DEFINITION_RE.match(line):
-                definitions.append(line)
-        if not cut:
-            out.append(line)
-    home = "\n".join(out)
-    if cut:
+    lines = body.strip("\n").split("\n")
+    for start, end in blocks_of_text(lines):
+        block = "\n".join(lines[start:end])
+        lines[start:end] = LINK_RE.sub(lambda m: _rewrite_link(m, repo), block).split("\n")
+    cut = next((i for i, line in outside_fences(lines) if README_ONLY_RE.match(line)), None)
+    definitions = [line for i, line in outside_fences(lines)
+                   if cut is not None and i >= cut and DEFINITION_RE.match(line)]
+    home = "\n".join(lines[:cut])
+    if cut is not None:
         home = TRAILING_RULE_RE.sub("", home, count=1)
     return "\n".join([home, "", *definitions] if definitions else [home]) + "\n"
 

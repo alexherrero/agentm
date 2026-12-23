@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **The wiki Home is built from the README.** `scripts/home-from-readme.py` fails when the two drift, and `--fix` rebuilds Home.
+- **A page for newcomers can say why before how.** `check-wiki.py` knows a `<!-- mode: getting-started -->` page. It is checked like a how-to, but a `## Why`, `## Background`, `## Context` or `## Rationale` section may come before its first step. `wiki/wiki.json` accepts the mode for a folder too.
 
 ### Internal
 

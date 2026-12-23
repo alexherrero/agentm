@@ -186,6 +186,15 @@ class TestLinkRules(unittest.TestCase):
         self.assertEqual(hr.home_from("```x``` runs.\n\n[a](LICENSE)\n\n## License\n", REPO),
                          f"```x``` runs.\n\n[a]({REPO}/blob/HEAD/LICENSE)\n")
 
+    def test_a_link_or_code_may_wrap_onto_the_next_line(self):
+        for text, want in (
+                ("See the [setup\nguide](docs/a.md).", f"See the [setup\nguide]({REPO}/blob/HEAD/docs/a.md)."),
+                ("`code\n[x](docs/a.md)` [y](docs/b.md)", f"`code\n[x](docs/a.md)` [y]({REPO}/blob/HEAD/docs/b.md)"),
+                ("- a ` b\n- [x](docs/a.md) ` c", f"- a ` b\n- [x]({REPO}/blob/HEAD/docs/a.md) ` c"),
+                ("a ` b\n\n[x](docs/a.md) ` c", f"a ` b\n\n[x]({REPO}/blob/HEAD/docs/a.md) ` c")):
+            with self.subTest(text=text):
+                self.assertEqual(hr.home_from(text + "\n", REPO), want + "\n")
+
     def test_code_is_left_as_written(self):
         text = "```md\n[a](LICENSE)\n## License\n```\n\nUse `[a](LICENSE)`, ``<img src=\"a.png\"> ` `` or `[a]: b` here.\n"
         self.assertEqual(hr.home_from(text, REPO), text)

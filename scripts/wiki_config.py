@@ -23,7 +23,7 @@
   unpublished  kept in the repo, never on the published wiki
 
 A folder may also state the `mode` its pages have by default (tutorial, how-to,
-reference, explanation or index). Without one, a folder this file knows keeps
+getting-started, reference, explanation or index). Without one, a folder this file knows keeps
 its usual mode and any other folder is `explanation`, the least strict.
 
 `insider_words` holds what only the project's own people would recognise, as
@@ -51,7 +51,7 @@ from pathlib import Path
 
 CONFIG_NAME = "wiki.json"
 AUDIENCES = ("user", "contributor", "unpublished")
-MODES = ("tutorial", "how-to", "reference", "explanation", "index")
+MODES = ("tutorial", "how-to", "getting-started", "reference", "explanation", "index")
 KEYS = ("folders", "insider_words", "terms", "home_from_readme")
 REPO_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+")
 WORD_LISTS = ("arcs", "work_item_ids", "internal_names")
