@@ -12,14 +12,17 @@ Rules (hard = blocking under --strict; soft = always warn-only):
       reference/, architecture/, designs/, explanation/, operational/ and
       internals/. Structural pages (Home.md, _Sidebar.md, _Footer.md,
       README.md) are exempt.                                  [hard]
-  (b) Tutorials and how-tos have a `> [!NOTE]` mode-declaration block
+  (b) Tutorials, how-tos and getting-started pages have a `> [!NOTE]` mode-declaration block
       in the first 25 lines with the required fields:
         tutorial: Goal, Time, Prereqs
-        how-to:   Goal, Prereqs                               [hard]
+        how-to, getting-started: Goal, Prereqs                [hard]
   (c) Tutorials have a `## What you learned` H2 and ≥1 numbered-step
       H2 (e.g. `## Step 1 — ...` or `## 1. ...`).             [hard]
   (d) How-tos have a `## Steps` H2 or an inline numbered list, and no
-      heading named Rationale / Why / Background / Context.   [hard]
+      heading named Rationale / Why / Background / Context. A
+      getting-started page is a how-to that may have such a heading
+      before its first step: `## Steps`, else its first numbered-step
+      H2, else its first `1.` line.                           [hard]
   (e) Reference pages open with either a `## ⚡ Quick Reference`
       block, a table, or a fenced code block within 25 lines of the
       H1.                                                     [hard]
@@ -28,8 +31,9 @@ Rules (hard = blocking under --strict; soft = always warn-only):
   (h) Every wiki-internal markdown link resolves to a known page
       (by basename — the GitHub Wiki URL convention).         [hard]
   (i) Orphan check: tutorials link to ≥1 reference or how-to;
-      how-tos link to ≥1 reference; reference pages are linked from
-      ≥1 other page (structural pages count).                 [hard]
+      how-tos and getting-started pages link to ≥1 reference;
+      reference pages are linked from ≥1 other page (structural
+      pages count).                                           [hard]
   (j) _Sidebar.md references every non-structural content page — it is the
       complete sitemap (and, being present on every wiki page, the orphan
       guarantee). Home.md is CURATED: it is NOT required to list every page;
@@ -98,7 +102,7 @@ NUMBERED_STEP_TITLE_RE = re.compile(r"^(Step\s+\d+|\d+\.)", re.IGNORECASE)
 WHAT_LEARNED_RE = re.compile(r"^what\s+you('ve)?\s*learned", re.IGNORECASE)
 AMENDMENT_DATE_RE = re.compile(r"^Amendment\s+(\d{4}-\d{2}-\d{2})\s*$", re.IGNORECASE)
 STATUS_RE = re.compile(r"\*\*Status:\*\*\s*(\w+)", re.IGNORECASE)
-MODE_HINT_RE = re.compile(r"<!--\s*mode:\s*(tutorial|how-to|reference|explanation|index)\s*-->", re.IGNORECASE)
+MODE_HINT_RE = re.compile(r"<!--\s*mode:\s*(tutorial|how-to|getting-started|reference|explanation|index)\s*-->", re.IGNORECASE)
 
 
 @dataclass
@@ -276,7 +280,7 @@ def rule_a_location(p: Path, wiki_root: Path, issues: list[Issue],
 
 def rule_b_mode_block(p: Path, mode: str | None, lines: list[str],
                       issues: list[Issue]) -> None:
-    if mode not in ("tutorial", "how-to"):
+    if mode not in ("tutorial", "how-to", "getting-started"):
         return
     blk = find_note_block(lines)
     if blk is None:
@@ -305,9 +309,38 @@ def rule_c_tutorial_shape(p: Path, mode: str | None,
              "tutorial missing `## What you learned` H2")
 
 
+def first_step(heads: list[tuple[int, int, str]], lines: list[str]) -> int | None:
+    """The line a page's first step is on: its `## Steps`, else its first
+    numbered-step H2, else its first `1.` line outside a code fence."""
+    h2s = [(ln, title) for ln, lvl, title in heads if lvl == 2]
+    for is_step in (lambda t: t.strip().lower() == "steps", NUMBERED_STEP_TITLE_RE.match):
+        for ln, title in h2s:
+            if is_step(title):
+                return ln
+    in_fence = False
+    for ln, line in enumerate(lines, 1):
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+        elif not in_fence and re.match(r"^\s*1\.\s", line):
+            return ln
+    return None
+
+
 def rule_d_howto_shape(p: Path, mode: str | None,
                        heads: list[tuple[int, int, str]],
                        lines: list[str], issues: list[Issue]) -> None:
+    if mode == "getting-started":
+        step = first_step(heads, lines)
+        if step is None:
+            emit(issues, p, 1, "d",
+                 "getting-started page has no `## Steps` heading or numbered-step list")
+            return
+        for ln, lvl, title in heads:
+            if ln > step and title.strip().lower() in BANNED_HOWTO_HEADINGS:
+                emit(issues, p, ln, "d",
+                     f"getting-started page has `{'#' * lvl} {title}` after its first step — "
+                     "explain why before the steps, or on an explanation page")
+        return
     if mode != "how-to":
         return
     h2_titles = [(ln, t) for ln, lvl, t in heads if lvl == 2]
@@ -421,12 +454,12 @@ def rule_i_orphan(modes: dict[Path, str | None],
             continue
         out_stems = link_graph.get(p.stem, set())
         out_modes = {stem_to_mode[s] for s in out_stems if s in stem_to_mode}
-        if mode == "tutorial" and not ({"reference", "how-to"} & out_modes):
+        if mode == "tutorial" and not ({"reference", "how-to", "getting-started"} & out_modes):
             emit(issues, p, 1, "i",
                  "tutorial does not link to any reference or how-to page")
-        elif mode == "how-to" and "reference" not in out_modes:
+        elif mode in ("how-to", "getting-started") and "reference" not in out_modes:
             emit(issues, p, 1, "i",
-                 "how-to does not link to any reference page")
+                 f"{mode} does not link to any reference page")
         elif mode == "reference":
             incoming = inbound.get(p.stem, set())
             if not incoming:

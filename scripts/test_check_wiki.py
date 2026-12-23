@@ -194,5 +194,84 @@ class TestInternalsArea(unittest.TestCase):
             self.assertIn("audience 'secret'", r.stderr)
 
 
+class GettingStartedTest(unittest.TestCase):
+    """A getting-started page is a how-to that may say why before its first step."""
+
+    NOTE = "> [!NOTE]\n> **Goal:** go. **Prereqs:** none.\n\n"
+    LINK = "\nSee [Flags](Flags).\n"
+    WHY = "## Why\n\nIt remembers.\n\n"
+    STARTS = {"a Steps heading": "## Steps\n\n1. Go.\n",
+              "a numbered-step heading": "## Step 1: go\n\nGo.\n",
+              "a numbered list": "1. Go.\n"}
+
+    def _strict(self, body: str, mode: str = "getting-started", folder: object = "user"):
+        """(exit code, output) of check-wiki.py --strict on a wiki with this page."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "wiki"
+            hint = f"<!-- mode: {mode} -->\n" if mode else ""
+            for name, text in {
+                    "Home.md": "# Home\n", "_Sidebar.md": "[Start](Start)\n[Flags](Flags)\n",
+                    "how-to/Start.md": f"{hint}# Start\n\n{body}",
+                    "reference/Flags.md": "# Flags\n\n| Flag | What |\n|---|---|\n| a | b |\n",
+                    "wiki.json": json.dumps({"folders": {"how-to": folder, "reference": "user"}})}.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            r = subprocess.run([sys.executable, str(Path(cw.__file__)), "--strict", "--no-readme",
+                                "--root", str(root)], capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+
+    def test_why_may_come_before_the_first_step_but_not_after(self):
+        for kind, start in self.STARTS.items():
+            with self.subTest(first_step=kind):
+                rc, out = self._strict(self.NOTE + self.WHY + start + self.LINK)
+                self.assertEqual(rc, 0, out)
+                rc, out = self._strict(self.NOTE + start + self.WHY + self.LINK)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("after its first step", out)
+
+    def test_a_list_before_the_steps_heading_is_not_the_first_step(self):
+        listed = "This covers:\n\n1. Install\n2. Use\n\n"
+        for start in ("a Steps heading", "a numbered-step heading"):
+            with self.subTest(first_step=start):
+                rc, out = self._strict(self.NOTE + listed + self.WHY + self.STARTS[start] + self.LINK)
+                self.assertEqual(rc, 0, out)
+
+    def test_a_numbered_line_in_a_code_block_is_not_a_step(self):
+        code = "```\n1. output\n```\n\n"
+        rc, out = self._strict(self.NOTE + code + self.WHY + "1. Go.\n" + self.LINK)
+        self.assertEqual(rc, 0, out)
+        rc, out = self._strict(self.NOTE + code + self.LINK)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("no `## Steps`", out)
+
+    def test_it_needs_what_a_how_to_needs(self):
+        steps = self.STARTS["a Steps heading"]
+        for body, why in ((steps + self.LINK, "missing `> [!NOTE]`"),
+                          (self.NOTE.replace("Prereqs", "Needs") + steps + self.LINK, "`**Prereqs:**`"),
+                          (self.NOTE + self.WHY + self.LINK, "no `## Steps`"),
+                          (self.NOTE + steps, "does not link to any reference")):
+            with self.subTest(why=why):
+                rc, out = self._strict(body)
+                self.assertEqual(rc, 1, out)
+                self.assertIn(why, out)
+
+    def test_a_how_to_with_a_why_still_fails(self):
+        for mode in ("how-to", ""):
+            rc, out = self._strict(self.NOTE + self.WHY + "## Steps\n\n1. Go.\n" + self.LINK, mode=mode)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("how-to has banned heading `## Why`", out)
+
+    def test_a_folder_may_name_the_mode(self):
+        body = self.NOTE + self.WHY + "## Steps\n\n1. Go.\n" + self.LINK
+        rc, out = self._strict(body, mode="", folder={"audience": "user", "mode": "getting-started"})
+        self.assertEqual(rc, 0, out)
+
+    def test_a_tutorial_may_lead_to_one(self):
+        page, start = Path("how-to/Learn.md"), Path("how-to/Start.md")
+        issues = []
+        cw.rule_i_orphan({page: "tutorial"}, {"Learn": {"Start"}}, {start.stem: "getting-started"}, issues)
+        self.assertEqual(issues, [])
+
+
 if __name__ == "__main__":
     unittest.main()
