@@ -26,6 +26,9 @@ One page says whether AgentM works, link by link, and weekly drills check that t
 
 - **The worktree guard refuses when it runs out of time.** It gives itself 10 seconds to find out where a new worktree would go, then refuses with a reason. Antigravity stops a hook after 15 seconds and runs the command anyway, so a slow git, or a command padded to take long to read, could get a worktree into the vault. Commands that make no worktree pass at once.
 - **The recall hook's notes say what Antigravity does today.** On `agy` 1.6.3 a recall is still there after a tool call. The notes said it was lost, which was true of 1.4.12.
+- **A nightly digest that Antigravity cuts short is asked for again** (task 235). `agy` can drop the end of an answer and still report success, so half a session could be compiled as the whole of it. The night now asks once more, and records it when the second answer is short too.
+- **The manual Gemini judge names its model and says why a call failed.** `sufficient_context.py --judge gemini` picks a model from `agy models` and prints agy's error.
+- **The Antigravity adapter's page describes what an install really puts there.** The old per-project rules file, which nothing installed, is gone, and the Gemini CLI adapter says it is deprecated.
 
 ### Removed
 

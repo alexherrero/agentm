@@ -166,7 +166,25 @@ _M32 = 0xFFFFFFFF
 AGY_TIMEOUT_SEC = 240
 
 
-def _call_agy(prompt: str, *, model: str = None, timeout: int = AGY_TIMEOUT_SEC,
+def agy_judge_model(model: str = None) -> tuple:
+    """`(model, "")` for a Gemini judge run, or `("", reason)`. The one asked
+    for, else the one the night's lesson compile would digest with: the first of
+    its families that `agy models` serves. No name is hardcoded."""
+    skill = str(pathlib.Path(__file__).resolve().parents[2] / "harness" / "skills" / "memory" / "scripts")
+    if skill not in sys.path:
+        sys.path.insert(0, skill)
+    import lesson_compile as lc
+    return lc.choose_agy_model(lc.subprocess_runner, model or "")
+
+
+def _agy_failed(model: str, why: str) -> dict:
+    """Say why a call failed, on the terminal only: agy's words can quote the
+    prompt, and the prompt does not go to disk."""
+    print(f"sufficient-context: agy ({model}) failed: {why.strip()[:300]}", file=sys.stderr, flush=True)
+    return {}
+
+
+def _call_agy(prompt: str, *, model: str, timeout: int = AGY_TIMEOUT_SEC,
               system: str = None) -> dict:
     """One `agy -p` call to Antigravity's Gemini, in the caller shape.
 
@@ -183,7 +201,7 @@ def _call_agy(prompt: str, *, model: str = None, timeout: int = AGY_TIMEOUT_SEC,
     as "this was free" instead of "this was not measured".
     """
     text = f"{system}\n\n{prompt}" if system else prompt
-    cmd = ["agy", "-p", text, "--print-timeout", f"{timeout}s"]
+    cmd = ["agy", "-p", text, "--model", model, "--print-timeout", f"{timeout}s"]
     # The agentm plugin in agy would otherwise run its recall hooks for this call:
     # the judge would be handed the always-load set and a recall for its own prompt,
     # which is not what it is being asked to grade, and the recalls would write
@@ -195,10 +213,11 @@ def _call_agy(prompt: str, *, model: str = None, timeout: int = AGY_TIMEOUT_SEC,
         proc = subprocess.run(cmd, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, env=env,
                               timeout=timeout + 30)
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    if proc.returncode != 0:
-        return {}
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return _agy_failed(model, type(e).__name__)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return _agy_failed(model, f"exit {proc.returncode}: "
+                                  f"{proc.stderr.strip() or proc.stdout.strip() or 'no answer'}")
     return {"result": proc.stdout}
 
 
@@ -637,7 +656,9 @@ def main(argv: list = None) -> int:
     ap.add_argument("--limit", type=int, default=0,
                     help="stop after N judged turns (0 = no limit)")
     ap.add_argument("--replicates", type=int, default=REPLICATES)
-    ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--model",
+                    help=f"the judge's model; default: {MODEL} for claude, and "
+                         "for gemini one `agy models` serves")
     ap.add_argument("--judge", default="claude", choices=sorted(JUDGES),
                     help="which model answers. The question is identical; only "
                          "the caller changes.")
@@ -653,6 +674,13 @@ def main(argv: list = None) -> int:
                          "crossing is a rate over turns, not a per-turn call)")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
+    if args.judge == "claude":
+        args.model = args.model or MODEL
+    else:
+        args.model, why = agy_judge_model(args.model)
+        if why:
+            print(f"sufficient-context: {why}", file=sys.stderr)
+            return 2
 
     keep = sample_every(args.sample_every)
     everything = [t for t in recall_traffic.iter_injections(with_text=True)
@@ -685,6 +713,7 @@ def main(argv: list = None) -> int:
         row = judge_turn(t, replicates=args.replicates, model=args.model,
                          caller=caller_for(args.judge))
         row["judge_model"] = args.judge
+        row["model"] = args.model
         if args.judge != "claude":
             # `agy` reports no cost, and the loop reads that same field, so
             # the cap never fired under a Gemini judge — inoperative for
@@ -714,6 +743,7 @@ def main(argv: list = None) -> int:
                   f"{gaps[:90]}", flush=True)
 
     out = aggregate(rows)
+    out["judge"], out["model"] = args.judge, args.model
     out["corpus"] = corpus_stamp(everything)
     out["corpus_note"] = ("live traffic grows while it is measured; two runs "
                           "with different stamps are two instruments, not two "
@@ -734,7 +764,8 @@ def main(argv: list = None) -> int:
     if args.json:
         print(json.dumps(out, indent=2))
         return 0
-    print(f"\nsufficient context ({out['scored']} scored of {out['turns_seen']})")
+    print(f"\nsufficient context ({out['scored']} scored of {out['turns_seen']}, "
+          f"judge {args.judge}, model {args.model})")
     if "sufficient_rate" in out:
         print(f"  sufficient         : {out['sufficient']} "
               f"({out['sufficient_rate']:.1%})")

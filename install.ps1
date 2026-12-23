@@ -307,9 +307,8 @@ if (-not $LocalState) {
 # GEMINI.md. Source = templates/agentmemory-context.md rendered by
 # payload_render.py, the one renderer behind every copy; rendering rather than
 # copying the rule file lets this machine-local copy carry the configured
-# capture address while the tracked rule stays neutral. ONLY agentmemory-context
-# goes global — harness.md is a per-project contract. --gemini-only: an install
-# must never dirty the repo's tracked rule.
+# capture address while the tracked rule stays neutral. --gemini-only: an
+# install must never dirty the repo's tracked rule.
 $geminiDir = Join-Path $HOME '.gemini'
 if (Test-Path -LiteralPath $geminiDir -PathType Container) {
     $renderScript = Join-Path $HarnessRoot 'scripts/payload_render.py'

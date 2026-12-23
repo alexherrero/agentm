@@ -1,20 +1,17 @@
 # Antigravity adapter
 
-Adapter for running agentm in [Antigravity](https://antigravity.google.com/). Since the V5 unbundling this adapter is **slim**: it ships the always-on operating-contract rules plus the shared utility skills. The phase-gated dev loop (setup/plan/work/release/bugfix + spec/build-it/create-it) and the review sub-agents are no longer vendored by agentm — they're provided by the crickets development-lifecycle / code-review plugins, which install their own Antigravity surface.
+Adapter for running agentm in [Antigravity](https://antigravity.google.com/). Since the V5 unbundling this adapter is **slim**: it puts the memory engine on Antigravity, at user level. The phase-gated dev loop (setup/plan/work/release/bugfix + spec/build-it/create-it) and the review sub-agents are not vendored by agentm. The crickets development-lifecycle and code-review plugins provide them, with their own Antigravity surface.
 
-## What this adapter ships
+## What an install puts on Antigravity
 
 | Claude Code | Antigravity | Purpose |
 |---|---|---|
-| `CLAUDE.md` pointer | `.agents/rules/harness.md` (`trigger: always_on`) | Always-on operating contract |
-| — | `.agents/rules/agentmemory-context.md` (`trigger: always_on`) | AgentMemory vault context |
-| `.claude/skills/<name>/SKILL.md` | `.agents/skills/<name>/SKILL.md` | Shared utility skill (doctor) |
-| — | `agy mcp add agentmemory …` (user level, by `install.sh`) | The `memory_search` and `memory_capture` tools |
-| `UserPromptSubmit` / `SessionStart` hooks in `settings.json` | an `agy` plugin named `agentm` (`agy plugin install`, by `install.sh`) | The session-start brief and the per-message recall |
+| `UserPromptSubmit` / `SessionStart` / tool hooks in `settings.json` | an `agy` plugin named `agentm` (`agy plugin install`) | The session-start brief, the per-message recall, the worktree guard and the check that runs after a file is saved |
+| `.claude/skills/<name>/SKILL.md` | `skills/<name>/SKILL.md` in that plugin | The `doctor`, `memory` and `console` skills |
+| `claude mcp add …` (user level) | `agy mcp add agentmemory …` (user level) | The `memory_search` and `memory_capture` tools |
+| global `CLAUDE.md` | the `AGENTMEMORY` section of `~/.gemini/GEMINI.md` | How to use the memory vault, in every workspace |
 
-The MCP registration happens only when `~/.gemini/` exists, `agy` is on the path and the memory daemon answers `/health` (the daemon runs on macOS and Linux but not on Windows, so `install.ps1` has no counterpart). It uses the daemon's own `daemon.port`.
-
-The shared skill is delivered to `.agents/skills/` by `install.sh` / `install.ps1` (sourced from `adapters/claude-code/skills/`, the parity-enforced single copy). Antigravity reads that path natively per the Agent Skills standard.
+Nothing is installed into a project: there is no `.agents/` folder to set up. Both `install.sh` and `agentm-update` do these steps when `~/.gemini/` exists, and the two that call `agy` need it on the path. The MCP registration also needs the memory daemon to answer `/health` (the daemon runs on macOS and Linux but not on Windows). It uses the daemon's own `daemon.port`. `install.ps1` writes the `GEMINI.md` section only.
 
 ## Why the dev loop isn't here (V5 unbundling)
 
@@ -37,7 +34,7 @@ What differs from Claude Code, measured on `agy` 1.4.12 unless a line says other
 - **Per-message recall rides on `PreInvocation`.** agy has no `UserPromptSubmit`, so the recall goes in as an `ephemeralMessage`, once per message. On `agy` 1.6.3 it was still there after tool calls (12 runs of 12) and on the next message (3 of 3), in print mode with one model. On 1.4.12 it was gone after the first tool call.
 - **A hook that times out lets the call through.** agy gives a hook 15 seconds and then runs the command, so the worktree guard gives itself 10 and refuses when they run out.
 - **A `PostToolUse` hook speaks on the next model call.** agy rejects any answer but `{}` from one (measured on 1.5.18), so `agentmd` queues what `verify-dispatch` says, and a second handler on `PreInvocation`, `agentmd hook post-tool-feedback`, hands it over once.
-- **It can be turned off.** `AGENTM_AGY_RECALL=off` in an `agy` run's environment silences the recall and brief handlers for that run; the two tool hooks still run (set it in a script that shells out to `agy -p`, such as a cross-model review); `agy plugin disable agentm` turns the plugin off, and a later `install.sh` leaves it disabled.
+- **It can be turned off.** `AGENTM_AGY_RECALL=off` in an `agy` run's environment silences the recall and brief handlers for that run. At session start `agentmd hook scripted-run` runs instead: it adds nothing to the conversation and lists it as a script's, so the nightly lesson compile skips it. The two tool hooks still run (set it in a script that shells out to `agy -p`, such as a cross-model review); `agy plugin disable agentm` turns the plugin off, and a later `install.sh` leaves it disabled.
 
 The PowerShell installer has no counterpart: agy runs a hook through `sh -c`.
 
@@ -47,12 +44,7 @@ The PowerShell installer has no counterpart: agy runs a hook through `sh -c`.
 adapters/antigravity/
 ├── README.md                             (this file)
 └── rules/
-    ├── harness.md                        (trigger: always_on — operating contract)
     └── agentmemory-context.md            (trigger: always_on — AgentMemory vault context)
 ```
 
-`install.sh` (POSIX) or `install.ps1` (Windows/PowerShell 7+) copies the rules to the target's `.agents/rules/` and delivers the shared skills to `.agents/skills/`, with the same managed-file semantics as the Claude Code adapter: refreshed on `--update` / `-Update`, preserved on fresh install if already present.
-
-## Single source of truth
-
-The shared skills here point back to their canonical specs under [`harness/skills/`](../../harness/skills/). If an adapter copy drifts from the canonical spec, the canonical spec wins — file an issue or fix it. `scripts/check-parity.sh` pins the canonical set.
+[`rules/agentmemory-context.md`](rules/agentmemory-context.md) is the tracked copy of the `GEMINI.md` section, rendered from [`templates/agentmemory-context.md`](../../templates/agentmemory-context.md) without a capture address. No installer copies it. Edit the template, then run `python3 harness/skills/memory/scripts/payload.py --write`; `check-payload-parity` fails when the two differ.

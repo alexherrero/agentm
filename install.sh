@@ -625,9 +625,8 @@ fi
 # one renderer behind every copy (the tracked Antigravity rule is the same body
 # with always_on frontmatter). Rendering rather than copying the rule file is
 # what lets the machine-local Gemini copy carry the configured capture address
-# while the tracked rule stays neutral. ONLY agentmemory-context goes global —
-# harness.md is a per-project operating contract, not a global rule.
-# --gemini-only: an install must never dirty the repo's tracked rule.
+# while the tracked rule stays neutral. --gemini-only: an install must never
+# dirty the repo's tracked rule.
 if [[ -d "$HOME/.gemini" ]]; then
   echo "    Antigravity global rules → ~/.gemini/GEMINI.md"
   python3 "$HARNESS_ROOT/scripts/payload_render.py" --write --gemini-only \

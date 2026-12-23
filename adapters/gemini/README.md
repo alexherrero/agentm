@@ -1,5 +1,8 @@
 # Gemini CLI adapter
 
+> [!WARNING]
+> **Deprecated.** agentm dropped Gemini CLI as a host in v2.4.0, and no installer puts this folder in place. It stays in the tree until it is removed; nothing below is supported. For Gemini models, use [Antigravity](../antigravity/README.md).
+
 Adapter for running agentm in [Google Gemini CLI](https://geminicli.com/). Since the V5 unbundling this adapter is **slim**: it ships the `AGENTS.md` context wiring (`settings.json`) plus the shared utility skills. The phase-gated dev loop (setup/plan/work/review/release/bugfix) and the review sub-agents are no longer vendored by agentm — they're provided by the crickets development-lifecycle / code-review plugins.
 
 ## What this adapter ships

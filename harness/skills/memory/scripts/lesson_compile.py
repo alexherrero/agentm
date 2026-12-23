@@ -1145,6 +1145,7 @@ class CallResult:
     error: str = ""
     envelope: "dict | None" = None
     stopped: bool = False  # the night's budget refused the call: nothing was asked
+    cut: bool = False  # an agy answer that still stops mid-sentence after a second ask
 
 
 def claude_argv(model: str, budget: float) -> list:
@@ -1293,23 +1294,68 @@ def _agy_no_tools_dir() -> str:
     return folder
 
 
+# A sentence's end: the mark, then only marks that close, attached to it.
+_SENTENCE_END = re.compile(r"""[.!?…。！？]["'”’)\]}*_`]*$""")
+_OPEN_TAG = re.compile(r"(?<![A-Za-z0-9_])<[A-Za-z/!][^<>]*$")  # not the less-than in a<b
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)")  # closed by a run as long as it opened
+
+
+def agy_answer_cut(text: str) -> bool:
+    """Whether an agy print-mode answer stops mid-sentence or mid-tag. agy takes
+    a literal tag such as <thought> in an answer for its own and drops everything
+    from there on, with exit 0 and nothing on stderr. A cut that happens to fall
+    right after a full stop cannot be told from a finished answer."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    prose, fenced = [], False  # the lines outside code fences, a blank where a block stood
+    for line in t.splitlines():
+        mark = line.strip()
+        if fenced:
+            fenced = not (len(mark) >= 3 and set(mark) == {"`"})  # only a bare fence closes
+        elif mark.startswith("```"):
+            fenced = True
+            prose.append("")
+        else:
+            prose.append(line)
+    if fenced:
+        return True
+    end = prose[-1]
+    if not end or end.strip(" \"'`*_.") == "NOTHING DURABLE":  # ends on a whole block, or says so
+        return False
+    last = re.split(r"\n\s*\n", "\n".join(prose))[-1]
+    loose = _CODE_SPAN.sub("", last.replace("\\``", "`"))  # what is outside closed code spans
+    return "`" in loose or _OPEN_TAG.search(loose) is not None or _SENTENCE_END.search(end) is None
+
+
 def digest_agy(text: str, *, model: str, runner) -> CallResult:
+    """One digest. An answer cut short is asked for once more. If that one is cut
+    too, or fails, the longer answer in hand is used and marked `cut`: calling it
+    a failure would spend one of the slice's attempts."""
     # CRICKETS_HOOKS=off: no crickets hook runs in the digest call either.
     env = dict(os.environ, AGENTM_AGY_RECALL="off", CRICKETS_HOOKS="off")
-    folder = None
+    folder, short = None, ""
     try:
         folder = _agy_no_tools_dir()
-        code, out, err = runner(["agy", "-p", AGY_DIGEST_PROMPT + text, "--model", model,
-                                 "--print-timeout", f"{AGY_TIMEOUT_SEC}s"], cwd=folder,
-                                timeout=AGY_TIMEOUT_SEC + 30, env=env)
+        for _ in range(2):
+            code, out, err = runner(["agy", "-p", AGY_DIGEST_PROMPT + text, "--model", model,
+                                     "--print-timeout", f"{AGY_TIMEOUT_SEC}s"], cwd=folder,
+                                    timeout=AGY_TIMEOUT_SEC + 30, env=env)
+            answer = out.strip() if code == 0 else ""
+            if not answer:
+                if short:
+                    break
+                return CallResult(error=_head(err) or f"agy exited {code}")
+            if not agy_answer_cut(answer):
+                return CallResult(text=answer)
+            short = max(short, answer, key=len)
     except Exception as e:
-        return CallResult(error=f"agy failed ({type(e).__name__})")
+        if not short:
+            return CallResult(error=f"agy failed ({type(e).__name__})")
     finally:
         if folder:
             shutil.rmtree(folder, ignore_errors=True)
-    if code != 0 or not out.strip():
-        return CallResult(error=_head(err) or f"agy exited {code}")
-    return CallResult(text=out.strip())
+    return CallResult(text=short, cut=True)
 
 
 _ESCAPE = re.compile(r'\\(["\\/bfnrtu]?)')
@@ -2234,6 +2280,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     agy_first_failure = ""
     agy_dry: list = []
     agy_digests = 0
+    agy_cut = 0  # digests used although they stop short
     reports = []
     done_projects = set()
     stamped = set()
@@ -2339,6 +2386,8 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                 else:
                     dropped.append(_dropped(project, s, f"digest failed {attempts} times: {d.error[-120:]}"))
                 continue
+            agy_cut += d.cut
+            mark = {"cut": True} if d.cut else {}
             if d.text.strip() == "NOTHING DURABLE":
                 agy_dry.append({"session": s["session"], "project": project, "model": flash,
                                 "digest": d.text})
@@ -2346,11 +2395,11 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             if settings.agy_enabled:
                 # Recorded too, so the report counts every digest the night made.
                 agy_dry.append({"session": s["session"], "project": project, "model": flash,
-                                "digest": d.text, "compiled": True})
+                                "digest": d.text, "compiled": True, **mark})
                 slices.append(dict(s, digest=d.text))
             else:
                 agy_dry.append({"session": s["session"], "project": project, "model": flash,
-                                "digest": d.text, "slice": s.get("text", "")[:4000]})
+                                "digest": d.text, "slice": s.get("text", "")[:4000], **mark})
         automemory = [t for t in (_note_text(e["path"]) for e in auto_by.get(project, [])) if t]
         if not slices and not automemory:
             done_projects.add(project)
@@ -2419,6 +2468,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                                                    "ledger_cap_usd": night.ledger.cap if night.ledger else None,
                                                    "claude_mode": backlog["claude_mode"], "backlog": backlog,
                                                    "agy_digests": agy_digests, "agy_model": flash,
+                                                   "agy_cut": agy_cut,
                                                    "agy_error": agy_error, "pending": waiting,
                                                    "dropped": dropped})
     if agy_dry:
@@ -2427,7 +2477,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
             _append_jsonl(out, rec)
     return {"pass": "compile", "day": day, "dry_run": dry_run, "projects": reports,
             "agy_digests": agy_digests, "agy_enabled": settings.agy_enabled,
-            "agy_model": flash, "agy_error": agy_error, "backlog": backlog,
+            "agy_model": flash, "agy_cut": agy_cut, "agy_error": agy_error, "backlog": backlog,
             "pending": waiting, "dropped": dropped, "answered": night.answered,
             "total_cost_usd": round(sum(r["cost_usd"] for r in reports), 4)}
 

@@ -177,11 +177,15 @@ def run(vault: pathlib.Path, *, cap: float = DEFAULT_CAP_USD,
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     spent, judged, failed, in_a_row = 0.0, [], [], 0
     stopped_by = None
-    for t in todo:
+    # A Gemini judge takes a Gemini model: judge_turn's default is Claude's.
+    model, why = (sc.MODEL, "") if judge == "claude" else sc.agy_judge_model()
+    if why:
+        stopped_by = {"why": "no judge model", "said": f"stopped: {why}"}
+    for t in [] if why else todo:
         if spent >= cap or in_a_row >= STOP_AFTER_FAILURES:
             break
         try:
-            row = sc.judge_turn(t, replicates=1, caller=call)
+            row = sc.judge_turn(t, replicates=1, caller=call, model=model)
         except spend_ledger.Stopped as exc:
             stopped_by = {"why": exc.why, "said": str(exc)}
             break

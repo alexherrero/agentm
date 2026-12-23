@@ -516,9 +516,9 @@ def cmd_set_lesson_compile_agy_enabled(prefix: Path, value: str) -> int:
     """Let the night's lesson compile read Antigravity sessions
     (`lesson_compile.agy_enabled`, task 199).
 
-    Off, each agy slice is still digested by Flash, and the digest is written to
-    the dry report in the engine's state directory (`lesson-compile/agy-dry/`)
-    and goes no further. On, the digests join their project's compile. Read the
+    Off, each agy slice is still digested by a model `agy models` serves, and
+    the digest is written to the dry report in the engine's state directory
+    (`lesson-compile/agy-dry/`) and goes no further. On, the digests join their project's compile. Read the
     dry report against a few sessions you remember before turning it on.
     Idempotent: silent no-op when unchanged.
     """
