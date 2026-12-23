@@ -7,21 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Updating a memory card no longer loses part of it, and the text agentm gives a model matches what the code does. The local checks finish in a fraction of the time.
+
 ### Added
 
+- **A `source` is asked for on every capture.** The `memory_capture` tool now lists `source` as required and says what each value means, because the source decides whether a card is marked trusted. A call that leaves it out still lands, with no trust mark, as before.
 - **The wiki Home is built from the README.** `scripts/home-from-readme.py` fails when the two drift, and `--fix` rebuilds Home.
 - **A page for newcomers can say why before how.** `check-wiki.py` knows a `<!-- mode: getting-started -->` page. It is checked like a how-to, but a `## Why`, `## Background`, `## Context` or `## Rationale` section may come before its first step. `wiki/wiki.json` accepts the mode for a folder too.
 
+### Changed
+
+- **The memory skill gives a command for save, evolve and reflect.** It used to describe how to write the card by hand. Wrong or dead text left with it, and every command it shows has been run.
+- **`/memory pin` now stops a card ageing.** The skill sent you to `recall.py heat-pin`, which writes a mark only a report reads. It now sets the card's lifecycle to `pinned`.
+- **The inbox card prompt teaches the types your vault has.** It taught `procedure` and `episode`, which the filing contract doesn't have. If you pasted the prompt into claude.ai, paste the new one: `/memory payload` is unaffected, and the text is in `templates/inbox-card-prompt.md`.
+- **The enrichment prompt says what the pass does:** it fills in a card's fields and may add prose, and never rewrites the card's own text. No card is judged again because of the new wording.
+- **Both copies of the doctor name only agents and commands that exist,** and Claude Code's copy has the daemon check.
+- **New installs get a shorter word-choice line** in `user-preferences.md` in place of a list of banned words.
+
 ### Fixed
 
+- **Updating a card keeps every field it had.** `evolve.py` rebuilt the frontmatter from a short list, so fields such as `project`, `why`, `trust` and `source` were dropped. It now carries the card's own lines over, refuses to write if one would change, and puts the old copy in `archive/`, the folder the vault uses.
+- **The same idea captured twice is one card.** An idea with no name of its own is named for the second it arrived, and a repeat was recognised only by its name, so the command filed it again. It is now recognised by its words.
+- **`check-card-shape.py` refuses a card with neither `type` nor `kind`.** Such a card used to pass.
 - **A link shown inside a code sample is no longer checked as a link.** `check-wiki.py` skips code spans and blocks, as crickets' copy already did. crickets now runs both copies on the same small wikis and fails when they disagree.
 
 ### Removed
 
 - **`scripts/enable-unattended-merge.sh`**, which let `gh pr merge` run without a prompt. It served the N1 night shift, retired in v10.26.0, and nothing pointed to it any more. If you ran it, your `~/.claude/settings.json` still allows `gh pr merge`: move `Bash(gh pr merge:*)` from `allow` back to `ask` to get the prompt back.
+- **`/memory index-skills` and its script.** Its output folder was not in use and nothing had run it since November.
+- **An unused model checklist, and this repository's own copy of the cost hook.** The tokens plugin runs the same hook in every project.
 
 ### Internal
 
+- **The unit tests run in several processes.** `run_unit_suite.py` gives each test file a process of its own, ten at a time on a machine with the cores: about two minutes in place of fourteen. `check-all.sh` runs the checks that only read side by side, each with its own log, and is now asked for once per pull request.
 - **Six more test files stay off live state when run by hand.** A hand run of `test_recall_exclusion.py` added two made-up rows to the machine's recall ledger and wrote its heat and last-access sidecars. Four files that drive the session-start loader appended to the hook-delivery log, and `test_field_brief.py` booked $1.08 of made-up spend against the night's cap. Each now isolates itself, and the leak guard runs all six by hand under a throwaway home. The battery's runner already kept them off live state. Tests only; no behaviour changes.
 
 ## [10.29.0] - 2026-12-22
