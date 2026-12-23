@@ -126,7 +126,6 @@ EXCEPTIONS = {
     ("scripts/health/week3_daemon_retest.py", "run_driver"): "an experiment whose runs need hooks",
     (SKILL + "lesson_compile.py", "digest_agy"): "agy's -p",
     ("scripts/health/sufficient_context.py", "_call_agy"): "agy's -p",
-    ("scripts/agentm_update.py", "disable_systemd"): "systemctl's -p",
     ("scripts/dev_session.py", "_pid_is"): "ps's -p",
     ("scripts/service_install_test.py", "pid"): "systemctl's -p",
 }
