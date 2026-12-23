@@ -29,7 +29,8 @@ Rules (hard = blocking under --strict; soft = always warn-only):
   (g) Filenames match `[A-Za-z0-9][A-Za-z0-9-]*\\.md` and basenames
       are globally unique across the wiki.                    [hard]
   (h) Every wiki-internal markdown link resolves to a known page
-      (by basename — the GitHub Wiki URL convention).         [hard]
+      (by basename — the GitHub Wiki URL convention). Links shown
+      inside a code span or fence are skipped.               [hard]
   (i) Orphan check: tutorials link to ≥1 reference or how-to;
       how-tos and getting-started pages link to ≥1 reference;
       reference pages are linked from ≥1 other page (structural
@@ -53,7 +54,7 @@ Rules (hard = blocking under --strict; soft = always warn-only):
   (r) Every relative image a page embeds (`![alt](path)`) resolves to an
       existing file, relative to the page. The publish step rewrites each one
       to a raw asset URL, so a broken path here is a broken image on the wiki.
-      Code spans and fences are exempt.                                 [hard]
+      Code spans and fences are exempt, like rule (h).                 [hard]
 
 Usage:
   python3 scripts/check-wiki.py               # warn, exit 0
@@ -199,18 +200,28 @@ def find_note_block(lines: list[str], window: int = 25) -> tuple[int, str] | Non
 
 def extract_wiki_links(text: str) -> list[tuple[int, str, str]]:
     """Yield (lineno, label, href) for every markdown link that looks like
-    a wiki-internal page reference (no slash, no scheme)."""
+    a wiki-internal page reference (no slash, no scheme). Links inside an
+    inline code span or a fenced code block are skipped — there they are
+    illustrative markup (a template literal, a usage example), not a
+    navigable reference, so resolving them is a false positive."""
     out: list[tuple[int, str, str]] = []
-    for m in LINK_RE.finditer(text):
-        href = m.group(2)
-        if "/" in href or href.startswith(("http://", "https://", "#", "mailto:")):
+    in_fence = False
+    for line_no, raw in enumerate(text.splitlines(), start=1):
+        if FENCE_RE.match(raw):
+            in_fence = not in_fence
             continue
-        line_no = text[:m.start()].count("\n") + 1
-        page = href.split("#", 1)[0]
-        if page.endswith(".md"):
-            page = page[:-3]
-        if page:
-            out.append((line_no, m.group(1), page))
+        if in_fence:
+            continue
+        prose = _INLINE_CODE_RE.sub("", raw)
+        for m in LINK_RE.finditer(prose):
+            href = m.group(2)
+            if "/" in href or href.startswith(("http://", "https://", "#", "mailto:")):
+                continue
+            page = href.split("#", 1)[0]
+            if page.endswith(".md"):
+                page = page[:-3]
+            if page:
+                out.append((line_no, m.group(1), page))
     return out
 
 
@@ -415,8 +426,8 @@ _INLINE_CODE_RE = re.compile(r"`+[^`]*`+")
 
 def extract_image_refs(text: str) -> list[tuple[int, str]]:
     """Yield (lineno, path) for every relative image a page embeds. External
-    URLs are skipped, and so are code spans and fences, where an image is
-    illustrative markup rather than something the page shows."""
+    URLs are skipped, and so are code spans and fences, for the reason
+    extract_wiki_links gives."""
     out: list[tuple[int, str]] = []
     in_fence = False
     for line_no, raw in enumerate(text.splitlines(), start=1):

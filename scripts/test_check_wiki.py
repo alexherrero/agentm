@@ -79,6 +79,16 @@ class TestJsonlOut(unittest.TestCase):
             self.assertEqual(rc, 0)  # no --jsonl-out, no file, no crash
 
 
+class TestRuleHLinksResolve(unittest.TestCase):
+    def test_a_link_shown_as_code_is_not_a_link(self):
+        text = ("[real](Gone) and `[shown](Nowhere)`\n"
+                "```md\n[shown](Nowhere)\n```\n"
+                "[after](Also-Gone)\n")
+        issues = []
+        cw.rule_h_links_resolve(Path("Page.md"), text, {"Page"}, issues)
+        self.assertEqual([(i.rule, i.line) for i in issues], [("h", 1), ("h", 5)])
+
+
 class TestRuleRImagesResolve(unittest.TestCase):
     """An image path is resolved relative to the page, the way the publish
     step resolves it. crickets shipped seventeen broken diagrams for months
