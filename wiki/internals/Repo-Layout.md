@@ -40,7 +40,6 @@ agentm/
 │   ├── principles.md          # the design calls behind the harness
 │   ├── documentation.md       # the wiki + GitHub Projects/Issues convention
 │   ├── hooks.md               # hook design (PostToolUse / PreCompact / SessionStart)
-│   ├── telemetry.md           # telemetry signals + thresholds
 │   └── verification.md        # deterministic-gate definitions
 ├── adapters/                  # per-host shims that point at harness/ specs
 │   ├── claude-code/           # commands + agents + skills  (→ .claude/)
@@ -53,8 +52,7 @@ agentm/
 ├── assets/                     # brand/logo assets
 ├── templates/                 # what install.sh drops into a target project
 │   ├── PLAN.md, features.json, progress.md, init.sh, verify.{sh,ps1}
-│   ├── hooks/                 # one page and two settings fragments per hook (each runs `agentmd hook <name>`), and lib/, the engine lookup
-│   ├── scripts/               # cross-review.{sh,ps1}, telemetry.sh, etc.
+│   ├── hooks/                 # pre-push, the personal-data check you copy into .git/hooks/
 │   └── wiki/                  # the wiki scaffold installed into target projects
 ├── scripts/                   # test infra — NEVER propagated by install.sh
 │   ├── smoke-install-{bash.sh,pwsh.ps1}

@@ -1,6 +1,6 @@
 # Skill: doctor
 
-**Purpose:** verify an installed agentm is actually wired up correctly in *this* host — that the expected sub-agents, skills, slash commands, and hooks are discoverable and runnable. Companion to `templates/scripts/telemetry.sh`: telemetry answers "is the harness being used well over time?"; `doctor` answers "is it installed correctly right now?".
+**Purpose:** verify an installed agentm is actually wired up correctly in *this* host — that the expected sub-agents, skills, slash commands, and hooks are discoverable and runnable. It answers "is it installed correctly right now?".
 
 **Not for:** ongoing health monitoring, CI gating, or replacing `/build-it --check`. Run it after a fresh install, after a harness update, or when something feels broken.
 
@@ -72,9 +72,6 @@ Then:
    - **Dangling active-plan marker** — if `<project>/.harness/active-plan` exists, confirm `python3 $AGENTM/scripts/harness_memory.py resolve-active-plan --project-root <project>` exits 0. Exit 2 (the marker names no task or plan) is **`[WARN] .harness/active-plan -> <name> is dangling`** — never FAIL. This mirrors the session-start hook's non-fatal surfacing; `resolve_active_plan` is the loud-error enforcer at bind time, `doctor` is only the reporter. A bare call with no marker exits 4 on a project that keeps its plans in tasks; that is the expected shape, not a finding.
    - Report which mode resolved (e.g. `state files [OK] vault-resident — <vault>/projects/<slug>/tasks/` or `state files [OK] repo-local .harness/`).
    - An empty listing reads `[OK] no open plan`: a project whose tasks are all done is healthy. FAIL only when `list-plans` itself exits non-zero. A repo-local `.harness/` empty of plan files beside a healthy vault resolution is the expected shape.
-   - `telemetry.sh` (pre-v4.6.2 also checked here) moved to user scope in v4.6.2 — see "Helper scripts" below. Per-project vault copies of `scripts/telemetry.sh` are no longer expected.
-
-4b. **Helper scripts.** Check `$AGENTM/templates/scripts/telemetry.sh` exists. PASS if present, WARN if absent. It is part of the agentm tree and runs from there (`bash "$AGENTM/templates/scripts/telemetry.sh" --all`).
 4c. **Worktree slug-safety (V5-10).** Run `python3 $AGENTM/scripts/vault_project.py check-worktree-slug <project>` — the same shared resolver the `check-worktree-slug` gate calls, so the probe and the gate can't drift. It compares the full-chain vault slug against the Tier-3 origin basename — the slug a fresh `git worktree` resolves to, since a worktree shares the parent's remotes but not the gitignored `.harness/` where a Tier-1/2 override would live. Map the exit code:
    - `0` → `[OK] worktree slug-safe — slug '<slug>' == origin basename`.
    - `1` → `[WARN] slug '<resolved>' != origin basename '<origin>' — a worker in a git worktree would resolve to '<origin>' and write under the wrong projects/<slug>/. Align the slug with the origin basename, or adopt the crickets worktree-spawn fallback that reproduces a divergent vault_project into the worktree.` **Never FAIL here:** exactly like the dangling active-plan marker above, `doctor` is the reporter and the `check-worktree-slug` gate (in `scripts/check-all.sh` / CI) is the loud, build-blocking enforcer.

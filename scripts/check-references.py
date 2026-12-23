@@ -10,11 +10,7 @@ Checks:
      exists at that path.
   2. Every phase spec under `harness/phases/` references existing
      canonical agents/skills when it tells the phase to dispatch one.
-  3. `templates/hooks/settings-fragment-bash.json` and
-     `settings-fragment-pwsh.json` have matching top-level structure:
-     same hook event names, same matcher patterns. Only `command`
-     strings are allowed to differ.
-  4. Each adapter SKILL.md, sub-agent file, and phase-command file
+  3. Each adapter SKILL.md, sub-agent file, and phase-command file
      references the canonical spec for *its own* name (catches
      copy-paste drift like a new skill forgetting to update the link).
 
@@ -23,7 +19,6 @@ Run:
 """
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -131,51 +126,7 @@ def check_self_reference() -> None:
             )
 
 
-# ── check 3: hook fragment schema parity ────────────────────────────────────
-def check_fragment_parity() -> None:
-    bash_path = ROOT / "templates/hooks/settings-fragment-bash.json"
-    pwsh_path = ROOT / "templates/hooks/settings-fragment-pwsh.json"
-    if not (bash_path.is_file() and pwsh_path.is_file()):
-        err("settings-fragment-{bash,pwsh}.json missing")
-        return
-    try:
-        bash = json.loads(bash_path.read_text(encoding="utf-8"))
-        pwsh = json.loads(pwsh_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        err(f"settings-fragment JSON parse error: {e}")
-        return
-
-    bash_events = sorted((bash.get("hooks") or {}).keys())
-    pwsh_events = sorted((pwsh.get("hooks") or {}).keys())
-    if bash_events != pwsh_events:
-        err(
-            f"fragment event-name mismatch: bash={bash_events} vs pwsh={pwsh_events}"
-        )
-        return
-
-    for evt in bash_events:
-        bash_matchers = sorted(h.get("matcher", "") for h in bash["hooks"][evt])
-        pwsh_matchers = sorted(h.get("matcher", "") for h in pwsh["hooks"][evt])
-        if bash_matchers != pwsh_matchers:
-            err(
-                f"fragment matcher mismatch for '{evt}': "
-                f"bash={bash_matchers} vs pwsh={pwsh_matchers}"
-            )
-
-    # Commands MUST differ (shell is different); if any command string is
-    # identical it's a sign one side wasn't ported.
-    for evt in bash_events:
-        for bh, ph in zip(bash["hooks"][evt], pwsh["hooks"][evt]):
-            bc = (bh.get("hooks") or [{}])[0].get("command", "")
-            pc = (ph.get("hooks") or [{}])[0].get("command", "")
-            if bc and pc and bc == pc:
-                err(
-                    f"fragment commands for '{evt}' are identical across shells "
-                    f"(one side likely wasn't ported): {bc[:80]!r}"
-                )
-
-
-# ── check 4: phase specs reference existing canonical agents/skills ────────
+# ── check 3: phase specs reference existing canonical agents/skills ────────
 # When a phase spec says "dispatch the `<name>` sub-agent" or "invoke the
 # `<name>` skill", that canonical spec file must exist.
 DISPATCH_AGENT_RE = re.compile(
@@ -252,7 +203,6 @@ def check_phase_spec_dispatches() -> None:
 def main() -> int:
     check_referenced_paths_exist()
     check_self_reference()
-    check_fragment_parity()
     check_phase_spec_dispatches()
 
     if errors:

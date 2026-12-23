@@ -46,7 +46,7 @@ INCLUDE = (
     "adapters/antigravity/*", "adapters/claude-code/*", "adapters/gemini/settings.json",
     "opinions/*",
     "templates/agentmemory-context.md", "templates/inbox-card-prompt.md", "templates/jobs/*",
-    "templates/scripts/telemetry.sh", "templates/standards/*",
+    "templates/standards/*",
     "templates/services/*", "templates/triggers/*", "templates/vault-verify.*", "templates/verify.*",
     # ── engine ──
     "scripts/agentm-runner.sh", "scripts/agentm_config.py",

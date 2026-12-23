@@ -27,6 +27,10 @@ One page says whether AgentM works, link by link, and weekly drills check that t
 - **The worktree guard refuses when it runs out of time.** It gives itself 10 seconds to find out where a new worktree would go, then refuses with a reason. Antigravity stops a hook after 15 seconds and runs the command anyway, so a slow git, or a command padded to take long to read, could get a worktree into the vault. Commands that make no worktree pass at once.
 - **The recall hook's notes say what Antigravity does today.** On `agy` 1.6.3 a recall is still there after a tool call. The notes said it was lost, which was true of 1.4.12.
 
+### Removed
+
+- **The leftovers of the old per-project install** (task 237). Gone: the `telemetry.sh` report and its page, which counted review lines that nothing writes any more, and the compaction hook scripts and settings fragments under `templates/hooks/`. The compaction hooks that run today are untouched. `templates/hooks/pre-push` stays. An update still moves an older install's copy of `telemetry.sh` aside.
+
 ## [10.32.0] - 2026-12-23
 
 Another machine can now send AgentM's mail, so a laptop that sleeps doesn't have to. A daily row can say whether crickets worked yesterday.
