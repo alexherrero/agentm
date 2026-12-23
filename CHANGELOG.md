@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.30.0] - 2026-12-22
+
 Updating a memory card no longer loses part of it, and the text agentm gives a model matches what the code does. The local checks finish in a fraction of the time.
 
 ### Added
