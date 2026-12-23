@@ -151,7 +151,11 @@ func TestTheNeighboursNeverOfferWhatAModelMayNotRead(t *testing.T) {
 	}
 
 	mayRead := func(rel string) bool { return !strings.HasPrefix(rel, "personal/") }
-	got := enrichNeighbours(cfg, x, mayRead)(context.Background(), enrich.Request{
+	neighbours, err := enrichNeighbours(cfg, x, mayRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := neighbours(context.Background(), enrich.Request{
 		Rel: "agent/memory/semantic/keep-git-out-of-drive.md", Raw: card,
 	})
 	if len(got) == 0 || len(got) > enrich.MaxRelated {

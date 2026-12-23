@@ -40,6 +40,7 @@ import (
 
 	"github.com/alexherrero/agentm/daemon/internal/cardshape"
 	"github.com/alexherrero/agentm/daemon/internal/fmlist"
+	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 
 	"github.com/alexherrero/agentm/daemon/internal/style"
 )
@@ -343,6 +344,41 @@ func Clusters(sources []Source) []Cluster {
 		}
 	}
 	return prune(kept)
+}
+
+// together splits the sources into groups that may be shown to one call and
+// taught by one lesson: those no recall rule keeps apart, then each kept-apart
+// project's own (agentm-vault § Projects and tasks, 2026-12-22). A lesson of
+// such a group carries the project's label, which is what the rule knows it by,
+// so its sources all take the label here. A source that belongs to two of them
+// could be labelled for only one, and is left out.
+func together(sources []Source, apart projectbind.KeptApart) [][]Source {
+	var shared []Source
+	own := map[string][]Source{}
+	for _, s := range sources {
+		switch owners := apart.Owners(s.Rel, s.Project); len(owners) {
+		case 0:
+			shared = append(shared, s)
+		case 1:
+			s.Project = owners[0]
+			own[s.Project] = append(own[s.Project], s)
+		}
+	}
+	out := [][]Source{shared}
+	names := make([]string, 0, len(own))
+	for name := range own {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		out = append(out, own[name])
+	}
+	return out
+}
+
+// subjectKey is a subject among the notes that may be shown together.
+func subjectKey(apart projectbind.KeptApart, rel, project, subject string) string {
+	return strings.Join(apart.Owners(rel, project), "+") + "\x00" + subject
 }
 
 // prune drops a cluster whose source set is contained in another's. The larger
@@ -805,22 +841,35 @@ func Run(opt Options, call Caller) (Report, error) {
 	}
 	rep := Report{At: opt.Now.UTC(), DryRun: opt.DryRun}
 
+	apart, err := projectbind.ReadKeptApart(opt.Vault)
+	if err != nil {
+		return rep, fmt.Errorf("crystallize: no notes were combined: %w", err)
+	}
 	sources, err := Gather(opt.Root, opt.Vault, opt.Now)
 	if err != nil {
 		return rep, err
 	}
 	rep.Sources = len(sources)
+	// An arc is one project's own Outcomes, so the arcs read every source. The
+	// recurrences are found inside each group of sources that may be shown
+	// together.
+	groups := together(sources, apart)
 
 	// Near misses first, from the same grouping the clusterer uses, so the
 	// re-audit can see what the bar refused.
-	rep.NearMisses = nearMisses(sources)
+	for _, g := range groups {
+		rep.NearMisses = append(rep.NearMisses, nearMisses(g)...)
+	}
 
 	// The arcs a closing session has marked, first: an arc's synthesis is owed
 	// to a specific name, and a recurrence that would have taken that name
 	// should be the one that yields.
 	arcs := ClosedArcs(opt.Vault)
 	rep.NearMisses = append(rep.NearMisses, arcNearMisses(sources, arcs)...)
-	clusters := append(ArcClusters(opt.Vault, sources, arcs), Clusters(sources)...)
+	clusters := ArcClusters(opt.Vault, sources, arcs)
+	for _, g := range groups {
+		clusters = append(clusters, Clusters(g)...)
+	}
 	if opt.Topic != "" {
 		t := Term(opt.Topic)
 		var narrowed []Cluster
@@ -833,13 +882,16 @@ func Run(opt Options, call Caller) (Report, error) {
 	}
 	rep.Clusters = len(clusters)
 
-	existing := existingLessons(opt.Root)
+	// A lesson on a subject answers it for the notes it may be shown with, and
+	// for no others: a kept-apart project's own does not speak for the rest.
+	existing := existingLessons(opt.Vault, opt.Root, apart)
+	key := func(c Cluster) string { return subjectKey(apart, "", c.Project(), c.Subject) }
 	used := loadConsumed(opt.Root, opt.StateDir)
 	for _, c := range clusters {
 		if len(rep.Lessons) >= opt.Cap {
 			break
 		}
-		if existing[c.Subject] {
+		if existing[key(c)] {
 			rep.Skipped = append(rep.Skipped, Skipped{Subject: c.Subject,
 				Sources: len(c.Sources), Reason: "a lesson on this subject exists"})
 			continue
@@ -907,7 +959,7 @@ func Run(opt Options, call Caller) (Report, error) {
 				used.add(ledgerKey(s), prior)
 			}
 			rep.Linked = append(rep.Linked, lk)
-			existing[c.Subject] = true
+			existing[key(c)] = true
 			continue
 		}
 		w, err := write(opt, l, covered)
@@ -915,7 +967,7 @@ func Run(opt Options, call Caller) (Report, error) {
 			rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", c.Subject, err))
 			continue
 		}
-		existing[c.Subject] = true
+		existing[key(c)] = true
 		stem := strings.TrimSuffix(path.Base(w.Rel), ".md")
 		for _, s := range covered.Sources {
 			used.add(ledgerKey(s), stem)
@@ -990,7 +1042,7 @@ func write(opt Options, l Lesson, c Cluster) (Written, error) {
 // existingLessons is the subjects already crystallized, by tag. A lesson is
 // written once; a later run that found the same recurrence adds nothing and
 // must not overwrite what a person may have edited.
-func existingLessons(root string) map[string]bool {
+func existingLessons(vault, root string, apart projectbind.KeptApart) map[string]bool {
 	out := map[string]bool{}
 	dir := filepath.Join(root, Dir)
 	entries, err := os.ReadDir(dir)
@@ -1004,13 +1056,13 @@ func existingLessons(root string) map[string]bool {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") || strings.HasPrefix(e.Name(), "_") {
 			continue
 		}
-		out[Term(strings.TrimSuffix(e.Name(), ".md"))] = true
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
+		// One that will not read still answers for its name, among the shared.
+		p := filepath.Join(dir, e.Name())
+		raw, _ := os.ReadFile(p)
+		rel, project := vaultRel(vault, p, ""), frontmatter(string(raw))["project"]
+		out[subjectKey(apart, rel, project, Term(strings.TrimSuffix(e.Name(), ".md")))] = true
 		for _, t := range tagsOf(string(raw)) {
-			out[Term(t)] = true
+			out[subjectKey(apart, rel, project, Term(t))] = true
 		}
 	}
 	return out

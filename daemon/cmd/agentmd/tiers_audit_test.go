@@ -552,7 +552,10 @@ func TestTheAuditPoolIsTheCardsTheCurrentPassJudged(t *testing.T) {
 		t.Errorf("the pool is %s\nwant %s", got, want)
 	}
 
-	samples := auditSamples(context.Background(), cfg, x, pool)
+	samples, err := auditSamples(context.Background(), cfg, x, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(samples) != 2 {
 		t.Fatalf("built %d sample(s) from a pool of 2", len(samples))
 	}

@@ -28,11 +28,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/alexherrero/agentm/daemon/internal/cardshape"
 	"github.com/alexherrero/agentm/daemon/internal/fmlist"
+	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 )
 
 // RuleTypes are the note types whose restatements merge.
@@ -55,6 +57,8 @@ type Note struct {
 	Title      string
 	Summary    string
 	Importance string
+	Project    string
+	Trust      string
 	Body       string
 	Raw        string
 }
@@ -185,7 +189,9 @@ func Gather(vault, memoryRoot string) ([]Note, error) {
 				Rel: path.Join(filepath.ToSlash(memoryRoot), memRel), MemoryRel: memRel,
 				Type: strings.ToLower(value(blocks, "type")), Created: value(blocks, "created"),
 				Title: value(blocks, "title"), Summary: value(blocks, "summary"),
-				Importance: value(blocks, "importance"), Body: body, Raw: string(raw),
+				Importance: value(blocks, "importance"), Project: value(blocks, "project"),
+				Trust: value(blocks, "trust"),
+				Body:  body, Raw: string(raw),
 			})
 		}
 	}
@@ -206,11 +212,24 @@ func (p Pair) Key() string {
 
 // Shortlist is every pair at or above line, the most alike first. A pair's
 // similarity is the best dot product over the two notes' chunk vectors, the way
-// dense search scores a note by its best chunk; the vectors are unit length.
-func Shortlist(notes []Note, vecs map[string][][]float32, line float64) []Pair {
+// dense search scores a note by its best chunk; the vectors are unit length. Two
+// notes a recall rule keeps apart are never a pair: the judge would read both,
+// and a merge puts one's words and name into the other. Neither are two whose
+// `trust` differs, nor two where a rule names one's project and not the other's:
+// the survivor keeps the older note's frontmatter over the newer one's words, so
+// the stamp or the label would be lost.
+func Shortlist(notes []Note, vecs map[string][][]float32, line float64, apart projectbind.KeptApart) []Pair {
+	owners := make([][]string, len(notes))
+	for i, n := range notes {
+		owners[i] = apart.Owners(n.Rel, n.Project)
+	}
 	var out []Pair
 	for i := 0; i < len(notes); i++ {
 		for j := i + 1; j < len(notes); j++ {
+			if !slices.Equal(owners[i], owners[j]) || notes[i].Trust != notes[j].Trust ||
+				apart.Named(notes[i].Project) != apart.Named(notes[j].Project) {
+				continue
+			}
 			a, b := vecs[notes[i].Rel], vecs[notes[j].Rel]
 			best := -1.0
 			for _, u := range a {

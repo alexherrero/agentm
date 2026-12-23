@@ -1111,3 +1111,116 @@ func TestANotFiledLineIsNotASource(t *testing.T) {
 		t.Errorf("sources = %+v, want only the filed line", got)
 	}
 }
+
+// rule writes a project's project.yaml, with a recall rule or without one.
+func (f *fixture) rule(t *testing.T, slug, text string) {
+	t.Helper()
+	p := filepath.Join(f.vault, "projects", slug, "project.yaml")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("slug: "+slug+"\n"+text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A project a recall rule keeps apart is combined only with itself, and what is
+// learned from it carries its label, so the rule still knows the lesson
+// (agentm-vault § Projects and tasks, 2026-12-22).
+func TestAKeptApartProjectIsCombinedOnlyWithItself(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, "clean", "recall_excludes:\n  - port\n")
+	f.rule(t, "port", "")
+	f.rule(t, "sealed", "recall_cwd_match:\n  - /sealed/\n")
+
+	// Three sources, one of them port's: over the bar only if they mix.
+	f.outcome(t, "agentm", "101-one", "2026-08-01", "zoning flood")
+	f.outcome(t, "other", "102-two", "2026-08-20", "zoning flood")
+	f.outcome(t, "port", "103-three", "2026-09-10", "zoning flood")
+	// Three of sealed's own, one of them a card labelled with it.
+	f.outcome(t, "sealed", "201-one", "2026-08-01", "tide table")
+	f.outcome(t, "sealed", "202-two", "2026-08-20", "tide table")
+	card := f.card(t, "semantic", "tide-card", "2026-09-10", "s9", "tide table")
+	raw, err := os.ReadFile(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(card, []byte(strings.Replace(string(raw), "project: agentm", "project: sealed", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// And one source every group could reach, which none of them may take.
+	f.outcome(t, "agentm", "301-tide", "2026-09-01", "tide table")
+
+	rep := f.run(t, Options{})
+
+	if len(f.prompts) != 1 {
+		t.Fatalf("made %d call(s), want sealed's own alone: %+v", len(f.prompts), rep)
+	}
+	for _, never := range []string{"101-one", "103-three", "301-tide"} {
+		if strings.Contains(f.prompts[0], never) {
+			t.Errorf("sealed's prompt shows %s", never)
+		}
+	}
+	if len(rep.Lessons) != 1 || len(rep.Lessons[0].Sources) != 3 {
+		t.Fatalf("lessons %+v", rep.Lessons)
+	}
+	text, err := os.ReadFile(filepath.Join(f.vault, filepath.FromSlash(rep.Lessons[0].Rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(text), "\nproject: sealed\n") {
+		t.Errorf("the lesson does not carry the project's label:\n%s", text)
+	}
+}
+
+// A kept-apart project's lesson does not answer its subject for everyone else,
+// who can never be shown it, nor theirs for it.
+func TestAKeptApartLessonDoesNotBlockTheSharedOne(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, "sealed-work", "")
+	if err := os.WriteFile(filepath.Join(f.vault, "projects", "sealed-work", "project.yaml"),
+		[]byte("slug: sealed\nrecall_cwd_match:\n  - /sealed-work/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	three := func(project string) {
+		for i, day := range []string{"2026-08-01", "2026-08-20", "2026-09-10"} {
+			f.outcome(t, project, fmt.Sprintf("10%d-%s", i, project), day, "tide table")
+		}
+	}
+	three("sealed-work")
+	if rep := f.run(t, Options{}); len(rep.Lessons) != 1 {
+		t.Fatalf("sealed's own three made %+v", rep)
+	}
+	three("agentm")
+	rep := f.run(t, Options{})
+	if len(rep.Lessons) != 1 {
+		t.Fatalf("the shared three made %+v (skipped %+v, errors %v)", rep.Lessons, rep.Skipped, rep.Errors)
+	}
+	// Known by the slug it declares, whatever its folder is called.
+	files, _ := filepath.Glob(filepath.Join(f.root, Dir, "*sealed*.md"))
+	if len(files) != 1 {
+		t.Fatalf("sealed's lesson: %v", files)
+	}
+	if text, _ := os.ReadFile(files[0]); !strings.Contains(string(text), "\nproject: sealed\n") {
+		t.Errorf("not labelled with the slug:\n%s", text)
+	}
+	if rep := f.run(t, Options{}); len(rep.Lessons) != 0 {
+		t.Errorf("a third run wrote %+v", rep.Lessons)
+	}
+}
+
+func TestAnUnreadableRuleCombinesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, "clean", "recall_excludes: port\n")
+	f.outcome(t, "agentm", "101-one", "2026-08-01", "git worktree")
+	f.outcome(t, "agentm", "102-two", "2026-08-20", "git worktree")
+	f.outcome(t, "agentm", "103-three", "2026-09-10", "git worktree")
+	_, err := Run(Options{Root: f.root, Vault: f.vault,
+		Now: time.Date(2026, 9, 18, 9, 0, 0, 0, time.UTC)}, f.call)
+	if err == nil || !strings.Contains(err.Error(), "clean") {
+		t.Errorf("err = %v, want one naming the project whose rule can't be read", err)
+	}
+	if len(f.prompts) != 0 {
+		t.Errorf("made %d call(s) without the rule", len(f.prompts))
+	}
+}

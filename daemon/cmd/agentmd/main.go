@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -500,6 +501,10 @@ func cmdSearch(args []string) error {
 	sessionDir := fs.String("cwd", "",
 		"the folder the session works in, which decides whether its project's recall_excludes rule applies "+
 			"and which recall_cwd_match projects it may be served; empty means the folder this command runs in")
+	noteProject := fs.String("note-project", "",
+		"for a scheduled job: the project of the note this search is for, or empty (`-note-project=`) for a note "+
+			"with none. Leaves out every project a recall rule keeps apart, except that one, whatever folder the "+
+			"job runs in, and the generated pages that list other notes")
 	includeArchived := fs.Bool("include-archived", false,
 		"also return notes whose lifecycle is archived or superseded — the contract's explicit archive query; "+
 			"off by default, both have left everyday search while staying on disk (a superseded note comes back demoted beside its successor)")
@@ -541,8 +546,14 @@ func cmdSearch(args []string) error {
 	if dir == "" {
 		dir, _ = os.Getwd()
 	}
+	forNote := false
+	fs.Visit(func(f *flag.Flag) { forNote = forNote || f.Name == "note-project" })
 	var exclude []string
-	if dir == "" {
+	if forNote {
+		var apart projectbind.KeptApart
+		apart, err = projectbind.ReadKeptApart(cfg.VaultPath)
+		exclude = apart.HiddenFrom(*noteProject)
+	} else if dir == "" {
 		exclude, err = projectbind.EveryExclusion(cfg.VaultPath)
 	} else {
 		exclude, err = projectbind.Exclusions(cfg.VaultPath, dir)
@@ -557,7 +568,11 @@ func cmdSearch(args []string) error {
 	// fused top-20 to have anything worth reranking; the caller's k is applied
 	// after the floor, in rerankFused.
 	rerankRequested := *mode == modeRerank
-	innerMode, innerK := *mode, *k
+	keep := *k
+	if forNote {
+		keep += listingRoom
+	}
+	innerMode, innerK := *mode, keep
 	if rerankRequested {
 		innerMode, innerK = index.ModeHybrid, rerankDepth
 	}
@@ -625,15 +640,19 @@ func cmdSearch(args []string) error {
 			return err
 		}
 		defer rsup.Close()
-		out, err = rerankFused(ctx, idx, rsup, query, out, *k)
+		out, err = rerankFused(ctx, idx, rsup, query, out, keep)
 		if err != nil {
 			return err
 		}
 		// The cross-encoder reorders what Search returned; the exact-name rule
 		// (task 179) holds over it too, for an unbounded query as in Search.
 		if q.After == "" && q.Before == "" {
-			out.Results = index.WithoutExcluded(idx.PutNamedEntityFirst(query, out.Results, *k), exclude)
+			out.Results = index.WithoutExcluded(idx.PutNamedEntityFirst(query, out.Results, keep), exclude)
 		}
+	}
+	if forNote {
+		out.Results = withoutGenerated(out.Results)
+		out.Results = out.Results[:min(len(out.Results), max(*k, 0))]
 	}
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(out)
@@ -1691,7 +1710,11 @@ func cmdEnrich(args []string) error {
 		}
 		return ""
 	})
-	pass.SetNeighbours(enrichNeighbours(cfg, idx, modelMayRead(cfg)))
+	neighbours, err := enrichNeighbours(cfg, idx, modelMayRead(cfg))
+	if err != nil {
+		return fmt.Errorf("enrich: no card was judged: %w", err)
+	}
+	pass.SetNeighbours(neighbours)
 
 	// What the post-gates refused before, so a card the judge already said no
 	// to is not bought a second answer to the same question. A record that will
