@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """sibling_repo_root.py -- worktree-aware sibling-checkout root resolution.
 
-Shared by check-slop.py and model_effort_routing_refresh.py (and, once its
-own worktree merges, docs_drift_job.py), each of which locates a file
-inside the `crickets` sibling checkout via
+Shared by check-slop.py and check-crickets-plugin-refs.py, each of which
+locates a file inside the `crickets` sibling checkout via
 `<sibling-layout-root>/crickets/...` -- the documented
 `~/Antigravity/agentm` + `~/Antigravity/crickets` layout.
 

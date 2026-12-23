@@ -3,18 +3,16 @@
 #
 # Archives an existing entry + writes a new entry in its place (in-place
 # or with --new-slug rename). Both files cross-link via supersedes /
-# superseded_by frontmatter so the supersession graph is queryable.
+# superseded_by frontmatter so the supersession graph is queryable. Every other
+# field of the old entry is carried over to the new one, line for line.
 # Recall walls lifecycle: superseded entries by default (the explicit query brings them back demoted).
 #
 # Used by:
-#   - Claude Code hooks (plan #7a part 3 reflection sidecar — the
-#     tri-modal review's "supersede existing entry X" option)
-#   - Operator-debug (manual `python3 evolve.py ...` invocation)
+#   - `/memory evolve`, and the reflection review's "supersede existing entry X"
+#   - A hand run (`python3 evolve.py ...`)
 #   - Smoke install fixture tests
 #
-# The agent-driven `/memory evolve` skill body (see SKILL.md) uses the
-# Write tool directly to produce byte-identical files; this script is
-# the parallel Python implementation that hooks + tests use.
+# This script is the one implementation: `/memory evolve` (see SKILL.md) runs it.
 #
 # v0.9.0+ — gemini-cli host removed per ROADMAP item #15.
 # Vec-index update deferred to plan #7a part 1 task 4.
@@ -39,6 +37,9 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from vault_lock import vault_mutex  # noqa: E402
+import card_shape  # noqa: E402  (same skill dir; the card's order and its line-level edits)
+import fingerprint  # noqa: E402  (same skill dir)
+import lifecycle_transitions  # noqa: E402  (same skill dir; where an archived note lives)
 import stem_links  # noqa: E402  (same skill dir; the link-valued keys' form, task 193 LD-5)
 from storage_device_local import DeviceLocalBackend  # noqa: E402
 
@@ -63,9 +64,8 @@ def _today_iso() -> str:
 def _today_compact() -> str:
     """Today's date in YYYYMMDD (no hyphens) for archive filename suffix.
 
-    Per the SKILL body's archive path spec: <original-path>.YYYYMMDD.md
-    — hyphens omitted to keep filenames readable + match the locked
-    convention from PLAN.md task 3.
+    The archive path is archive/<original-path>.YYYYMMDD.md; hyphens are
+    omitted to keep filenames readable.
     """
     return date.today().strftime("%Y%m%d")
 
@@ -94,68 +94,41 @@ def _parse_frontmatter(content: str) -> tuple[dict, str]:
     return fm, body
 
 
-def _dump_frontmatter(fm: dict) -> str:
-    """Dump a frontmatter dict to YAML in the locked field order.
+def _entries(content: str) -> list:
+    """The frontmatter as `[(key, lines)]`: each top-level key with its lines.
 
-    Field order (mirrors save.py + the SKILL body's worked example):
-      kind / status / created / updated / tags / group / slug / always_load /
-      supersedes (if present) / superseded_by (if present) /
-      superseded_at (if present) / superseded_reason (if present)
-    """
-    field_order = [
-        "kind", "status", "created", "updated", "tags", "group", "slug",
-        "always_load", "supersedes", "superseded_by", "superseded_at",
-        "superseded_reason",
-    ]
-    lines = []
-    seen = set()
-    for k in field_order:
-        if k in fm:
-            seen.add(k)
-            if k == "tags" and not fm[k]:
-                continue  # an empty tag list is omitted, never written
-            lines.append(_format_field(k, fm[k]))
-    # Preserve any unknown fields in alphabetical order for determinism.
-    for k in sorted(fm.keys()):
-        if k not in seen:
-            lines.append(_format_field(k, fm[k]))
-    return "\n".join(lines) + "\n"
+    Where each key starts is the YAML parser's answer. `card_shape.split_note`
+    reads only the keys agentm writes, so a hand-added `reviewed by:` counts
+    there as part of the field above it, and goes when that field is set."""
+    fm_text = _FRONTMATTER_RE.match(content).group(1)
+    lines = fm_text.split("\n")
+    starts = [(key.start_mark.line, str(key.value)) for key, _ in yaml.compose(fm_text).value]
+    out = [(None, lines[:starts[0][0]])] if starts[0][0] else []
+    for (line, key), (end, _) in zip(starts, starts[1:] + [(len(lines), "")]):
+        out.append((key, lines[line:end]))
+    return out
 
 
-# Written already rendered, as quoted wikilinks (task 193 LD-5).
-_LINK_KEYS = ("supersedes", "superseded_by")
+def _carry_over(entries: list, changes: dict[str, str], body: str) -> str:
+    """The old entry's frontmatter with `changes` applied, over `body`.
 
-
-def _format_field(key: str, value) -> str:
-    """Format a single frontmatter field. Inline lists for `tags` etc."""
-    if key in _LINK_KEYS and isinstance(value, str):
-        return f"{key}: {value}"
-    if isinstance(value, list):
-        if not value:
-            return f"{key}: []"
-        return f"{key}: [{', '.join(str(v) for v in value)}]"
-    if isinstance(value, bool):
-        return f"{key}: {'true' if value else 'false'}"
-    # Quote strings that contain colons, # comments, or YAML-sensitive chars.
-    if isinstance(value, str) and any(c in value for c in [":", "#", "'", '"', "\n"]):
-        # Use single-quote YAML escape (double single-quote inside).
-        escaped = value.replace("'", "''")
-        return f"{key}: '{escaped}'"
-    return f"{key}: {value}"
-
-
-def _compose_entry(fm: dict, body: str) -> str:
-    """Compose entry content with YAML frontmatter + body, in the card's order
-    (agentm-vault § The card)."""
-    import card_shape  # noqa: E402  (same skill dir)
-    fm_yaml = _dump_frontmatter(fm)
+    `entries` is `_entries`' reading of the old entry. A line this does not change is written back as it was,
+    so a quoted link, a block list or a field this script has never heard of
+    survives. The values in `changes` are already rendered as YAML."""
+    for key, rendered in changes.items():
+        entries = card_shape.set_value(entries, key, rendered)
+    # An empty tag list is omitted, never written: check-no-empty-tags fails a
+    # card that carries one.
+    if (card_shape.raw_value(entries, "tags") in ("", "[]")
+            and not card_shape.has_continuation(entries, "tags")):
+        entries = card_shape.drop_keys(entries, "tags")
     body_stripped = body.lstrip("\n").rstrip("\n")
-    return card_shape.reorder(f"---\n{fm_yaml}---\n\n{body_stripped}\n")
+    return card_shape.reorder(card_shape.join_note(entries, f"---\n\n{body_stripped}\n"))
 
 
 def _compute_archive_path(vault: Path, old_relative: Path, today: str) -> Path:
     """Compute archive path; append -N suffix if collision (same-day re-evolve)."""
-    archive_base = vault / "memory" / "_archive" / old_relative
+    archive_base = vault / lifecycle_transitions.archive_destination(old_relative.as_posix())
     candidate = archive_base.with_suffix(f"{archive_base.suffix}.{today}.md")
     suffix_n = 2
     while candidate.exists():
@@ -194,7 +167,8 @@ def evolve_entry(
         FileNotFoundError: if vault_path or old_path missing.
         ValueError: validation failure (empty reason, status≠active, malformed
             frontmatter, _always-load entry with --new-slug, invalid slug).
-        FileExistsError: archive collision after max retries (rare).
+        FileExistsError: --new-slug names another entry, or an archive
+            collision after max retries (rare).
     """
     vault = Path(vault_path)
     if not vault.exists() or not vault.is_dir():
@@ -226,74 +200,85 @@ def evolve_entry(
                 "evolve in place only (omit --new-slug)"
             )
 
-    # Read + parse old entry.
-    old_content = old.read_text(encoding="utf-8")
-    fm, body = _parse_frontmatter(old_content)
-
-    # Refuse to evolve non-active entries.
-    status = fm.get("status")
-    if status != "active":
-        raise ValueError(
-            f"old entry status is {status!r}, not 'active'. "
-            f"Cannot evolve a non-active entry. Manual fix path: edit status "
-            f"field if you really want to evolve it."
-        )
-
-    # Compute paths.
-    old_relative = old.relative_to(vault)
-    today = _today_iso()
-    today_compact = _today_compact()
-    archive_path = _compute_archive_path(vault, old_relative, today_compact)
-
-    if new_slug is not None:
-        new_path = old.parent / f"{new_slug}.md"
-    else:
-        new_path = old  # in-place
-
-    # Build archive content (old frontmatter + superseded fields; body unchanged).
-    archive_fm = dict(fm)
-    # The contract's shape (PLAN-superseded-vocabulary): the relation lives on
-    # the lifecycle axis, and the status says so too (task 204).
-    archive_fm["lifecycle"] = "superseded"
-    if "status" in archive_fm:
-        archive_fm["status"] = "superseded"
-    new_relative = new_path.relative_to(vault) if new_path.is_absolute() else (vault / new_path).relative_to(vault)
-    archive_fm["superseded_by"] = stem_links.link_value_for(str(new_relative).replace(os.sep, "/"), vault)
-    archive_fm["superseded_at"] = _now_iso_utc()
-    archive_fm["lifecycle_since"] = _now_iso_utc()[:10]
-    archive_fm["superseded_reason"] = reason
-    archive_content = _compose_entry(archive_fm, body)
-
-    # Build new entry content.
-    archive_relative = archive_path.relative_to(vault)
-    new_fm = {
-        "kind": fm.get("kind"),
-        "status": "active",
-        "created": today,
-        "updated": today,
-        "tags": fm.get("tags", []),
-        "slug": new_slug if new_slug else fm.get("slug"),
-        "supersedes": stem_links.link_value_for(str(archive_relative).replace(os.sep, "/"), vault),
-    }
-    new_content = _compose_entry(new_fm, new_body)
-
-    # V5-0 + V5-14: serialize the WHOLE archive→new-entry(→unlink) sequence
-    # under ONE per-vault advisory mutex so a concurrent writer can't
-    # interleave between the archive write and the new-entry write (a single
-    # acquisition, not two). Every target is per-slug / create-style — the
-    # archive path is collision-unique (see _compute_archive_path) and the
-    # entry is this slug's own file — so mutex-only, NO CAS (DC-2: per-slug
-    # entry files are partitioned by ownership). Both writes route through
-    # the storage seam's `write` verb (agentm-memory-index.md /
-    # agentm-memory-system.md) — same V5-0 primitives underneath
-    # (temp(same dir)→fsync→rename, bytes-mode), routed through a seam verb
-    # rather than calling atomic_write directly. The rename-path unlink
-    # (below) is deliberately NOT routed through the seam — it's not one of
-    # save/recall/forget (memory_forget is a soft-delete status flip, never
-    # an unlink, per the MCP contract); this is evolve's own in-place-rename
-    # bookkeeping, out of V5-14's scope.
+    # Everything from the first read to the last write happens under ONE
+    # per-vault advisory mutex, so the text, the free archive name and the free
+    # rename target that were checked are still true when the notes are written.
+    # The writes go through the storage seam's `write` verb
+    # (agentm-memory-index.md / agentm-memory-system.md), which is atomic per
+    # file. The rename-path unlink is deliberately NOT routed through the seam:
+    # it is not one of save/recall/forget (memory_forget is a soft-delete status
+    # flip, never an unlink), only this script's own rename bookkeeping.
     backend = DeviceLocalBackend(root=vault)
     with vault_mutex(vault):
+        # Read + parse old entry.
+        old_content = old.read_text(encoding="utf-8")
+        fm, body = _parse_frontmatter(old_content)
+
+        # Refuse to evolve non-active entries.
+        status = fm.get("status")
+        if status != "active":
+            raise ValueError(
+                f"old entry status is {status!r}, not 'active'. "
+                f"Cannot evolve a non-active entry. Manual fix path: edit status "
+                f"field if you really want to evolve it."
+            )
+
+        # Compute paths.
+        old_relative = old.relative_to(vault)
+        today = _today_iso()
+        today_compact = _today_compact()
+        archive_path = _compute_archive_path(vault, old_relative, today_compact)
+
+        if new_slug is not None:
+            new_path = old.parent / f"{new_slug}.md"
+            if new_path != old and new_path.exists():
+                raise FileExistsError(
+                    f"{new_path} already exists; a rename never overwrites another entry. "
+                    f"Pick a different --new-slug."
+                )
+        else:
+            new_path = old  # in-place
+
+        entries = _entries(old_content)
+
+        # The archived copy: the old entry as it was, plus what superseded it. The
+        # relation lives on the lifecycle axis, and the status says so too (task 204).
+        now = _now_iso_utc()
+        marks = {
+            "lifecycle": "superseded",
+            "status": "superseded",
+            "superseded_by": stem_links.link_value_for(new_path.relative_to(vault).as_posix(), vault),
+            "superseded_at": card_shape.quote(now),
+            "lifecycle_since": now[:10],
+            "superseded_reason": card_shape.quote(reason),
+        }
+        archive_content = _carry_over(entries, marks, body)
+
+        # The new entry: every field of the old one, with only what this evolution
+        # changes set again.
+        changes = {
+            "status": "active",
+            "created": today,
+            "updated": today,
+            "supersedes": stem_links.link_value_for(archive_path.relative_to(vault).as_posix(), vault),
+        }
+        if new_slug is not None:
+            changes["slug"] = new_slug
+        # A fingerprint that is the hash of the old text is wrong for the new one.
+        # Any other value was the caller's own, and stays.
+        if card_shape.scalar(card_shape.raw_value(entries, "fingerprint")) == fingerprint.compute_fingerprint(body):
+            changes["fingerprint"] = fingerprint.compute_fingerprint(new_body)
+        new_content = _carry_over(entries, changes, new_body)
+
+        # Both notes must read back, with every field evolve did not set as it
+        # was, before either is written. An empty tag list is the one it drops.
+        for content, was_set in ((archive_content, marks), (new_content, changes)):
+            written = _parse_frontmatter(content)[0]
+            lost = [key for key, value in fm.items() if key not in was_set
+                    and written.get(key, ...) != value and not (key == "tags" and not value)]
+            if lost:
+                raise ValueError(f"evolving would change {sorted(map(str, lost))}; nothing was written")
+
         # Archive first (additive), then the new entry.
         backend.write(backend.resolve(*archive_path.relative_to(vault).parts), archive_content)
         if new_path == old:

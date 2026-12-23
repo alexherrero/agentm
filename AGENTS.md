@@ -21,7 +21,7 @@ Each phase's canonical spec ships in the crickets **development-lifecycle** plug
 1. **Read the resolved `PLAN.md` before doing anything in `/work`.** If it doesn't exist, you're in the wrong phase — stop and run `/plan` first (or `/development-lifecycle:plan` on Antigravity).
 2. **Assume the full task list; safety-gate each task.** A `/work` session works the plan's tasks autonomously, in sequence — no per-task approval. Before each task, run a safety pre-check and **stop to ask only when it fails (hard-to-reverse / ambiguous / scope-drifting / unverifiable) or a clarification is needed**; otherwise run to the end of the plan. Single-threaded always — never fan out parallel implementers.
 3. **Verification must be executable.** LLM-judge "looks good to me" is not verification. Deterministic checks (typecheck, lint, tests, build) come first; LLM review augments, never replaces.
-4. **State is on disk, not in this conversation.** Write progress to `.harness/progress.md` at the end of every phase. The next session won't have your context.
+4. **State is on disk, not in this conversation.** Write progress to the plan's own progress file at the end of every phase: `tasks/<name>/progress.md` when the project keeps its plans in the vault, `.harness/progress.md` when it doesn't. The next session won't have your context.
 5. **Tests check real behavior. Don't dumb them down, disable them, or convert them into change-detectors.** A failing test is information — read it, understand the behavior it asserts, and fix the implementation. The forbidden moves are: weakening an assertion so it tolerates the broken output ("dumbing down"); slapping `@skip` / `xfail` on a real failure ("disabling"); or rewriting an assertion to match whatever the code now produces without preserving what's being checked ("change-detector"). When an accepted code change genuinely extends or alters the contract a test exercises, **updating the test is required** — not optional, not "stop for input" — to keep it checking the same semantic intent against the new contract. The distinction is *why* you're editing: to keep verifying the same behavior under a changed shape (allowed), or to make a real failure go away (forbidden).
 6. **Sub-agents are for read-only fan-out**, not parallel implementation. Dispatch them to gather context; never to edit code. The one exception is the `worker`, the single implementer of its plan in its own worktree (on Antigravity, the sub-agent the host's worktree primitive spawns for it); there is still never more than one implementer per plan.
 
@@ -35,13 +35,13 @@ This applies regardless of which host you're running in (Claude Code, Antigravit
 
 ### Running the checks (the standard gate battery)
 
-Before every commit, run the full local gate battery — it's the one command that mirrors CI's deterministic checks plus the V4 push-surface integration test:
+Run the full local gate battery once per pull request, before you open it. While you work, and before each commit, run the tests and checks for what you changed. CI runs its own full set on the pull request, on three operating systems. The battery is one command:
 
 ```bash
 bash scripts/check-all.sh
 ```
 
-It runs the unit suite (`scripts/test_*.py`) + every `check-*` gate (syntax · references · adapters · parity · vendored-parity (CONS-1 merge of the old lib-parity/vault-lock-parity scripts — lib + vault-lock + corpus-gate + storage-seam + hook-config modes) · multi-plan-naming · worktree-slug · no-auto-worktree · one-way-imports (CONS-1 merge of the old process-seam-import-direction/capability-resolver-one-way scripts — opinion-resolver + capability-resolver + process-seam + lc8-storage-vault + lc8-bridge rules) · storage-seam-no-path-leak · opinion-honesty · personas · governs-index · agent-tools · no-hardcoded-vault-path · no-clone-path · vault-frontmatter (strict YAML parse over every note under the vault root, not only `agent/`, and never behind the recall wall) · payload-layout-free · payload-parity · no-pii · wiki · slop · insider-words (blocking: no internal vocabulary on the README or the published wiki; the count is shown in the table) · kind-taxonomy (advisory, report-only)) + every `verify-*` integration check and the health-scorecard checks (`verify-v4` · `verify-orchestration-briefing` · `verify-hook-resolution` · `verify-state-routing` · `verify-reflection` · `verify-dreaming` · `verify-phases` · `verify-memory-roundtrip` · `health-score-determinism` · `validate-audit-coverage` · `run-ablation-baseline`, against throwaway scratch vaults), prints a PASS/FAIL table, and exits non-zero if any gate fails. CI additionally runs the heavier `smoke-install` + `gitleaks` on every push. As the project grows, add new checks to `check-all.sh` (and a CI step) so the battery stays the single source of truth for "is it green." Full reference: [wiki/internals/CI-Gates.md](wiki/internals/CI-Gates.md).
+It runs the unit tests, every `check-*` gate and the `verify-*` integration checks against throwaway vaults, prints a PASS/FAIL table, and exits non-zero if any gate fails. `scripts/check-all.sh` is the list of what runs, and [wiki/internals/CI-Gates.md](wiki/internals/CI-Gates.md) says what each gate is for. CI also runs `smoke-install` and `gitleaks` on every push. Add a new check to `check-all.sh` and to a CI step, so the battery stays the one answer to "is it green".
 
 ### Vault-path convention — resolve, don't recall
 
@@ -63,7 +63,7 @@ This is close-out bookkeeping, not a new phase step — it's the existing archiv
 
 ```
 your-project/
-├── .harness/
+├── .harness/               # a project with a vault keeps its plan and progress in tasks/<name>/ there instead
 │   ├── PLAN.md             # current plan — goal, tasks, verification criteria
 │   ├── features.json       # structured feature list with passes: true|false
 │   ├── progress.md         # append-only log of what was done, when, what's next
@@ -96,7 +96,7 @@ This applies in agentm and crickets (crickets imports this file). The global `~/
 
 ### Worktrees
 
-**Per-repo carve-out — `agentm` + `crickets` carry a durable opt-in (worktree-native flow, 2026-07-06).** Both repos ship a local, gitignored `.harness/project.json` with `isolation.mode: worktree-per-plan` — the durable authority this doctrine already names, now actually exercised. In those two repos, `/work` auto-spawns a worktree per plan and integrates via an auto-merged PR; every other repo on this machine (and every non-`/work` session in agentm/crickets) keeps the default above — no config, no authority, no auto-spawn. See the vault's `projects/agentm/completed/designs/architecture-governance/worktree-native-verdict-draft.md` memo for the full adjudication; the landed decision lives in crickets' `development-lifecycle` / `developer-safety` / `conventions` designs.
+**Per-repo carve-out — `agentm` + `crickets` carry a durable opt-in (worktree-native flow, 2026-07-06).** Both repos ship a local, gitignored `.harness/project.json` with `isolation.mode: worktree-per-plan` — the durable authority this doctrine already names, now actually exercised. In those two repos, `/work` auto-spawns a worktree per plan and integrates via an auto-merged PR; every other repo on this machine (and every non-`/work` session in agentm/crickets) keeps the default: no config, no authority, no auto-spawn. See the vault's `projects/agentm/completed/designs/architecture-governance/worktree-native-verdict-draft.md` memo for the full adjudication; the landed decision lives in crickets' `development-lifecycle` / `developer-safety` / `conventions` designs.
 
 ### Refreshing a stale branch — rebase, never back-merge
 
@@ -107,7 +107,7 @@ This applies in agentm and crickets (crickets imports this file). The global `~/
 **The trap is the default.** `gh pr update-branch` merges the base branch into the PR branch unless told otherwise — its own help text says so. Because `strict` makes the refresh mandatory whenever `main` moves under an open PR, the dangerous command runs by policy rather than by mistake.
 
 - **Refresh with** `gh pr update-branch --rebase <N>`, or `git fetch origin && git rebase origin/main`.
-- **Force-pushing your own un-shared branch afterwards is recoverable** → announce + proceed, per the doctrine above.
+- **Force-pushing your own un-shared branch afterwards is recoverable** → announce + proceed, as the global `CLAUDE.md`'s Push and confirmation section says (the `recoverability` skill from crickets' developer-safety plugin says the same, on Antigravity too).
 - **Squash stays.** It gives one commit per plan on `main`, and merge commits are blocked by branch protection anyway.
 
 `development-lifecycle`'s stalled-PR shepherd passes `--rebase` itself; the rule above governs any refresh you run by hand.
@@ -132,11 +132,11 @@ This applies in agentm and crickets (crickets imports this file). The global `~/
 
 ### Background-task chip sessions
 
-A session spun off from a background-task chip (`start_session` on an interactive desktop session, `spawn_task` in a scheduled-task session) carries the same authority as an explicit operator command for the task it names — clicking the chip **is** the "yes, do this" the generic ask-before-every-commit default requires. In any harness-installed repo (signal: `.harness/PLAN.md` or `.harness/ROADMAP.md` present — today `agentm` + `crickets`), a chip-spawned session runs its task to completion under the same recoverable → proceed doctrine as `/work` / `/release` (see the global CLAUDE.md's Push and confirmation): commit, push, open a PR, and — where the worktree-native carve-out already applies (agentm + crickets) — auto-merge on green required checks, then clean up the worktree/branch. Announce each step; don't wait for conversational confirmation on any of it.
+A session spun off from a background-task chip (`start_session` on an interactive desktop session, `spawn_task` in a scheduled-task session) carries the same authority as an explicit operator command for the task it names — clicking the chip **is** the "yes, do this" the generic ask-before-every-commit default requires. In `agentm` and `crickets`, a chip-spawned session runs its task to completion under the same recoverable → proceed doctrine as `/work` / `/release` (see the global CLAUDE.md's Push and confirmation): commit, push, open a PR, and — where the worktree-native carve-out already applies (agentm + crickets) — auto-merge on green required checks, then clean up the worktree/branch. Announce each step; don't wait for conversational confirmation on any of it.
 
-Stop and ask only when the task itself hits something in the **Explicit permission required** / **Prohibited** action categories, or the push doctrine's unrecoverable bucket above — the same exceptions that gate `/work`, not a lower bar. When the run finishes, say so and stop; the operator archives the completed plan/PR on their own schedule — don't wait around for that or nudge for it.
+Stop and ask only when the task itself hits something in the **Explicit permission required** / **Prohibited** action categories, or the unrecoverable list in the global `CLAUDE.md`'s Push and confirmation section — the same exceptions that gate `/work`, not a lower bar. When the run finishes, say so and stop; the operator archives the completed plan/PR on their own schedule — don't wait around for that or nudge for it.
 
-Outside a harness-installed repo, a chip-spawned session has no plan/progress safety net to run against — keep the generic ask-before-commit default there.
+In any other repo, keep the generic ask-before-commit default: there may be no plan or progress file to run against.
 
 ### GitHub `claude` contributor chip
 

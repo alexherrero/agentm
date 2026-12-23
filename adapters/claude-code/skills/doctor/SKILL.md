@@ -26,7 +26,7 @@ AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
 | Host | Detect (disk marker) | Phase commands | Sub-agents | Skills | Hooks |
 |---|---|---|---|---|---|
 | **Claude Code** | `.claude/agents/` or `.claude/skills/` present | `$ROOT/commands/*.md` (none harness-vendored; all crickets-provided) | `$ROOT/agents/*.md` (none of agentm's; review agents crickets-provided) | `$ROOT/skills/*/` | `$ROOT/hooks/` + `settings.json` |
-| **Antigravity** | `.agents/rules/` present, no `.claude/` | crickets-provided (`.agents/workflows/*.md` if paired) | `.agents/skills/*/` (memory agents; review agents crickets-provided) | `.agents/skills/*/` | none — skip |
+| **Antigravity** | `.agents/rules/` present, no `.claude/` | crickets-provided (`.agents/workflows/*.md` if paired) | none of agentm's (review agents crickets-provided) | `.agents/skills/*/` | none — skip |
 | **Gemini CLI** | `.gemini/settings.json` present, no `.claude/` | crickets-provided (`.gemini/commands/*.toml` if paired) | crickets-provided (`.gemini/agents/*.md` if paired) | `.agents/skills/*/` (shared delivery) | none — skip |
 
 - **Resolve the install prefix** before checking: `$AGENTM_INSTALL_PREFIX` → `~/.claude`. That is the only place agentm installs; use it as `$ROOT`. A `<project>/.claude/` holding `agents/`, `skills/` or `commands/` is residue from the retired per-project install (a repo's own `settings.json`, `settings.local.json`, `hooks/` and `worktrees/` are repo-scope configuration, not residue) — do not validate it, but if one exists alongside a healthy install, report `[WARN] legacy per-project tree at <project>/.claude/ — no longer used; safe to delete`.
@@ -44,8 +44,8 @@ Expected name sets:
 | Surface | Required (harness-shipped) | Crickets-provided / optional (graceful-skip if absent — never FAIL) |
 |---|---|---|
 | `$ROOT/commands/*.md` | — (agentm vendors no commands) | `bugfix, build-it, create-it, open, plan, release, setup, spec, work` (crickets development-lifecycle — moved out of agentm in the V5 dev-loop slim); `recent-wiki-changes` (crickets wiki — retired from agentm 2026-08-12) |
-| `$ROOT/agents/*.md` | none (agentm ships no sub-agent since `adapt-evaluator` retired, 2026-12-12) | `adversarial-reviewer, adversarial-reviewer-cross, explorer` (crickets code-review / development-lifecycle); `diataxis-evaluator, documenter, evaluator` (crickets wiki) |
-| `$ROOT/skills/*/` | `doctor` | `memory` (harness compound); `dependabot-fixer, pii-scrubber, ship-release, wiki-author`, plus the `/design` command (crickets — `design` fully crickets-owned since 2026-11-21; `diataxis-author` (with its `/diataxis migrate`, which had absorbed the retired four-mode `migrate-to-diataxis`) folded into `wiki-author` in crickets plan 105; `ship-release` fully crickets-owned since 2026-07-01; `wiki-author` fully crickets-owned since 2026-08-12) |
+| `$ROOT/agents/*.md` | none (agentm ships no sub-agent since `adapt-evaluator` retired, 2026-12-12) | `adversarial-reviewer, adversarial-reviewer-cross, security-auditor` (crickets code-review); `evaluator, explorer, worker` (crickets development-lifecycle); `documenter` (crickets wiki) |
+| `$ROOT/skills/*/` | `doctor` | `memory` (harness compound); `dependabot-fixer, pii-scrubber, ship-release, wiki-author`, plus the `/design` command (crickets — `design` fully crickets-owned since 2026-11-21; `diataxis-author` folded into `wiki-author` in crickets plan 105; `ship-release` fully crickets-owned since 2026-07-01; `wiki-author` fully crickets-owned since 2026-08-12) |
 
 The table above is written with Claude Code's surfaces (`commands` / `agents` / `skills`); on **Antigravity** map them per the detection table — sub-agents *and* skills both live under `.agents/skills/*/` (the same Required name sets apply); on **Gemini** the required skills come from the shared `.agents/skills/*/` delivery. The dev-loop surfaces (phase commands + review agents) are crickets-provided on every host — `[OK] present` if crickets is paired, `[SKIP] not installed` if absent, never FAIL.
 
@@ -64,7 +64,17 @@ Then:
    - Note: `scripts/telemetry.sh` is not a state file (v4.6.2+). It runs from the agentm tree — see check 4b below.
 4b. **Helper scripts.** Check `$AGENTM/templates/scripts/telemetry.sh` exists. PASS if present, WARN if absent. It is part of the agentm tree and runs from there (`bash "$AGENTM/templates/scripts/telemetry.sh" --all`).
 4c. **Storage-backend preview (V5-1).** Shell out to `python3 $AGENTM/scripts/backend_selection.py --doctor` — the same resolver the memory engine selects through, reusing the identical install-the-plugin message the fail-loud guard raises. It resolves the selected backend (explicit `storage.backend` → existing `vault_path` → fresh `device-local`), confirms that protocol's plugin is registered, and (for `device-local`) that its root is writable — read-only, never constructing a backend. Print its single status line and map: `[OK]` (exit 0) ready; `[WARN]` (exit 0) `device-local` root not writable — preventive, never FAIL; `[FAIL]` (exit 1) unregistered plugin (prints the verbatim install-the-plugin message), `vault` with no `vault_path`, or a corrupt / non-string config. **The one structural check that legitimately FAILs** — it's the fail-loud preview shown *before* the engine refuses.
-4d. **Memory MCP surface.** Nothing to shell out to here. The Python FastMCP server this step used to probe was retired on 2026-09-07 (agentm-vault design, landing group 11a); the Go daemon serves the two memory tools, and `4a`'s daemon checks above already cover it. The payload copies the daemon's surfaces read from are reported by `machinery_doctor.py` in step 7.
+4d. **Memory daemon (`agentmd`).** The service on `127.0.0.1:7821` is the Go daemon (`daemon/`, see `wiki/internals/Memory-Daemon.md`), which replaced the Python FastMCP server that used to answer there. Check it directly — `curl -fsS http://127.0.0.1:7821/health` — and **graceful-skip if nothing answers on the port**: report `[SKIP] daemon not installed (run install.sh --daemon)`, never FAIL. A bare agentm install does not require the daemon.
+
+   - **`liveness`** — GET `/health` expects `{"status":"ok"}`. FAIL if the body is unexpected; the remedy is `install.sh --daemon`, which builds the binary and loads the launchd agent.
+   - **`origin_guard`** — POST `/mcp` with `Origin: http://evil.example.com` expects **403**, and again with `Host: evil.example.com` expects 403. FAIL on any other status: the daemon listens on a fixed loopback port indefinitely, so a page in the operator's browser can reach it, and these two headers are what separate a browser from a real client.
+   - **`resident`** — `launchctl list | grep com.agentm.daemon` finds the agent. WARN (not FAIL) if the daemon answers but no agent is loaded: it is running now and will not be after a reboot.
+   - **`index_outside_vault`** — the `index_path` reported by `/status` is not inside the vault. FAIL if it is: the index is a deletable cache, and a database on a synced or git-tracked path is a known corruption pattern.
+
+   No token check. The daemon has no bearer token by design — any local process that could present one can already read the vault files directly, so a token would add setup friction for every client without closing anything the Origin/Host guard does not.
+
+   The daemon is the whole memory tool surface. The payload copies its surfaces read from are reported by `machinery_doctor.py` in step 7.
+
 5. `AGENTS.md` + `CLAUDE.md` exist at repo root.
 6. **Hook wiring (V4 #39 — a real check, not "absent block is fine"). _Claude Code only — on Antigravity/Gemini report `[SKIP] no hook surface` and move on._** Hooks install at `~/.claude/hooks/<name>/`; the installer MUST merge each hook's `settings-fragment-bash.json` into `<prefix>/settings.json` (V4 #39 task 1). Resolve the prefix (`$AGENTM_INSTALL_PREFIX` → `~/.claude`) and apply this truth table against `<prefix>/hooks/` + `<prefix>/settings.json`:
 
@@ -80,10 +90,10 @@ Then:
 
    Also confirm bash-installed commands are bash-shell (not pwsh). The pre-V4 #39 behavior — treating an absent `hooks` block as "opt-in, OK" — was a **false-clean**: it masked the exact regression where hook dirs were installed but never registered.
 
-7. **Machinery integrity (Consolidation follow-ups batch).** Shell out to `python3 $AGENTM/scripts/machinery_doctor.py` (only meaningful inside an agentm dev checkout — `[SKIP] not an agentm dev checkout` otherwise). This asks a different question than the checks above: not "is agentm's harness distribution installed," but "is THIS repo's own dev-loop machinery — its Stop hook, its scheduled runner jobs, its cross-repo bridges — actually wired on this machine right now," the exact class of gap that let the session-cost-capture hook and crickets' cross-review Gemini fallback sit merged-but-never-installed / silently-degraded for weeks. Report the script's own summary line (`N OK, N WARN, N FAIL, N UNVERIFIED`) plus every non-OK row verbatim:
+7. **Machinery integrity (Consolidation follow-ups batch).** Shell out to `python3 $AGENTM/scripts/machinery_doctor.py` (only meaningful inside an agentm dev checkout — `[SKIP] not an agentm dev checkout` otherwise). This asks a different question than the checks above: not "is agentm's harness distribution installed," but "is THIS repo's own dev-loop machinery — its session-cost hook, its scheduled runner jobs, its cross-repo bridges — actually wired on this machine right now," the exact class of gap that let the session-cost-capture hook and crickets' cross-review Gemini fallback sit merged-but-never-installed / silently-degraded for weeks. Report the script's own summary line (`N OK, N WARN, N FAIL, N UNVERIFIED`) plus every non-OK row verbatim:
    - `[WARN]` rows (an optional git hook not installed, a shipped job template not yet registered) never escalate to FAIL — expected on a fresh clone.
-   - `[FAIL]` rows are real: e.g. `.claude/settings.json`'s `Stop` block no longer references `session-cost-capture.sh`, or does but the script file went missing.
-   - `[UNVERIFIED]` rows (with an `owner:`) mean this repo alone can't confirm a cross-repo piece (no crickets sibling reachable) — surface plainly, never drop.
+   - `[FAIL]` rows are real: e.g. crickets' tokens plugin no longer wires `session-cost-capture`, or does but the script file went missing.
+   - `[UNVERIFIED]` rows (with an `owner:`) mean this repo alone can't confirm a cross-repo piece (a crickets plugin it reads is not installed) — surface plainly, never drop.
 
 Report a pass/fail table. Exit here unless `--live` was passed.
 
@@ -124,12 +134,6 @@ Pass: returns an executable artifact (failing test or file:line pointer), not pr
 If installed, invoke the `ship-release` skill with `--dry-run`.
 
 Pass: classifies the commit range and prints a proposed `vX.Y.Z` and notes, or says that nothing in the range bumps the version (every commit since the last tag classifies `no-bump`, as on a docs-only range); `git tag --list` unchanged; `git status` still clean.
-
-### 4. diataxis migration preview (crickets-provided — graceful-skip)
-
-agentm no longer ships a migration skill (the four-mode `migrate-to-diataxis` retired to crickets' `wiki` in the V5 docs slim). **Skip** if absent — `[SKIP] not installed`, never FAIL. If crickets is paired, `/diataxis migrate --preview` against `wiki/` with the `.diataxis` marker present refuses with `ERROR: already migrated (wiki/.diataxis exists)` and exits 1 — that refusal is the pass.
-
-Pass: skipped on a bare agentm; or the paired crickets preview detects the marker and proposes no moves.
 
 ### 5. `dependabot-fixer` no-match path
 
@@ -188,13 +192,12 @@ doctor: claude-code — <PASS|FAIL>     (host: claude-code | antigravity | gemin
     explorer          [SKIP] crickets development-lifecycle not installed
     adversarial       [SKIP] crickets code-review not installed
     ship-release      [OK]   1.8s  — proposed v0.9.0, no tag written
-    migrate-diataxis  [OK]   0.9s  — no-op (marker present)
     dependabot-fixer  [OK]   1.2s
     verify.sh         [SKIP] ruff not installed
     sessionstart      [OK]   0.6s  — project-brief-session-start emitted the project state; recall emitted the always-load tier
     capability        [OK]   0.1s  — resolver answered unavailable (exit 1), no traceback
 
-summary: 7 OK, 0 FAIL, 4 SKIP
+summary: 6 OK, 0 FAIL, 4 SKIP
 
 # Example of the V4 #39 regression the new hook-wiring check now catches:
 #     hooks             [FAIL] 10 hooks installed on disk but not wired in

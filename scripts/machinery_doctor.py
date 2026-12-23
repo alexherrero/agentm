@@ -8,15 +8,14 @@ The motivating question was the operator's own: "how do we know all these
 structures are working consistently when we run doctor or check the
 dashboard?" Two confirmed failure cases proved the gap was real — the
 session-cost-capture hook sat merged-but-never-installed in agentm for
-weeks (fixed by the CONS-9 chunk that added `.claude/hooks/
-session-cost-capture.sh` + its `Stop` wiring in `.claude/settings.json`),
+weeks (crickets' tokens plugin wires it now, and `check_cost_hook` reads that),
 and crickets' cross-review Gemini fallback degraded silently until a
 parallel lane made it self-report (`CROSS-REVIEW-DEGRADED`, crickets PR
 #189). Both are "the source exists, but is it actually wired on THIS
 machine" gaps — exactly what `/doctor`'s existing structural checks don't
 ask, because they check the harness's OWN install surface (sub-agents,
 skills, user-scope hooks merged by `install.sh`), not this repo's own
-dev-loop machinery (its Stop hook, its scheduled runner jobs, its
+dev-loop machinery (its cost hook, its scheduled runner jobs, its
 cross-repo bridges).
 
 This module composes over checks that mostly already exist rather than
@@ -230,49 +229,38 @@ def crickets_file(crickets_root: Optional[Path], plugin: str, rel: str) -> Optio
 
 
 # ── individual checks ────────────────────────────────────────────────────
-def is_installed_release(repo: Path) -> bool:
-    """A release unpacked by agentm-update: it carries VERSION, and no git
-    checkout does (task 209's package layout)."""
-    return (repo / "VERSION").is_file() and not (repo / ".git").exists()
+COST_HOOK = "session-cost-capture"
 
 
-def check_stop_hook_wired(
-    repo: Path, *, hook_filename: str = "session-cost-capture.sh",
-    telemetry_root: Optional[Path] = None,
-) -> Check:
-    """The concrete regression this lane's motivating incident was:
-    `.claude/hooks/session-cost-capture.sh` shipped in a commit, but
-    nothing re-verified per-machine that `.claude/settings.json`'s `Stop`
-    block still references it. Required (not merely optional), since both
-    the script and its wiring are tracked, committed files in this repo —
-    unlike the manually-installed git hooks below."""
-    name = f"stop-hook:{hook_filename}"
-    if is_installed_release(repo):
-        # The hook and its wiring are the dev checkout's own files; a release ships neither.
-        return Check(name, "UNVERIFIED", f"{repo} is an installed release, not an agentm dev checkout")
-    settings_path = repo / ".claude" / "settings.json"
-    if not settings_path.is_file():
-        return Check(name, "FAIL", f"{settings_path} not found — Stop hook can't be wired")
+def check_cost_hook(crickets_root: Optional[Path], *, telemetry_root: Optional[Path] = None) -> Check:
+    """The hook that records what a session cost, which crickets' tokens plugin
+    ships and wires. agentm kept a copy of its own until task 242. Read from the
+    plugin a host would load, so a plugin that lost the wiring or the script
+    fails here instead of recording nothing in silence."""
+    name = f"stop-hook:{COST_HOOK}"
+    hooks_json = crickets_file(crickets_root, "tokens", "hooks/hooks.json")
+    script = crickets_file(crickets_root, "tokens", f"hooks/{COST_HOOK}/{COST_HOOK}.sh")
+    if hooks_json is None and script is not None:
+        return Check(name, "FAIL", f"{script} is there with no hooks.json to run it; reinstall the tokens plugin")
+    if hooks_json is None:
+        return Check(name, "UNVERIFIED", "crickets' tokens plugin is not installed, so no session cost is recorded",
+                     owner="crickets (tokens)")
     try:
-        data = json.loads(settings_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        return Check(name, "FAIL", f"{settings_path} unreadable/invalid JSON ({e})")
-    stop_entries = data.get("hooks", {}).get("Stop", []) if isinstance(data, dict) else []
-    wired = False
-    if isinstance(stop_entries, list):
-        for entry in stop_entries:
-            inner_hooks = entry.get("hooks", []) if isinstance(entry, dict) else []
-            for inner in inner_hooks if isinstance(inner_hooks, list) else []:
-                cmd = inner.get("command", "") if isinstance(inner, dict) else ""
-                if isinstance(cmd, str) and hook_filename in cmd:
-                    wired = True
-    if not wired:
-        return Check(name, "FAIL", f"settings.json has no Stop hook referencing {hook_filename} — re-run the wiring step")
-    script_path = repo / ".claude" / "hooks" / hook_filename
-    if not script_path.is_file():
-        return Check(name, "FAIL", f"wired in settings.json but script missing on disk at {script_path}")
-    last_fired = last_event_epoch("session-cost", telemetry_root=telemetry_root)
-    return Check(name, "OK", f"wired in settings.json + script present at {script_path}", last_fired=last_fired)
+        data = json.loads(hooks_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:  # not JSON, or not UTF-8
+        return Check(name, "FAIL", f"{hooks_json} unreadable/invalid JSON ({e})")
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    entries = hooks.get("Stop") if isinstance(hooks, dict) else None
+    commands = [inner.get("command")
+                for entry in (entries if isinstance(entries, list) else []) if isinstance(entry, dict)
+                for inner in (entry.get("hooks") if isinstance(entry.get("hooks"), list) else [])
+                if isinstance(inner, dict)]
+    if not any(isinstance(c, str) and COST_HOOK in c for c in commands):
+        return Check(name, "FAIL", f"{hooks_json} has no Stop hook running {COST_HOOK}; reinstall the tokens plugin")
+    if script is None:
+        return Check(name, "FAIL", f"wired in {hooks_json}, but {COST_HOOK}.sh is missing; reinstall the tokens plugin")
+    return Check(name, "OK", f"wired by crickets' tokens plugin, script at {script}",
+                 last_fired=last_event_epoch("session-cost", telemetry_root=telemetry_root))
 
 
 def check_git_hook_installed(repo: Path, hook_name: str, *, note: str = "") -> Check:
@@ -1769,7 +1757,7 @@ def run_inventory(
 ) -> list:
     repo = repo if repo is not None else repo_root()
     checks = [
-        check_stop_hook_wired(repo, telemetry_root=telemetry_root),
+        check_cost_hook(find_crickets_root(), telemetry_root=telemetry_root),
         check_git_hook_installed(
             repo, "commit-msg",
             note="see crickets src/developer-safety/hooks/commit-msg-gate/hook.md",

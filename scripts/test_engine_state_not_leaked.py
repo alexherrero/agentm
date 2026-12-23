@@ -62,6 +62,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+# Slow, so run_unit_suite.py gives each class here a process of its own.
+RUN_CLASSES_APART = True
+
 _REPO = Path(__file__).resolve().parent.parent
 _SKILL = _REPO / "harness" / "skills" / "memory" / "scripts"
 sys.path.insert(0, str(_SKILL))

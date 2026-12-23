@@ -34,6 +34,10 @@ if str(_CONSOLE_SCRIPTS) not in sys.path:
 import console as c  # noqa: E402
 
 
+# Slow, so run_unit_suite.py gives each class here a process of its own.
+RUN_CLASSES_APART = True
+
+
 class _FakeCompletedProcess:
     def __init__(self, returncode=0, stdout="", stderr=""):
         self.returncode = returncode

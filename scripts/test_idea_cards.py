@@ -19,6 +19,7 @@ import hashlib
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -323,9 +324,12 @@ class AnIdeaAddsToItsCardTests(unittest.TestCase):
             self.assertIn(line, text)
         self.assertIn(words, text)
         self.assertNotIn("Added by capture", self.card.read_text(encoding="utf-8"))
-        again = capture.capture(self.root, words, kind="idea", source="cli")
+        # Later, so the name it would be given is another one.
+        later = datetime.now(timezone.utc) + timedelta(seconds=5)
+        again = capture.capture(self.root, words, kind="idea", source="cli", now=later)
         self.assertTrue(again.deduplicated, "the same words already in the inbox are that card")
         self.assertEqual(again.path, res.path)
+        self.assertEqual(len(list((self.root / "inbox").glob("*.md"))), 1)
 
     def test_the_review_pass_files_the_inbox_card_into_personal_ideas_with_its_group(self):
         import capture

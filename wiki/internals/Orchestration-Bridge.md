@@ -56,7 +56,7 @@ A successful stage reports `status: staged`; a failed one `stage-failed`, and th
 
 ### `post-release` chain
 
-This chain fires after a `/release` phase session ends. It refreshes the local main branch and runs no memory step. It ran `discover_skills.py --cadence-check` until skill discovery retired on 2026-12-12. It no longer runs `index_skills.py` either: that step had no skill paths configured, and its `personal-skills/` output is outside the memory root's shape and outside the spaces recall reads. `/memory index-skills` is still there to run by hand.
+This chain fires after a `/release` phase session ends. It refreshes the local main branch and runs no memory step. It ran `discover_skills.py --cadence-check` until skill discovery retired on 2026-12-12. It no longer runs `index_skills.py` either: that step had no skill paths configured, and its `personal-skills/` output is outside the memory root's shape and outside the spaces recall reads.
 
 ## CLI
 

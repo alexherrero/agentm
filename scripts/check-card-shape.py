@@ -24,6 +24,11 @@ the live vault, resolved at runtime, over the class directories other than
                       no retired field, never carries `importance`, `why`,
                       `filing_confidence` or `trust`, and names what a trace
                       touched as `touched:`.
+  neither             a note with no value in `type` or in `kind` fails. An
+                      empty value and a null (`null`, `~`, Python's `None`) are
+                      no value. So does a `kind` that names one of the
+                      contract's memory types: that is a card whose type was
+                      written in the record's field.
   an entity page      is the record `kind: entity-profile` the nightly builder
                       writes under `memory/entities/<folder>/` (task 179). It
                       carries `entity_type` (repo, issue, release or person)
@@ -87,10 +92,11 @@ IDEAS_REL = "/".join(ic.IDEAS_DIR_REL)
 class Contract:
     """What the gate reads from the filing contract."""
 
-    def __init__(self, sources: dict, floor: float, lifecycles):
+    def __init__(self, sources: dict, floor: float, lifecycles, memory_types=()):
         self.sources = dict(sources)
         self.floor = float(floor)
         self.lifecycles = set(lifecycles)
+        self.memory_types = set(memory_types)
 
 
 def load_contract() -> Contract | None:
@@ -99,7 +105,14 @@ def load_contract() -> Contract | None:
         rules = storage_rules.load()
     except Exception:  # the daemon did not answer; the contract checks are skipped, loudly
         return None
-    return Contract(rules.sources(), rules.thresholds().get("low_confidence", 0.65), rules.lifecycles())
+    return Contract(rules.sources(), rules.thresholds().get("low_confidence", 0.65), rules.lifecycles(),
+                    rules.memory_types())
+
+
+def _has_value(value: str | None) -> bool:
+    """Whether a frontmatter value says anything. A writer that had no value for
+    a key has left it empty, or written `null`, or Python's `None`."""
+    return value is not None and value.strip().lower() not in ("", "null", "~", "none")
 
 
 def note_findings(rel: str, text: str, contract: Contract | None) -> list[str]:
@@ -121,7 +134,9 @@ def note_findings(rel: str, text: str, contract: Contract | None) -> list[str]:
     if get("slug") is not None and get("slug") != stem:
         out.append(f"{rel}: `slug: {get('slug')}` is not the file name")
 
-    if "type" in keys:
+    if not _has_value(get("type")) and not _has_value(get("kind")):
+        out.append(f"{rel}: carries neither `type` nor `kind`")
+    elif "type" in keys:
         if "kind" in keys:
             out.append(f"{rel}: carries both `type` and `kind`")
         judged = get("enriched_at") is not None
@@ -156,7 +171,9 @@ def note_findings(rel: str, text: str, contract: Contract | None) -> list[str]:
             lifecycle = get("lifecycle")
             if lifecycle is not None and contract.lifecycles and lifecycle not in contract.lifecycles:
                 out.append(f"{rel}: `lifecycle: {lifecycle}` is not on the contract's axis")
-    elif "kind" in keys:
+    else:
+        if contract is not None and get("kind") in contract.memory_types:
+            out.append(f"{rel}: `kind: {get('kind')}` is a memory type; a card names it in `type`")
         never = [k for k in keys if k in cs.RECORD_NEVER]
         if never:
             out.append(f"{rel}: a record carries {never}")
@@ -165,8 +182,6 @@ def note_findings(rel: str, text: str, contract: Contract | None) -> list[str]:
             out.append(f"{rel}: {renamed} is named {[cs.RENAMED_RECORD_FIELDS[k] for k in renamed]} now")
         if get("kind") == cs.ENTITY_PROFILE_KIND:
             out += [f"{rel}: {f}" for f in entity_findings(rel, keys, get)]
-    else:
-        out.append(f"{rel}: carries neither `type` nor `kind`")
     if "people" in keys and not people_is_a_list(entries):
         out.append(f"{rel}: `people` is not a list of names")
     return out

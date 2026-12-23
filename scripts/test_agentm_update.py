@@ -43,6 +43,10 @@ _V1, _V2, _V3, _V4 = "1.0.0", "1.1.0", "1.2.0", "1.3.0"
 _NAMES = {v: f"agentm-{v}.tar.gz" for v in (_V1, _V2, _V3, _V4)}
 
 
+# Slow, so run_unit_suite.py gives each class here a process of its own.
+RUN_CLASSES_APART = True
+
+
 class _Quiet(http.server.SimpleHTTPRequestHandler):
     cut: set = set()
 

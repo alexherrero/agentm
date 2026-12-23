@@ -4,7 +4,7 @@ The design calls behind this harness. Written down so they can be argued with an
 
 ## 1. State lives on disk, not in context
 
-Context is ephemeral. Files are durable, diffable, resumable. The harness mandates four on-disk artifacts per project:
+Context is ephemeral. Files are durable, diffable, resumable. The harness keeps its state in files. A project with a vault keeps each plan and its progress log in `tasks/<name>/` there; a project without one keeps them in `.harness/`:
 
 - `.harness/PLAN.md` (or a named `PLAN-<name>.md`) — an active goal and its task decomposition with verification criteria. A solo session uses the unnamed `PLAN.md`; concurrent workers each own a distinct named plan.
 - `.harness/features.json` — structured feature list with `{ description, steps, passes: bool }` per feature. JSON because Anthropic found models are less likely to inappropriately edit JSON than Markdown.

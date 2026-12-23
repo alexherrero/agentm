@@ -1,9 +1,15 @@
 package mcpsrv
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/alexherrero/agentm/daemon/internal/capture"
 	"github.com/alexherrero/agentm/daemon/internal/rules"
 )
 
@@ -91,5 +97,56 @@ func TestTheTransportFieldDescribesATransport(t *testing.T) {
 	if strings.Contains(description, "message-id") || strings.Contains(description, "URL") {
 		t.Errorf("the `source` description still describes the unit rather than "+
 			"the transport: %q", description)
+	}
+}
+
+// A capture's source sets its trust tier, so the tool asks for it. A caller
+// that leaves it out is still served, and its card carries no tier.
+func TestMemoryCaptureAsksForTheSource(t *testing.T) {
+	for _, spec := range toolSpecs(nil) {
+		if spec["name"] != "memory_capture" {
+			continue
+		}
+		required := spec["inputSchema"].(map[string]any)["required"].([]string)
+		if !reflect.DeepEqual(required, []string{"text", "source"}) {
+			t.Fatalf("memory_capture requires %v", required)
+		}
+		return
+	}
+	t.Fatal("memory_capture is not in the tool list")
+}
+
+func TestACaptureWithoutASourceLandsWithNoTrustTier(t *testing.T) {
+	s, vault := exclusionServer(t)
+	s.cfg.Rules = rules.NewHolder("", time.Now())
+	s.cfg.Spaces = map[string]string{"memory": "memory"}
+	s.cap = capture.New(s.cfg, s.idx)
+	for source, want := range map[string]string{"": "", "conversation": "trust: trusted", "external-fetch": "trust: untrusted"} {
+		args := map[string]any{"text": "The quokkaflange turns left.", "title": "Quokkaflange " + source}
+		if source != "" {
+			args["source"] = source
+		}
+		raw, _ := json.Marshal(args)
+		res, err := s.toolCapture(raw)
+		if err != nil {
+			t.Fatalf("source %q: %v", source, err)
+		}
+		blob, _ := json.Marshal(res.(map[string]any)["structuredContent"])
+		var out struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(blob, &out); err != nil || out.Path == "" {
+			t.Fatalf("source %q: no path in %s", source, blob)
+		}
+		written, err := os.ReadFile(filepath.Join(vault, out.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && (strings.Contains(string(written), "\ntrust:") || strings.Contains(string(written), "\nsource:")) {
+			t.Errorf("a capture that named no source was given one:\n%s", written)
+		}
+		if !strings.Contains(string(written), want) {
+			t.Errorf("source %q: want %q in:\n%s", source, want, written)
+		}
 	}
 }

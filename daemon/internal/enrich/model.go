@@ -128,7 +128,8 @@ func DefaultCaller(model string) *Caller {
 // the operator reads and the daemon ranks by.
 const DefaultStrongModel = "opus"
 
-const defaultSystemPrompt = "You rewrite notes in a personal memory vault. " +
+const defaultSystemPrompt = "You enrich cards in a personal memory vault: you fill in their fields and may add prose, " +
+	"and you never rewrite the card's own text. " +
 	"You reply with JSON and nothing else — no preamble, no code fence, no commentary."
 
 // noTools is the value of `--tools` that offers the call no built-in tool at

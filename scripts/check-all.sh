@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# check-all.sh — the standard local gate battery. Run before every commit.
+# check-all.sh — the standard local gate battery. Run it once per pull request,
+# before you open it; while you work, run the checks for what you changed.
 #
 # One command that runs the deterministic checks CI runs (unit tests + the
 # check-* gates) plus the verify-v4 push-surface integration test. Each gate is
 # independent — a failure doesn't abort the rest; the script prints a PASS/FAIL
-# table and exits non-zero iff any gate failed.
+# table and exits non-zero iff any gate failed. The checks that only read run
+# side by side (gate_runner.sh); the unit suite splits itself; the rest run in
+# turn, because they start daemons, build binaries or write scratch vaults.
 #
 # Usage:   bash scripts/check-all.sh
 # Exit:    0 iff every gate passes.
@@ -21,68 +24,15 @@ cd "$REPO"
 PY="${PYTHON:-python3}"
 command -v "$PY" >/dev/null 2>&1 || { echo "check-all: $PY not found" >&2; exit 2; }
 
-LOG="$(mktemp)"
-# Set below, once the battery has a directory to build agentmd into. It is
-# removed here with the log: left behind, every battery run added a directory
-# holding a 22 MB binary to the temporary directory.
+# The gate commands and the table: gate, gate_count, gate_tri, gate_skip,
+# side_by_side, in_turn, gate_report.
+# shellcheck source=gate_runner.sh
+. "$HERE/gate_runner.sh"
+
+# Removed on exit with the logs: left behind, every battery run added a
+# directory holding a 22 MB binary to the temporary directory.
 AGENTMD_BUILD_DIR=""
-trap 'rm -f "$LOG"; [ -z "$AGENTMD_BUILD_DIR" ] || rm -rf "$AGENTMD_BUILD_DIR"' EXIT
-
-PASS=0; FAIL=0
-RESULTS=()
-
-# gate "<name>" <command...>  — run a gate; capture output; record pass/fail.
-gate() {
-  local name="$1"; shift
-  printf '  … %s\n' "$name" >&2
-  if "$@" >"$LOG" 2>&1; then
-    RESULTS+=("  PASS  $name"); PASS=$((PASS+1))
-  else
-    RESULTS+=("  FAIL  $name"$'\n'"$(tail -8 "$LOG" | sed 's/^/          | /')"); FAIL=$((FAIL+1))
-  fi
-}
-
-# gate_skip "<name>" "<reason>"  — record a named gate as skipped (not a
-# failure) when its prerequisite tool isn't on this machine. Keeps the gate
-# named/countable in the printed table without forcing every machine to have
-# every optional tool installed.
-gate_skip() {
-  RESULTS+=("  SKIP  $1 — $2")
-}
-
-# gate_count "<name>" <command...>  — a gate whose count belongs in
-# the table. It passes or fails like `gate`, and on a pass it shows the
-# command's last line beside the name, so today's number is read at a glance
-# instead of hiding in a log nobody opens.
-gate_count() {
-  local name="$1"; shift
-  printf '  … %s\n' "$name" >&2
-  if "$@" >"$LOG" 2>&1; then
-    RESULTS+=("  PASS  $name"$'\n'"          | $(tail -1 "$LOG")"); PASS=$((PASS+1))
-  else
-    RESULTS+=("  FAIL  $name"$'\n'"$(tail -8 "$LOG" | sed 's/^/          | /')"); FAIL=$((FAIL+1))
-  fi
-}
-
-# gate_tri "<name>" <command...>  — a gate that reports its own skip.
-#
-# Exit 0 passes, exit 2 is a skip (recorded, never counted as a failure), and
-# anything else fails. For a gate that can only measure on a machine with the
-# thing it grades: the plain `gate` above has to read non-zero as failure, so a
-# gate wanting to say "I could not measure" had no choice but to exit 0 and
-# hope somebody read the text. That is how a skip and a pass came to share an
-# exit code on the retrieval gate.
-gate_tri() {
-  local name="$1"; shift
-  printf '  … %s\n' "$name" >&2
-  "$@" >"$LOG" 2>&1
-  local rc=$?
-  case "$rc" in
-    0) RESULTS+=("  PASS  $name"); PASS=$((PASS+1)) ;;
-    2) RESULTS+=("  SKIP  $name"$'\n'"$(tail -4 "$LOG" | sed 's/^/          | /')") ;;
-    *) RESULTS+=("  FAIL  $name"$'\n'"$(tail -8 "$LOG" | sed 's/^/          | /')"); FAIL=$((FAIL+1)) ;;
-  esac
-}
+trap 'rm -rf "$GATE_LOGS"; [ -z "$AGENTMD_BUILD_DIR" ] || rm -rf "$AGENTMD_BUILD_DIR"' EXIT
 
 # The filing contract is parsed by the daemon and asked for over `agentmd rules`
 # — one parser, in Go, so a type added to standards/storage-rules.md is live
@@ -109,6 +59,7 @@ echo "check-all: running the local gate battery…" >&2
 # ~/.cache/agentm/telemetry and rebuild graph snapshots under
 # ~/.agentm/memory/_meta.
 gate "unit tests (scripts/test_*.py)"          bash -c "cd scripts && $PY run_unit_suite.py"
+side_by_side
 gate "check-syntax (bash -n every .sh)"        bash scripts/check-syntax.sh
 if command -v pwsh >/dev/null 2>&1; then
   gate "check-syntax.ps1 (PowerShell AST parse every .ps1)" pwsh -NoProfile -File scripts/check-syntax.ps1
@@ -137,7 +88,6 @@ gate "check-storage-rules (the filing contract parses + the taxonomy growth rule
 gate "check-payload-layout-free (the pasted payload names no folder a migration moves)" "$PY" scripts/check-payload-layout-free.py
 gate "check-payload-parity (every payload copy is the template's derivation)" "$PY" scripts/check-payload-parity.py
 gate "check-vocabulary-membership (--strict: any unregistered type/kind value fails; collision self-test)" "$PY" scripts/check-vocabulary-membership.py --strict
-gate_tri "check-retrieval-regression (shipped ranker vs the pinned gold-set baseline)" bash scripts/check-retrieval-regression.sh
 gate "check-vault-frontmatter (every note's frontmatter parses as YAML)" "$PY" scripts/check-vault-frontmatter.py
 gate "check-memory-root-shape (agent/ holds its four standard children; memory/ only the classes; the standards set)" "$PY" scripts/check-memory-root-shape.py
 gate "check-card-shape (class cards in the card's order: required fields, no retired field, no counter name; personal/ideas/ idea cards in their own shape)" "$PY" scripts/check-card-shape.py
@@ -166,6 +116,8 @@ gate "check-slop (--strict)"                    "$PY" scripts/check-slop.py --st
 # Its reading warnings are counted, never blocking.
 gate_count "check-insider-words (no internal vocabulary on user-facing pages)" "$PY" scripts/check-insider-words.py --strict
 gate "home-from-readme (the wiki Home is the README's body)" "$PY" scripts/home-from-readme.py
+in_turn
+gate_tri "check-retrieval-regression (shipped ranker vs the pinned gold-set baseline)" bash scripts/check-retrieval-regression.sh
 gate "verify-v4 (push-surface integration)"    bash scripts/verify-v4.sh
 gate "verify-orchestration-briefing (PM-half · briefing + nudge signals)" bash scripts/verify-orchestration-briefing.sh
 gate "verify-hook-resolution (dual-key vault_path read, 3 hooks)" bash scripts/verify-hook-resolution.sh
@@ -183,8 +135,4 @@ gate "verify-memory-roundtrip (engine e2e)"    bash scripts/verify-memory-roundt
 gate "check-kind-taxonomy (advisory, report-only — V6-15)" bash scripts/check-kind-taxonomy.sh
 gate "check-daemon (Go daemon: fmt, vet, build CGO_ENABLED=0, test -count=1)" bash scripts/check-daemon.sh
 
-echo
-if [ ${#RESULTS[@]} -gt 0 ]; then printf '%s\n' "${RESULTS[@]}"; fi
-echo
-echo "check-all: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ]
+gate_report

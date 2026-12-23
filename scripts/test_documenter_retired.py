@@ -214,7 +214,14 @@ class TestDocumenterRetired(unittest.TestCase):
         is not paired), not injected into the harness-required sub-agent list.
         """
         name = "documenter"
-        crickets_group = "diataxis-evaluator, documenter, evaluator"
+        # Changed on purpose (agentm task 242): the old group put documenter
+        # beside `diataxis-evaluator`, which crickets no longer ships, and
+        # `evaluator`, which is development-lifecycle's.
+        crickets_groups = (
+            "`adversarial-reviewer, adversarial-reviewer-cross, security-auditor`",
+            "`evaluator, explorer, worker`",
+            "`documenter`",
+        )
         # Post-V5 dev-loop slim the three review agents (adversarial-reviewer /
         # -cross / explorer) moved to crickets, and since GH #840 agentm
         # requires no sub-agent of its own. documenter must still sit in the
@@ -226,12 +233,14 @@ class TestDocumenterRetired(unittest.TestCase):
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn(name, text, f"{rel} should still mention {name}")
-            self.assertIn(
-                crickets_group,
-                text,
-                f"{rel}: documenter should sit in the crickets-shipped "
-                f"sub-agent group `{crickets_group}`.",
-            )
+            for group in crickets_groups:
+                self.assertIn(
+                    group,
+                    text,
+                    f"{rel}: the crickets-shipped sub-agents should be named "
+                    f"by the plugin that ships them, with {group}.",
+                )
+            self.assertNotIn("diataxis-evaluator", text, f"{rel} names an agent crickets no longer ships")
             self.assertIn(
                 required_list,
                 text,

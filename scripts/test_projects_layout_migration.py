@@ -26,6 +26,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# Slow, so run_unit_suite.py gives each class here a process of its own.
+RUN_CLASSES_APART = True
+
 _HERE = Path(__file__).resolve().parent
 _SPEC = importlib.util.spec_from_file_location(
     "projects_layout", _HERE / "migrate" / "projects_layout.py")
