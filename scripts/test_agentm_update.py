@@ -1696,7 +1696,7 @@ class TestPrerequisites(_Case):
             else:
                 (only / t).symlink_to(shutil.which(t))
         for t, body in stubs.items():
-            (only / t).write_text("#!/bin/sh\n" + body)
+            (only / t).write_text(f"#!{shutil.which('bash')}\n" + body)  # not sh: on Linux that is dash
             (only / t).chmod(0o755)
         return str(only)
 
