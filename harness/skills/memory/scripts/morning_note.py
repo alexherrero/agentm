@@ -1013,7 +1013,9 @@ def needs_you(night: Night) -> list:
 
     facet = (night.binary or {}).get("facet") or {}
     if facet.get("rel"):
-        lines.append(f"- **What the night did** ({facet.get('acts', 0)} act(s)): "
+        missed = facet.get("recall_missed") or 0
+        lines.append(f"- **What the night did** ({facet.get('acts', 0)} act(s)"
+                     f"{f', {missed} possible recall miss(es)' if missed else ''}): "
                      f"{_link(facet['rel'])} — every move, with the manifest behind any deletion.")
     if lines:
         lines.append(f"- The full lists: [[{needs_review.MOC_SLUG}]].")

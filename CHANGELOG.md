@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The night's page lists the cards recall may have missed (task 215).** Each night the lesson compile already worked out which cards were on file when a conversation learned the same thing again, and whether recall had shown them. `latest_night.md` now lists the ones it hadn't, by name, once in seven days. They are possible misses: in a check by hand, six of ten were right. The morning note's line for the night counts them, and a night with none writes nothing new.
+
 ### Fixed
 
 - **The vault lock leaves no empty folder behind.** Each vault path that took a lock left one empty folder in `~/.cache/agentm/locks` for good, and every scratch vault a test makes is a new path; one machine had collected 188,000. Releasing the lock now removes the folder too, and a waiter that finds it gone makes it again. Folders left by earlier versions stay until you remove them.

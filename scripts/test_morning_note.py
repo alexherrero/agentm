@@ -420,6 +420,14 @@ class TheNote(_Night):
         self.assertIn("- **What the night did** (3 act(s)): [[2026-09-12-dreaming]]", text)
         self.assertIn("- The full lists: [[needs-review]].", text)
 
+    def test_the_nights_line_counts_what_recall_may_have_missed(self):
+        self.full_night()
+        report = _report()
+        report["facet"].update(acts=0, recall_missed=2)
+        self.binary(report=report)
+        text, *_ = self.build()
+        self.assertIn("- **What the night did** (0 act(s), 2 possible recall miss(es)): [[2026-09-12-dreaming]]", text)
+
     def test_a_long_list_shows_five_and_counts_the_rest(self):
         self.full_night()
         self.findings(twins=7)
