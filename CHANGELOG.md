@@ -46,6 +46,7 @@ Every nightly record now names the model that really answered, so a change of mo
 - **Uninstall says what it left behind.** It passed over a host that couldn't list its plugins, and could remove a marketplace that wasn't AgentM's. `--purge` now also recognizes your memory folder when a setting spells it with other capitals.
 - **Four more unattended callers leave your personal instructions out:** the weekly brief, the completeness grader, the answerhood labeller and the alias backfill. The CLI loads `~/.claude/CLAUDE.md` from any folder, so each call paid for it and could be steered by it. A grader call now sends about 900 tokens in place of 6,000.
 - **The Go example in `templates/verify.sh` works.** The hook passes a full path, and the old line turned it into a package that doesn't exist, so every Go edit failed. If you un-commented it, copy the new line.
+- **Text that Antigravity reads now fits Antigravity.** The memory skill says that `/memory reflect` reads only Claude Code transcripts, and that the nightly job reads Antigravity conversations. The vault instructions tell a Gemini model running in Antigravity to use the local vault; only the Gemini app reads the copy in Drive. If you pasted `/memory payload` into the Gem, it still works as it is. (task 235)
 
 ### Removed
 
