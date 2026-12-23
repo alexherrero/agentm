@@ -44,7 +44,7 @@ Results are candidates matched by their words, not checked answers. The tool's o
 | `related` | list of strings | none | Notes this one sits beside |
 | `project`, `task` | string | none | The project and task the session is working on, when it has them |
 | `cwd` | string | none | The folder the session runs in. Used to find the project when `project` is not given |
-| `source` | string | none | How this arrived: `operator-direct`, `conversation`, `external-fetch` or `inbox` |
+| `source` | string | asked for | How this arrived: `operator-direct`, `conversation`, `external-fetch` or `inbox`. It decides whether the card is marked trusted. A call without it still lands, with no mark |
 | `source_id` | string | none | Where it came from, as `<namespace>:<ref>`. Capturing the same source under the same title again updates that card |
 | `source_url` | string | none | The address of the page it was fetched from |
 | `space` | string | `memory` | Which part of the vault to write into |

@@ -17,7 +17,9 @@
   The field list below is drawn from `card_shape.READ_ORDER` — the one
   definition of a card's shape in this repo — and `scripts/check-card-prompt.py`
   fails when this file and that module disagree. Edit the module, not this file,
-  when the card changes.
+  when the card changes. The values under `type` are the filing contract's
+  memory types, and the same gate holds them to it. A card typed `idea` also
+  needs a group when you file it: `inbox_review.py --file <name> --area <group>`.
 
   Where it goes:
     - claude.ai:  Settings -> Custom instructions, or a Project's instructions
@@ -67,9 +69,11 @@ The thought, in as many words as it takes. Plain prose.
 What each field means, and the two that are not yours to choose:
 
 - **`title`** — how I would refer to it out loud.
-- **`type`** — `reference` for a fact or a decision, `procedure` for a way of
-  doing something, `episode` for something that happened. If you are unsure,
-  write `reference`; the guess is cheap and I will correct it.
+- **`type`** — `reference` for a fact, `workflow` for a way of doing something,
+  `fix` for a problem and what solved it, `convention` for a rule that was
+  decided, `preference` for how I like things done, `idea` for something worth
+  doing one day. If you are unsure, write `reference`; the guess is cheap and I
+  will correct it.
 - **`summary`** — one line. The line I would read to remember what this is.
 - **`why`** — the reason it is worth keeping at all. This is the field I most
   often cannot reconstruct later, so write it even when it feels obvious.

@@ -25,6 +25,12 @@ What this checks, and why each one:
     reads it. A prompt that taught `status: active` would let a chat surface
     file into the vault by writing a word, which is the thing part 16 exists to
     prevent.
+  - **The types it teaches are the contract's memory types, all of them.** A
+    type the vault does not have falls back to the default at filing, so a
+    how-to typed on a phone was filed as one of your preferences: until task
+    242 the prompt taught `procedure` and `episode`, and no check read the
+    values. They are read from the packaged filing contract, never from a list
+    here.
   - **`agent/inbox/` is the only folder the prompt names as a write target.** A
     second one would be a second write path nobody decided on.
 
@@ -47,6 +53,10 @@ for _p in (str(_HERE), str(_TOOLKIT)):
         sys.path.insert(0, _p)
 
 import card_shape  # noqa: E402
+import storage_rules  # noqa: E402
+
+#: The filing contract this repo ships, which the daemon embeds.
+CONTRACT = _HERE.parent / "daemon" / "internal" / "rules" / "storage-rules.default.md"
 
 DEFAULT_PROMPT = _HERE.parent / "templates" / "inbox-card-prompt.md"
 
@@ -71,7 +81,16 @@ def example_block(text: str) -> "str | None":
     return m.group(1) if m else None
 
 
-def findings(text: str) -> list:
+def taught_types(text: str) -> set:
+    """Every value the prompt offers for `type`: the backticked words of its
+    bullet, up to the next one, and the example's own value."""
+    m = re.search(r"^- \*\*`type`\*\*(.*?)(?=^- |\Z)", text, re.M | re.S)
+    values = set(re.findall(r"`([^`\n]+)`", m.group(1))) if m else set()
+    example = re.search(r"^type:\s*(\S+)\s*$", example_block(text) or "", re.M)
+    return values | ({example.group(1)} if example else set())
+
+
+def findings(text: str, memory_types) -> list:
     out = []
     block = example_block(text)
     if block is None:
@@ -114,6 +133,14 @@ def findings(text: str) -> list:
                        f"folder's posture is `{key}: {value}` — a chat surface "
                        f"must not be able to file by writing a word")
 
+    types = taught_types(text)
+    for value in sorted(types - set(memory_types)):
+        out.append(f"the prompt teaches `type: {value}`, which is not one of the "
+                   f"contract's memory types; a card carrying it is filed under "
+                   f"the default type instead")
+    for value in sorted(set(memory_types) - types):
+        out.append(f"the prompt never offers `type: {value}`, which the contract has")
+
     if WRITE_TARGET not in text:
         out.append(f"the prompt never names `{WRITE_TARGET}` as the folder to "
                    f"write to")
@@ -124,11 +151,18 @@ def findings(text: str) -> list:
     return out
 
 
+def memory_types() -> frozenset:
+    """The packaged contract's memory types. Raises when `agentmd` cannot read
+    it, as check-storage-rules does: a gate that skipped here would pass a
+    prompt nobody checked."""
+    return storage_rules.load_file(CONTRACT).memory_types()
+
+
 def check(path: Path, out=sys.stdout) -> int:
     if not path.is_file():
         print(f"check-card-prompt: FAIL — no prompt at {path}", file=out)
         return 1
-    found = findings(path.read_text(encoding="utf-8"))
+    found = findings(path.read_text(encoding="utf-8"), memory_types())
     if not found:
         print("check-card-prompt: clean — the paste teaches the card's own "
               "shape", file=out)
@@ -145,7 +179,8 @@ def self_test(out=sys.stdout) -> int:
     if not real:
         print("check-card-prompt: SELF-TEST SKIPPED — no shipped prompt", file=out)
         return 0
-    if findings(real):
+    types = memory_types()
+    if findings(real, types):
         print("check-card-prompt: SELF-TEST FAILED — the shipped prompt reports "
               "findings", file=out)
         return 1
@@ -158,12 +193,22 @@ def self_test(out=sys.stdout) -> int:
          "a prompt teaching a retired field"),
         (real.replace("`Vault/agent/inbox/`", "`Vault/agent/memory/semantic/`"),
          "a prompt pointing at a class directory"),
+        (real.replace("`workflow` for a way", "`procedure` for a way"),
+         "a prompt teaching a type the contract does not have"),
+        (real.replace("type: reference\n", "type: episode\n"),
+         "an example whose type the contract does not have"),
+        (real.replace("`fix` for a problem and what solved it, ", ""),
+         "a prompt that leaves out one of the contract's types"),
     )
     for text, what in cases:
-        if not findings(text):
+        if text == real:
+            print(f"check-card-prompt: SELF-TEST FAILED — the case for {what} "
+                  "changed nothing", file=out)
+            return 1
+        if not findings(text, types):
             print(f"check-card-prompt: SELF-TEST FAILED — {what} passed", file=out)
             return 1
-    print("check-card-prompt: self-test OK — the shipped prompt passes and four "
+    print(f"check-card-prompt: self-test OK — the shipped prompt passes and {len(cases)} "
           "drifted ones each fail", file=out)
     return 0
 
@@ -173,10 +218,15 @@ def main(argv: "list | None" = None) -> int:
     ap.add_argument("path", nargs="?", default=None)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
-    rc = self_test()
-    if args.self_test or rc:
-        return rc
-    return check(Path(args.path) if args.path else DEFAULT_PROMPT)
+    try:
+        rc = self_test()
+        if args.self_test or rc:
+            return rc
+        return check(Path(args.path) if args.path else DEFAULT_PROMPT)
+    except storage_rules.StorageRulesError as e:
+        print(f"check-card-prompt: FAIL — the filing contract could not be read, so the "
+              f"types are unchecked: {e}")
+        return 1
 
 
 if __name__ == "__main__":

@@ -601,7 +601,8 @@ func toolSpecs(r *rules.Rules) []map[string]any {
 					},
 					"source": map[string]any{
 						"type": "string",
-						"description": "How this arrived: operator-direct, conversation, external-fetch or inbox. " +
+						"description": "How this arrived: operator-direct (the operator's own words), conversation (worked out in " +
+							"this session), external-fetch (text you fetched, whoever asked for it) or inbox. " +
 							"It sets the trust tier, so it names the transport and never the thing it came from.",
 					},
 					"source_id": map[string]any{
@@ -618,7 +619,11 @@ func toolSpecs(r *rules.Rules) []map[string]any {
 						"description": "Which space to write into.",
 					},
 				},
-				"required": []string{"text"},
+				// `source` is asked for because it sets the card's trust tier, and
+				// a card without one gets no tier at all. A call that leaves it out
+				// still lands, with no tier: guessing `conversation` for it would
+				// mark text nobody vouched for as trusted.
+				"required": []string{"text", "source"},
 			},
 		},
 	}
