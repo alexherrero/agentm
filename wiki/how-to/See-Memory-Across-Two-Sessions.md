@@ -46,7 +46,7 @@ You'll see a new session answer with a fact you told the session before it. With
    What is our staging database called, and when do we avoid migrations?
    ```
 
-   The agent answers heron-7 and Friday: M found the note in your vault and handed it over with your question.
+   The agent answers heron-7 and Friday. M hands it the note with your question, or the agent searches your vault for it.
 
 ## If nothing comes back
 
