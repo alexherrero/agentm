@@ -7,9 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.29.0] - 2026-12-22
+
+A project you keep apart now stays apart at night too. The scheduled jobs follow the same two privacy rules your sessions do, and a lesson that rests on a web page says so.
+
 ### Added
 
+- **Lessons from the web are marked.** When the nightly lesson compile learns something only from a web page, read by the session or by a helper agent it started, the card is stamped `untrusted` and its Evidence section says which part came from the web. A web claim added to a card you already have is marked in the added paragraph. A page fetched with `curl`, or read just before a nightly run in a turn that ends after it, isn't marked.
+- **`agentmd search -note-project <slug>`** searches on behalf of a note: it leaves out every project a rule keeps apart from that note's project. An empty value is a note with no project, which is held to every rule.
 - **A How-to page that shows memory working across two sessions.** [See memory work across two sessions](https://github.com/alexherrero/agentm/wiki/See-Memory-Across-Two-Sessions) has a newcomer save a fact in one Claude Code or Antigravity session and see a new session answer with it, and links to a new [Troubleshooting](https://github.com/alexherrero/agentm/wiki/Troubleshooting) page for when nothing comes back. Troubleshooting is grouped by what you see: memory that doesn't come back, finding the memory service's log or port, and a background job that fails. The Setup guide's log and port notes and Run the background jobs' troubleshooting moved there, and each page links to it. The How-to list and both sidebars list both new pages, and Setup guide step 3 links to the two-sessions page.
+
+### Changed
+
+- **A lesson from a project with a privacy rule always carries the project's name**, preferences and conventions included, so the rule can recognize it later. A session counts as the project's when any folder it opened in is one of the project's: its code, its vault folder, or a folder `recall_cwd_match` lets its notes into. An Antigravity conversation counts when it touches any of them, and a saved note goes with the session that saved it.
+- **The nightly jobs stop when a privacy rule can't be read.** The lesson compile keeps its sessions for the next night and the morning note names the file to fix.
+
+### Fixed
+
+- **Five scheduled jobs could show a model notes from a project you keep apart.** `recall_excludes` and `recall_cwd_match` held for sessions but not for the nightly lesson compile, card enrichment, the card grader, the weekly crystallize phase or the nightly merge of restated rules. All five now follow both rules.
+- **The Antigravity digest can't use tools.** It was only asked not to. It now runs from a folder that refuses every tool call.
+- **A failed memory search no longer reads as "nothing found".** The lesson compile asks twice, then keeps the project's sessions for the next night. It used to file the lesson as new, beside the card that already held it. Those sessions wait up to 14 days, not three.
+- **Merging two versions of a rule can't drop a mark.** Two rules are no longer merged when only one is untrusted, or when only one belongs to a project with a privacy rule.
 
 ## [10.28.0] - 2026-12-22
 

@@ -103,6 +103,14 @@ recall_cwd_match:
 
 **What it doesn't stop.** As for `recall_excludes`, it governs recall and not the filesystem, and `--deep` knows a deleted note only by its path.
 
+## Scheduled jobs
+
+Both rules also hold for the jobs that show a model notes from several projects: the nightly lesson compile, card enrichment, the card grader, the weekly crystallize phase and the nightly merge of restated rules. A job has no folder to go by, so it goes by the project of the note it is working on. It sees a kept-apart project's notes only while it works on that project, and a note with no project is held to every rule.
+
+A lesson from a project that either rule names always carries `project:`, whatever its type. A session is the project's when any folder it opened in is in the project's code, in its vault folder, or let in by `recall_cwd_match` with no other project claiming it.
+
+If either rule can't be read, no job calls a model. The lesson compile keeps its sessions for the next night, and the morning note says which `project.yaml` to fix. The others fail with the reason in their log.
+
 ## Bare issue floor
 
 A repository whose roadmap numbered its items in the same range as its first GitHub issues makes a bare `#15` in an old note mean either one. `bare_issue_floor` says where the issues start: set it one above the roadmap's last item, so `48` for a roadmap that ran to item 47. Below the floor the extractor leaves a bare number unqualified, as `issue:#NN`. The note is still found by it in search, but no issue page is built from it.
