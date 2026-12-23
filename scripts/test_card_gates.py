@@ -38,7 +38,8 @@ empty = _load("check-no-empty-tags")
 
 CONTRACT = shape.Contract(
     {"operator-direct": "trusted", "conversation": "trusted", "external-fetch": "untrusted", "email": "untrusted"},
-    0.65, {"pinned", "active", "dormant", "archived", "superseded"})
+    0.65, {"pinned", "active", "dormant", "archived", "superseded"},
+    {"preference", "convention", "reference", "workflow", "fix", "idea"})
 
 GOOD = """---
 title: A good card
@@ -199,6 +200,29 @@ class CardShape(_Root):
         self.mark()
         code, out = self.gate(shape.check, CONTRACT)
         self.assertEqual(code, 0, out)
+
+    def test_a_note_with_no_value_in_type_or_kind_fails(self):
+        bare = GOOD.replace("type: convention\n", "")
+        self.assertNotIn("kind", bare)
+        cases = {"neither key": bare}
+        for value in ("", '""', "''", "null", "NULL", "~", "None"):
+            for key in ("type", "kind"):
+                cases[f"{key}: {value}"] = GOOD.replace("type: convention\n", f"{key}: {value}\n")
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.clear()
+                self.write("semantic/a-good-card.md", text)
+                self.mark()
+                code, out = self.gate(shape.check, CONTRACT)
+                self.assertEqual(code, 1, f"{label} passed:\n{out}")
+                self.assertIn("carries neither `type` nor `kind`", out)
+
+    def test_a_memory_type_written_as_a_kind_fails(self):
+        self.write("semantic/a-good-card.md", "---\ntitle: x\nkind: convention\nstatus: active\n---\n\nb\n")
+        self.mark()
+        code, out = self.gate(shape.check, CONTRACT)
+        self.assertEqual(code, 1, out)
+        self.assertIn("a card names it in `type`", out)
 
     def test_a_record_never_carries_card_fields_and_a_trace_names_what_it_touched(self):
         for label, text in {
