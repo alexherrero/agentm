@@ -42,7 +42,10 @@ Public surface:
         lock (R4 rule 3). A lock whose heartbeat is older than ``stale`` is
         declared crashed and taken over. ``atexit`` + SIGINT/SIGTERM handlers
         remove any still-held lockdirs on process death. ``lock_root`` is
-        injectable so tests never pollute the real ``~/.cache``.
+        injectable so tests never pollute the real ``~/.cache``. The
+        per-vault key folder (``<sha256(realpath(vault))>``) is made on
+        acquire and removed again on release once it is empty, so a lock on a
+        short-lived vault leaves nothing behind.
 
 Errors:
 
@@ -59,9 +62,11 @@ deps. See agentm ROADMAP § V5-0, ADR 0012, and [[research-concurrent-vault-writ
 from __future__ import annotations
 
 import atexit
+import errno
 import hashlib
 import os
 import signal
+import stat
 import threading
 import time
 import uuid
@@ -242,9 +247,69 @@ def _unmark_held(lockdir: Path) -> None:
         _held_lockdirs.discard(str(lockdir))
 
 
+# Windows can answer PermissionError for a directory another process is
+# removing at that instant; POSIX never does. A module constant so a test can
+# stand in for the Windows runner.
+_WINDOWS = os.name == "nt"
+
+
+def _drop_key_dir(lockdir: Path | str) -> None:
+    """Remove the lock's parent — the per-vault key folder `<root>/<key>` —
+    if it is empty.
+
+    `os.rmdir` refuses a folder with anything in it, so this never removes a
+    key folder whose `lock` another holder has made since: it only removes
+    one nobody holds. Until 2026-12-22 nothing removed these. Every vault
+    path that ever took a lock left an empty folder for good, and a scratch
+    vault (a test, a one-off check) is a new path each time, so one machine
+    collected 188,000 of them. An acquirer that finds its key folder gone
+    makes it again (see `_acquire`)."""
+    try:
+        os.rmdir(os.path.dirname(str(lockdir)))
+    except OSError:
+        pass  # not empty (held, or being taken), already gone, or not removable
+
+
+def _make_key_dir(lockdir: Path, deadline: float) -> None:
+    """Make the lock's parent, the per-vault key folder.
+
+    On Windows a key folder that a releasing holder is removing at this
+    instant (`_drop_key_dir`) can answer PermissionError — the same transient
+    the lockdir's own mkdir shows there. It clears in milliseconds, so it is
+    retried for up to a second (never past `deadline`); a PermissionError
+    that outlives that is a real one and is re-raised. POSIX has no such
+    transient, so there a PermissionError is raised at once, as before.
+
+    FileExistsError here means one of two things. A file sits where the
+    folder should be: raised at once. Or the folder was there for the mkdir
+    and gone by the time `Path.mkdir` checked it was a folder: go round."""
+    give_up = min(deadline, time.monotonic() + 1.0)
+    backoff = 0.01
+    while True:
+        try:
+            lockdir.parent.mkdir(parents=True, exist_ok=True)
+            return
+        except PermissionError:
+            if not _WINDOWS or time.monotonic() >= give_up:
+                raise
+            time.sleep(min(backoff, max(0.0, give_up - time.monotonic())))
+            backoff = min(backoff * 2, 0.2)
+        except FileExistsError:
+            # One stat, not exists() then is_dir(): the folder can vanish
+            # between two looks.
+            try:
+                mode = os.stat(lockdir.parent).st_mode
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(mode):
+                return  # made again by another acquirer
+            raise
+
+
 def _cleanup_all(*_args: object) -> None:
-    """Remove every lockdir this process still holds. Registered with `atexit`
-    and chained from the SIGINT/SIGTERM handlers."""
+    """Remove every lockdir this process still holds, and each one's key
+    folder if that leaves it empty. Registered with `atexit` and chained from
+    the SIGINT/SIGTERM handlers."""
     with _held_lock:
         dirs = list(_held_lockdirs)
         _held_lockdirs.clear()
@@ -253,6 +318,7 @@ def _cleanup_all(*_args: object) -> None:
             os.rmdir(d)
         except OSError:
             pass  # already taken over, or gone — best-effort
+        _drop_key_dir(d)
 
 
 def _make_signal_handler(prev: object):
@@ -324,9 +390,22 @@ def _acquire(lockdir: Path | str, *, timeout: float, stale: float) -> None:
     the lock is held-and-fresh past `timeout`."""
     _install_cleanup_once()
     lockdir = Path(lockdir)
-    lockdir.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _take(lockdir, timeout=timeout, stale=stale)
+    except BaseException:
+        # The key folder may have been made here and the lock then not taken.
+        # Dropping it is safe whoever holds the lock: `os.rmdir` only removes
+        # an empty folder, so a live holder's (or a waiter's new) lock keeps it.
+        _drop_key_dir(lockdir)
+        raise
+
+
+def _take(lockdir: Path, *, timeout: float, stale: float) -> None:
+    """The acquire loop behind `_acquire`."""
     deadline = time.monotonic() + timeout
+    _make_key_dir(lockdir, deadline)
     backoff = 0.01
+    misses = 0
     while True:
         try:
             os.mkdir(lockdir)
@@ -384,6 +463,28 @@ def _acquire(lockdir: Path | str, *, timeout: float, stale: float) -> None:
             time.sleep(min(backoff, max(0.0, deadline - time.monotonic())))
             backoff = min(backoff * 2, 0.2)
             continue
+        except OSError as e:
+            # The key folder went away under us: a holder released between our
+            # making that folder and this mkdir, and its release removed the
+            # then-empty folder (`_drop_key_dir`). Usually ENOENT; macOS says
+            # EINVAL when the folder is removed while the mkdir is running.
+            # Make it again and go round. The first miss is always retried, so
+            # a zero timeout still gets its attempt. Past the deadline this is
+            # contention like any other, so it ends in LockTimeout: a lock root
+            # that can't be made raises its own error from `_make_key_dir`.
+            if e.errno not in (errno.ENOENT, errno.EINVAL):
+                raise
+            misses += 1
+            if misses > 1:
+                if time.monotonic() >= deadline:
+                    raise LockTimeout(
+                        f"could not acquire vault lock at {lockdir} within {timeout}s "
+                        f"(its folder kept being removed by releasing holders)"
+                    ) from e
+                time.sleep(min(backoff, max(0.0, deadline - time.monotonic())))
+                backoff = min(backoff * 2, 0.2)
+            _make_key_dir(lockdir, deadline)
+            continue
         else:
             _mark_held(lockdir)
             try:
@@ -399,6 +500,7 @@ def _release(lockdir: Path) -> None:
         os.rmdir(lockdir)
     except OSError:
         pass  # taken over (we were stale) or already gone — best-effort
+    _drop_key_dir(lockdir)
 
 
 class vault_mutex:  # noqa: N801 — used as a callable context manager, reads as a verb
