@@ -12,7 +12,8 @@
         "work_item_ids": ["LC-\\d+"],
         "internal_names": ["Project Kestrel"]
       },
-      "terms": ["vault", "MCP"]
+      "terms": ["vault", "MCP"],
+      "home_from_readme": "https://github.com/you/your-repo"
     }
 
 `folders` names every top-level folder the wiki has and who reads it:
@@ -27,7 +28,8 @@ its usual mode and any other folder is `explanation`, the least strict.
 
 `insider_words` holds what only the project's own people would recognise, as
 regular expressions, and `terms` the plain words a page must explain the first
-time it uses them. check-insider-words.py reads both.
+time it uses them. check-insider-words.py reads both. `home_from_readme` names the repo whose README
+the wiki Home is built from; home-from-readme.py keeps the two in step.
 
 No file, or no `folders` key, means the six sections plus `internals/`, all
 published: a repo that never wrote a wiki.json sees no change.
@@ -50,7 +52,8 @@ from pathlib import Path
 CONFIG_NAME = "wiki.json"
 AUDIENCES = ("user", "contributor", "unpublished")
 MODES = ("tutorial", "how-to", "reference", "explanation", "index")
-KEYS = ("folders", "insider_words", "terms")
+KEYS = ("folders", "insider_words", "terms", "home_from_readme")
+REPO_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+")
 WORD_LISTS = ("arcs", "work_item_ids", "internal_names")
 
 # The layout of a wiki with no wiki.json, and the usual mode of each folder.
@@ -114,6 +117,10 @@ def load(wiki_root: Path) -> dict:
     if "folders" in data:
         _parse_folders(data["folders"], path)
     _check_words(data, path)
+    if "home_from_readme" in data and not (isinstance(data["home_from_readme"], str)
+                                           and REPO_RE.fullmatch(data["home_from_readme"])):
+        raise ConfigError(f"{path}: `home_from_readme` must be the repo's address, "
+                          "like https://github.com/you/your-repo")
     return data
 
 
@@ -193,3 +200,8 @@ def insider_words(wiki_root: Path) -> "dict[str, list[str]]":
 def terms(wiki_root: Path) -> "tuple[str, ...]":
     """The words a page must explain on first use."""
     return tuple(load(wiki_root).get("terms", []))
+
+
+def home_from_readme(wiki_root: Path) -> "str | None":
+    """The address of the repo whose README is the source of Home, or None."""
+    return load(wiki_root).get("home_from_readme")

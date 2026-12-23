@@ -1,5 +1,6 @@
 <!--
-  This README mirrors the wiki Home (wiki/Home.md). Everything above
+  The wiki Home (wiki/Home.md) is built from this README: change this page, then
+  run scripts/home-from-readme.py --fix. Everything above
   "Contributing" is the same on both pages; only the links differ. Here,
   links into the wiki are full https://github.com/alexherrero/agentm/wiki/<Page>
   addresses, because the README renders on the repo page, not inside the wiki.

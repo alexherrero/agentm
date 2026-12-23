@@ -165,6 +165,7 @@ gate "check-slop (--strict)"                    "$PY" scripts/check-slop.py --st
 # folders wiki/wiki.json keeps for maintainers, where the word lists are too.
 # Its reading warnings are counted, never blocking.
 gate_count "check-insider-words (no internal vocabulary on user-facing pages)" "$PY" scripts/check-insider-words.py --strict
+gate "home-from-readme (the wiki Home is the README's body)" "$PY" scripts/home-from-readme.py
 gate "verify-v4 (push-surface integration)"    bash scripts/verify-v4.sh
 gate "verify-orchestration-briefing (PM-half · briefing + nudge signals)" bash scripts/verify-orchestration-briefing.sh
 gate "verify-hook-resolution (dual-key vault_path read, 3 hooks)" bash scripts/verify-hook-resolution.sh
