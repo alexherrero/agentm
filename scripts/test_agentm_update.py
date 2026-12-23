@@ -637,7 +637,8 @@ class TestTheRealBinary(_Case):
             self.real_archive(v)
         self.ok("--version", _V1)
         bins = self.home / ".local" / "bin"
-        self.assertIn(f"v{_V1}", subprocess.check_output([bins / "agentmd", "version"], text=True))
+        # As a word of its own: agentm-update 10.30.1 looks for it so before it hands a release over.
+        self.assertIn(f"v{_V1}", subprocess.check_output([bins / "agentmd", "version"], text=True).split())
         r = subprocess.run([bins / "agentm-update", "--version", _V2], capture_output=True, text=True, timeout=300)
         self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
         self.assertEqual((_pointed_at(self.share / "current"), _pointed_at(self.share / "previous")), (_V2, _V1))

@@ -43,7 +43,7 @@ AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
 | Keep a note out of the lifecycle entirely — never decays, never sinks | `/memory pin` |
 | Find a note that is not live any more: the archive, the deletion manifests, git | `/memory search --deep` |
 
-Auto-recall happens via the SessionStart and UserPromptSubmit hooks — operators don't invoke a recall command directly. Reflection happens automatically via Stop + idle hooks too; the manual `/memory reflect` is for one-off runs against arbitrary transcripts.
+Auto-recall happens via the SessionStart and UserPromptSubmit hooks — operators don't invoke a recall command directly. The Stop hook keeps a trace of each session and files nothing; the nightly jobs, where they are turned on, learn from it. The manual `/memory reflect` is for one-off runs against arbitrary transcripts.
 
 ## Sub-commands
 
@@ -218,7 +218,7 @@ Use it when what a card says has changed. A typo is an ordinary edit, and a seco
 
 ### `/memory reflect`
 
-Mine one session transcript for things worth keeping. This already runs by itself when a session ends or goes idle; use the command for a transcript those missed, or to see what the miner would pick out.
+Mine one session transcript for things worth keeping. No hook or job runs this miner; the nightly lesson compile reads finished sessions its own way. Use the command for one transcript you choose, or to see what the miner would pick out.
 
 #### Invocation
 
@@ -446,7 +446,7 @@ Which runs:
 python3 "$AGENTM/harness/skills/memory/scripts/recall.py" query "<query>" -k 5
 ```
 
-The same engine the hook uses: a BM25 walk with frontmatter filtering, rank-merged through RRF, deduped, top-5 by default. On a daemon-backed machine the hook asks `agentmd` first and falls back to this engine. `_inbox/` is excluded unless you pass `--include-inbox`; archived notes are excluded unless you pass `--include-archive`, which is the explicit archive query.
+A search that needs no index: a BM25 walk with frontmatter filtering, rank-merged through RRF, deduped, top-5 by default. The prompt hook doesn't use it: it searches `agentmd`'s index, and with no index it says so and searches nothing. `_inbox/` is excluded unless you pass `--include-inbox`; archived notes are excluded unless you pass `--include-archive`, which is the explicit archive query.
 
 A project's `recall_excludes:` and `recall_cwd_match:` rules apply to the folder this runs in, and to `--deep` below, and no flag lifts it. If the rule cannot be read, the command prints the reason and exits 1 rather than search. See [Vault project.yaml reference](../../../wiki/internals/Vault-Project-Yaml.md#recall-excludes).
 
