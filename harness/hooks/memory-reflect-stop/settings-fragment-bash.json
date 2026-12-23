@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/memory-reflect-stop.sh",
+            "command": "agentmd hook reflect-stop",
             "timeout": 30
           }
         ]

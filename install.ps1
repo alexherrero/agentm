@@ -17,8 +17,8 @@
 # Windows parity with install.sh is SEMANTIC not syntactic: produces the
 # same file tree and the same merged settings.json. Uses PowerShell-native
 # idioms (ConvertFrom-Json / ConvertTo-Json) instead of translating the jq
-# pipeline 1:1. The Go memory daemon is macOS-only (launchd), so install.sh's
-# daemon section has no counterpart here.
+# pipeline 1:1. It places the agentmd binary, which the session hooks run from,
+# but not the memory service: install.sh's launchd section has no counterpart here.
 
 [CmdletBinding()]
 param(
@@ -29,7 +29,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Installer boundary: this script copies ONLY from $HarnessRoot/harness/,
-# $HarnessRoot/adapters/, and $HarnessRoot/templates/. The top-level
+# $HarnessRoot/adapters/, and $HarnessRoot/templates/, and builds agentmd from
+# $HarnessRoot/daemon/. The top-level
 # $HarnessRoot/wiki/ tree is this repo's own dogfooded documentation (how to
 # use the harness) and must NEVER be installed. Do not add copy paths that
 # read from $HarnessRoot/wiki/ or $HarnessRoot/.github/.
@@ -70,7 +71,7 @@ if ($LocalState) { $PersistStateModeArgs = @('--state-mode', 'local') }
 # same rule. Returns a {path, sha256} record array (as JSON) for the
 # install-state fragments field. Idempotent: re-running merges nothing new.
 function Merge-AgentmUserHookFragments {
-    param([string]$Prefix, [string]$RecordsOutFile, $PythonCmd)
+    param([string]$Prefix, [string]$RecordsOutFile, $PythonCmd, [string]$AgentmdPath)
     $hooksDir = Join-Path $Prefix 'hooks'
     $records = @()
     $merged = 0
@@ -79,10 +80,11 @@ function Merge-AgentmUserHookFragments {
             $name = $_.Name
             $frag = Join-Path $_.FullName 'settings-fragment-pwsh.json'
             $script = Join-Path $_.FullName "$name.ps1"
-            if ((Test-Path -LiteralPath $frag) -and (Test-Path -LiteralPath $script)) {
+            # A hook has a script, or a fragment that runs `agentmd hook <name>`.
+            if ((Test-Path -LiteralPath $frag) -and ((Test-Path -LiteralPath $script) -or (Select-String -LiteralPath $frag -SimpleMatch '"agentmd hook ' -Quiet))) {
                 $settingsPath = Join-Path $Prefix 'settings.json'
                 $command = "pwsh -NoProfile -File $script"
-                & $PythonCmd.Source (Join-Path $HarnessRoot 'scripts/merge-settings-fragment.py') $settingsPath $frag '--command' $command 2>$null
+                & $PythonCmd.Source (Join-Path $HarnessRoot 'scripts/merge-settings-fragment.py') $settingsPath $frag '--command' $command '--agentmd' $AgentmdPath 2>$null
                 if ($LASTEXITCODE -eq 0) {
                     $merged++
                     $sha = (Get-FileHash -LiteralPath $frag -Algorithm SHA256).Hash.ToLower()
@@ -95,6 +97,83 @@ function Merge-AgentmUserHookFragments {
     }
     ($records | ConvertTo-Json -AsArray -Depth 5) | Set-Content -LiteralPath $RecordsOutFile
     Write-Host "    hooks: merged $merged settings fragment(s) into $Prefix\settings.json"
+}
+
+# ── agentmd (task 214) ──────────────────────────────────────────────────────
+# The release's files for this checkout: its tag's, or the latest release's when
+# the checkout has no tag. https only, or http to this machine for a test, as in
+# daemon/internal/update/obtain.go.
+function Get-AgentmReleaseBase {
+    $url = if ($env:AGENTM_RELEASES_URL) { $env:AGENTM_RELEASES_URL.TrimEnd('/') } else { 'https://github.com/alexherrero/agentm/releases' }
+    if ($url -notmatch '^(https://|http://(127\.0\.0\.1|localhost)(:\d+)?(/|$))') { throw "$url is not an https address" }
+    if ($HarnessVersion -match '^v\d+\.\d+\.\d+(-rc\.\d+)?$') { return "$url/download/$HarnessVersion" }
+    return "$url/latest/download"
+}
+
+# Save the release's Windows agentmd as $To, after checking its archive's SHA-256.
+function Save-ReleasedAgentmd {
+    param([string]$To, [string]$WorkDir)
+    $ProgressPreference = 'SilentlyContinue'   # the bar makes a download many times slower
+    $base = Get-AgentmReleaseBase
+    $sums = Join-Path $WorkDir 'SHA256SUMS.txt'
+    Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile $sums -TimeoutSec 60
+    $line = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match '^[0-9a-f]{64}\s+\*?agentm-\d+\.\d+\.\d+-windows-amd64\.zip$' })
+    if ($line.Count -ne 1) { throw "$base/SHA256SUMS.txt does not name one Windows archive" }
+    $want, $name = $line[0] -split '\s+\*?', 2
+    Write-Host "    agentmd: downloading $name"
+    $zip = Join-Path $WorkDir $name
+    Invoke-WebRequest -Uri "$base/$name" -OutFile $zip -TimeoutSec 60
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $want) { throw "$name does not match its checksum" }
+    $inside = [IO.Path]::GetFileNameWithoutExtension($name) + '/' + (Split-Path -Leaf $To)
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $entry = $archive.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq $inside }
+        if (-not $entry) { throw "$name holds no $inside" }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $To)
+    } finally { $archive.Dispose() }
+}
+
+# Put agentmd in <prefix>/bin and return its path: built from this tree when Go is
+# here, else the released one. The new file must answer `version` before it
+# replaces the old. Session hooks run from it and their scripts are gone, so a
+# failure stops the install, before anything else in the prefix has changed.
+function Install-Agentmd {
+    param([string]$Prefix)
+    $exe = if ($IsWindows) { 'agentmd.exe' } else { 'agentmd' }
+    $binDir = Join-Path $Prefix 'bin'
+    $dest = Join-Path $binDir $exe
+    $old = "$dest.old"
+    $work = Join-Path $binDir ('new-' + [System.Guid]::NewGuid().ToString('N'))
+    $cgo = $env:CGO_ENABLED
+    try {
+        New-Item -ItemType Directory -Path $work -Force | Out-Null
+        $new = Join-Path $work $exe
+        if (Get-Command go -ErrorAction SilentlyContinue) {
+            Write-Host '    agentmd: building from daemon/'
+            $env:CGO_ENABLED = '0'
+            & go -C (Join-Path $HarnessRoot 'daemon') build -ldflags "-X main.version=$HarnessVersion" -o $new ./cmd/agentmd 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'the build failed' }
+        } elseif ($IsWindows) {
+            Save-ReleasedAgentmd -To $new -WorkDir $work
+        } else {
+            throw 'Go is not on PATH'
+        }
+        $says = & $new version
+        if ($LASTEXITCODE -ne 0 -or "$says" -notlike 'agentmd *') { throw 'the new binary does not run' }
+        # A running .exe cannot be replaced on Windows, but it can be renamed.
+        if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination $old -Force }
+        Move-Item -LiteralPath $new -Destination $dest
+        Write-Host "    agentmd: $says -> $dest"
+        return $dest
+    } catch {
+        if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $dest)) { Move-Item -LiteralPath $old -Destination $dest }
+        [Console]::Error.WriteLine("Error: agentmd was not placed: $_. The session hooks run from it; install Go, or check the connection, and run this again.")
+        exit 1
+    } finally {
+        $env:CGO_ENABLED = $cgo
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # ── install dispatch ────────────────────────────────────────────────────────
@@ -115,6 +194,8 @@ if (-not $pythonCmd) {
     Write-Error 'agentm requires python3 on PATH'
     exit 1
 }
+
+$agentmdPath = Install-Agentmd -Prefix $UserInstallPrefix
 
 $installStatePy = Join-Path $HarnessRoot 'lib/install/python/install_state.py'
 $installCopyPy = Join-Path $HarnessRoot 'lib/install/python/install_copy.py'
@@ -145,7 +226,8 @@ if ($oldItem) {
     }
 }
 # A hook that retired is no longer copied, but an earlier run's copy would be
-# registered again below, and its settings.json entry would keep firing.
+# registered again below, and its settings.json entry would keep firing. The
+# same goes for the old script of a hook that agentmd runs now.
 & $pythonCmd.Source (Join-Path $HarnessRoot 'scripts/retire_hooks.py') $UserInstallPrefix
 # adapters/claude-code already nests commands/, skills/, agents/ as its own
 # immediate children, so it copies straight into the prefix.
@@ -159,13 +241,14 @@ Write-Host '    customizations: copied'
 # the missing pwsh half of the V4 #39 fix (bash side: install.sh's
 # _agentm_merge_user_hook_fragments).
 $fragRecordsFile = Join-Path ([System.IO.Path]::GetTempPath()) ("agentm-frag-" + [System.Guid]::NewGuid().ToString('N') + '.json')
-Merge-AgentmUserHookFragments -Prefix $UserInstallPrefix -RecordsOutFile $fragRecordsFile -PythonCmd $pythonCmd
+Merge-AgentmUserHookFragments -Prefix $UserInstallPrefix -RecordsOutFile $fragRecordsFile -PythonCmd $pythonCmd -AgentmdPath $agentmdPath
 
 # Persist install state (incl. the merged-fragments records for drift detection)
 & $pythonCmd.Source $installStatePy 'persist' `
     $UserInstallPrefix `
     '--harness-version' $HarnessVersion `
     '--fragments-file' $fragRecordsFile `
+    '--agentmd' $agentmdPath `
     @PersistStateModeArgs | Out-Null
 Remove-Item -LiteralPath $fragRecordsFile -Force -ErrorAction SilentlyContinue
 
@@ -198,7 +281,7 @@ if ($LocalState) {
 }
 
 # Task 195 — the vault's verify script, as install.sh installs it: the nearest
-# `.harness/verify.ps1` above a saved file is what verify-dispatch.ps1 runs, so
+# `.harness/verify.ps1` above a saved file is what verify-dispatch runs, so
 # one at the vault root checks every note saved there. A script there that
 # isn't AgentM's is left alone. No vault, nothing installed.
 if (-not $LocalState) {

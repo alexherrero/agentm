@@ -8,9 +8,10 @@ log). Privacy-shaped by design: logs the query as a hash, never raw text,
 plus the slugs actually surfaced and how many. Mirrors
 `inbox_digest.append_digest_history`'s JSONL-append idiom.
 
-The sole call site is `recall.py`'s `prompt_submit()`, right after token-
-budget truncation decides the final `loaded_slugs` -- a lint walk, index
-rebuild, or dreaming pass must never reach this, same discipline as
+The prompt hook writes the rows, from `agentmd` since task 214
+(`daemon/internal/recallhook/records.go`), once the token budget has decided
+what was sent. This module holds the row's shape and its readers. A lint walk,
+index rebuild or dreaming pass must never write a row, same discipline as
 `heat_policy.record_hit()` and `lifecycle.record_recall_access()`.
 
 Rows expire (recall-ledger-retention): `record_recall` runs a cheap probe
@@ -61,14 +62,10 @@ def unanswered(row: dict) -> bool:
 def default_history_path() -> Path:
     """The ledger path, overridable via `$AGENTM_RECALL_HISTORY`.
 
-    `recall.py`'s `prompt_submit()` calls `record_recall` with no
-    `history_path`, so anything exercising that function writes the operator's
-    REAL ledger. Three test suites did exactly that; PR #390 fixed them by
-    mocking `record_recall`.
-
-    Mocking protects the call sites someone remembered to mock, and four more
-    suites reached `prompt_submit()` without it (2026-09-13). The override is
-    the guard now: the battery's runner (`scripts/run_unit_suite.py`),
+    The prompt hook resolves the same path, so any test that runs the hook
+    writes the operator's REAL ledger unless this is set. Three suites did
+    (PR #390), and four more after them (2026-09-13). The override is the
+    guard: the battery's runner (`scripts/run_unit_suite.py`),
     `scripts/conftest.py` and `scripts/engine_state_isolation.py` point it at
     a path of each test's own. That matters more than it did while the ledger
     was append-only, because `record_recall` can prune: a caller that is not
@@ -194,8 +191,8 @@ def _needs_prune(path: Path, *, now: datetime,
     The ledger is append-only and chronological, so line 1 is the oldest row:
     parsing just its `ts` answers the question without reading the rest.
     Measured on the real 185 KB production ledger, `stat` + first-line read
-    costs 11.9 microseconds, against a `prompt_submit()` that already runs
-    vector search, BM25, and a file read per hit. Nothing to gain by gating
+    costs 11.9 microseconds, against a recall that already runs vector
+    search, BM25, and a file read per hit. Nothing to gain by gating
     something that cheap, so the check is unconditional.
 
     An unreadable head row counts as "prune." It can only be torn-write

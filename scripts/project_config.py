@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -601,6 +602,14 @@ def _cmd_should_nudge(cwd: Path) -> int:
         return 1
     if dp.detect(cwd).verdict == "bypass":
         print("silent: harness source repo")
+        return 1
+    try:
+        vault = hm.vault_path()
+    except (hm.StorageBackendNotInstalledError, hm.LiveDataRefusedError):
+        vault = None  # no vault this session may use, so the folder is judged as any other
+    here = cwd.resolve()
+    if vault is not None and any(os.path.samefile(p, vault) for p in (here, *here.parents)):
+        print("silent: the vault, or a repo inside it")
         return 1
     resolution = hm.resolve_project({"cwd": cwd})
     pj = load_project_json(resolution)

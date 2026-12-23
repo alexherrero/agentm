@@ -13,6 +13,7 @@ Discovered by CI via `(cd scripts && python3 -m unittest discover -p 'test_*.py'
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,38 @@ class TestMergeSettingsFragment(unittest.TestCase):
         self.assertIn("already present", r.stdout)
         d = json.loads(self.settings.read_text())
         self.assertEqual(len(d["hooks"]["Stop"]), 1)
+
+    # --- task 214: a fragment that runs agentmd ---
+
+    def _commands(self, event: str = "SessionStart") -> list:
+        d = json.loads(self.settings.read_text())
+        return [h["command"] for e in d["hooks"][event] for h in e["hooks"]]
+
+    def test_an_agentmd_fragment_gets_the_installed_binary_and_ignores_command(self) -> None:
+        self._write_frag("agentmd hook session-start")
+        extra = ("--command", "bash /home/u/x.sh", "--agentmd", "/home/u/.claude/bin/agentmd")
+        for _ in range(2):  # and once only, however often the install runs
+            self.assertEqual(_run(self.settings, self.fragment, *extra).returncode, 0)
+        self.assertEqual(self._commands(), ["/home/u/.claude/bin/agentmd hook session-start"])
+
+    def test_a_path_with_a_space_is_one_word(self) -> None:
+        self._write_frag("agentmd hook session-start")
+        _run(self.settings, self.fragment, "--agentmd", "/home/a b/bin/agentmd")
+        self.assertEqual(shlex.split(self._commands()[0]), ["/home/a b/bin/agentmd", "hook", "session-start"])
+
+    def test_agentmd_leaves_a_script_fragment_to_command(self) -> None:
+        self._write_frag("bash .claude/hooks/x.sh")
+        _run(self.settings, self.fragment, "--command", "bash /p/x.sh", "--agentmd", "/p/agentmd")
+        self.assertEqual(self._commands(), ["bash /p/x.sh"])
+
+    def test_an_agentmd_fragment_with_no_binary_is_refused(self) -> None:
+        # Merged as it stands, it would run whatever `agentmd` PATH has, or none.
+        self._write_frag("agentmd hook session-start")
+        for none in ((), ("--agentmd", "")):  # PowerShell passes an unset value as ""
+            r = _run(self.settings, self.fragment, "--command", "bash /p/x.sh", *none)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("--agentmd", r.stderr)
+            self.assertFalse(self.settings.exists())
 
     def test_bad_args_exit_2(self) -> None:
         r = subprocess.run([sys.executable, str(_MERGE)], capture_output=True, text=True)

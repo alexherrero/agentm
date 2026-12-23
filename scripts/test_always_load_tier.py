@@ -28,7 +28,9 @@ _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "scripts"))
 sys.path.insert(0, str(_REPO / "harness" / "skills" / "memory" / "scripts"))
 
+import go_hook  # noqa: E402
 import recall  # noqa: E402
+from engine_state_isolation import isolate_module  # noqa: E402
 
 
 def _load(name: str, rel: str):
@@ -39,7 +41,6 @@ def _load(name: str, rel: str):
 
 
 alb = _load("_alb", "scripts/check-always-load-budget.py")
-pb = _load("_pb", "scripts/project_brief.py")
 
 
 class TheMachineBlockIsStripped(unittest.TestCase):
@@ -88,7 +89,7 @@ class TheMachineBlockIsStripped(unittest.TestCase):
             self.assertIn(kept, out)
 
     def test_the_loader_injects_a_stripped_body(self):
-        """End to end through `session_start`, because the strip existing is
+        """End to end through `agentmd hook session-start`, because the strip existing is
         not the same claim as the loader calling it."""
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -98,7 +99,7 @@ class TheMachineBlockIsStripped(unittest.TestCase):
                 "```storage-rules\nclasses:\n  semantic: facts\n```\n",
                 encoding="utf-8")
             buf = io.StringIO()
-            recall.session_start(vault=root, stdout=buf, stderr=io.StringIO())
+            go_hook.session_start(vault=root, stdout=buf, stderr=io.StringIO())
             out = buf.getvalue()
         self.assertIn("The contract.", out)
         self.assertNotIn("semantic: facts", out)
@@ -134,69 +135,49 @@ class TheCeiling(unittest.TestCase):
 
 
 class TheVisibleLine(unittest.TestCase):
-    def _with_root(self, root):
-        import harness_memory as hm
-        saved = hm.memory_root
-        hm.memory_root = lambda: root
-        self.addCleanup(lambda: setattr(hm, "memory_root", saved))
+    """Which hook prints it is the design call: a large SessionStart output is
+    collapsed unread, so the line comes from the small hook and not the loader."""
 
-    def test_it_fires_when_the_live_tier_is_over(self):
+    def _brief(self, body: str) -> str:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "standards").mkdir()
+            (root / "standards" / "rules.md").write_text(body, encoding="utf-8")
+            out = io.StringIO()
+            go_hook.project_brief(vault=root, stdout=out, stderr=io.StringIO())
+        return out.getvalue()
+
+    def test_the_brief_hook_says_so_when_the_live_tier_is_over(self):
+        line = self._brief("x " * (alb.CEILING_TOKENS * 4))
+        # The hook's own number is Go's; it is the gate's.
+        self.assertIn(f"over the {alb.CEILING_TOKENS:,} ceiling", line)
+        self.assertEqual(line.count("\n"), 1)
+
+    def test_it_counts_the_tier_as_the_gate_does(self):
+        body = "x " * (alb.CEILING_TOKENS * 4) + "\n\n```storage-rules\n" + "machine\n" * 9_000 + "```\n"
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "rules.md"
+            f.write_text(body, encoding="utf-8")
+            total, _ = alb.tier_tokens([f])
+        self.assertIn(f"always-load tier is {total:,} tokens", self._brief(body))
+
+    def test_it_is_silent_when_the_tier_is_under(self):
+        self.assertEqual(self._brief("a rule\n"), "")
+
+    def test_the_loader_does_not_print_it(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "standards").mkdir()
             (root / "standards" / "huge.md").write_text(
                 "x " * (alb.CEILING_TOKENS * 4), encoding="utf-8")
-            self._with_root(root)
-            line = pb.ceiling_line()
-        self.assertIsNotNone(line)
-        self.assertIn("over the", line)
-        self.assertIn(f"{alb.CEILING_TOKENS:,}", line)
+            out = io.StringIO()  # both streams
+            go_hook.session_start(vault=root, stdout=out, stderr=out)
+        self.assertIn("huge", out.getvalue())
+        self.assertNotIn(f"{alb.CEILING_TOKENS:,}", out.getvalue(),
+                         "the loader prints the ceiling line; it is collapsed there")
 
-    def test_it_is_silent_when_the_tier_is_under(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / "standards").mkdir()
-            (root / "standards" / "small.md").write_text("a rule\n", encoding="utf-8")
-            self._with_root(root)
-            self.assertIsNone(pb.ceiling_line())
-
-    def test_it_never_raises(self):
-        """A session must start even when nothing about the tier can be
-        measured. A missing number is not worth a blocked boot."""
-        import harness_memory as hm
-        saved = hm.memory_root
-
-        def boom():
-            raise RuntimeError("no root")
-
-        hm.memory_root = boom
-        self.addCleanup(lambda: setattr(hm, "memory_root", saved))
-        self.assertIsNone(pb.ceiling_line())
-
-    def test_the_brief_hook_prints_it_and_the_loader_does_not(self):
-        """Which hook prints it is the design call, not an implementation
-        detail: a large SessionStart output is collapsed unread, so the line
-        has to come from the small hook."""
-        hook = (_REPO / "harness" / "hooks" / "project-brief-session-start"
-                / "project-brief-session-start.sh").read_text(encoding="utf-8")
-        self.assertIn("--ceiling-line", hook)
-        loader_hook = (_REPO / "harness" / "hooks" / "memory-recall-session-start")
-        for f in loader_hook.glob("*.sh"):
-            self.assertNotIn("--ceiling-line", f.read_text(encoding="utf-8"),
-                             f"{f.name} prints the ceiling line; it is collapsed there")
-
-
-# A hand run has no runner to move live state aside, so without this the tests
-# here appended fixture rows to the machine's own hook-delivery log.
-import os.path as _osp  # noqa: E402
-import sys as _sys  # noqa: E402
-
-if _osp.dirname(_osp.abspath(__file__)) not in _sys.path:
-    _sys.path.insert(0, _osp.dirname(_osp.abspath(__file__)))
-from engine_state_isolation import isolate_module  # noqa: E402
 
 isolate_module(globals())
-
 
 if __name__ == "__main__":
     unittest.main()

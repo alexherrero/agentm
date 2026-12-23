@@ -37,9 +37,10 @@ $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json -AsHa
 # ── 1. Hook command strings reference files that exist ───────────────────
 Write-Host '  [integrity] hook command paths resolve'
 # Machine-wide hooks are absolutized to <prefix>/hooks/<name>/<name>.ps1 at
-# merge time. Pull every .ps1/.sh path out of each command and require it to
-# exist; a dangling one is a hook that will never fire.
-$pathRegex = [regex]'([A-Za-z]:[\\/][^\s"'']+\.(?:ps1|sh)|/[^\s"'']+\.(?:ps1|sh))'
+# merge time, or to <prefix>/bin/agentmd(.exe) for a hook the binary runs. Pull
+# every such path out of each command and require it to exist; a dangling one is
+# a hook that will never fire.
+$pathRegex = [regex]'([A-Za-z]:[\\/][^\s"'']+(?:\.(?:ps1|sh)|[\\/]bin[\\/]agentmd(?:\.exe)?)|/[^\s"'']+(?:\.(?:ps1|sh)|/bin/agentmd))'
 $normPrefix = ($Prefix -replace '\\', '/').TrimEnd('/')
 $missing = @()
 foreach ($evt in $settings.hooks.Keys) {
@@ -73,7 +74,7 @@ foreach ($evt in $settings.hooks.Keys) {
     foreach ($item in $settings.hooks[$evt]) {
         foreach ($h in $item.hooks) {
             $cmd = ([string]$h.command).Trim()
-            # On a pwsh host, hook commands invoke pwsh (or python). A leading
+            # On a pwsh host, hook commands invoke pwsh (or agentmd). A leading
             # "bash " means the wrong fragment was installed.
             if ($cmd.StartsWith('bash ')) {
                 $bad += "${evt}: $($cmd.Substring(0, [Math]::Min(60, $cmd.Length)))"
@@ -89,7 +90,7 @@ if ($bad.Count -gt 0) {
     Write-Host '    pwsh-host shell OK'
 }
 
-# ── 3. Every installed .ps1 parses (and enough of them exist) ─────────────
+# ── 3. Every installed .ps1 parses, and every one shipped is installed ────
 Write-Host '  [integrity] .ps1 syntax'
 $ps1Count = 0
 foreach ($f in Get-ChildItem -LiteralPath $Prefix -Recurse -Filter '*.ps1' -File) {
@@ -103,11 +104,16 @@ foreach ($f in Get-ChildItem -LiteralPath $Prefix -Recurse -Filter '*.ps1' -File
     }
     $ps1Count++
 }
-# The five memory/harness hooks each ship a .ps1. A count near zero means the
-# installer silently skipped the PowerShell surface.
-if ($ps1Count -lt 5) {
-    Write-Host "FAIL: only $ps1Count .ps1 files installed — pwsh helpers missing"
-    $fail = $true
+# A shipped one that is missing means the installer silently skipped the
+# PowerShell surface. Compared by name, not counted: a hook that moves into
+# agentmd takes its .ps1 with it (task 214).
+$source = Join-Path (Split-Path -Parent $PSScriptRoot) 'harness/hooks'
+foreach ($f in Get-ChildItem -LiteralPath $source -Recurse -Filter '*.ps1' -File) {
+    $rel = [IO.Path]::GetRelativePath($source, $f.FullName)
+    if (-not (Test-Path -LiteralPath (Join-Path $Prefix "hooks/$rel"))) {
+        Write-Host "FAIL: hooks/$rel is shipped and not installed"
+        $fail = $true
+    }
 }
 Write-Host "    $ps1Count installed .ps1 files parse"
 

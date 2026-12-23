@@ -98,6 +98,7 @@ def persist_install_state(
     installed_shas: Optional[dict[str, str]] = None,
     fragments: Optional[list[dict]] = None,
     state_mode: Optional[str] = None,
+    agentmd: Optional[str] = None,
 ) -> Path:
     """Write `<install-prefix>/.agentm-install-state.json` atomically.
 
@@ -121,6 +122,8 @@ def persist_install_state(
         `.harness/.project-mode` marker can still override per-repo). Preserved
         across re-persist like `vault_path`; omitted when unset (absent ⇒ vault
         default). NOT the same axis as `mode`.
+      - `agentmd` (optional): where the Windows install put the binary the
+        session hooks run from. A run that placed none leaves the recorded one.
 
     Merge contract: the pre-existing config (new filename, else legacy) is the
     base. Only the fields documented above are overwritten; every other key —
@@ -189,6 +192,8 @@ def persist_install_state(
     # until the operator opts in).
     if state_mode is not None:
         data["state_mode"] = state_mode
+    if agentmd is not None:
+        data["agentmd"] = agentmd
     if installed_shas is not None:
         data["installed_shas"] = installed_shas
     if fragments is not None:
@@ -247,6 +252,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_persist.add_argument("--fragments-file", default=None, help="path to a JSON file containing a list of {path, sha256} records for settings.json fragments merged at install time (written to the .fragments install-time metadata field)")
     p_persist.add_argument("--state-mode", default=None, choices=("local", "vault"), help="how the harness runs: where project state lives (local = <repo>/.harness/, vault = MemoryVault). Written to .agentm-config.json state_mode; preserved across re-persist. Omitted when unset (absent ⇒ vault default).")
 
+    p_persist.add_argument("--agentmd", default=None, metavar="PATH", help="where the agentmd binary was placed; the recorded path stays when omitted")
+
     p_read = sub.add_parser(
         "read", help="emit current install state JSON, or empty if absent",
     )
@@ -277,6 +284,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 prefix, args.harness_version,
                 fragments=fragments,
                 state_mode=args.state_mode,
+                agentmd=args.agentmd,
             )
         except (ValueError, OSError, json.JSONDecodeError) as exc:
             print(f"[install_state] {exc}", file=sys.stderr)

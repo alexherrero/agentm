@@ -44,9 +44,10 @@ settings_path, prefix = sys.argv[1], sys.argv[2]
 s = json.load(open(settings_path))
 missing = []
 # Machine-wide hooks are absolutized to <prefix>/hooks/<name>/<name>.sh at
-# merge time. Pull every .sh/.ps1 path out of each command and require it to
-# exist; a dangling one is a hook that will never fire.
-path_re = re.compile(r'(/[A-Za-z0-9_./-]+\.(?:sh|ps1))')
+# merge time, or to <prefix>/bin/agentmd for a hook the binary runs. Pull every
+# such path out of each command and require it to exist; a dangling one is a
+# hook that will never fire.
+path_re = re.compile(r'(/[A-Za-z0-9_./-]+(?:\.(?:sh|ps1)|/bin/agentmd\b))')
 for evt, lst in (s.get('hooks') or {}).items():
     for item in lst:
         for h in item.get('hooks', []):
@@ -89,7 +90,7 @@ if bad:
 print('    bash-host shell OK')
 PY
 
-# ── 3. Every installed .sh parses with bash -n (and enough of them exist) ──
+# ── 3. Every installed .sh parses, and every one shipped is installed ─────
 echo "  [integrity] .sh syntax"
 sh_count=0
 while IFS= read -r -d '' f; do
@@ -99,10 +100,18 @@ while IFS= read -r -d '' f; do
   fi
   sh_count=$((sh_count + 1))
 done < <(find "$PREFIX" -type f -name '*.sh' -print0)
-# The five memory/harness hooks each ship a .sh, plus scripts/telemetry.sh.
-# A count near zero means the installer silently skipped the bash surface.
-if [[ $sh_count -lt 5 ]]; then
-  echo "FAIL: only $sh_count .sh files installed — bash helpers missing" >&2
+# A shipped one that is missing means the installer silently skipped the bash
+# surface. Compared by name, not counted: a hook that moves into agentmd takes
+# its .sh with it (task 214).
+SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../harness/hooks" && pwd)"
+while IFS= read -r -d '' f; do
+  if [[ ! -f "$PREFIX/hooks/${f#"$SOURCE/"}" ]]; then
+    echo "FAIL: hooks/${f#"$SOURCE/"} is shipped and not installed" >&2
+    fail=1
+  fi
+done < <(find "$SOURCE" -type f -name '*.sh' -print0)
+if [[ ! -f "$PREFIX/scripts/telemetry.sh" ]]; then
+  echo "FAIL: scripts/telemetry.sh is not installed" >&2
   fail=1
 fi
 echo "    $sh_count installed .sh files parse"

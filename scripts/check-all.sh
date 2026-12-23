@@ -69,7 +69,7 @@ fi
 gate "check-references"                        "$PY" scripts/check-references.py
 gate "validate-adapters"                       "$PY" scripts/validate-adapters.py
 gate "check-parity (adapter sets)"             bash scripts/check-parity.sh
-gate "check-vendored-parity (lib + vault-lock + corpus-gate + storage-seam + hook-config + agy-adapter + plain-english)" bash scripts/check-vendored-parity.sh
+gate "check-vendored-parity (lib + vault-lock + corpus-gate + storage-seam + plain-english)" bash scripts/check-vendored-parity.sh
 gate "check-multi-plan-naming (named-plan contract)" bash scripts/check-multi-plan-naming.sh
 gate "check-worktree-slug (slug == origin basename)" bash scripts/check-worktree-slug.sh
 gate "check-no-auto-worktree (no agentm auto-spawn)" bash scripts/check-no-auto-worktree.sh
@@ -134,5 +134,8 @@ gate "verify-phases (lifecycle e2e · both modes)" bash scripts/verify-phases.sh
 gate "verify-memory-roundtrip (engine e2e)"    bash scripts/verify-memory-roundtrip.sh
 gate "check-kind-taxonomy (advisory, report-only — V6-15)" bash scripts/check-kind-taxonomy.sh
 gate "check-daemon (Go daemon: fmt, vet, build CGO_ENABLED=0, test -count=1)" bash scripts/check-daemon.sh
+# How many times an install, its hooks, a setting and an update start Python: one
+# is a failure (task 214). The table shows the census line.
+gate_count "verify-no-python (a release install, its hooks, the settings and an update start no Python)" bash scripts/verify-no-python.sh --strict
 
 gate_report

@@ -1,0 +1,1 @@
+[memory-recall-prompt-submit] Loaded 5 relevant entries: widget-alignment, tracker, tracker, cafe-widget, plan (engine: daemon, {{MS}}ms, mode=lexical, scope=vault, terms: 'protocol widget alignment') [hybrid was requested but no query vector was available; this is the lexical arm alone (check `agentmd status` for the embedder)] (recall_excludes: other)

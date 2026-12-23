@@ -49,11 +49,11 @@ INCLUDE = (
     "templates/scripts/telemetry.sh", "templates/standards/*",
     "templates/services/*", "templates/triggers/*", "templates/vault-verify.*", "templates/verify.*",
     # ── engine ──
-    "scripts/agentm-runner.sh", "scripts/agentm_config.py", "scripts/agentm_update.py",
+    "scripts/agentm-runner.sh", "scripts/agentm_config.py",
     "scripts/backend_selection.py", "scripts/capability_resolver.py", "scripts/capability_version_match.py",
     "scripts/corpus_gate.py", "scripts/crickets_plugins.py",
     "scripts/detect_project.py",
-    "scripts/docs_drift_job.py", "scripts/emit_agy_hooks.py",
+    "scripts/docs_drift_job.py",
     "scripts/goal_contract.py", "scripts/governs_resolver.py", "scripts/harness_memory.py",
     "scripts/machinery_doctor.py", "scripts/merge-managed-section.py", "scripts/opinion_resolver.py",
     "scripts/payload_render.py",
@@ -64,9 +64,10 @@ INCLUDE = (
     "scripts/vault_lock.py",
     "scripts/vault_note_check.py", "scripts/vault_project.py",
     # ── called by a hook or a job ──
-    "scripts/check-always-load-budget.py", "scripts/check-payload-parity.py",
+    "scripts/check-payload-parity.py",
     "scripts/check-retrieval-regression.sh", "scripts/check-tracker-schema.py",
     "scripts/check-vault-frontmatter.py",
+    "scripts/find-agentmd.sh",
     "scripts/verify-dreaming.sh", "scripts/verify-hook-resolution.sh", "scripts/verify-memory-roundtrip.sh",
     "scripts/verify-orchestration-briefing.sh", "scripts/verify-phases.sh", "scripts/verify-reflection.sh",
     "scripts/verify-state-routing.sh", "scripts/verify-v4.sh",
@@ -142,6 +143,8 @@ def contents(repo: Path, version: str, allow_dirty: bool = False) -> dict[str, t
     sys.path.insert(0, str(repo / "scripts"))
     try:
         import build_claude_plugin
+        import emit_agy_hooks
+        import payload_render
     finally:
         sys.path.remove(str(repo / "scripts"))
 
@@ -153,6 +156,14 @@ def contents(repo: Path, version: str, allow_dirty: bool = False) -> dict[str, t
             rel = p.relative_to(tmp).as_posix()
             if p.is_file():
                 out[f"claude/{rel}"] = (p.read_bytes(), p.suffix == ".sh")
+        agy = Path(tmp) / "agy"
+        if emit_agy_hooks.emit(Path(tmp) / "agentm", agy, version) != 0:
+            raise BuildError("no hook declares antigravity")
+        for p in sorted(agy.rglob("*")):
+            if p.is_file():
+                out[f"antigravity/agentm/{p.relative_to(agy).as_posix()}"] = (p.read_bytes(), p.suffix == ".sh")
+    rules = payload_render.render_local(payload_render.read_template(repo / "templates" / "agentmemory-context.md"))
+    out["antigravity/GEMINI.md"] = (rules.encode(), False)
     out["VERSION"] = (f"{version}\n{_commit(repo, files, allow_dirty)}\n".encode(), False)
     return out
 

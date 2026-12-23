@@ -817,73 +817,6 @@ def check_crickets_coordination_suite(crickets_root: Optional[Path]) -> Check:
     )
 
 
-def check_memory_hook_interpreter(repo: Optional[Path] = None) -> Check:
-    """Does the interpreter the memory hooks actually run work at all?
-
-    This row exists because of a silent, years-long outage. The hooks used to
-    end in a bare `python3`, a PATH lookup that resolves to Apple's system
-    Python on a stock macOS box, and the vector index could never load there —
-    so recall quietly returned nothing while every caller treated the failure
-    as a graceful "not built yet" skip. Nothing went red, and `/doctor` had no
-    row that would have said so.
-
-    The vector index is gone (see wiki/designs/agentm-rescope-week1-
-    experiment.md), so the sqlite-vec half of that question is moot. The half
-    that is not moot is the one that made the outage possible: the hooks run
-    whatever this resolver prints, and if that is not a working interpreter
-    every memory hook fails the same quiet way. So this now asserts exactly
-    that much, and stops asserting an extension nothing loads any more.
-
-    It delegates rather than re-derives. The interpreter is whatever
-    `harness/hooks/lib/resolve-python.sh` prints — the same script the hooks
-    bootstrap through — so this cannot report a healthy interpreter the hooks
-    never pick. A check that re-implemented the candidate list would be a
-    second implementation to drift, which is the failure mode this whole area
-    already has a scar from.
-
-    Statuses:
-      OK    the resolved interpreter runs
-      FAIL  the resolver printed nothing, could not be run, or named an
-            interpreter that does not execute
-      WARN  the resolver is absent (partial checkout/install), so the hooks are
-            on the bare-`python3` floor and this can't say what that resolves to
-    """
-    name = "memory-hook-interpreter"
-    repo = repo if repo is not None else repo_root()
-    resolver = repo / "harness" / "hooks" / "lib" / "resolve-python.sh"
-    if not resolver.is_file():
-        return Check(
-            name, "WARN",
-            f"{resolver} missing — the memory hooks fall back to a bare `python3`, "
-            "whatever that resolves to on this box",
-        )
-    try:
-        resolved = subprocess.run(
-            ["bash", str(resolver)],
-            capture_output=True, text=True, timeout=30,
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError) as e:
-        return Check(name, "FAIL", f"could not run {resolver} ({e})")
-    if not resolved:
-        return Check(name, "FAIL", f"{resolver} printed nothing — it must always print an interpreter")
-
-    # Ask the resolved interpreter itself, rather than inferring from its name.
-    probe = (
-        "import json, sys\n"
-        "print(json.dumps({'version': '.'.join(str(p) for p in sys.version_info[:3])}))\n"
-    )
-    try:
-        proc = subprocess.run([resolved, "-c", probe], capture_output=True, text=True, timeout=60)
-        info = json.loads(proc.stdout.strip())
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        return Check(name, "FAIL", f"resolved to `{resolved}` but could not run it ({e})")
-
-    where = f"`{resolved}` (Python {info.get('version', '?')})"
-    override = os.environ.get("AGENTM_PYTHON") or os.environ.get("AGENT_TOOLKIT_PYTHON")
-    via = " — selected by your $AGENTM_PYTHON/$AGENT_TOOLKIT_PYTHON override" if override else ""
-    return Check(name, "OK", f"{where} runs{via} — the memory hooks have a working interpreter")
-
-
 # ── project.json vault pointers ─────────────────────────────────────────────
 # Path-valued keys on a `project.json`, each paired with the vault surface it
 # must sit under. `MEMORY_ROOT` (and its deprecated alias `MEMORY_VAULT_PATH`,
@@ -1778,7 +1711,6 @@ def run_inventory(
         checks.append(check_runner_job(repo, job_name, state_root=state_root))
     for job_name, keys_label in _JOB_CONFIG_CHECKS:
         checks.append(check_job_config(repo, job_name, keys_label, install_prefix=install_prefix))
-    checks.append(check_memory_hook_interpreter(repo))
     checks.append(check_storage_rules())
     checks.extend(check_payload_copies())
     for config_path, label in project_json_configs(repo):

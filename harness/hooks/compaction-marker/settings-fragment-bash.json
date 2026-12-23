@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/compaction-marker.sh",
+            "command": "agentmd hook compaction-marker",
             "timeout": 10
           }
         ]

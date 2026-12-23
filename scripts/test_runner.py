@@ -719,6 +719,62 @@ class RunnerEntrypointTests(unittest.TestCase):
         summary = self._run(env_extra={"MEMORY_ROOT": str(wins), "MEMORY_VAULT_PATH": str(loses)})
         self.assertEqual(summary["outcomes"][0]["exit_code"], 0, summary)
 
+    def _run_without(self, python3: str, verb: str = "run", code: int = 1) -> subprocess.CompletedProcess:
+        """The script on a machine whose `python3` is this stub."""
+        tools = Path(self.tmp.name) / "tools"
+        tools.mkdir()
+        (tools / "python3").write_text(python3, encoding="utf-8")
+        (tools / "python3").chmod(0o755)
+        if verb == "run":
+            _write_job(self.jobs_dir, "probe", schedule="daily", lookback="6h",
+                       command="true", tier="T3", dry_run=False)
+        else:
+            shutil.rmtree(self.jobs_dir)  # a home the runner has not been to
+        state = Path(self.tmp.name) / "engine-state"
+        state.mkdir()
+
+        def tree() -> list:
+            return sorted((str(p), p.read_bytes() if p.is_file() else None) for p in Path(self.tmp.name).rglob("*"))
+        before = tree()
+        r = subprocess.run(
+            ["bash", str(self.scripts_dir / "agentm-runner.sh"), verb], cwd=self.tmp.name,
+            env={"PATH": f"{tools}:/usr/bin:/bin", "HOME": str(self.fake_home), "AGENTM_STATE_DIR": str(state),
+                 "PYTHONDONTWRITEBYTECODE": "1"},
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        if code:
+            self.assertEqual(r.stdout, "")
+            self.assertEqual(tree(), before, "it wrote something before it stopped")
+        return r
+
+    def test_with_no_python_it_says_so_and_writes_nothing(self) -> None:
+        # A memory install needs no Python (task 214); the jobs do. Apple's own
+        # stand-in, on a Mac with no developer tools, answers like this one.
+        r = self._run_without("#!/bin/sh\necho 'xcode-select: note: no developer tools were found' >&2\nexit 127\n")
+        self.assertIn("need python3, 3.8 or newer: none runs here", r.stderr)
+        self.assertIn("pip install pyyaml", r.stderr)
+        self.assertNotIn("xcode-select", r.stderr)
+
+    def test_with_an_old_python_it_says_which(self) -> None:
+        # It answers what it is asked, as 3.6 would.
+        r = self._run_without(f"""#!/bin/sh\nexec '{sys.executable}' -c 'import sys; sys.version_info = (3, 6, 0); exec(sys.argv[1])' "$2"\n""")
+        self.assertIn("need python3, 3.8 or newer: this one is 3.6", r.stderr)
+
+    def test_with_no_pyyaml_it_says_so(self) -> None:
+        r = self._run_without(f"#!/bin/sh\nexec '{sys.executable}' -S -E -s \"$@\"\n")
+        self.assertIn("need PyYAML", r.stderr)
+        self.assertIn("python3 -m pip install pyyaml", r.stderr)
+
+    def test_a_yaml_py_in_the_callers_folder_is_not_run(self) -> None:
+        (Path(self.tmp.name) / "yaml.py").write_text("open('ran', 'w').close()\n", encoding="utf-8")
+        r = self._run_without(f"#!/bin/sh\nexec '{sys.executable}' -S -E -s \"$@\"\n")
+        self.assertIn("need PyYAML", r.stderr)
+
+    def test_an_update_moves_the_jobs_with_no_pyyaml(self) -> None:
+        # Every update runs `migrate`, on a machine that may never run a job.
+        r = self._run_without(f"#!/bin/sh\nexec '{sys.executable}' -S -E -s \"$@\"\n", "migrate", 0)
+        self.assertNotIn("PyYAML", r.stderr)
+
     def test_respects_an_already_set_memory_vault_path(self) -> None:
         # The deprecated alias alone still selects the root, and the new name
         # is exported from it.

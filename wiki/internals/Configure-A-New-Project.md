@@ -27,7 +27,7 @@ When you open an unconfigured code project, the SessionStart hook emits a one-li
 4. **Choose a/b/c:**
    - **(a) Register with all-enabled** — `python3 scripts/project_config.py register .`
    - **(b) Register with custom selection** — answer per-skill/per-hook (Enter keeps the default of enabled), then pass each decline: `python3 scripts/project_config.py register . --disable <name> --disable <name>`. Each `--disable` records an `operator_overrides` entry.
-   - **(c) Skip** — `touch .agentm-no-register`. One-time scratch session; the nudge stays silent until you remove the marker.
+   - **(c) Skip** — `touch .agentm-no-register`. One-time scratch session; the nudge stays silent until you remove the marker. The vault, and a repository kept inside it, never get the nudge.
 
 5. **On (a) or (b), finish registration.** `register` writes the enablement block to `project.json` (see [Project config](Project-Config)) and registers the repo in the vault `repo_registry`. Then:
    - Create the project's `charter.md` at `projects/<slug>/charter.md` in the vault if it is absent. Confirm the project resolves with `python3 scripts/process_seam.py project-path tasks --cwd .`, which prints where its tasks live, or with `python3 scripts/harness_memory.py list-plans` (`vault-state-path` is retired — agentm-vault plan 15).

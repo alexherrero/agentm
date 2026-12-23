@@ -1,0 +1,6 @@
+[agentm] Project state for this repo lives in .harness/:
+Named-plan mode - this repo has more than one active plan:
+  tasks/002-align-the-widget {{ROOT}}/vault/projects/demo/tasks/002-align-the-widget/plan.md
+  tasks/003-paint-the-case {{ROOT}}/vault/projects/demo/tasks/003-paint-the-case/plan.md
+Read the plan you own (or the .harness/active-plan one) before /work or /release.
+[agentm] Morning — quiet night (written 3h ago).

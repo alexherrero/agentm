@@ -29,6 +29,11 @@ trap 'rm -rf "$SCRATCH"' EXIT
 PREFIX="$SCRATCH/prefix"
 FAKE_HOME="$SCRATCH/home"
 mkdir -p "$PREFIX" "$FAKE_HOME"
+# The install builds agentmd; the scratch HOME must not make Go fetch its
+# modules and compile everything again.
+GOMODCACHE="$(go env GOMODCACHE)"
+GOCACHE="$(go env GOCACHE)"
+export GOMODCACHE GOCACHE
 
 run_install() {
   HOME="$FAKE_HOME" CI=true AGENTM_INSTALL_PREFIX="$PREFIX" \
@@ -58,22 +63,35 @@ expected=(
   skills/memory/SKILL.md
   skills/console/SKILL.md
   scripts/telemetry.sh
-  hooks/harness-context-session-start/harness-context-session-start.sh
-  hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh
-  hooks/memory-recall-session-start/memory-recall-session-start.sh
-  hooks/memory-reflect-stop/memory-reflect-stop.sh
-  hooks/verify-dispatch/verify-dispatch.sh
-  hooks/compaction-marker/compaction-marker.sh
-  hooks/compaction-reanchor/compaction-reanchor.sh
-  hooks/vault-worktree-guard/vault-worktree-guard.sh
-  hooks/vault-worktree-guard/vault_worktree_guard.py
-  hooks/memory-automemory-note/memory-automemory-note.sh
+  hooks/harness-context-session-start/hook.md
+  hooks/memory-recall-prompt-submit/hook.md
+  bin/agentmd
+  hooks/memory-recall-session-start/hook.md
+  hooks/memory-reflect-stop/hook.md
+  hooks/verify-dispatch/hook.md
+  hooks/compaction-marker/hook.md
+  hooks/compaction-reanchor/hook.md
+  hooks/project-brief-session-start/hook.md
+  hooks/vault-worktree-guard/hook.md
+  hooks/memory-automemory-note/hook.md
 )
 for p in "${expected[@]}"; do
   if [[ ! -e "$PREFIX/$p" ]]; then
     echo "MISSING: $p" >&2
     fail=1
   fi
+done
+
+# A hook that agentmd runs keeps no script (task 214).
+for name in memory-recall-session-start memory-recall-prompt-submit harness-context-session-start \
+    compaction-marker compaction-reanchor project-brief-session-start \
+    vault-worktree-guard verify-dispatch memory-reflect-stop memory-automemory-note; do
+  for ext in sh ps1; do
+    if [[ -e "$PREFIX/hooks/$name/$name.$ext" ]]; then
+      echo "FAIL: $name still installs its .$ext" >&2
+      fail=1
+    fi
+  done
 done
 
 # agentm-update is the released package's; an install from a working copy
@@ -174,20 +192,9 @@ PY
 # must be merged into <prefix>/settings.json, absolutized to the installed
 # script. Dropping the dirs without merging is the bug class V4 #39 fixed, and
 # it is silent — the hooks simply never fire.
-user_hooks=(
-  harness-context-session-start
-  memory-recall-prompt-submit
-  memory-recall-session-start
-  memory-reflect-stop
-  verify-dispatch
-  compaction-marker
-  compaction-reanchor
-  vault-worktree-guard
-  memory-automemory-note
-)
-python3 - "$PREFIX/settings.json" "${user_hooks[@]}" <<'PY' || fail=1
-import json, sys
-path, hook_names = sys.argv[1], sys.argv[2:]
+python3 - "$PREFIX/settings.json" <<'PY' || fail=1
+import json, os, sys
+path = sys.argv[1]
 s = json.load(open(path))
 commands = [
     h.get("command", "")
@@ -195,11 +202,14 @@ commands = [
     for entry in entries
     for h in entry.get("hooks", [])
 ]
-missing = [h for h in hook_names if not any(f"{h}.sh" in c for c in commands)]
+binary = os.path.join(os.path.dirname(path), "bin", "agentmd")
+moved = ("session-start", "prompt-submit", "harness-context", "compaction-marker", "compaction-reanchor", "project-brief",
+         "vault-worktree-guard", "verify-dispatch", "reflect-stop", "automemory-note")
+missing = [h for h in moved if commands.count(f"{binary} hook {h}") != 1]
 if missing:
     print(f"FAIL: settings.json has no merged fragment for: {missing}", file=sys.stderr)
     sys.exit(1)
-print(f"    settings.json: all {len(hook_names)} hook fragments merged")
+print(f"    settings.json: all {len(moved)} hook fragments merged")
 PY
 
 if [[ $fail -ne 0 ]]; then
@@ -234,7 +244,24 @@ s=json.load(open('$PREFIX/settings.json'))
 print(sum(len(e.get('hooks',[])) for v in s.get('hooks',{}).values() for e in v))
 ")"
 
+# An install from before the hook moved into agentmd: its script, and the entry
+# that ran it. The refresh takes both out, or the hook would run twice.
+OLD_HOOK="$PREFIX/hooks/memory-recall-session-start/memory-recall-session-start"
+printf 'exit 0\n' > "$OLD_HOOK.sh"
+printf 'exit 0\n' > "$OLD_HOOK.ps1"
+python3 - "$PREFIX/settings.json" "$OLD_HOOK.sh" <<'PY'
+import json, sys
+path, script = sys.argv[1:]
+s = json.load(open(path))
+s["hooks"]["SessionStart"].append({"matcher": ".*", "hooks": [{"type": "command", "command": f"bash {script}", "timeout": 5}]})
+json.dump(s, open(path, "w"), indent=2)
+PY
+
 run_install > "$SCRATCH/rerun.log"
+if [[ -e "$OLD_HOOK.sh" || -e "$OLD_HOOK.ps1" ]] || grep -q "memory-recall-session-start\.sh" "$PREFIX/settings.json"; then
+  echo "FAIL: a refresh left the old session-start script or its settings.json entry" >&2
+  exit 1
+fi
 
 python3 - "$PREFIX/settings.json" "$BEFORE_COMMANDS" <<'PY' || exit 1
 import json, sys
@@ -415,8 +442,8 @@ echo "    AGENTM_INSTALL_PREFIX skips hosts; claude user-scope MCP + agy wired i
 
 # 4. The recall hooks: installed once per install, from a plugin that is the one
 #    the generator writes — named agentm, carrying the declared hooks on agy's
-#    events, each handler running the installed script through the vendored
-#    adapter, and nothing that is Claude Code's alone.
+#    events, each handler running agentmd, no program file of its own, and
+#    nothing that is Claude Code's alone.
 if [[ "$(grep -c '^plugin install ' "$AGY_LOG")" -ne 2 ]]; then
   echo "FAIL: expected one 'plugin install' per install (two), agy was asked:" >&2
   cat "$AGY_LOG" >&2
@@ -437,14 +464,18 @@ want = {
     "vault-worktree-guard": "PreToolUse",
     "verify-dispatch": "PostToolUse",
 }
+moved = {"memory-recall-session-start": "session-start", "memory-recall-prompt-submit": "prompt-submit",
+         "project-brief-session-start": "project-brief",
+         "vault-worktree-guard": "vault-worktree-guard", "verify-dispatch": "verify-dispatch"}
 assert set(hooks) == set(want), sorted(hooks)
 for name, event in want.items():
     entry = hooks[name][event][0]
     handler = entry["hooks"][0] if event in ("PreToolUse", "PostToolUse") else entry
     cmd = handler["command"]
-    assert f"bash {prefix}/hooks/{name}/{name}.sh" in cmd, cmd
-    assert "AGENTM_HOST=antigravity" in cmd and "_agy_hook_adapter.py" in cmd, cmd
-assert (plugin / "hooks" / "_agy_hook_adapter.py").is_file()
+    assert "AGENTM_HOST=antigravity" in cmd, cmd
+    assert cmd.endswith(f"{prefix}/bin/agentmd hook {moved[name]} --host antigravity"), cmd
+    assert "python" not in cmd, cmd
+assert not (plugin / "hooks").exists(), "the vendored adapter comes only with a hook that is a script"
 for s in ("console", "doctor", "memory"):
     assert (plugin / "skills" / s / "SKILL.md").is_file(), s
 assert (plugin / "skills" / "memory" / "references" / "SKILL.full.md").is_file()

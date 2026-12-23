@@ -1,0 +1,2 @@
+[memory-recall-session-start] recall exclusions could not be read (project 'demo': `recall_excludes` is not a list of project slugs): entries that carry a project are withheld
+[memory-recall-session-start] Loaded 3 MemoryVault always-load entries (1,553 bytes injected): security-and-secret-governance, user-preferences, storage-rules

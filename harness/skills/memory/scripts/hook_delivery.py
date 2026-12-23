@@ -14,7 +14,7 @@ A row is `{ts, hook, session, chars, injected, cut, over}`:
   pointers);
 - `session` is a short hash of the session id, never the id itself, and empty
   when the host sent none;
-- `chars` is what recall.py printed, which is what the host counts against its
+- `chars` is what the hook printed, which is what the host counts against its
   limit. Anything else the same event prints (the pending-state briefing that
   follows the always-load text) is not counted here, and the doctor row says so;
 - `injected` is how many entries or pointers reached the output;

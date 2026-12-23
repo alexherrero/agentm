@@ -1,0 +1,1 @@
+[memory-recall-prompt-submit] Loaded 1 relevant entries: plan (engine: daemon, {{MS}}ms, mode=lexical, scope=vault, terms: 'widget alignment') [hybrid was requested but no query vector was available; this is the lexical arm alone (check `agentmd status` for the embedder)]

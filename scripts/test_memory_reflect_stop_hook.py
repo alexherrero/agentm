@@ -1,26 +1,24 @@
 #!/usr/bin/env python3
-"""Hook-firing tests for harness/hooks/memory-reflect-stop (Hardening I #45 task 6).
+"""`agentmd hook reflect-stop`, run as Claude Code runs it at the end of a turn.
 
-Drives the bash Stop hook as a subprocess with a synthetic Stop event JSON on
-stdin, proving it ACTUALLY FIRES (the V4 #39 class of bug): with a transcript at
-the computed path + a vault it writes the session's episodic trace, on every
-Stop; it mines nothing, files no card and touches no `.harness` marker (task
-199 moved mining to the night's lesson compile); it graceful-skips (exit 0) on
-every absent-input path (no stdin / no session_id / transcript missing / no
-resolver / no vault); and it NEVER blocks session end.
+A synthetic Stop event on stdin, proving the hook ACTUALLY FIRES (the V4 #39
+class of bug): with a transcript and a vault it writes the session's episodic
+trace, on every Stop; it mines nothing, files no card and touches no `.harness`
+marker (task 199 moved mining to the night's lesson compile); it skips, exit 0,
+on every absent-input path; and it NEVER blocks session end. What the trace says
+is test_trace_parity.py's.
 
-Hermetic: a fake `HOME` whose `.claude/.agentm-config.json` resolves the memory
-scripts to THIS repo via a `current` link in the scratch HOME, and which doubles as the
-`~/.claude/projects/<cwd-slug>/<sid>.jsonl` transcript root the hook computes.
+Hermetic: a fake `HOME` whose `current` link names THIS repo as the installed
+release, and which doubles as the `~/.claude/projects/<folder>/<sid>.jsonl`
+transcript root the hook falls back to.
 
 Run: python3 scripts/test_memory_reflect_stop_hook.py
-Skipped on non-POSIX (bash hook).
 """
 from __future__ import annotations
 
 import json
 import os
-import subprocess
+import re
 import sys
 import tempfile
 import unittest
@@ -28,7 +26,9 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 _REPO = _HERE.parent
-_HOOK = _REPO / "harness" / "hooks" / "memory-reflect-stop" / "memory-reflect-stop.sh"
+sys.path.insert(0, str(_HERE))
+
+import go_hook  # noqa: E402
 
 _TRANSCRIPT = (
     '{"type":"user","message":{"role":"user","content":"Always put the summary at the top of the report."}}\n'
@@ -36,7 +36,6 @@ _TRANSCRIPT = (
 )
 
 
-@unittest.skipIf(os.name == "nt", "bash hook — POSIX only")
 class TestMemoryReflectStopHook(unittest.TestCase):
 
     def setUp(self) -> None:
@@ -53,27 +52,28 @@ class TestMemoryReflectStopHook(unittest.TestCase):
             json.dumps({"schema_version": 2}), encoding="utf-8")
         # An installed release, reached through `current` (task 211: no clone record).
         (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
-        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
+        if os.name != "nt":  # a link there needs a right most accounts lack
+            (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def _env(self, with_vault: bool = True, **over) -> dict:
-        env = {**os.environ, "HOME": str(self.fake_home)}
-        env.pop("AGENTM_INSTALL_PREFIX", None)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("AGENTM_INSTALL_PREFIX", "AGENTM_HOME", "MEMORY_ROOT", "MEMORY_VAULT_PATH")}
+        env.update(HOME=str(self.fake_home), USERPROFILE=str(self.fake_home))
+        if os.name == "nt":
+            env["AGENTM_HOME"] = str(_REPO)
         if with_vault:
             env["MEMORY_VAULT_PATH"] = str(self.vault)
-        else:
-            env.pop("MEMORY_ROOT", None)
-            env.pop("MEMORY_VAULT_PATH", None)
         env.update(over)
         return env
 
     def _transcript_path(self, sid: str, cwd: Path) -> Path:
         # The hook's FALLBACK path, used only when the payload carries no
         # `transcript_path`: $HOME/.claude/projects/<cwd-slug>/<sid>.jsonl,
-        # where the slug replaces both '/' and '.' with '-' and takes NO extra
-        # leading '-' (an absolute path's own leading '/' supplies it).
+        # where every character but a letter, a digit and '-' is a '-', and there
+        # is NO extra leading '-' (an absolute path's own leading '/' supplies it).
         #
         # This used to read `"-" + str(cwd).replace("/", "-")` under a comment
         # saying "mirror the hook's formula" — and mirroring is precisely why it
@@ -84,7 +84,7 @@ class TestMemoryReflectStopHook(unittest.TestCase):
         # test green. scripts/test_transcript_slug.py now pins the formula against
         # real directory names; this helper states the convention rather than
         # copying whatever the hook happens to do.
-        slug = str(cwd).replace("/", "-").replace(".", "-")
+        slug = re.sub(r"[^A-Za-z0-9-]", "-", str(cwd))
         return self.fake_home / ".claude" / "projects" / slug / f"{sid}.jsonl"
 
     def _place_transcript(self, sid: str, cwd: Path) -> Path:
@@ -101,10 +101,7 @@ class TestMemoryReflectStopHook(unittest.TestCase):
             if transcript_path is not None:
                 payload["transcript_path"] = transcript_path
             raw_payload = json.dumps(payload)
-        return subprocess.run(
-            ["bash", str(_HOOK)], input=raw_payload, env=env,
-            cwd=str(cwd), capture_output=True, text=True,
-        )
+        return go_hook.run("reflect-stop", raw_payload, env, cwd=cwd)
 
     def _traces(self) -> list:
         return sorted((self.vault / "memory" / "episodic").glob("*.md"))
@@ -237,12 +234,14 @@ class TestMemoryReflectStopHook(unittest.TestCase):
     def test_graceful_skip_when_resolver_unavailable(self) -> None:
         bare = self.root / "barehome"
         bare.mkdir()
-        env = self._env()
-        env["HOME"] = str(bare)
-        self._place_transcript("s4", self.proj)
-        r = self._run_hook(env, sid="s4")
+        env = self._env(HOME=str(bare), USERPROFILE=str(bare))
+        env.pop("AGENTM_HOME", None)
+        said = str(self._place_transcript("s4", self.proj))
+        r = self._run_hook(env, sid="s4", transcript_path=said)
+        self.assertEqual(r.stderr, "", "the transcript is there: only the engine is not")
         self.assertEqual(r.returncode, 0)
         self.assertEqual(r.stdout.strip(), "")
+        self.assertEqual(self._traces(), [])
 
 
 if __name__ == "__main__":

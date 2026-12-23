@@ -1,0 +1,8 @@
+{
+  "conversationId": "00000000-0000-0000-0000-000000000214",
+  "workspacePaths": [
+    "{{ROOT}}/proj"
+  ],
+  "transcriptPath": "{{ROOT}}/home/.gemini/antigravity/brain/00000000-0000-0000-0000-000000000214/t.jsonl",
+  "lastUserInput": "what is the protocol for widget alignment?"
+}

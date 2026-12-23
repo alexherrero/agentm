@@ -20,3 +20,7 @@
 *.yaml text eol=lf
 *.toml text eol=lf
 *.json text eol=lf
+
+# The hook goldens are bytes: one fixture note is CRLF on purpose, and an
+# output is compared as it was printed (scripts/capture_hook_goldens.py).
+scripts/fixtures/hook-goldens/** -text

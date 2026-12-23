@@ -1,0 +1,34 @@
+# MemoryVault — always-load entries
+
+The standing rules every session starts from. Whole where short; a digest or a pointer where the note is long. A pointer is a file to open when the task touches it.
+
+### user-preferences (kind: reference, tags: [preferences, always-load])
+
+# User preferences
+
+Short sentences. Say what a thing means before how it works.
+
+### security-and-secret-governance — digest
+
+**Where secrets live**
+This note names where a secret is kept. It never holds one.
+- The mail password is in the keychain
+- The deploy key is on the build box
+- A stray token [redacted] is redacted
+**Never print, quote, echo or reproduce a secret's value** — not in a note, a commit, a log line, a chat reply or a test. Name the key, the file or the keychain item instead.
+
+### Also always-loaded, not sent here
+
+- **long-00** — `{{ROOT}}/vault/standards/long-00.md` — Long rule 0. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-01** — `{{ROOT}}/vault/standards/long-01.md` — Long rule 1. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-02** — `{{ROOT}}/vault/standards/long-02.md` — Long rule 2. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-03** — `{{ROOT}}/vault/standards/long-03.md` — Long rule 3. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-04** — `{{ROOT}}/vault/standards/long-04.md` — Long rule 4. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-05** — `{{ROOT}}/vault/standards/long-05.md` — Long rule 5. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-06** — `{{ROOT}}/vault/standards/long-06.md` — Long rule 6. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-07** — `{{ROOT}}/vault/standards/long-07.md` — Long rule 7. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-08** — `{{ROOT}}/vault/standards/long-08.md` — Long rule 8. More words here. More words here. More words here. More words here. More words here. More words…
+- **long-09** — `{{ROOT}}/vault/standards/long-09.md` — Long rule 9. More words here. More words here. More words here. More words here. More words here. More words…
+- … and 6 more files in the same folder
+
+> [!NOTE] recall truncated: 16 always-load entries are not sent whole (long-00, long-01, long-02, long-03, long-04, long-05, long-06, long-07, long-08, long-09, long-10, long-11, long-12, long-13, security-and-secret-governance, storage-rules); open the file for the rest.

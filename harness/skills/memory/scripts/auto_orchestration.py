@@ -8,27 +8,28 @@ Two artifacts, one in the engine state and one in the vault:
       Machine state. { "last_fire": {<chain>: <iso8601>},
                        "last_shown": {<signal>: <value>} }
       - last_fire  → cooldown bookkeeping (one timestamp per chain).
-      - last_shown → the SessionStart "only when state shifted" guard:
-                     a snapshot of the pending-state signal counts last surfaced.
+      - last_shown → what the SessionStart briefing last showed, written and
+                     compared by `agentmd hook session-start`.
 
   <vault>/projects/agentm/desk/auto-orchestration-config.md
-      (the project root while a vault has not had task 176's move)
       Operator-editable markdown carrying thresholds / cooldowns / chain toggles
       inside a fenced ``` settings block. Optional: with no file the defaults
       apply. `seed-config` writes one with the defaults, and never over an
       existing file (operator edits win). Nothing writes it unasked (GH #1045).
 
-This module is imported by the SessionStart briefing generator (task 3) and
-the phase-integration dispatch (task 5); the idle chain and the nudges retired
+This module is imported by the phase-integration dispatch (task 5). The
+SessionStart briefing (task 3) is `agentmd hook session-start` since task 214; the idle chain and the nudges retired
 with skill discovery on 2026-12-12 (GH #840). It is stdlib-only (no pyyaml) so it can run from any hook environment.
 
 The functions are pure-ish (state is passed in / returned); only `save_state`,
 `seed_config`, and the `_resolve_vault_path` env read touch the outside world.
 
-**Single-writer invariant (V5-5 [LC-2]):** this module is the **sole writer** of
-``<vault>/_meta/auto-orchestration-state.json``.  Every caller (orchestration_phase,
-orchestration_briefing) routes its state write through
-``save_state()`` defined here; none of them write the state file directly.  The
+**Single-writer invariant (V5-5 [LC-2]):** this module is Python's **sole
+writer** of the engine state's ``auto-orchestration-state.json``.  Every caller
+(orchestration_phase) routes its state write through ``save_state()`` defined
+here; none of them write the state file directly.  The one other writer is
+`agentmd hook session-start`, which records the briefing it showed: it writes the
+same shape, whole-file and atomically, and keeps every key it does not know.  The
 V5-5 orchestration bridge (harness_memory.phase_dispatch) enforces this by
 delegating to orchestration_phase.py, which in turn calls ``ao.save_state()``.
 ``verify-v4.sh`` segment G asserts this invariant statically.
@@ -130,8 +131,7 @@ def load_state(vault: Path) -> dict:
 def save_state(vault: Path, state: dict) -> None:
     """Persist state atomically — the single-writer entry point ([LC-2]).
 
-    All callers (orchestration_phase, orchestration_briefing)
-    must route state writes through this function; never write the state file
+    All Python callers (orchestration_phase) must route state writes through this function; never write the state file
     directly.  The state file lives in the SHARED vault (``<vault>/_meta/``), so
     concurrent agents across the operator's repos can write it at the same time —
     a plain ``write_text`` could be read mid-write as torn/partial JSON (degrading
@@ -192,28 +192,6 @@ def record_fire(state: dict, chain: str, now: datetime) -> dict:
     return state
 
 
-# ── "only when state shifted" guard ─────────────────────────────────────────
-def state_shifted_since_last_shown(state: dict, signals: dict) -> bool:
-    """True iff the current pending-state `signals` differ from the snapshot we
-    last surfaced. Drives the SessionStart briefing's anti-fatigue gate: re-show
-    only when something actually changed (a count crossed, appeared, or cleared)."""
-    last = state.get("last_shown", {})
-    if not isinstance(last, dict):
-        return True
-    # Normalize keys present on either side; a missing key reads as 0.
-    keys = set(signals) | set(last)
-    for k in keys:
-        if signals.get(k, 0) != last.get(k, 0):
-            return True
-    return False
-
-
-def record_shown(state: dict, signals: dict) -> dict:
-    state["last_shown"] = dict(signals)
-    return state
-
-
-# ── config (operator-editable markdown) ─────────────────────────────────────
 def _coerce(key: str, raw: str) -> object:
     """Coerce a raw string value to the type of DEFAULT_CONFIG[key]."""
     default = DEFAULT_CONFIG.get(key)

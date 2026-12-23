@@ -2,7 +2,7 @@
 """A project's `recall_cwd_match:` keeps its notes to sessions in its folders.
 
 The other direction from `recall_excludes` (test_recall_exclusion.py), and the
-same doors: the real hook scripts with a real payload, `recall.py query`, deep
+same doors: the real hooks with a real payload over a real index, `recall.py query`, deep
 search, the in-process engine and the rule itself. Each door is checked from
 inside the folder, from outside it, and for an unmarked project, because a wall
 that also hid everyone else's notes would pass a test that only looked for the
@@ -25,7 +25,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 import test_recall_exclusion as base  # noqa: E402
-from test_recall_exclusion import _SCRIPTS, PROMPT, recall, recall_exclusion  # noqa: E402
+from test_recall_exclusion import _SCRIPTS, recall, recall_exclusion  # noqa: E402
 
 SECRET_NOTE = "projects/secret/research/zoning-floodplain-secret.md"
 SECRET_CARD = "agent/memory/semantic/zoning-floodplain-secret-card.md"
@@ -40,17 +40,12 @@ class _Secret(base._Hooks):
         self.write_secret(RULE.format(code=self.inside))
         self.write(SECRET_NOTE, f"---\nkind: reference\ntitle: t\n---\n{base.BODY} secret-folder\n")
         self.write(SECRET_CARD, f"---\nkind: reference\ntitle: t\nproject: secret\n---\n{base.BODY} secret-stamped\n")
-        base._fake_agentmd(self.bin, [
-            {"path": SECRET_NOTE, "score": 9.5},
-            {"path": SECRET_CARD, "score": 9.2, "project": "secret"},
-            {"path": base.PORT_NOTE, "score": 9.0},
-            {"path": base.KEPT_NOTE, "score": 5.0},
-        ])
 
     def write_secret(self, text):
         self.write("projects/secret/project.yaml", text)
 
 
+@base.needs_the_stand_in
 class TheRule(_Secret):
     def test_inside_the_folder_nothing_is_walled(self):
         for directory in (self.inside, self.inside / "web", Path(str(self.inside).upper())):
@@ -98,6 +93,7 @@ class TheRule(_Secret):
         self.assertEqual(self.exclusion(self.other), recall_exclusion.NONE)
 
 
+@base.needs_the_stand_in
 class WhatReviewFound(_Secret):
     """Each of these served the project's notes outside its folder until fixed."""
 
@@ -150,9 +146,9 @@ class ThePromptHook(_Secret):
     def test_the_payloads_folder_decides_not_the_process_folder(self):
         """Antigravity runs the hook from the workspace it puts in the payload;
         a host that runs it elsewhere must not lend it the process's folder."""
-        r = self.run_hook(base.PROMPT_HOOK, self.inside, {"prompt": PROMPT, "cwd": str(self.other)})
+        r = self.prompt(self.inside, says=self.other)
         self.assertNotIn("secret-folder", r.stdout)
-        r = self.run_hook(base.PROMPT_HOOK, self.other, {"prompt": PROMPT, "cwd": str(self.inside)})
+        r = self.prompt(self.other, says=self.inside)
         self.assertIn("secret-folder", r.stdout)
 
 
@@ -174,6 +170,7 @@ class TheSessionStartHook(_Secret):
         self.assertNotIn("pinned secret detail", r.stdout)
 
 
+@base.needs_the_stand_in
 class TheSearchASessionRuns(_Secret):
     def query(self, directory):
         return subprocess.run([sys.executable, str(_SCRIPTS / "recall.py"), "query",
@@ -189,6 +186,7 @@ class TheSearchASessionRuns(_Secret):
         self.assertIn("projects/port", outside.stdout)
 
 
+@base.needs_the_stand_in
 class DeepSearch(_Secret):
     def setUp(self):
         super().setUp()
@@ -207,6 +205,7 @@ class DeepSearch(_Secret):
         self.assertEqual(self.deep(self.other), ["archive/memory/semantic/kept-old.md"])
 
 
+@base.needs_the_stand_in
 class TheInProcessEngine(_Secret):
     def test_the_engine_and_its_daemon_fallback_hold_the_rule(self):
         outside = self.exclusion(self.other)

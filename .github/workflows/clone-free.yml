@@ -49,6 +49,11 @@ jobs:
             --targets "$(go env GOOS)/$(go env GOARCH)"
           cp src/scripts/clone_free_test.py src/install.sh "$RUNNER_TEMP/"
 
+      # An install, every hook on both hosts, a setting and an update, with a
+      # python3 that only logs and fails: one call fails the job (task 214).
+      - name: Nothing starts Python
+        run: bash src/scripts/verify-no-python.sh --strict
+
       # The test below has to notice a package that is short a file.
       - name: Build one more package, with a runtime file left out
         run: |
@@ -204,7 +209,7 @@ jobs:
 
       - name: A broken plugin fails
         run: |
-          for kind in hooks-json hook-script; do
+          for kind in hooks-json hook-program; do
             if python3 scripts/agy_install_test.py --dist "$RUNNER_TEMP/dist" --install-sh install.sh \
                 --agy "$RUNNER_TEMP/agy-bin/agy" --break "$kind"; then
               echo "the test passed with the plugin broken ($kind)" >&2

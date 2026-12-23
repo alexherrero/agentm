@@ -20,7 +20,8 @@ prints what judging them would cost. `--judge` spends the money, up to
    the folder it was typed in. A retrieval is an agentm tree (a release, or a
    checkout) and the `agentmd` it runs with, asked through its own recall hook
    as a measurement, so nothing is recorded and no note's clock moves. Each
-   searches its own copy of the index, taken once at the start: `agentmd`
+   searches its own copy of the index, taken once at the start and opened once
+   before anything is asked: `agentmd`
    deletes an index whose schema it does not know, and must never be able to do
    that to the live one.
 3. Where both returned the same notes there is nothing to judge: the pair is a
@@ -107,6 +108,13 @@ NOTE_CHARS = 4000
 CALL_COST_USD = 0.05
 
 RECALL_PY = pathlib.Path("harness", "skills", "memory", "scripts", "recall.py")
+# What a tree's install registers for the prompt. Since task 214 it is a command
+# of agentmd's own; before that it was a script that ran RECALL_PY.
+FRAGMENT = pathlib.Path("harness", "hooks", "memory-recall-prompt-submit", "settings-fragment-bash.json")
+HOOK = ["hook", "prompt-submit"]
+# The parts of the machine's config a search reads. The file also holds a mail
+# password, which has no business in a work folder.
+_CONFIG_KEYS = ("schema_version", "plugins.obsidian-vault.", "daemon.")
 # Any value makes recall a measurement; a value no canary card carries keeps the
 # canary's card walled off, as it is for a real session.
 MEASURE_VALUE = "paired-run"
@@ -175,7 +183,8 @@ class Arm:
     """One retrieval: an agentm tree, the `agentmd` it searches with, and its own
     copy of the index."""
 
-    def __init__(self, name: str, tree, *, agentmd=None, index, memory_root, work, runner=subprocess.run):
+    def __init__(self, name: str, tree, *, agentmd=None, index, memory_root, work, config=None,
+                 runner=subprocess.run):
         self.name = name
         self.tree = pathlib.Path(tree).expanduser().resolve()
         self.recall_py = self.tree / RECALL_PY
@@ -183,7 +192,9 @@ class Arm:
             source = self.recall_py.read_text(encoding="utf-8")
         except OSError:
             raise RunError(f"--{name}: {self.tree} is not an agentm tree (it has no {RECALL_PY.as_posix()})")
-        if "patient = canary_asking()" not in source:
+        fragment = self.tree / FRAGMENT
+        self.in_agentmd = fragment.is_file() and " ".join(["agentmd", *HOOK]) in fragment.read_text(encoding="utf-8")
+        if not self.in_agentmd and "patient = canary_asking()" not in source:
             raise RunError(f"--{name}: recall in {self.tree} is older than v10.25.0. It cannot be asked "
                            "without recording it, or given the time to answer, so it is not run")
         self.agentmd = pathlib.Path(agentmd or self.tree / "bin" / "agentmd").expanduser().resolve()
@@ -195,11 +206,17 @@ class Arm:
         self.memory_root = pathlib.Path(memory_root)
         self.work = pathlib.Path(work) / name
         self.runner = runner
-        # recall.py runs whatever `agentmd` is first on PATH, and passes no index.
         self.bin = self.work / "bin"
         self.bin.mkdir(parents=True)
         self.index = self.work / "index.db"
         copy_index(index, self.index)
+        if self.in_agentmd:
+            # The hook searches in its own process, so its index comes from its config.
+            kept = {k: v for k, v in (config or {}).items() if k.startswith(_CONFIG_KEYS)}
+            (self.work / ".agentm-config.json").write_text(
+                json.dumps({**kept, "daemon.index_path": str(self.index)}), encoding="utf-8")
+            return
+        # recall.py runs whatever `agentmd` is first on PATH, and passes no index.
         binary, copy = shlex.quote(str(self.agentmd)), shlex.quote(str(self.index))
         shim = self.bin / "agentmd"
         shim.write_text(f'#!/bin/sh\nif [ "$1" = search ]; then\n  shift\n'
@@ -217,7 +234,27 @@ class Arm:
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         env.pop("RECALL_TOKEN_BUDGET", None)
+        if self.in_agentmd:
+            env["AGENTM_INSTALL_PREFIX"] = str(self.work)
+            # A working copy named here may not read the live vault, which is
+            # what this run does on purpose. The hook then finds the installed
+            # release, and needs it only to be there.
+            env.pop("AGENTM_HOME", None)
         return env
+
+    def settle(self) -> None:
+        """Open the copy once, off the clock. A build newer than the one that
+        wrote it redoes part of it first, which takes seconds; a hook cut off
+        in the middle leaves that for the next one to start again."""
+        try:
+            p = self.runner([str(self.agentmd), "search", "-index", str(self.index), "-mode", "and", "index"],
+                            capture_output=True, text=True, encoding="utf-8", timeout=600,
+                            env=self.env(), cwd=str(self.work))
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise RunError(f"--{self.name}: {self.agentmd} did not open its copy of the index: {type(e).__name__}")
+        if p.returncode:
+            raise RunError(f"--{self.name}: {self.agentmd} could not open its copy of the index: "
+                           f"{(p.stderr or '').strip()[:300]}")
 
     def ask(self, prompt: dict) -> dict:
         """`{paths, answered_by, short}` for one prompt. `short` says why the
@@ -225,8 +262,10 @@ class Arm:
         # No session id: nothing is held back as already sent, on either side.
         payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "",
                               "cwd": prompt.get("cwd") or "", "prompt": prompt["text"]})
+        argv = ([str(self.agentmd), *HOOK] if self.in_agentmd
+                else [sys.executable, str(self.recall_py), "prompt-submit"])
         try:
-            p = self.runner([sys.executable, str(self.recall_py), "prompt-submit"], input=payload,
+            p = self.runner(argv, input=payload,
                             capture_output=True, text=True, encoding="utf-8", timeout=60,
                             env=self.env(), cwd=str(self.work))
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -245,7 +284,8 @@ def read_answer(out: str, err: str) -> dict:
         return {"paths": [], "answered_by": "nothing-to-search-for", "short": ""}
     daemon = _DAEMON.search(err)
     if not daemon:
-        return {"paths": [], "answered_by": "in-process", "short": "the memory daemon did not answer"}
+        return {"paths": [], "answered_by": "nothing" if "(engine: none" in err else "in-process",
+                "short": "the memory daemon did not answer"}
     paths = _POINTER.findall(out)
     if int(loaded.group(1)) and not paths:
         raise RunError("recall says it loaded notes and none could be read from its output: the "
@@ -537,7 +577,10 @@ def main(argv=None) -> int:
         with tempfile.TemporaryDirectory(prefix="agentm-paired-run-") as work:
             arms = {side: Arm(side, getattr(args, side), agentmd=getattr(args, f"{side}_agentmd"),
                               index=getattr(args, f"{side}_index") or harness_memory.index_path(),
-                              memory_root=memory_root, work=work) for side in ("old", "new")}
+                              memory_root=memory_root, work=work,
+                              config=harness_memory._install_config()) for side in ("old", "new")}
+            for arm in arms.values():
+                arm.settle()
             got = run(arms["old"], arms["new"], sample=args.sample, seed=args.seed, until=until,
                       judging=args.judge, cap=args.max_spend,
                       say=lambda line: print(line, file=sys.stderr, flush=True))

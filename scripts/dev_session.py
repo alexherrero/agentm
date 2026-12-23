@@ -217,12 +217,14 @@ def _is_tree(p: Path, marker: str) -> bool:
 
 def build_agentm_marketplace(agentm: Path, data: Path) -> Path:
     """The working copy's Claude plugin, built into a marketplace named
-    agentm-dev (the released one is `agentm`)."""
+    agentm-dev (the released one is `agentm`). Its hooks run the session's own
+    agentmd, which `agentmd_binary` builds: a working copy holds none."""
     out = data / "marketplaces" / AGENTM_DEV
     if out.exists():
         shutil.rmtree(out)
     r = subprocess.run([sys.executable, str(agentm / "scripts" / "build_claude_plugin.py"),
-                        "--version", DEV_VERSION, "--out", str(out)],
+                        "--version", DEV_VERSION, "--out", str(out),
+                        "--agentmd", (data / "bin" / _exe("agentmd")).as_posix()],
                        capture_output=True, text=True, timeout=300)
     if r.returncode != 0:
         raise DevSessionError(f"building the dev agentm plugin failed: {r.stderr.strip()}")
@@ -439,6 +441,7 @@ def _switch_plugins(folder: Path, data: Path, state: dict, agentm: Optional[Path
             claude(folder, "disable", rel, "--scope", "local", "--json")
 
     if agentm is not None:
+        agentmd_binary(data, state)
         add_market(build_agentm_marketplace(agentm, data), AGENTM_DEV)
         swap("agentm", AGENTM_DEV, "agentm")
     if crickets is not None:
@@ -550,7 +553,9 @@ def agentmd_binary(data: Path, state: dict) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     prebuilt = os.environ.get("AGENTM_DEV_AGENTMD", "").strip()
     if prebuilt:
-        shutil.copy2(prebuilt, target)
+        new = target.with_name(target.name + ".new")
+        shutil.copy2(prebuilt, new)
+        os.replace(new, target)  # never written over: the session's daemon may be running it
         return target
     if not state.get("agentm"):
         found = shutil.which("agentmd")
@@ -815,7 +820,8 @@ def agy_install(data: Path, home: Optional[Path] = None) -> dict:
         prefix = build_agentm_marketplace(agentm, data) / "agentm"
         out = data / "agy-build" / "agentm"
         r = subprocess.run([sys.executable, str(agentm / "scripts" / "emit_agy_hooks.py"), "--prefix", str(prefix),
-                            "--out", str(out), "--version", DEV_VERSION], capture_output=True, text=True, timeout=300)
+                            "--out", str(out), "--version", DEV_VERSION,
+                            "--agentmd", str(data / "bin" / _exe("agentmd"))], capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
             raise DevSessionError(f"building the dev Antigravity plugin failed: {r.stderr.strip()}")
         agy_run("plugin", "install", str(out))

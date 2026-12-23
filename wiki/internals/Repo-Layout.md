@@ -53,7 +53,7 @@ agentm/
 ├── assets/                     # brand/logo assets
 ├── templates/                 # what install.sh drops into a target project
 │   ├── PLAN.md, features.json, progress.md, init.sh, verify.{sh,ps1}
-│   ├── hooks/                 # hook scripts + settings-fragment JSON (bash + pwsh)
+│   ├── hooks/                 # one page and two settings fragments per hook (each runs `agentmd hook <name>`), and lib/, the engine lookup
 │   ├── scripts/               # cross-review.{sh,ps1}, telemetry.sh, etc.
 │   └── wiki/                  # the wiki scaffold installed into target projects
 ├── scripts/                   # test infra — NEVER propagated by install.sh

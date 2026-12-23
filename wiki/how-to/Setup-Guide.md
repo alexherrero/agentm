@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > **Goal:** Install AgentM, choose where your vault lives, add options, and keep it all up to date.
-> **Prereqs:** macOS or Linux, Python 3, and Claude Code or Antigravity. Windows is [experimental](Compatibility) and has no one-command install yet.
+> **Prereqs:** macOS or Linux, and Claude Code or Antigravity. Windows is [experimental](Compatibility) and has no one-command install yet.
 
 One command installs M with its default settings. Each section stands alone, so skip to the one you need.
 
@@ -14,7 +14,7 @@ One command installs M with its default settings. Each section stands alone, so 
    curl -fsSL https://raw.githubusercontent.com/alexherrero/agentm/main/install.sh | bash -s -- --release
    ```
 
-   The installer first checks that Python 3, `curl` and a harness are on the machine. If anything is missing, it names every missing piece and changes nothing. Then it:
+   The installer first checks that a harness is on the machine, with `curl`, `tar` and a program that checks checksums, which macOS and Linux come with. If anything is missing, it names every missing piece and changes nothing. Then it:
 
    - downloads the latest release and checks it against its checksum;
    - adds the AgentM plugin to Claude Code and to Antigravity, whichever you have;
@@ -55,11 +55,11 @@ mv ~/agentm-memory ~/Documents/agentm
 ```
 
 ```bash
-python3 ~/.local/share/agentm/current/scripts/agentm_config.py --vault-path ~/Documents/agentm
+agentmd config --vault-path ~/Documents/agentm
 ```
 
 ```bash
-python3 ~/.local/share/agentm/current/scripts/agentm_config.py --unset storage.backend
+agentmd config --unset storage.backend
 ```
 
 The last command leaves the storage setting the way the installer had it. Restart with `launchctl kickstart -k "gui/$(id -u)/com.agentm.daemon"` on macOS, or `systemctl --user restart agentmd` on Linux.
@@ -113,7 +113,7 @@ Dreaming is the work M does while you are away. It goes through finished session
 If you would sooner keep those records inside each repository, say so once:
 
 ```bash
-python3 ~/.local/share/agentm/current/scripts/agentm_config.py --state-mode local
+agentmd config --set state_mode=local
 ```
 
 After that, the records go in a `.harness/` folder inside each repository, not in the vault.

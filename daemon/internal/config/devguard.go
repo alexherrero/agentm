@@ -107,7 +107,7 @@ func RefuseLive(c *Config) error {
 	if !ok {
 		return nil
 	}
-	if live.VaultPath != "" && c.VaultPath != "" && overlaps(realAbs(c.VaultPath), live.VaultPath) {
+	if live.holds(c.VaultPath) {
 		return &LiveDataError{"vault", c.VaultPath, dev}
 	}
 	if c.IndexPath != "" && sameFile(realAbs(c.IndexPath), live.IndexPath) {
@@ -117,6 +117,20 @@ func RefuseLive(c *Config) error {
 		return &LiveDataError{"daemon port", fmt.Sprint(c.Port), dev}
 	}
 	return nil
+}
+
+// LiveVault is true in a dev session when path is the live install's vault, a
+// folder in it, or one that holds it.
+func LiveVault(path string) bool {
+	if DevHome() == "" {
+		return false
+	}
+	live, ok := LiveInstall()
+	return ok && live.holds(path)
+}
+
+func (l Live) holds(path string) bool {
+	return l.VaultPath != "" && path != "" && overlaps(realAbs(path), l.VaultPath)
 }
 
 // overlaps is true when either path holds the other: a memory root inside the

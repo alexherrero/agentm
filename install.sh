@@ -48,13 +48,14 @@
 #
 #   --release [X]  Install the released package instead (the latest, or X), with
 #              no clone involved: download it, check it against its checksum, and
-#              hand it to the agentm-update inside it. Works piped, on a machine
+#              hand it to the updater inside it. Works piped, on a machine
 #              with nothing: curl -fsSL <this file> | bash -s -- --release
 #              It also sets up the memory daemon as a login service, waits for
 #              it, and connects the memory tools to Claude Code and Antigravity.
-#              Before it fetches anything it checks for python3 (3.8+), curl
-#              and an agent (`claude`, or `agy` with ~/.gemini), and names all
-#              that is missing; AGENTM_NO_HOST=1 installs with no agent.
+#              It needs no Python. Before it fetches anything it checks for
+#              curl, tar (and gzip, where tar runs it), a SHA-256 program and an
+#              agent (`claude`, or `agy` with ~/.gemini), and names all that is
+#              missing; AGENTM_NO_HOST=1 installs with no agent.
 #              ~/.local/bin/agentm-update --uninstall [--purge] removes it.
 #     --memory-folder DIR  (after --release) where the memory is kept, when
 #              nothing has set it yet; ~/agentm-memory by default. An existing
@@ -68,17 +69,21 @@ set -euo pipefail
 # ── --release: no clone, no source tree ─────────────────────────────────────
 # Before anything below reads this file's own directory: piped, it has none.
 # What the install needs, all of it checked before anything is fetched, and every
-# missing piece named at once. PyYAML is not one: nothing the install or the
-# session hooks run imports it, and the background jobs check for it themselves.
+# missing piece named at once. Python is not one: nothing the install runs needs
+# it, and the background jobs check for it themselves.
 _agentm_prerequisites() {
-  local missing=() py host=""
-  if ! command -v python3 >/dev/null 2>&1; then
-    missing+=("python3, 3.8 or newer: the installer and the session hooks run on it")
-  elif ! py="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2]); sys.exit(sys.version_info < (3, 8))' 2>/dev/null)"; then
-    if [[ -n "$py" ]]; then missing+=("python3 3.8 or newer: this one is $py")
-    else missing+=("a python3 that runs: the one on PATH does not (on a new Mac, xcode-select --install sets it up)"); fi
-  fi
+  local missing=() host=""
   command -v curl >/dev/null 2>&1 || missing+=("curl, to download the release")
+  if ! command -v tar >/dev/null 2>&1; then
+    missing+=("tar, to unpack it")
+  elif ! command -v gzip >/dev/null 2>&1; then
+    # GNU tar runs gzip to open a .tar.gz. The tar on a Mac opens one itself.
+    case "$(tar --version 2>/dev/null)" in
+      *"GNU tar"*) missing+=("gzip, which this tar runs to unpack it") ;;
+    esac
+  fi
+  command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1 \
+    || missing+=("shasum or sha256sum, to check it against its checksum")
   if [[ -z "${AGENTM_NO_HOST:-}" ]] && ! command -v claude >/dev/null 2>&1 \
       && ! { command -v agy >/dev/null 2>&1 && [[ -d "$HOME/.gemini" ]]; }; then
     if command -v agy >/dev/null 2>&1; then
@@ -110,17 +115,19 @@ _agentm_latest_version() {
   [[ "$proto" == '=http' || "$api" == https://* ]] || { echo "Error: $api is not an https address" >&2; return 1; }
   answer="$(curl -fsSL --proto "$proto" --proto-redir "$proto" "$api" 2>/dev/null)" \
     || { echo "Could not ask $api for the latest release; using the latest download link." >&2; return 0; }
-  printf '%s' "$answer" | python3 -c '
-import json, re, sys
-try:
-    tag = str(json.load(sys.stdin).get("tag_name") or "")
-except Exception:
-    tag = ""
-v = tag[1:] if tag.startswith("v") else tag
-if re.fullmatch(r"\d+\.\d+\.\d+", v):
-    print(v)
-else:
-    print(f"{sys.argv[1]} names no release version; using the latest download link.", file=sys.stderr)' "$api"
+  # A quote inside a JSON string is escaped, so release notes cannot name one.
+  local tag='"tag_name"[[:space:]]*:[[:space:]]*"v?([0-9]+\.[0-9]+\.[0-9]+)"'
+  if [[ "$answer" =~ $tag ]]; then echo "${BASH_REMATCH[1]}"
+  else echo "$api names no release version; using the latest download link." >&2; fi
+}
+
+# Whether DIR/FILE is what the one line for FILE in DIR/SHA256SUMS.txt says.
+_agentm_checked() {
+  local want got sha=(sha256sum)
+  if command -v shasum >/dev/null 2>&1; then sha=(shasum -a 256); fi
+  want="$(awk -v f="$2" 'NF == 2 && $2 == f { print $1 }' "$1/SHA256SUMS.txt")"
+  got="$("${sha[@]}" <"$1/$2")"
+  [[ -n "$want" && "$want" == "${got%% *}" ]] || { echo "Error: $2 does not match its checksum" >&2; return 1; }
 }
 
 _agentm_release_install() {
@@ -140,7 +147,7 @@ _agentm_release_install() {
   if [[ -n "$version" ]]; then base="$base/download/v$version"; else base="$base/latest/download"; fi
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/agentm-release.XXXXXX")"
   # shellcheck disable=SC2064  # the path, now
-  trap "rm -rf '$tmp'" EXIT
+  trap "rm -rf $(printf %q "$tmp")" EXIT
   curl -fsSL --proto "$proto" --proto-redir "$proto" -o "$tmp/SHA256SUMS.txt" "$base/SHA256SUMS.txt" \
     || { echo "Error: no release package at $base" >&2; return 1; }
   pkg="$(sed -nE 's/^[0-9a-f]{64}  (agentm-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz)$/\1/p' "$tmp/SHA256SUMS.txt")"
@@ -151,17 +158,22 @@ _agentm_release_install() {
     curl -fsSL --proto "$proto" --proto-redir "$proto" -o "$tmp/$f" "$base/$f" || { echo "Error: could not download $f" >&2; return 1; }
   done
   # Checked before a line of it runs. agentm-update checks both files again.
-  python3 - "$tmp" "$pkg" <<'PY' || return 1
-import hashlib, pathlib, sys, tarfile
-tmp, pkg = pathlib.Path(sys.argv[1]), sys.argv[2]
-want = [l.split()[0] for l in (tmp / "SHA256SUMS.txt").read_text().splitlines() if l.split()[1:] == [pkg]]
-if want != [hashlib.sha256((tmp / pkg).read_bytes()).hexdigest()]:
-    sys.exit(f"Error: {pkg} does not match its checksum")
-top = pkg[:-len(".tar.gz")]
-with tarfile.open(tmp / pkg) as tar:
-    (tmp / "agentm_update.py").write_bytes(tar.extractfile(f"{top}/scripts/agentm_update.py").read())
-PY
-  python3 "$tmp/agentm_update.py" --from "$tmp/$pkg" "$@"
+  for f in "$pkg" "$daemon"; do _agentm_checked "$tmp" "$f" || return 1; done
+  # One member of each archive, into a file this names: no path in it is used. A
+  # member that is a link comes out as nothing, with no error.
+  local old="$tmp/agentm_update.py"
+  if tar -xzOf "$tmp/$pkg" "${pkg%.tar.gz}/scripts/agentm_update.py" >"$old" 2>/dev/null && [[ -s "$old" ]]; then
+    # A release from before the updater was part of agentmd.
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null || {
+      echo "Error: ${pkg%.tar.gz} is from before the installer stopped using Python. It needs a python3 that runs, 3.8 or newer; the latest release needs none. Nothing was changed." >&2
+      return 1
+    }
+    python3 "$old" --from "$tmp/$pkg" "$@"
+    return
+  fi
+  tar -xzOf "$tmp/$daemon" "${daemon%.tar.gz}/agentmd" >"$tmp/agentmd" && [[ -s "$tmp/agentmd" ]] || { echo "Error: $daemon holds no agentmd" >&2; return 1; }
+  chmod +x "$tmp/agentmd"
+  "$tmp/agentmd" update --from "$tmp/$pkg" "$@"
 }
 
 if [[ "${1:-}" == "--release" ]]; then
@@ -438,7 +450,8 @@ _agentm_vault_first_run_prompt() {
 # (agentm harness/hooks/, landed under <prefix>/hooks/),
 # merges each bash fragment, and ABSOLUTIZES the command to the user-scope dir
 # layout `bash <prefix>/hooks/<name>/<name>.sh` (source fragments stay
-# project-relative on disk; we rewrite per scope — locked DC-1). Writes a JSON
+# project-relative on disk; we rewrite per scope — locked DC-1), or, for a
+# fragment that runs `agentmd hook <name>`, to <prefix>/bin/agentmd. Writes a JSON
 # array of {path, sha256} fragment records to $2 for the install-state
 # `fragments` field (install-time metadata). Idempotent: re-running
 # merges nothing new (dedup by absolutized command) + recomputes identical records.
@@ -457,11 +470,13 @@ _agentm_merge_user_hook_fragments() {
         name="$(basename "$hookdir")"
         frag="${hookdir}settings-fragment-bash.json"
         script="${hookdir}${name}.sh"
-        # Only register hooks that ship a bash fragment AND a runnable script
-        # (follows symlinks under source mode).
-        [[ -f "$frag" && -f "$script" ]] || continue
+        # Only register hooks that ship a bash fragment AND something to run:
+        # a script (follows symlinks under source mode), or agentmd.
+        [[ -f "$frag" ]] || continue
+        [[ -f "$script" ]] || grep -q '"agentmd hook ' "$frag" || continue
         if python3 "$HARNESS_ROOT/scripts/merge-settings-fragment.py" \
-                "$prefix/settings.json" "$frag" --command "bash $script" >/dev/null 2>&1; then
+                "$prefix/settings.json" "$frag" --command "bash $script" \
+                --agentmd "$prefix/bin/agentmd" >/dev/null 2>&1; then
             merged=$((merged + 1))
             sha="$(python3 -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$frag" 2>/dev/null || echo "")"
             printf '%s\t%s\n' "$frag" "$sha" >> "$out.records"
@@ -489,6 +504,31 @@ with open(sys.argv[2], 'w', encoding='utf-8') as fh:
     echo "    hooks: merged $merged settings fragment(s) into $prefix/settings.json"
 }
 
+# ── agentmd, which session hooks run from (task 214) ────────────────────────
+# Built from daemon/ into <prefix>/bin, beside the hooks that call it. The new
+# file must answer `version` before it replaces the old. The hooks' scripts are
+# gone, so without it they would be registered to nothing: that stops the
+# install, before anything in the prefix has changed.
+_agentm_place_agentmd() {
+    local dest="$1/bin/agentmd" new flags
+    new="$dest.new-$$"
+    if ! command -v go >/dev/null 2>&1; then
+        echo "Error: this install builds agentmd, which runs the session hooks, and Go is not on PATH." >&2
+        echo "       Install Go, or install the released package, which carries it: install.sh --release" >&2
+        return 1
+    fi
+    mkdir -p "$1/bin"
+    flags="$(bash "$HARNESS_ROOT/scripts/daemon-ldflags.sh" "$HARNESS_ROOT" 2>/dev/null || true)"
+    if (cd "$HARNESS_ROOT/daemon" && CGO_ENABLED=0 go build -ldflags "$flags" -o "$new" ./cmd/agentmd) \
+            && [[ "$("$new" version 2>/dev/null)" == agentmd* ]] && mv -f "$new" "$dest"; then
+        echo "    agentmd: $dest"
+        return 0
+    fi
+    rm -f "$new"
+    echo "Error: agentmd did not build from $HARNESS_ROOT/daemon; the session hooks run from it" >&2
+    return 1
+}
+
 # ── install dispatch ────────────────────────────────────────────────────────
 # Install customizations into $AGENTM_INSTALL_PREFIX (default ~/.claude/) via
 # the copy primitive. Nothing per-project is created: state lives in the vault (V4 #26), and the
@@ -504,6 +544,8 @@ if ! command -v python3 >/dev/null 2>&1; then
   echo "Error: agentm requires python3 on PATH" >&2
   exit 1
 fi
+
+_agentm_place_agentmd "$USER_INSTALL_PREFIX" || exit 1
 
 # Copy customizations from this tree into the prefix. There is no source mode
 # any more (task 211): an install never links a clone.
@@ -527,7 +569,8 @@ elif [[ -f "$old_agent" ]] && grep -q "name: adapt-evaluator" "$old_agent" && gr
   rm -f "$old_agent"
 fi
 # A hook that retired is no longer copied, but an earlier run's copy would be
-# registered again below, and its settings.json entry would keep firing.
+# registered again below, and its settings.json entry would keep firing. The
+# same goes for the old script of a hook that agentmd runs now.
 python3 "$HARNESS_ROOT/scripts/retire_hooks.py" "$USER_INSTALL_PREFIX" || true
 # adapters/claude-code already nests commands/, skills/, agents/ as its own
 # immediate children, so it copies straight into the prefix.
@@ -555,6 +598,7 @@ python3 "$HARNESS_ROOT/lib/install/python/install_state.py" persist \
   "$USER_INSTALL_PREFIX" \
   --harness-version "$HARNESS_VERSION" \
   --fragments-file "$_AGENTM_FRAG_RECORDS" \
+  --agentmd "$USER_INSTALL_PREFIX/bin/agentmd" \
   "${PERSIST_STATE_MODE_ARGS[@]+"${PERSIST_STATE_MODE_ARGS[@]}"}" > /dev/null
 rm -f "$_AGENTM_FRAG_RECORDS"
 
@@ -621,17 +665,17 @@ fi
 # Two modes, one code path.
 #
 #   install  — --daemon was passed. The operator is asking for the launchd agent,
-#              so a missing toolchain or a failed build is a hard error.
+#              so a failed build is a hard error.
 #   refresh  — the agent already exists, and this is any ordinary install or
 #              --update run. The binary is compiled from daemon/, so refreshing
 #              the harness without rebuilding it leaves stale code resident with
 #              nothing saying so. This is the case that makes a reinstall mean
 #              what people assume it means.
 #
-# Refresh is deliberately non-fatal. A project install must not fail because Go
-# was uninstalled, and a broken build must never take down a daemon that is
-# currently working — so the build goes to a sibling path and only replaces the
-# live binary once it has succeeded.
+# Refresh is deliberately non-fatal: the hooks are in by now, and a broken build
+# must never take down a daemon that is currently working — so the build goes to
+# a sibling path and only replaces the live binary once it has succeeded. Go is
+# known to be here: an install without it stopped at _agentm_place_agentmd.
 
 DAEMON_LABEL="com.agentm.daemon"
 DAEMON_PLIST="$HOME/Library/LaunchAgents/$DAEMON_LABEL.plist"
@@ -660,8 +704,7 @@ if [[ "$DAEMON_MODE" != "none" ]]; then
   #
   # The lines after the message say what the operator is left with, and they
   # are arguments rather than a fixed sentence because the two classes of
-  # failure leave opposite states behind. A missing toolchain or a failed build
-  # happens before the reload, so the old daemon is untouched and still
+  # failure leave opposite states behind. A failed build happens before the reload, so the old daemon is untouched and still
   # serving. A reload failure happens after the bootout, so there is no daemon
   # at all. One constant claiming "it keeps running whatever binary it already
   # has" covered both, and was false in exactly the case that mattered: the
@@ -712,11 +755,6 @@ if [[ "$DAEMON_MODE" != "none" ]]; then
   if [[ ! -d "$DAEMON_SRC" ]]; then
     daemon_fail "no daemon/ directory at $DAEMON_SRC" "$DAEMON_STILL_RESIDENT"
   fi
-fi
-
-if [[ "$DAEMON_MODE" != "none" ]] && ! command -v go >/dev/null 2>&1; then
-  daemon_fail "Go is not installed, and the daemon is built from source rather than vendored (fix: brew install go)" \
-    "$DAEMON_STILL_RESIDENT"
 fi
 
 if [[ "$DAEMON_MODE" != "none" ]]; then
@@ -1087,8 +1125,8 @@ fi
 # Antigravity recall hooks — the session-start brief and the per-message recall
 # Claude Code gets from agentm's hooks, as a small `agy` plugin named agentm. The
 # plugin is generated from the hooks installed above (the ones whose hook.md lists
-# `antigravity` under supported_hosts) and its handlers run those same scripts
-# through the vendored crickets adapter, so there is one copy of each hook and
+# `antigravity` under supported_hosts) and its handlers run agentmd, or those same
+# scripts through the vendored crickets adapter, so there is one copy of each hook and
 # nothing here depends on crickets being installed. See scripts/emit_agy_hooks.py.
 #
 # Gated like the MCP step, minus the daemon: ~/.gemini/ exists and `agy` is on

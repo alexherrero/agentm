@@ -124,7 +124,7 @@ NOTE_CHARS = 1100
 # the score left the rest of the header — "daemon-hybrid, space: desk)" — as the
 # first line of every note body.
 _NOTE_HEAD = re.compile(
-    r"^### (\S+) \(kind: ([^,]+), score=([^ )]+)([^)\n]*)\)[ \t]*\n?", re.M)
+    r"^### (\S+) \((?:kind: ([^,]+), )?score=([^ )]+)([^)\n]*)\)[ \t]*\n?", re.M)
 _SPACE = re.compile(r"space:\s*([A-Za-z0-9_-]+)")
 _TAGS = re.compile(r"tags:\s*\[([^\]]*)\]")
 
@@ -189,9 +189,9 @@ def note_title(body: str) -> str:
 def note_type(slug: str, kind: str, body: str, tags: list = None) -> str:
     """What kind of thing this note is, from its slug, kind and shape.
 
-    Ordered most specific first. The declared `kind` is right when it is not
-    "unknown", which it is for about three quarters of retrieved notes — the
-    slug conventions carry the rest.
+    Ordered most specific first. The declared `kind` is right when there is
+    one. Until 2026-12-23 three quarters of retrieved notes said "unknown", so
+    the slug conventions carry those.
     """
     slug = slug or ""
     body = body or ""

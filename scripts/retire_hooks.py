@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""retire_hooks.py — take a retired hook out of an install prefix.
+"""retire_hooks.py — take a retired hook, or one's old script, out of an install prefix.
 
     retire_hooks.py <prefix>
 
@@ -14,6 +14,11 @@ This takes both out, for the hooks named in RETIRED_HOOKS:
     operator's with the same name stays.
   - every <prefix>/settings.json hook entry whose command runs
     hooks/<name>.sh, hooks/<name>.ps1 or hooks/<name>/<name>.{sh,ps1}.
+
+A hook that moved into `agentmd` (its fragment runs `agentmd hook <name>`) keeps
+its folder and loses the same two things of its script's: <name>.sh and <name>.ps1,
+and the settings.json entries that run them. The installer adds the new entry, so
+the hook is registered once.
 
 agentm-update does the same for a package install (its own copy of the list,
 since it is one standard-library file). Standard library only; never fails an
@@ -76,9 +81,31 @@ def ours(path: Path, name: str) -> bool:
         return False
 
 
+def moved_hooks(prefix: Path) -> tuple:
+    """The installed hooks that `agentmd` runs, by their folders' names."""
+    names = []
+    for d in sorted(prefix.glob("hooks/*/")):
+        try:
+            events = json.loads((d / "settings-fragment-bash.json").read_text(encoding="utf-8"))["hooks"]
+            commands = [h["command"] for groups in events.values() for g in groups for h in g["hooks"]]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if ours(d, d.name) and commands and all(str(c).startswith("agentmd hook ") for c in commands):
+            names.append(d.name)
+    return tuple(names)
+
+
 def retire(prefix: Path) -> list:
     """Remove the retired hooks from prefix; what was done, one line each."""
     done = []
+    moved = moved_hooks(prefix)
+    for name in moved:
+        if (prefix / "hooks" / name).is_symlink():
+            continue  # a link's files are the tree's, not this install's
+        for script in (prefix / "hooks" / name / f"{name}{ext}" for ext in (".sh", ".ps1")):
+            if script.is_file():
+                script.unlink()
+                done.append(f"removed {script.name}; agentmd runs this hook now")
     for name in RETIRED_HOOKS:
         p = prefix / "hooks" / name
         if os.path.lexists(p) and ours(p, name):
@@ -90,7 +117,7 @@ def retire(prefix: Path) -> list:
     settings = prefix / "settings.json"
     if settings.is_file():
         data = json.loads(settings.read_text(encoding="utf-8"))
-        new, gone = without_retired(data)
+        new, gone = without_retired(data, RETIRED_HOOKS + moved)
         if gone:
             # A settings.json that is a link (a dotfiles repo's) keeps being one.
             Path(os.path.realpath(settings)).write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")

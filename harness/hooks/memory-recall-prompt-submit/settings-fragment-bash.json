@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/memory-recall-prompt-submit.sh",
+            "command": "agentmd hook prompt-submit",
             "timeout": 5
           }
         ]

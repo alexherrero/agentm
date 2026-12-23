@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -255,12 +256,21 @@ class SessionRoundTrip(_Home):
         self.assertNotIn(dev_session.EXCLUDE_LINE, exclude.read_text(encoding="utf-8"))
 
     def test_with_agentm_the_session_names_the_working_copy(self) -> None:
+        _use_prebuilt_agentmd(self)
         self.on(agentm=_SCRIPTS.parent)
         s = self.settings()
         self.assertEqual(Path(s["env"]["AGENTM_HOME"]), _SCRIPTS.parent.resolve())
         self.assertIs(s["enabledPlugins"]["agentm@agentm-dev"], True)
         built = self.data / "marketplaces" / "agentm-dev" / ".claude-plugin" / "marketplace.json"
         self.assertEqual(json.loads(built.read_text())["name"], "agentm-dev")
+        # A working copy has no bin/agentmd, so the hooks run the session's own.
+        hooks = json.loads((built.parent.parent / "agentm" / "hooks" / "hooks.json").read_text())["hooks"]
+        runs = [h["command"] for gs in hooks.values() for g in gs for h in g["hooks"] if "agentmd" in h["command"]]
+        own = self.data / "bin" / ("agentmd.exe" if os.name == "nt" else "agentmd")
+        self.assertTrue(runs)
+        for c in runs:
+            self.assertEqual(shlex.split(c)[:2], [own.as_posix(), "hook"])
+        self.assertTrue(own.is_file())
         dev_session.off(self.folder)
         self.assertFalse((self.folder / ".claude").exists())
 
@@ -283,12 +293,20 @@ def _prebuilt_agentmd() -> str:
 _BUILT = None
 
 
+def _use_prebuilt_agentmd(case: unittest.TestCase) -> None:
+    """A session with an agentm working copy builds its agentmd; hand it one."""
+    if not _prebuilt_agentmd():
+        case.skipTest("no agentmd: set $AGENTMD or install Go")
+    os.environ["AGENTM_DEV_AGENTMD"] = _prebuilt_agentmd()
+
+
 class _Session(_Home):
     """A dev session turned on (stand-in CLI) in a scratch folder, with the
     agentm working copy this suite sits in."""
 
     def setUp(self) -> None:
         super().setUp()
+        _use_prebuilt_agentmd(self)
         os.environ["AGENTM_DEV_CLAUDE"] = str(FAKE_CLAUDE)
         self.folder = self.root / "worktree"
         self.folder.mkdir()
@@ -307,9 +325,6 @@ class _Session(_Home):
 @unittest.skipUnless(_GIT and os.name != "nt", "needs git and a POSIX shell")
 class DevDaemon(_Session):
     def setUp(self) -> None:
-        if not _prebuilt_agentmd():
-            self.skipTest("no agentmd: set $AGENTMD or install Go")
-        os.environ["AGENTM_DEV_AGENTMD"] = _prebuilt_agentmd()
         super().setUp()
         # Another daemon, standing in for the live one, which stopping this
         # session's must leave alone. Counting the machine's agentmd processes

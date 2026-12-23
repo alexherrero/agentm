@@ -2448,9 +2448,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     # list-plans (V5-5 task 3): enumerate active plan files + active-plan binding
-    # for a project root — used by the harness-context-session-start hook so plan
-    # discovery routes through state_dir (V5-6 compat) instead of inline shell
-    # path construction.
+    # for a project root. The session hooks read the same state in Go
+    # (daemon/internal/planstate); test_plan_state_differential.py holds the two
+    # to one answer.
     p_lp = sub.add_parser(
         "list-plans",
         help="list active plan files (each task not yet done or dropped, or a "
@@ -2695,9 +2695,7 @@ def _main(argv: Optional[list[str]] = None) -> int:
 
     if args.cmd == "list-plans":
         # V5-5 task 3: enumerate active plan files for the project root and
-        # emit the active-plan binding when present. Used by the
-        # harness-context-session-start hook so plan discovery routes through
-        # state_dir (V5-6 compat). Output format (one per line):
+        # emit the active-plan binding when present. Output format (one per line):
         #   <absolute-path-to-tasks/<name>/plan.md> (a project's tasks, sorted;
         #                                         a task whose tracker is done or dropped is left out)
         #   <absolute-path-to-PLAN.md>           (repo-local singleton, first if present)

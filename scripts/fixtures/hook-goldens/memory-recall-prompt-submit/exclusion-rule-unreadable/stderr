@@ -1,0 +1,1 @@
+[memory-recall-prompt-submit] recall exclusions could not be read (project 'demo': `recall_excludes` is not a list of project slugs): no recall run

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for scripts/health/session_brief.py — the visible session-start
-observability line (`wiki/designs/agentm-autonomy.md` Delivery → Session-start
-line; the 2026-07-17 visibility/wiring fix)."""
+"""Tests for scripts/health/session_brief.py — the line about the night that the
+notification sends (`wiki/designs/agentm-autonomy.md` Delivery). When a session
+repeats it, and when it keeps quiet, is the hook's to decide and is tested with
+it, in daemon/internal/planhook/morning_test.go."""
 from __future__ import annotations
 
 import json
@@ -300,81 +301,8 @@ class BuildBriefTests(unittest.TestCase):
         self.assertIn("⚠", self._brief(deadman_days=1)["line"])  # threshold 1 → deadman
 
 
-class AntiFatigueTests(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.state = Path(self._tmp.name) / "state.json"
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def test_first_show_when_no_state(self):
-        self.assertTrue(sb.should_show({}, "sig-a", _NOW, 4.0))
-
-    def test_same_signature_within_cooldown_suppressed(self):
-        state = {"signature": "sig-a", "shown_ts": _NOW.isoformat()}
-        later = datetime(2026, 7, 17, 20, 0, 0, tzinfo=timezone.utc)  # +2h < 4h
-        self.assertFalse(sb.should_show(state, "sig-a", later, 4.0))
-
-    def test_changed_signature_always_shows(self):
-        state = {"signature": "sig-a", "shown_ts": _NOW.isoformat()}
-        later = datetime(2026, 7, 17, 18, 30, 0, tzinfo=timezone.utc)
-        self.assertTrue(sb.should_show(state, "sig-b", later, 4.0))
-
-    def test_same_signature_after_cooldown_shows(self):
-        state = {"signature": "sig-a", "shown_ts": _NOW.isoformat()}
-        later = datetime(2026, 7, 17, 23, 0, 0, tzinfo=timezone.utc)  # +5h > 4h
-        self.assertTrue(sb.should_show(state, "sig-a", later, 4.0))
-
-    def test_record_and_reload_round_trip(self):
-        sb.record_shown(self.state, "sig-x", _NOW)
-        st = sb.load_state(self.state)
-        self.assertEqual(st["signature"], "sig-x")
-
-
-class EmitEndToEndTests(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name)
-        self.vault = self.tmp / "vault"
-        self.vault.mkdir()
-        self.park = self.tmp / "park"
-        self.hist = self.tmp / "digest-history.jsonl"
-        self.state = self.tmp / "state.json"
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def _emit(self, now, **kw):
-        return sb.emit(
-            vault=self.vault, now=now, park_dir=self.park, history_path=self.hist,
-            state_path=self.state, **kw,
-        )
-
-    def test_none_vault_is_empty(self):
-        self.assertEqual(sb.emit(vault=None, now=_NOW, state_path=self.state), "")
-
-    def test_emits_then_suppresses_repeat_within_cooldown(self):
-        _write_digest(self.vault / "diagnostics/digests", "20260717", "daily", spend=1.0, events=1)
-        first = self._emit(_NOW)
-        self.assertTrue(first)
-        self.assertTrue(self.state.is_file())
-        again = self._emit(datetime(2026, 7, 17, 19, 0, 0, tzinfo=timezone.utc))  # +1h
-        self.assertEqual(again, "")
-
-    def test_reshows_after_cooldown(self):
-        _write_digest(self.vault / "diagnostics/digests", "20260717", "daily", spend=1.0, events=1)
-        self._emit(_NOW)
-        again = self._emit(datetime(2026, 7, 18, 0, 0, 0, tzinfo=timezone.utc))  # +6h
-        self.assertTrue(again)
-
-    def test_quiet_ladder_emits_nothing(self):
-        self.assertEqual(self._emit(_NOW), "")
-        self.assertFalse(self.state.is_file())  # no fire recorded
-
-
 class ResolveMemoryRootTests(unittest.TestCase):
-    """The hook passes no path, so the config decides. The config names the
+    """The jobs pass no path, so the config decides. The config names the
     vault root; what the brief reads lives under the memory root."""
 
     def setUp(self):
@@ -414,7 +342,7 @@ class ResolveMemoryRootTests(unittest.TestCase):
                         "plugins.obsidian-vault.memory_root": "Gone"})
         self.assertEqual(sb.resolve_vault(None), self.vault)
 
-    def test_the_hook_finds_a_morning_note_under_the_memory_root(self):
+    def test_a_morning_note_under_the_memory_root_is_found(self):
         self._config(**{"plugins.obsidian-vault.vault_path": str(self.vault),
                         "plugins.obsidian-vault.memory_root": "agent"})
         _write_morning(self.vault / "agent", "2026-07-17", "last night")

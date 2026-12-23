@@ -2,10 +2,10 @@
 """The parts of agy_install_test.py that need no agy and no release.
 
 agy_install_test.py runs in CI against a real `agy` and a built release (the
-`antigravity` job in clone-free.yml). Its own check, that each hook command's
-release script exists, reads the plugin `emit_agy_hooks.py` writes. These tests
+`antigravity` job in clone-free.yml). Its own check, that the program each hook
+command runs exists, reads the plugin `emit_agy_hooks.py` writes. These tests
 hold that reading to the real generator's output, so a change to how a handler
-is written cannot leave a hook's script unchecked without failing here. They
+is written cannot leave a hook's program unchecked without failing here. They
 also check that each `--break` kind does the damage it names.
 
 Skipped on Windows: the generator writes `sh -c` lines, and the PowerShell
@@ -36,6 +36,9 @@ class HookScriptsTests(unittest.TestCase):
         self.home = self.root / "home"
         prefix = self.home / ".local" / "share" / "agentm" / "current" / "claude" / "agentm"
         shutil.copytree(_HOOKS, prefix / "hooks", symlinks=True)
+        self.binary = self.home / ".local" / "share" / "agentm" / "current" / "bin" / "agentmd"
+        self.binary.parent.mkdir()
+        self.binary.write_text("")
         self.plugin = self.root / "plugin"
         self.assertEqual(emit.emit(prefix, self.plugin, "9.9.9"), 0)
         self.hooks = json.loads((self.plugin / "hooks.json").read_text(encoding="utf-8"))
@@ -43,30 +46,32 @@ class HookScriptsTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def test_every_hook_names_its_own_release_script(self) -> None:
+    def test_every_command_names_the_release_program_it_runs(self) -> None:
         self.assertTrue(self.hooks)
         for name, spec in self.hooks.items():
-            scripts = t.hook_scripts({name: spec}, self.home)
-            self.assertTrue(scripts, f"{name}: no script found in {spec}")
-            self.assertIn(Path(f"hooks/{name}/{name}.sh"), [s.relative_to(s.parents[2]) for s in scripts])
-            for s in scripts:
-                self.assertTrue(s.is_file(), s)
+            for command in t.commands(spec):
+                with self.subTest(hook=name, command=command):
+                    self.assertEqual(t.hook_programs({"command": command}, self.home), [self.binary])
+        self.assertIn(t.CURRENT, emit.AGENTMD)
+
+    def test_a_script_a_command_runs_is_read_too(self) -> None:
+        script = self.home / "x" / "own.sh"
+        self.assertEqual(t.hook_programs({"command": f"python3 ./a.py Stop bash {script}"}, self.home), [script])
 
     def test_matcher_groups_are_read_too(self) -> None:
         grouped = {n: s for n, s in self.hooks.items() if "PreToolUse" in s or "PostToolUse" in s}
         self.assertTrue(grouped, "no tool-event hook to read; the test proves nothing")
         for name, spec in grouped.items():
-            self.assertTrue(t.hook_scripts({name: spec}, self.home), name)
+            self.assertTrue(t.hook_programs({name: spec}, self.home), name)
 
     def test_hooks_json_break_leaves_it_unreadable(self) -> None:
         t.damage(self.plugin, self.home, "hooks-json")
         with self.assertRaises(ValueError):
             json.loads((self.plugin / "hooks.json").read_text(encoding="utf-8"))
 
-    def test_hook_script_break_removes_a_script_a_hook_runs(self) -> None:
-        first = t.hook_scripts(self.hooks, self.home)[0]
-        t.damage(self.plugin, self.home, "hook-script")
-        self.assertFalse(first.exists())
+    def test_hook_program_break_removes_what_a_hook_runs(self) -> None:
+        t.damage(self.plugin, self.home, "hook-program")
+        self.assertFalse(self.binary.exists())
 
     def test_every_break_kind_is_handled(self) -> None:
         for kind in t.BREAKS:

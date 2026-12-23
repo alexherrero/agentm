@@ -1,10 +1,11 @@
 #!/bin/sh
 # locate-agentm.sh — print the agentm tree that runtime code should use.
 #
-# THE ONE LOOKUP (task 209). Every hook, skill and job finds agentm through this
-# file or one of its two twins, locate-agentm.ps1 and locate_agentm.py, which
-# apply the same rule and are held to the same cases by
-# scripts/test_locate_agentm.py.
+# THE ONE LOOKUP (task 209). Every skill, every job and crickets' plugins find
+# agentm through this file or one of its two twins, locate-agentm.ps1 and
+# locate_agentm.py, which apply the same rule and are held to the same cases by
+# scripts/test_locate_agentm.py. A hook runs in agentmd, which has the rule in Go
+# (daemon/internal/hookrt) under the same cases.
 #
 #   1. $AGENTM_HOME, when set. A value that is not an agentm tree is an error
 #      (exit 2), never a fall-through: a session asked to run a working copy

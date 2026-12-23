@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > **Goal:** Have your computer run AgentM's background jobs on a schedule, every 30 minutes, without a session open.
-> **Prereqs:** macOS or Linux, with AgentM installed from a release (it lives in `~/.local/share/agentm/current`), and `python3` with PyYAML on your `PATH`. Windows has no scheduler set-up; see [Compatibility](Compatibility).
+> **Prereqs:** macOS or Linux, with AgentM installed from a release (it lives in `~/.local/share/agentm/current`), and `python3` (3.8 or newer) with PyYAML on your `PATH`. Windows has no scheduler set-up; see [Compatibility](Compatibility).
 
 AgentM's background jobs (the nightly email, the scorecards, the vault checks) are started by one small program, the runner. Each time it runs, it reads the jobs you have turned on, runs the ones that are due, and stops. Your operating system's scheduler starts it every 30 minutes. AgentM ships a ready-made scheduler file for each system in `templates/triggers/`.
 
@@ -19,7 +19,15 @@ cp ~/.local/share/agentm/current/templates/jobs/vault-lint.yaml ~/.agentm/runner
 
 Each job's file says whether the job is live. With `dry_run: true`, as in `vault-lint.yaml`, the runner records the command it would run and changes nothing; set it to `false` once you trust the job. Many of the other files ship with `dry_run: false`, and a few of those call the `claude` command, so read a job's file before you copy it in.
 
-### 2. Turn on the scheduler
+### 2. Run one cycle by hand
+
+```bash
+bash ~/.local/share/agentm/current/scripts/agentm-runner.sh run
+```
+
+It prints what it loaded and ran, and exits 0. The jobs need Python and PyYAML. If either is missing, the runner says what to install, exits 1 and writes nothing. Install it and run the command again before you go on.
+
+### 3. Turn on the scheduler
 
 Pick the one for your system.
 
@@ -59,15 +67,13 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.agentm.runner.plis
 
 The scheduler files name the release install. If you run AgentM from a clone of the repo, put the clone's path in place of `~/.local/share/agentm/current` in the copied file.
 
-### 3. Check it works
+### 4. Check the scheduler runs it
 
-Run one cycle by hand. It prints what it loaded and ran, and exits 0:
+After the first scheduled run, `~/.agentm/runner/state/last-cycle.json` holds the latest cycle, and `~/.agentm/runner/telemetry/runner-launchd.log` holds its output. This lists any job the runner has stopped after repeated failures:
 
 ```bash
-bash ~/.local/share/agentm/current/scripts/agentm-runner.sh run
+bash ~/.local/share/agentm/current/scripts/agentm-runner.sh health
 ```
-
-After the scheduler has run it, `~/.agentm/runner/state/last-cycle.json` holds the latest cycle, and `~/.agentm/runner/telemetry/runner-launchd.log` holds its output. `bash ~/.local/share/agentm/current/scripts/agentm-runner.sh health` lists any job the runner has stopped after repeated failures.
 
 ## Troubleshooting
 

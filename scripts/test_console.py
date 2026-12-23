@@ -273,7 +273,7 @@ class SectionDegradationTests(unittest.TestCase):
 class MemoryActivityTests(unittest.TestCase):
     """Real vault-layout fixtures -- these exercise the actual real paths
     (`personal/_inbox`) console.py reads directly,
-    distinct from orchestration_briefing.py's own (mismatched) assumptions."""
+    distinct from what `agentmd hook session-start` counts for its briefing."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

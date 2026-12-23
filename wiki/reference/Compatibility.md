@@ -23,7 +23,7 @@ macOS and Linux are fully supported. Windows is **experimental**: the installer 
 
 | | macOS | Linux | Windows (experimental) |
 |---|---|---|---|
-| Install | One command, from a release | One command, from a release | `install.ps1` from a clone; no release package yet |
+| Install | One command, from a release | One command, from a release | `install.ps1` from a clone; no one-command install yet |
 | The plugin's hooks | ✅ | ✅ | ✅ (PowerShell 7 or newer) |
 | Memory service, with the search and capture tools | ✅ started by the installer, as a launchd agent | ✅ started by the installer, as a systemd user service | ❌ not yet |
 | Background jobs | ✅ launchd agent | ✅ systemd user timer, or a cron line | ❌ not yet |

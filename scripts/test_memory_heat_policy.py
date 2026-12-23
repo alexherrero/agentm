@@ -17,7 +17,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 # Inject scripts dir so heat_policy + recall imports resolve without install.
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "harness" / "skills" / "memory" / "scripts"
@@ -351,46 +350,6 @@ class TestPinEntry(unittest.TestCase):
         self.assertIn("not found", stderr.getvalue())
 
 
-class TestRecallHitIntegration(unittest.TestCase):
-    """Verify recall.py's prompt_submit() records hits via heat_policy."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_prompt_submit_records_hits(self):
-        """prompt_submit() with a matching vault entry records a heat hit."""
-        import sys as _sys
-        # Only run if recall module is importable (always true in this test tree).
-        import recall  # noqa: F401
-        import recall_counter
-
-        vault = _make_vault(self.root, [], ondemand_slugs=[])
-        # Create a simple on-demand entry the recall engine can match.
-        pd_dir = vault / "memory"
-        pd_dir.mkdir(parents=True, exist_ok=True)
-        entry_path = pd_dir / "test-convention.md"
-        entry_path.write_text(
-            _make_entry("test-convention", always_load=False), encoding="utf-8"
-        )
-
-        import io as _io
-        from recall import prompt_submit
-
-        # Inject a known prompt that matches 'test-convention'.
-        stdout = _io.StringIO()
-        stderr = _io.StringIO()
-        with mock.patch.object(recall_counter, "record_recall", lambda *a, **kw: {}):
-            prompt_submit(
-                vault=vault,
-                prompt="convention",
-                budget_ms=500,
-                stdout=stdout,
-                stderr=stderr,
-            )
         # Heat sidecar may or may not record (depends on whether the grep
         # match found the entry). Just confirm no exception was raised — the
         # test is a smoke check, not a recall-correctness assertion.

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for recall.py's daemon fast path.
+"""Tests for recall.py's daemon fast path, `_daemon_search`.
+
+The retrieval evals call it. The prompt hook did too until task 214 moved it into
+`agentmd`, where the Go tests in `daemon/internal/recallhook` hold the same rules.
 
 The bug these pin: `memory-recall-prompt-submit` returned zero entries on every
 prompt against the operator's real vault, and had been doing so silently. The
@@ -10,8 +13,8 @@ than ranked) and the semantic half never ran. Both halves empty, honestly
 reported, permanently useless.
 
 The fix is not a bigger budget. `agentmd`, the Go daemon, answers the same query
-off a maintained index in ~20ms including process spawn, so recall asks it first
-and keeps the whole existing engine as the fallback.
+off a maintained index in ~20ms including process spawn, so recall asked it first
+and kept the whole existing engine as the fallback.
 
 Four things here are easy to get wrong and each has its own test:
 
@@ -60,10 +63,8 @@ _HERE = Path(__file__).resolve().parent
 _SKILL_SCRIPTS = _HERE.parent / "harness" / "skills" / "memory" / "scripts"
 if str(_SKILL_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SKILL_SCRIPTS))
-sys.path.insert(0, str(_HERE / "health"))
 
 import recall  # noqa: E402
-import recall_traffic  # noqa: E402
 
 
 def _write(path: Path, body: str, *, kind: str = "fix", status: str = "") -> Path:
@@ -467,216 +468,6 @@ class FallbackSignalTests(_VaultFixture):
             status=status)
         self.assertEqual(out, [], "an _inbox note reached the caller")
         self.assertTrue(status["ran"], "a full filter is a result, not a failure")
-
-
-class PromptSubmitIntegrationTests(_VaultFixture):
-    """The wiring: daemon first, existing engine untouched behind it."""
-
-    def _submit(self, fake, prompt="zorbulax subsystem"):
-        import io
-        out, err = io.StringIO(), io.StringIO()
-        with unittest.mock.patch.object(recall.subprocess, "run", fake):
-            rc = recall.prompt_submit(
-                vault=self.vault, prompt=prompt, stdout=out, stderr=err
-            )
-        return rc, out.getvalue(), err.getvalue()
-
-    def test_the_daemon_answer_is_used_and_the_walk_never_runs(self):
-        spy = unittest.mock.Mock(side_effect=AssertionError("query() was called"))
-        with unittest.mock.patch.object(recall, "query", spy):
-            rc, out, err = self._submit(
-                _FakeDaemon(stdout=_payload("agent/memory/zorbulax.md"))
-            )
-        self.assertEqual(rc, 0)
-        self.assertIn("zorbulax", out)
-        self.assertIn("engine: daemon", err)
-        self.assertIn("Loaded 1 relevant", err)
-
-    def test_the_searched_terms_are_reported_not_the_prompt(self):
-        _, _, err = self._submit(
-            _FakeDaemon(stdout=_payload("agent/memory/zorbulax.md")),
-            prompt="what did we decide about zorbulax?",
-        )
-        self.assertIn("terms: 'decide zorbulax'", err)
-
-    def test_the_health_report_can_read_the_line_recall_prints(self):
-        """The report reads this line back out of transcripts. `mode` joined it
-        on 2026-08-14, and until 2026-12-22 the report read no engine at all."""
-        _, _, err = self._submit(
-            _FakeDaemon(stdout=_payload("agent/memory/zorbulax.md")),
-            prompt="what did we decide about zorbulax?",
-        )
-        got = recall_traffic.parse_stderr(err)
-        self.assertEqual(got.get("engine"), "daemon", err)
-        self.assertIsInstance(got.get("elapsed_ms"), int)
-        self.assertEqual(got.get("terms"), "decide zorbulax")
-
-    def test_a_declining_daemon_falls_back_to_the_existing_engine(self):
-        spy = unittest.mock.Mock(return_value=[])
-        with unittest.mock.patch.object(recall, "query", spy):
-            _, _, err = self._submit(_FakeDaemon(raises=FileNotFoundError()))
-        self.assertEqual(spy.call_count, 1, "the in-process engine must still run")
-        self.assertIn("daemon declined", err)
-        self.assertIn("not on PATH", err)
-
-    def test_a_superseded_entry_cannot_return_through_the_faster_engine(self):
-        _, out, err = self._submit(_FakeDaemon(stdout=_payload(
-            "agent/memory/retired.md", "agent/memory/zorbulax.md"
-        )))
-        self.assertNotIn("Old news", out)
-        self.assertIn("Loaded 1 relevant", err)
-
-    def test_a_daemon_hit_reports_its_score_and_never_a_zero_sim(self):
-        """`sim=0.00` would read as a semantic match that failed.
-
-        `daemon-hybrid`, not `daemon-lexical`, since the hook cutover (task 5):
-        the daemon call now asks for `-mode hybrid` by default, and this
-        fixture's payload carries no degrade note, so the dense arm is taken
-        to have actually contributed. See
-        test_a_degraded_hybrid_hit_is_labelled_lexical_not_hybrid below for the
-        case where it did not.
-        """
-        _, out, _ = self._submit(
-            _FakeDaemon(stdout=_payload("agent/memory/zorbulax.md"))
-        )
-        self.assertIn("score=20.00 daemon-hybrid", out)
-        self.assertNotIn("sim=", out)
-
-    def test_heat_is_recorded_for_memory_entries_but_not_external_ones(self):
-        """A Church talk is readable context, not curated memory.
-
-        Recording a hit on one would age the operator's own tree on the memory
-        engine's decay clock — bookkeeping about a corpus it does not own.
-        """
-        import heat_policy
-
-        seen: list[tuple] = []
-        with unittest.mock.patch.dict(
-            recall.os.environ, {recall.DAEMON_SCOPE_ENV: "vault"}
-        ), unittest.mock.patch.object(
-            heat_policy, "record_hits", lambda vault, served: seen.extend(served)
-        ):
-            _, _, err = self._submit(_FakeDaemon(stdout=_payload(
-                "Church/talk.md", "agent/memory/zorbulax.md"
-            )))
-        self.assertIn("Loaded 2 relevant", err)
-        # One batched recording over what the recall actually served, rather
-        # than one call per candidate: the counters and the decay clocks now
-        # ride with the ledger row, on the same set it writes.
-        self.assertEqual([slug for _rel, slug in seen], ["zorbulax"])
-
-
-class SpaceLabelTests(unittest.TestCase):
-    """`_hit_space` — which of the daemon's indexed spaces a hit falls under.
-
-    Pure function, no daemon or vault needed: the injection policy (task 5)
-    asks for this on every daemon-sourced hit regardless of which arm found
-    it, so the mapping itself is tested in isolation from the wiring that
-    calls it.
-    """
-
-    def test_memory_desk_and_external_are_recognized(self):
-        self.assertEqual(recall._hit_space("memory/zorbulax.md"), "memory")
-        self.assertEqual(recall._hit_space("desk/projects/agentm/roadmap.md"), "desk")
-        self.assertEqual(recall._hit_space("external/some-note.md"), "external")
-
-    def test_a_space_outside_the_landed_scope_is_reported_honestly(self):
-        """The lexical arms range over the whole indexed tree, not just the
-
-        three the vector arm covers — an unmatched hit gets its real top-level
-        directory, never a forced (and wrong) label.
-        """
-        self.assertEqual(recall._hit_space("_meta/health/goldv2/NOTES.md"), "_meta")
-
-    def test_an_empty_path_does_not_raise(self):
-        self.assertEqual(recall._hit_space(""), "?")
-
-
-class HookCutoverInjectionTests(_VaultFixture):
-    """The metadata task 5's injection policy asks for actually reaches the
-    agent's context: mode-aware labeling, space, and the whole-injection
-    disclaimer — inject with metadata, never a manufactured empty.
-    """
-
-    def _submit(self, fake, prompt="zorbulax subsystem"):
-        import io
-        out, err = io.StringIO(), io.StringIO()
-        with unittest.mock.patch.object(recall.subprocess, "run", fake):
-            rc = recall.prompt_submit(
-                vault=self.vault, prompt=prompt, stdout=out, stderr=err
-            )
-        return rc, out.getvalue(), err.getvalue()
-
-    def test_a_desk_hit_is_labelled_with_its_own_space(self):
-        _write(self.vault / "desk" / "projects" / "roadmap.md", "The roadmap.")
-        _, out, _ = self._submit(_FakeDaemon(stdout=_payload(
-            "agent/desk/projects/roadmap.md"
-        )))
-        self.assertIn("space: desk", out)
-
-    def test_a_memory_hit_is_labelled_with_its_own_space(self):
-        _, out, _ = self._submit(
-            _FakeDaemon(stdout=_payload("agent/memory/zorbulax.md"))
-        )
-        self.assertIn("space: memory", out)
-
-    def test_a_degraded_hybrid_hit_is_labelled_lexical_not_hybrid(self):
-        """The daemon's own words (search.go's searchHybrid) for "the dense
-
-        arm was asked for and had nothing to embed with" must be believed
-        over the mode that was requested — claiming daemon-hybrid here would
-        be exactly the silent-downgrade task 5's rule exists to catch.
-        """
-        _, out, err = self._submit(_FakeDaemon(stdout=_payload(
-            "agent/memory/zorbulax.md",
-            note="hybrid was requested but no query vector was available; "
-                 "this is the lexical arm alone (check `agentmd status` for the embedder)",
-        )))
-        self.assertIn("score=20.00 daemon-lexical", out)
-        self.assertNotIn("daemon-hybrid", out)
-        self.assertIn("mode=lexical", err)
-
-    def test_an_un_degraded_hybrid_run_reports_mode_hybrid_in_the_transparency_line(self):
-        _, _, err = self._submit(
-            _FakeDaemon(stdout=_payload("agent/memory/zorbulax.md"))
-        )
-        self.assertIn("mode=hybrid", err)
-
-    def test_the_daemons_note_is_surfaced_on_the_transparency_line(self):
-        note = "hybrid was requested but no query vector was available; this is the lexical arm alone"
-        _, _, err = self._submit(_FakeDaemon(stdout=_payload(
-            "agent/memory/zorbulax.md", note=note
-        )))
-        self.assertIn(note, err)
-
-    def test_daemon_sourced_results_carry_the_candidates_not_answers_disclaimer(self):
-        _, out, _ = self._submit(
-            _FakeDaemon(stdout=_payload("agent/memory/zorbulax.md"))
-        )
-        self.assertIn("not verified answers", out)
-
-    def test_the_in_process_fallback_carries_no_daemon_disclaimer(self):
-        """The disclaimer names the daemon's own similarity-based candidates —
-
-        it must not print when the in-process engine (a different ranking,
-        this task does not touch) is what actually answered.
-        """
-        spy = unittest.mock.Mock(return_value=[])
-        with unittest.mock.patch.object(recall, "query", spy):
-            _, out, _ = self._submit(_FakeDaemon(raises=FileNotFoundError()))
-        self.assertNotIn("not verified answers", out)
-
-    def test_an_honest_empty_from_the_daemon_still_prints_nothing_extra(self):
-        """No floor, no manufactured rejection: a lexical arm that genuinely
-
-        found nothing must pass through as nothing, exactly as it did before
-        this task — the ground rule the plan's own injection-policy amendment
-        names explicitly.
-        """
-        rc, out, err = self._submit(_FakeDaemon(stdout=_payload()))
-        self.assertEqual(rc, 0)
-        self.assertEqual(out, "")
-        self.assertIn("Loaded 0 relevant", err)
 
 
 # Every test here gets its own engine state directory. A served recall records

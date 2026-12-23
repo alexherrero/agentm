@@ -1,0 +1,8 @@
+{
+  "schema_version": 2,
+  "storage.backend": "vault",
+  "plugins.obsidian-vault.vault_path": "{{ROOT}}/vault",
+  "plugins.obsidian-vault.memory_root": "agent",
+  "daemon.index_path": "{{ROOT}}/home/index.db",
+  "daemon.decay_enabled": false
+}

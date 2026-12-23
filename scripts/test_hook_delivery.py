@@ -11,21 +11,21 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 _REPO = Path(__file__).resolve().parent.parent
 _MEMORY = _REPO / "harness" / "skills" / "memory" / "scripts"
 sys.path.insert(0, str(_REPO / "scripts"))
 sys.path.insert(0, str(_MEMORY))
 
+import go_hook  # noqa: E402
 import hook_delivery  # noqa: E402
 import hook_output_cap  # noqa: E402
 import recall  # noqa: E402
-import recall_counter  # noqa: E402
 from engine_state_isolation import isolate_module  # noqa: E402
 
 NOW = 1_800_000_000.0
@@ -166,7 +166,7 @@ class TheHooksWriteARow(unittest.TestCase):
 
     def start(self, **kw):
         out = io.StringIO()
-        recall.session_start(vault=self.vault, stdout=out, stderr=io.StringIO(), session_id="sess-1",
+        go_hook.session_start(vault=self.vault, stdout=out, stderr=io.StringIO(), session_id="sess-1",
                              source="startup", **kw)
         return out.getvalue()
 
@@ -178,67 +178,58 @@ class TheHooksWriteARow(unittest.TestCase):
         self.assertGreaterEqual(row["injected"], 1)
         self.assertFalse(row["cut"])
 
+    @unittest.skipIf(os.name == "nt", "a path this long does not open on Windows")
     def test_a_clamped_always_load_text_is_recorded_as_cut(self):
-        with mock.patch.object(recall, "ALWAYS_LOAD_CAP", 300):
-            out = self.start()
+        # Ten pointers whose paths alone pass the cap: the one way the text is cut.
+        deep = self.root / "/".join(["d" * 200] * 4)
+        self.vault = _vault(deep)
+        for i in range(12):
+            (deep / "standards" / f"long-{i:02d}.md").write_text("words here " * 400, encoding="utf-8")
+        out = self.start()
         (row,) = self.rows()
         self.assertTrue(row["cut"])
-        self.assertLessEqual(row["chars"], 301)
+        self.assertEqual(row["chars"], len(out))
+        self.assertLessEqual(row["chars"], 8_001)
         self.assertTrue(out.rstrip().endswith(hook_output_cap.CUT_NOTE))
 
     def test_a_vault_with_no_always_load_files_still_records_a_zero(self):
         empty = self.root / "empty" / "agent"
         empty.mkdir(parents=True)
-        recall.session_start(vault=empty, stdout=io.StringIO(), stderr=io.StringIO(), session_id="s2")
+        go_hook.session_start(vault=empty, stdout=io.StringIO(), stderr=io.StringIO(), session_id="s2")
         (row,) = self.rows()
         self.assertEqual((row["chars"], row["injected"]), (0, 0))
 
-    def _hits(self, n):
-        (self.vault / "memory").mkdir(exist_ok=True)
-        out = []
-        for i in range(n):
-            rel = f"memory/n{i:03d}.md"
-            (self.vault / rel).write_text(f"---\nname: n{i}\nkind: reference\n---\n\nbody {i}\n", encoding="utf-8")
-            out.append({"path": rel, "slug": f"n{i:03d}", "sim": 0.0, "keyword": 0, "combined": 0.03,
-                        "score": 0.03, "source": "daemon", "mode": "hybrid", "title": f"Note {i}",
-                        "summary": f"about {i}"})
-        return out
-
-    def prompt(self, hits, clamp_to=None):
+    def prompt(self, notes: int, tags: str = ""):
+        (self.vault / "memory").mkdir()
+        for i in range(notes):
+            (self.vault / "memory" / f"n{i:03d}.md").write_text(
+                f"---\nname: n{i}\nkind: reference\ntags: [{tags}]\n---\n\nWidgets, part {i}.\n", encoding="utf-8")
         out = io.StringIO()
-        real = hook_output_cap.clamp
-        patches = [mock.patch.object(recall_counter, "record_recall", lambda *a, **kw: {}),
-                   mock.patch.object(recall, "_daemon_search", lambda **kw: hits)]
-        if clamp_to:
-            patches.append(mock.patch.object(hook_output_cap, "clamp", lambda text, *a, **k: real(text, clamp_to)))
-        for p in patches:
-            p.start()
-            self.addCleanup(p.stop)
-        recall.prompt_submit(vault=self.vault, prompt="what do we know about widgets", k=10,
-                             budget_ms=10_000, session_id="sess-1", stdout=out, stderr=io.StringIO())
+        go_hook.prompt_submit(vault=self.vault, prompt="what do we know about widgets", session_id="sess-1",
+                              stdout=out, stderr=io.StringIO())
         return out.getvalue()
 
     def test_prompt_submit_records_the_pointers_that_reached_the_output(self):
-        out = self.prompt(self._hits(3))
+        out = self.prompt(3)
         (row,) = self.rows()
         self.assertEqual(row["hook"], "prompt-submit")
         self.assertEqual((row["injected"], row["chars"], row["cut"]), (3, len(out), False))
 
     def test_a_prompt_that_found_nothing_still_records_a_zero(self):
-        self.prompt([])
+        self.prompt(0)
         (row,) = self.rows()
         self.assertEqual((row["injected"], row["chars"]), (0, 0))
 
     def test_pointers_lost_to_the_clamp_are_not_counted_as_delivered(self):
-        out = self.prompt(self._hits(8), clamp_to=500)
+        out = self.prompt(5, tags="a tag, " * 500)
         (row,) = self.rows()
         self.assertTrue(row["cut"])
-        self.assertEqual(row["injected"], sum(1 for i in range(8) if f"`memory/n{i:03d}.md`" in out))
-        self.assertLess(row["injected"], 8)
+        self.assertEqual(row["injected"], sum(1 for i in range(5) if f"`memory/n{i:03d}.md`" in out))
+        self.assertIn(row["injected"], range(1, 5))
 
     def test_a_machine_generated_prompt_is_not_a_recall_attempt_and_writes_no_row(self):
-        with mock.patch.object(recall, "_machine_prompt_marker", lambda prompt: "scheduled"):
-            recall.prompt_submit(vault=self.vault, prompt="x", stdout=io.StringIO(), stderr=io.StringIO())
+        go_hook.prompt_submit(vault=self.vault, prompt="<task-notification>widgets</task-notification>",
+                              stdout=io.StringIO(), stderr=io.StringIO())
         self.assertFalse(self.rows(), "a skipped prompt is not a recall attempt")
 
 

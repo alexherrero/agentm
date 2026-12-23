@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # check-multi-plan-naming.sh — lock the named-plan naming contract (V5-10 part 1).
 #
-# Two assertions guard the substrate that lets N workers each own a distinct
+# Three assertions guard the substrate that lets N workers each own a distinct
 # PLAN-<name>.md without colliding on harness state:
 #
 #   1. The resolver exposes the named-plan surface. scripts/harness_memory.py must
 #      define resolve_active_plan() (the (plan, progress) binding the crickets
-#      phase loop consumes) and state_dir() (the directory list-plans,
-#      queue_status_lite and the session-start hooks enumerate plans under). A
+#      phase loop consumes) and state_dir() (the directory list-plans and
+#      queue_status_lite enumerate plans under). A
 #      refactor that drops either silently breaks named-plan binding — this fails
 #      loudly instead.
 #
@@ -20,6 +20,8 @@
 #      glob, a `<slug>.PLAN.md` queued file, the `vault-state-path PLAN.md` CLI
 #      example, and `PLAN.archive.*` names. (Risk #3: a broad pattern would
 #      false-positive on design/SKILL.md's many legitimate named-plan mentions.)
+#
+#   3. The session hooks' own plan reader, in Go, still lists PLAN-<name>.md.
 #
 # Usage:  bash scripts/check-multi-plan-naming.sh [--root DIR]
 #   --root DIR   scan DIR instead of the repo root — the negative test points the
@@ -86,33 +88,28 @@ for rel in "${CURATED[@]}"; do
   fi
 done
 
-# --- assertion 3: session-start hooks still glob PLAN-*.md (named-plan discovery) -
-# Task 5 made harness-context-session-start enumerate PLAN-<name>.md alongside the
-# singleton. A refactor that drops the glob silently loses named-plan surfacing at
-# session boot — assert BOTH the bash hook and its pwsh twin keep a PLAN-*.md glob
-# so the twins can't drift apart on this.
-HOOK_DIR="harness/hooks/harness-context-session-start"
-for hook in \
-  "$HOOK_DIR/harness-context-session-start.sh" \
-  "$HOOK_DIR/harness-context-session-start.ps1"; do
-  hp="$ROOT/$hook"
-  if [ ! -f "$hp" ]; then
-    echo "check-multi-plan-naming: missing session-start hook: $hp" >&2
-    exit 2
-  fi
-  if ! grep -qE "PLAN-\*\.md|PLAN\*\.md" "$hp"; then
-    echo "check-multi-plan-naming: $hook no longer globs PLAN-*.md — named-plan discovery lost" >&2
-    fail=1
-  fi
-done
+# --- assertion 3: the session hooks' plan reader still lists PLAN-<name>.md ------
+# `agentmd hook harness-context` shows a session every named plan beside the
+# unnamed one. Its reader is Go's (task 214), so a refactor there that drops them
+# loses named plans at session boot with nothing said.
+# test_plan_state_differential.py holds the two readers to one answer.
+READER="daemon/internal/planstate/plans.go"
+if [ ! -f "$ROOT/$READER" ]; then
+  echo "check-multi-plan-naming: missing the session hooks' plan reader: $ROOT/$READER" >&2
+  exit 2
+fi
+if ! grep -qF '"PLAN-"' "$ROOT/$READER"; then
+  echo "check-multi-plan-naming: $READER no longer lists PLAN-<name>.md — named-plan discovery lost" >&2
+  fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then
   echo "" >&2
   echo "  Rewrite 'the PLAN.md' / \"PLAN.md's\" to acknowledge named plans, e.g." >&2
   echo "  'a plan file (\`PLAN.md\` or \`PLAN-<name>.md\`)'. See wiki/internals/Named-Plans.md." >&2
-  echo "  (Or: restore the PLAN-*.md glob in harness-context-session-start.{sh,ps1}.)" >&2
+  echo "  (Or: restore the PLAN-<name>.md files in $READER.)" >&2
   exit 1
 fi
 
-echo "check-multi-plan-naming: clean — resolver surface present; no singleton assertion across ${#CURATED[@]} curated docs; both session-start hooks glob PLAN-*.md."
+echo "check-multi-plan-naming: clean — resolver surface present; no singleton assertion across ${#CURATED[@]} curated docs; the session hooks list PLAN-<name>.md."
 exit 0

@@ -25,16 +25,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 _REPO = Path(__file__).resolve().parent.parent
 _MEMORY = _REPO / "harness" / "skills" / "memory" / "scripts"
 sys.path.insert(0, str(_REPO / "scripts"))
 sys.path.insert(0, str(_MEMORY))
 
+import go_hook  # noqa: E402
 import hook_output_cap  # noqa: E402
-import recall  # noqa: E402
-import recall_counter  # noqa: E402
 
 CAP = hook_output_cap.CAP
 HOOKS = _REPO / "harness" / "hooks"
@@ -50,9 +48,17 @@ MEASURED = {
     "compaction-reanchor",
     "verify-dispatch",
 }
+# The ones run here, by the name agentmd knows them under (task 214).
+IN_AGENTMD = {
+    "memory-recall-session-start": "session-start",
+    "harness-context-session-start": "harness-context",
+    "compaction-reanchor": "compaction-reanchor",
+    "project-brief-session-start": "project-brief",
+    "verify-dispatch": "verify-dispatch",
+}
 SILENT = {
     "compaction-marker",        # appends to a progress file
-    "memory-automemory-note",   # stdout to /dev/null
+    "memory-automemory-note",   # appends to the night's queue
     "memory-reflect-stop",      # stderr only
     "vault-worktree-guard",     # a block reason goes to stderr
 }
@@ -103,7 +109,7 @@ class SessionStartOutput(unittest.TestCase):
 
     def _start(self, vault: Path, **kw) -> str:
         out = io.StringIO()
-        recall.session_start(vault=vault, stdout=out, stderr=io.StringIO(), **kw)
+        go_hook.session_start(vault=vault, stdout=out, stderr=io.StringIO(), **kw)
         return out.getvalue()
 
     def test_a_normal_tier_is_well_under_the_cap(self):
@@ -120,45 +126,42 @@ class SessionStartOutput(unittest.TestCase):
     def test_the_default_token_budget_does_not_let_the_cap_slip(self):
         with tempfile.TemporaryDirectory() as d:
             out = self._start(self._vault(Path(d), prefs=80_000, others=60),
-                              token_budget=recall.DEFAULT_TOKEN_BUDGET)
+                              token_budget=20_000)
         self.assertLess(len(out), CAP)
 
 
 class PromptSubmitOutput(unittest.TestCase):
-    def _run(self, vault: Path, hits: list[dict], k: int = 5) -> str:
-        out = io.StringIO()
-        with mock.patch.object(recall_counter, "record_recall", lambda *a, **kw: {}), \
-                mock.patch.object(recall, "_daemon_search", lambda **kw: hits):
-            recall.prompt_submit(vault=vault, prompt="what do we know about widgets", k=k,
-                                 budget_ms=10_000, stdout=out, stderr=io.StringIO())
+    """Five notes answer the prompt, the most the hook sends, each as large as a
+    note can be."""
+
+    def _run(self, fm: str = "") -> str:
+        with tempfile.TemporaryDirectory() as d:
+            vault = Path(d)
+            (vault / "memory").mkdir()
+            for i in range(5):
+                (vault / "memory" / f"n{i:03d}.md").write_text(
+                    _big(f"n{i}", 40_000, fm) + "\nWhat is known about widgets.\n", encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            go_hook.prompt_submit(vault=vault, prompt="what do we know about widgets", stdout=out, stderr=err)
+        sent = out.getvalue().count("`memory/n0")
+        self.assertIn(f"Loaded {sent} relevant entries", err.getvalue(), "the line counts what was sent")
         return out.getvalue()
 
-    def _hits(self, vault: Path, n: int, title: str = "", summary: str = "") -> list[dict]:
-        hits = []
-        for i in range(n):
-            rel = f"memory/n{i:03d}.md"
-            (vault / "memory").mkdir(exist_ok=True)
-            (vault / rel).write_text(_big(f"n{i}", 40_000))
-            hit = {"path": rel, "slug": f"n{i:03d}", "sim": 0.0, "keyword": 0,
-                   "combined": 0.03, "score": 0.03, "source": "daemon", "mode": "hybrid"}
-            if title:
-                hit["title"] = title
-            if summary:
-                hit["summary"] = summary
-            hits.append(hit)
-        return hits
-
     def test_five_huge_notes_send_pointers_well_under_the_cap(self):
-        with tempfile.TemporaryDirectory() as d:
-            vault = Path(d)
-            out = self._run(vault, self._hits(vault, 5))
+        out = self._run()
+        self.assertEqual(out.count("`memory/n0"), 5)
         self.assertLess(len(out), 4_000)
 
-    def test_a_hundred_hits_with_giant_titles_stay_under_the_cap(self):
-        with tempfile.TemporaryDirectory() as d:
-            vault = Path(d)
-            out = self._run(vault, self._hits(vault, 100, title="T" * 5_000, summary="S " * 5_000), k=100)
+    def test_giant_titles_and_summaries_are_cut_to_a_pointers_size(self):
+        out = self._run(f"title: {'T' * 5_000}\nsummary: {'S ' * 5_000}\n")
+        self.assertEqual(out.count("`memory/n0"), 5)
         self.assertLess(len(out), CAP)
+
+    def test_giant_tags_are_cut_at_the_cap_and_say_so(self):
+        out = self._run(f"tags: [{'a tag, ' * 500}]\n")
+        self.assertLessEqual(len(out), CAP)
+        self.assertTrue(out.rstrip().endswith(hook_output_cap.CUT_NOTE))
+        self.assertIn(out.count("`memory/n0"), range(1, 5))
 
 
 @unittest.skipIf(os.name == "nt", "bash hooks")
@@ -184,9 +187,7 @@ class HooksRunEndToEnd(unittest.TestCase):
         for k in ("AGENTM_INSTALL_PREFIX", "MEMORY_ROOT", "MEMORY_VAULT_PATH", "AGENTM_HOME"):
             env.pop(k, None)
         env.update(env_over)
-        script = HOOKS / hook / f"{hook}.sh"
-        return subprocess.run(["bash", str(script)], input=json.dumps(payload), env=env,
-                              cwd=str(self.proj), capture_output=True, text=True, timeout=60)
+        return go_hook.run(IN_AGENTMD[hook], payload, env, cwd=self.proj)
 
     def test_the_session_start_hook_with_a_huge_tier_stays_under_the_cap(self):
         vault = SessionStartOutput()._vault(self.root / "v", prefs=80_000, others=40)
@@ -206,6 +207,27 @@ class HooksRunEndToEnd(unittest.TestCase):
         self.assertIn("Named-plan mode", r.stdout)
         self.assertLess(len(r.stdout), CAP)
         self.assertIn("more", r.stdout)
+
+    def test_the_brief_over_giant_trackers_stays_under_the_cap(self):
+        harness = self.proj / ".harness"
+        (harness / "project.json").write_text(json.dumps({"vault_project": "proj"}))
+        (harness / "active-plan").write_text("big\n")
+        (harness / "PLAN-big.md").write_text("# p\n")
+        (harness / "progress-big.md").write_text(("word " * 2_000 + "\n") * 9)
+        (harness / "tracker-big.md").write_text(
+            "---\nkind: tracker\ntitle: T\nproject: proj\nstatus: active\nopened: 2026-09-10\nupdated: 2026-09-12\nclosed:\n---\n\n"
+            "## Objective\n\nDone.\n\n## State\n\n" + ("state " * 2_000 + "\n") * 9 + "\n## Next\n\n" + ("next " * 2_000 + "\n") * 9 + "\n## Outcome\n")
+        r = self._run("project-brief-session-start", {"session_id": "s", "cwd": str(self.proj)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Task state (active): state", r.stdout)
+        self.assertLess(len(r.stdout), CAP)
+
+    def test_the_reanchor_text_is_short(self):
+        for name in ("PLAN.md", "progress.md"):
+            (self.proj / ".harness" / name).write_text("x\n")
+        r = self._run("compaction-reanchor", {"session_id": "s", "cwd": str(self.proj), "source": "compact"})
+        self.assertIn("resumed from a **compaction**", r.stdout)
+        self.assertLess(len(r.stdout), 1_000)
 
     def test_the_verify_hook_with_a_noisy_script_stays_under_the_cap_and_keeps_the_verdict(self):
         verify = self.proj / ".harness" / "verify.sh"
@@ -239,13 +261,6 @@ class EveryHookIsAccountedFor(unittest.TestCase):
         stale = (MEASURED | SILENT) - on_disk
         self.assertFalse(stale, f"named here but gone: {sorted(stale)}")
 
-    def test_the_brief_is_bounded_by_construction(self):
-        import project_brief
-        self.assertLess(project_brief.MAX_LINES * project_brief.LINE_WIDTH, CAP)
-
-    def test_the_reanchor_text_is_a_small_constant(self):
-        text = (HOOKS / "compaction-reanchor" / "compaction-reanchor.sh").read_text()
-        self.assertLess(len(text), CAP)
 
 
 sys.path.insert(0, str(_REPO / "scripts"))

@@ -256,6 +256,17 @@ class OptionalManagedFieldTests(_PrefixCase):
         self._persist()
         self.assertEqual(self._config()["vault_path"], "/srv/legacy-top-level")
 
+    def test_the_agentmd_path_is_written_and_stays_when_a_run_places_none(self) -> None:
+        cmd = [sys.executable, str(_INSTALL_STATE), "persist", str(self.prefix), "--harness-version", "v9.6.0"]
+        subprocess.run([*cmd, "--agentmd", "/p/bin/agentmd.exe"], check=True, capture_output=True)
+        self.assertEqual(self._config()["agentmd"], "/p/bin/agentmd.exe")
+        subprocess.run(cmd, check=True, capture_output=True)
+        self.assertEqual(self._config()["agentmd"], "/p/bin/agentmd.exe")
+
+    def test_no_agentmd_key_until_a_run_places_one(self) -> None:
+        self._persist()
+        self.assertNotIn("agentmd", self._config())
+
 
 class CorruptPriorTests(_PrefixCase):
     """A prior config that can't be merged degrades to a clean first-install

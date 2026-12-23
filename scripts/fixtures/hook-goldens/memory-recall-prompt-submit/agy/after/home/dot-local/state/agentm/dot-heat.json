@@ -1,0 +1,32 @@
+{
+  "entries": {
+    "agent/memory/semantic/cafe-widget.md": {
+      "hit_sessions": 1,
+      "hits": 1,
+      "last_hit": "2026-06-15"
+    },
+    "agent/memory/semantic/widget-alignment.md": {
+      "hit_sessions": 1,
+      "hits": 1,
+      "last_hit": "2026-06-15"
+    },
+    "projects/demo/tasks/002-align-the-widget/tracker.md": {
+      "hit_sessions": 1,
+      "hits": 1,
+      "last_hit": "2026-06-15"
+    },
+    "projects/demo/tracker.md": {
+      "hit_sessions": 1,
+      "hits": 1,
+      "last_hit": "2026-06-15"
+    },
+    "projects/other/docs/widget-notes.md": {
+      "hit_sessions": 1,
+      "hits": 1,
+      "last_hit": "2026-06-15"
+    }
+  },
+  "last_session_day": "2026-06-15",
+  "total_sessions": 1,
+  "version": 2
+}

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -File .claude/hooks/memory-recall-prompt-submit.ps1",
+            "command": "agentmd hook prompt-submit",
             "timeout": 5
           }
         ]

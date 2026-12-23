@@ -13,9 +13,9 @@
 # Builds a scratch HOME (`$HOME` — the hooks resolve config/scripts off
 # `$HOME/.claude` and compute the transcript path off raw `$HOME`, not
 # `AGENTM_INSTALL_PREFIX`) with a `.agentm-config.json` carrying ONLY the
-# plugin-namespaced key (the hooks find this tree's scripts through
-# `AGENTM_HOME`, without a real install) and a scratch vault seeded with an
-# always-load entry + a memory/reference entry. Runs the three hook scripts
+# plugin-namespaced key (the hooks find this tree through `AGENTM_HOME`, or as
+# the scratch home's installed release, without a real install) and a scratch vault seeded with an
+# always-load entry + a memory/reference entry. Runs the three hooks
 # against it (env -u MEMORY_ROOT -u MEMORY_ROOT — the config-read path must be what
 # resolves the vault, not a leaked env var) and asserts each one actually used
 # the vault:
@@ -62,7 +62,6 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
-HOOKS="$REPO/harness/hooks"
 S="$REPO/harness/skills/memory/scripts"
 
 PY="${PYTHON:-python3}"
@@ -139,7 +138,8 @@ printf -- '---\nkind: reference\ntags: [hook-resolution]\n---\nHOOK-RESOLUTION-C
   > "$SV/memory/reference/hook-resolution-canary-ref.md"
 
 SESSION_ID="00000000-0000-0000-0000-000000000001"
-# The real Claude Code slug: '/' and '.' both become '-', no extra prefix.
+# The real Claude Code slug: every character but a letter, a digit and '-'
+# becomes '-', with no extra prefix.
 # This line used to mirror the hooks' own (wrong) formula verbatim, so it seeded
 # the transcript at whatever path the hooks looked in — self-consistent, and
 # therefore green while reflection was broken in production for 57 days. It now
@@ -149,7 +149,7 @@ SESSION_ID="00000000-0000-0000-0000-000000000001"
 # Since the hooks read `transcript_path` off the payload, this slug is the
 # FALLBACK path — checks A and C below deliberately omit the field so the
 # fallback is what resolves them, and checks F and G cover the payload path.
-CWD_SLUG="$(printf '%s' "$PROJ" | tr '/.' '--')"
+CWD_SLUG="$(printf '%s' "$PROJ" | sed 's/[^A-Za-z0-9-]/-/g')"
 mkdir -p "$SCRATCH_HOME/.claude/projects/$CWD_SLUG"
 TRANSCRIPT="$SCRATCH_HOME/.claude/projects/$CWD_SLUG/$SESSION_ID.jsonl"
 printf '%s\n%s\n' \
@@ -168,8 +168,9 @@ cp "$TRANSCRIPT" "$PAYLOAD_TRANSCRIPT"
 # A machine with agentm installed has `agentmd` on PATH, and recall asks that
 # live daemon first -- which indexes the operator's real vault, never this
 # scratch one, so the canary note is never found. Run the hooks with every PATH
-# directory that holds an executable `agentmd` left off, so recall runs its own
-# engine over the scratch vault, as it does on CI (same fix as agentm#1060 in
+# directory that holds an executable `agentmd` left off, so nothing here can
+# reach that one, as on CI. The hooks that are `agentmd` commands run the binary
+# built above, over the scratch vault's own index (same fix as agentm#1060 in
 # test_agy_recall_hooks.py).
 HOOK_PATH=""
 _old_ifs="$IFS"; IFS=:
@@ -180,23 +181,35 @@ for _d in $PATH; do
 done
 IFS="$_old_ifs"
 
-run_hook() {  # run_hook <hook-script-relpath> [stdin] — stdout only
-  ( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" PATH="$HOOK_PATH" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
-      bash "$HOOKS/$1" <<<"${2:-}" 2>/dev/null )
+# Session start is in agentmd (task 214), named here by its path: the binary is
+# this tree's, while HOOK_PATH keeps recall from finding the installed one. Its
+# hooks find this tree as the installed release, not through AGENTM_HOME: agentmd
+# will not search a configured vault from a working copy.
+mkdir -p "$SCRATCH_HOME/.local/share/agentm"
+ln -s "$REPO" "$SCRATCH_HOME/.local/share/agentm/current"
+AGENTMD_BIN="$(bash "$HERE/find-agentmd.sh" "$SCRATCH_HOME")" || exit 2
+
+run_agentmd_hook() {  # run_agentmd_hook <name> <stdin> — stdout only
+  ( cd "$PROJ" && HOME="$SCRATCH_HOME" PATH="$HOOK_PATH" env -u AGENTM_HOME -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
+      "$AGENTMD_BIN" hook "$1" <<<"$2" 2>/dev/null )
 }
 
-run_hook_stderr() {  # run_hook_stderr <hook-script-relpath> [stdin] — stderr only
-  ( cd "$PROJ" && HOME="$SCRATCH_HOME" AGENTM_HOME="$REPO" PATH="$HOOK_PATH" env -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
-      bash "$HOOKS/$1" <<<"${2:-}" 2>&1 >/dev/null )
+run_agentmd_hook_stderr() {  # run_agentmd_hook_stderr <name> <stdin> — stderr only
+  ( cd "$PROJ" && HOME="$SCRATCH_HOME" PATH="$HOOK_PATH" env -u AGENTM_HOME -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
+      "$AGENTMD_BIN" hook "$1" <<<"$2" 2>&1 >/dev/null )
 }
 
 # ── A. recall session-start: always-load entry on stdout ───────────────────
-SS_OUT="$(run_hook memory-recall-session-start/memory-recall-session-start.sh \
+SS_OUT="$(run_agentmd_hook session-start \
   "{\"session_id\":\"$SESSION_ID\",\"cwd\":\"$PROJ\"}")"
 assert_contains "session-start: always-load entry resolved from the scratch vault" "$SS_OUT" "HOOK-RESOLUTION-CANARY"
 
 # ── B. recall prompt-submit: matching query surfaces the reference entry ───
-PS_OUT="$(run_hook memory-recall-prompt-submit/memory-recall-prompt-submit.sh \
+# The hook searches an index and never makes one, so build the scratch vault's.
+# With no vault to index (the fault mode) the assertion below is what fails.
+( cd "$PROJ" && HOME="$SCRATCH_HOME" env -u AGENTM_HOME -u MEMORY_ROOT -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX \
+    "$AGENTMD_BIN" reindex >/dev/null 2>&1 ) || echo "verify-hook-resolution: the scratch vault was not indexed" >&2
+PS_OUT="$(RECALL_BUDGET_MS=60000 run_agentmd_hook prompt-submit \
   '{"hookEventName":"UserPromptSubmit","prompt":"what do you know about the HOOK-RESOLUTION-CANARY deploy staging gate"}')"
 assert_contains "prompt-submit: reference entry resolved from the scratch vault" "$PS_OUT" "hook-resolution-canary-ref"
 
@@ -204,7 +217,7 @@ assert_contains "prompt-submit: reference entry resolved from the scratch vault"
 # No `transcript_path` on this payload — this is the computed-fallback branch,
 # which stays live for hosts too old to send the field. The hook mines nothing
 # since task 199; the trace is the vault-derived output that proves it ran.
-run_hook memory-reflect-stop/memory-reflect-stop.sh \
+run_agentmd_hook reflect-stop \
   "{\"session_id\":\"$SESSION_ID\",\"cwd\":\"$PROJ\"}" >/dev/null
 TRACE_C="$(grep -rl "$SESSION_ID" "$SV/memory/episodic" 2>/dev/null | head -1)"
 if [ -n "$TRACE_C" ]; then TRACE_C_BODY="$(cat "$TRACE_C")"; else TRACE_C_BODY=""; fi
@@ -216,21 +229,21 @@ assert_contains "reflect-stop: the session's trace lands in the vault (computed 
 # that computed the path instead of reading it would miss and skip. Asserted on
 # the trace the payload session leaves in the vault, which only a hook that read
 # that file can write.
-run_hook memory-reflect-stop/memory-reflect-stop.sh \
+run_agentmd_hook reflect-stop \
   "{\"session_id\":\"$PAYLOAD_SESSION_ID\",\"cwd\":\"$PROJ\",\"transcript_path\":\"$PAYLOAD_TRANSCRIPT\"}" >/dev/null
 TRACE_F="$(grep -rl "$PAYLOAD_SESSION_ID" "$SV/memory/episodic" 2>/dev/null | head -1)"
 assert_exists "reflect-stop: traced the payload-supplied transcript_path" "${TRACE_F:-$SV/memory/episodic/<none>}"
 
 # A payload path that does not exist is skipped, never silently retried against
 # the computed one — the whole point is to stop guessing at a path.
-RS_GHOST_ERR="$(run_hook_stderr memory-reflect-stop/memory-reflect-stop.sh \
+RS_GHOST_ERR="$(run_agentmd_hook_stderr reflect-stop \
   "{\"session_id\":\"$SESSION_ID\",\"cwd\":\"$PROJ\",\"transcript_path\":\"$PROJ/no-such-transcript.jsonl\"}")"
 assert_contains "reflect-stop: absent payload transcript_path skips (no fallback guess)" \
   "$RS_GHOST_ERR" "transcript not found: $PROJ/no-such-transcript.jsonl"
 
 # ── G. session-start: writes no marker ──────────────────────────────────────
 rm -rf "$PROJ/.harness"; mkdir -p "$PROJ/.harness"
-run_hook memory-recall-session-start/memory-recall-session-start.sh \
+run_agentmd_hook session-start \
   "{\"session_id\":\"$PAYLOAD_SESSION_ID\",\"cwd\":\"$PROJ\",\"transcript_path\":\"$PAYLOAD_TRANSCRIPT\",\"source\":\"resume\"}" >/dev/null
 assert_absent "session-start: writes no session marker (retired, task 199)" \
   "$PROJ/.harness/session-id-$PAYLOAD_SESSION_ID.start"

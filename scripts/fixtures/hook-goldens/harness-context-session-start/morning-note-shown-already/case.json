@@ -1,0 +1,12 @@
+{
+  "event": "SessionStart",
+  "host": "claude",
+  "prelude": [
+    {
+      "cwd": "{{ROOT}}/proj",
+      "hook_event_name": "SessionStart",
+      "session_id": "00000000-0000-0000-0000-000000000214",
+      "source": "startup"
+    }
+  ]
+}

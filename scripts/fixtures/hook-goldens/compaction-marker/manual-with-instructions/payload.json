@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "PreCompact",
+  "session_id": "00000000-0000-0000-0000-000000000214",
+  "cwd": "{{ROOT}}/proj",
+  "trigger": "manual",
+  "custom_instructions": "keep the\ttest names\nand paths"
+}

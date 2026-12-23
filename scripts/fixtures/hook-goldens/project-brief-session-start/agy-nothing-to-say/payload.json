@@ -1,0 +1,7 @@
+{
+  "conversationId": "00000000-0000-0000-0000-000000000214",
+  "workspacePaths": [
+    "{{ROOT}}/tmp"
+  ],
+  "transcriptPath": "{{ROOT}}/home/.gemini/antigravity/brain/00000000-0000-0000-0000-000000000214/t.jsonl"
+}

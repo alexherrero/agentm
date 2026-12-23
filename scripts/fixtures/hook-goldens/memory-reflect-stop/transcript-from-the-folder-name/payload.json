@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "Stop",
+  "session_id": "00000000-0000-0000-0000-000000000214",
+  "cwd": "{{ROOT}}/proj",
+  "stop_hook_active": false
+}

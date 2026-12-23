@@ -1,0 +1,9 @@
+# MemoryVault — recall hits for your prompt
+
+1 notes match your prompt (by daemon lexical rank; deduped against the always-load set and what this session already has). Each line is a pointer, not the note: open the file when its summary bears on the task. Paths are relative to `{{ROOT}}/vault/agent`.
+These are candidates matched by similarity (lexical and/or dense vector), not verified answers — judge them, don't just relay them.
+
+### widget-alignment (kind: reference, score=4.90 daemon-lexical, space: memory, tags: [widget, alignment])
+
+**Widget alignment protocol** — `memory/semantic/widget-alignment.md` — Align the widget to the left datum, then torque the flange.
+> [!NOTE] recall truncated: 4 entries omitted to stay within token budget (budget=60 tokens estimated)

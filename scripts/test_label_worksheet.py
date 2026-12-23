@@ -96,6 +96,13 @@ class TheFencing(unittest.TestCase):
                      if l.lstrip("> ").startswith("```"))
         self.assertEqual(fences % 2, 0, f"{fences} fences left the page open")
 
+    def test_a_header_with_no_kind_is_read(self):
+        # Since 2026-12-23 a note that names no kind has none in its header.
+        got = bw.split_notes("### a (kind: fix, score=0.41 daemon-hybrid, space: memory, tags: [x])\n\nA.\n\n"
+                             "### b (score=0.22 daemon-hybrid, space: projects, outside the memory root)\n\nB.")
+        self.assertEqual([(n["slug"], n["kind"], n["score"], n["space"], n["body"]) for n in got],
+                         [("a", "fix", "0.41", "memory", "A."), ("b", None, "0.22", "projects", "B.")])
+
     def test_every_rendered_turn_leaves_the_page_balanced(self):
         blocks = [
             "### n (kind: unknown, score=0.1 x, space: desk)\n\n```\nopen",

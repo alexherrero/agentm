@@ -1,0 +1,7 @@
+slug: demo
+title: Demo
+status: active
+code_paths:
+  - {{ROOT}}/proj
+recall_cwd_match:
+  - elsewhere/

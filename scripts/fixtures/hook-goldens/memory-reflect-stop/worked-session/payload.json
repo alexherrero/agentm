@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "Stop",
+  "session_id": "00000000-0000-0000-0000-000000000214",
+  "cwd": "{{ROOT}}/proj",
+  "transcript_path": "{{ROOT}}/home/.claude/projects/proj/s.jsonl",
+  "stop_hook_active": false
+}

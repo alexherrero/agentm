@@ -1,0 +1,13 @@
+{
+  "event": "Stop",
+  "host": "claude",
+  "prelude": [
+    {
+      "cwd": "{{ROOT}}/proj",
+      "hook_event_name": "Stop",
+      "session_id": "00000000-0000-0000-0000-000000000214",
+      "stop_hook_active": false,
+      "transcript_path": "{{ROOT}}/home/.claude/projects/proj/s.jsonl"
+    }
+  ]
+}

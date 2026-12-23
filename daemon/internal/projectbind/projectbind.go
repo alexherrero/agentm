@@ -10,12 +10,16 @@
 package projectbind
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 )
 
 // GlobalTypes are the memory types that carry no project unless their writer
@@ -342,6 +346,80 @@ func Resolve(vaultRoot, dir string) string {
 		}
 	}
 	return best
+}
+
+// SessionProject is the project a session in dir works on: the one Resolve
+// finds, else the one the folder's own `.harness/project.json` names, as
+// session_binding.py reads it. "" when neither says.
+func SessionProject(vaultRoot, dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if slug := Resolve(vaultRoot, dir); slug != "" {
+		return slug
+	}
+	raw, err := hookrt.ReadSmall(filepath.Join(dir, ".harness", "project.json"))
+	if err != nil {
+		return ""
+	}
+	// Read loosely: a key of another type says nothing, and hides no other key.
+	var file map[string]any
+	if json.Unmarshal(raw, &file) != nil {
+		return ""
+	}
+	name, _ := file["vault_project"].(string)
+	if slug := pathPart(name); slug != "" {
+		return slug
+	}
+	github, _ := file["github"].(map[string]any)
+	repo, _ := github["repo"].(string)
+	repo = strings.TrimSpace(repo)
+	return pathPart(strings.TrimSuffix(repo[strings.LastIndex(repo, "/")+1:], ".git"))
+}
+
+var hostDash = regexp.MustCompile(`[^A-Za-z0-9-]`)
+
+// HostFolder is a path as Claude Code names the folder it files that path's
+// transcripts under: a dash for every character but a letter, a digit or a dash.
+func HostFolder(path string) string {
+	return hostDash.ReplaceAllString(strings.TrimRight(path, `/\`), "-")
+}
+
+// TranscriptProject is the project a transcript's own folder names: the one
+// whose code_paths give that folder, or give it with a dot-folder below them (a
+// worktree's `.claude/worktrees/<slot>`). The longest wins. A plain dash after
+// the path says nothing, because `/` and `-` are written alike.
+func TranscriptProject(vaultRoot, folder string) string {
+	if vaultRoot == "" || folder == "" {
+		return ""
+	}
+	files, _ := filepath.Glob(filepath.Join(vaultRoot, "projects", "*", "project.yaml"))
+	sort.Strings(files)
+	best, bestLen := "", -1
+	for _, f := range files {
+		slug, paths := readYAML(f)
+		if slug == "" {
+			slug = filepath.Base(filepath.Dir(f))
+		}
+		for _, p := range paths {
+			for _, spelled := range []string{hookrt.CleanPath(hookrt.OSEnv(), p), realPath(p)} {
+				name := HostFolder(spelled)
+				if spelled != "" && (folder == name || strings.HasPrefix(folder, name+"--")) && len(name) > bestLen {
+					best, bestLen = slug, len(name)
+				}
+			}
+		}
+	}
+	return best
+}
+
+// pathPart is a value that can be one folder's name, else "".
+func pathPart(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "." || v == ".." || strings.ContainsAny(v, "/\\\x00") {
+		return ""
+	}
+	return v
 }
 
 // NoteProject is the project a note belongs to, among `projects` (slug to

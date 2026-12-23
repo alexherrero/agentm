@@ -41,7 +41,7 @@
 #     unconditional, always-run assertion in that script
 #     (verify-state-routing.sh case D) — the permanent regression guard,
 #     which WOULD go red if the fix regressed.
-#   - agTrack#0 (governs-index overlap) + voice#0 (recall.py priority
+#   - agTrack#0 (governs-index overlap) + voice#0 (always-load priority
 #     truncation): neither has a dedicated verify-*.sh script yet. Each
 #     gets a self-contained fixture here that reproduces the historical bug
 #     shape via a local, read-only reproduction of the pre-fix logic
@@ -162,7 +162,7 @@ else
   fail "agTrack#0: a duplicate-governs-stamp fixture is detected as OVERLAP" "rc=$GOVERNS_RC; got: $GOVERNS_OUT"
 fi
 
-# ── voice#0: recall.py always-load truncation — priority-aware fix + a
+# ── voice#0: always-load truncation — priority-aware fix + a
 #    read-only reproduction of the pre-fix (alphabetical + hard-break) shape
 VOICE_VAULT="$(mktemp -d)"
 mkdir -p "$VOICE_VAULT/memory/_always-load"
@@ -170,14 +170,20 @@ PADDING="$(printf 'x%.0s' $(seq 1 400))"
 printf -- '---\npriority: low\n---\n%s\n' "$PADDING" > "$VOICE_VAULT/memory/_always-load/aaa-low.md"
 printf -- '---\npriority: high\n---\n%s\n' "$PADDING" > "$VOICE_VAULT/memory/_always-load/zzz-high.md"
 
-VOICE_CURRENT="$("$PY" -c "
-import sys, pathlib; sys.path.insert(0, '$SCRIPTS_DIR/../harness/skills/memory/scripts')
-import recall, io
-out = io.StringIO()
-recall.session_start(vault=pathlib.Path('$VOICE_VAULT'), token_budget=110, stdout=out, stderr=io.StringIO())
-result = out.getvalue()
-print('zzz-high-kept' if '### zzz-high' in result else 'zzz-high-dropped')
-" 2>&1)"
+# The current code is `agentmd hook session-start` (task 214).
+mkdir -p "$SCRATCH/home"
+if AGENTMD_BIN="$(bash "$SCRIPTS_DIR/find-agentmd.sh" "$SCRATCH")"; then
+  VOICE_OUT="$(printf '{"cwd": "%s"}' "$SCRATCH/home" |
+    env -u MEMORY_VAULT_PATH -u AGENTM_INSTALL_PREFIX HOME="$SCRATCH/home" AGENTM_HOME="$SCRIPTS_DIR/.." MEMORY_ROOT="$VOICE_VAULT" \
+      AGENTM_STATE_DIR="$SCRATCH/state" RECALL_TOKEN_BUDGET=110 RECALL_BUDGET_MS=60000 "$AGENTMD_BIN" hook session-start 2>&1)"
+  case "$VOICE_OUT" in
+    *"### aaa-low"*) VOICE_CURRENT="both kept, or the low one" ;;
+    *"### zzz-high"*) VOICE_CURRENT="zzz-high-kept" ;;
+    *) VOICE_CURRENT="zzz-high-dropped: $VOICE_OUT" ;;
+  esac
+else
+  VOICE_CURRENT="no agentmd to run"
+fi
 
 VOICE_OLD_BUG="$("$PY" -c "
 import sys, pathlib; sys.path.insert(0, '$SCRIPTS_DIR/../harness/skills/memory/scripts')
@@ -189,7 +195,7 @@ parsed = []
 for p in candidates:
     fm, body = recall._parse_frontmatter(p.read_text())
     parsed.append((p.stem, fm, body))
-blocks = [recall._format_entry_for_injection(s, fm, b) for s, fm, b in parsed]
+blocks = [f\"### {s} (kind: {fm.get('kind', 'unknown')})\n\n{b.strip()}\" for s, fm, b in parsed]
 slugs = [s for s, _, _ in parsed]
 kept, tokens_used = [], 0
 for block, slug in zip(blocks, slugs):

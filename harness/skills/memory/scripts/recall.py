@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 # recall.py — MemoryVault read loop.
 #
-# Provides the recall operations invoked by:
-#   - the SessionStart hook (subcommand: session-start; plan #7a part 2 task 1).
-#   - the UserPromptSubmit hook (subcommand: prompt-submit; plan #7a part 2
-#     task 2 ships the scaffold, task 3 wires the recall engine).
-#   - the operator-facing `query` subcommand (manual lexical search; plan
-#     #7a part 2 task 3). Future `/memory search` sub-command in the memory
-#     skill will be a thin wrapper around this.
+# Provides the search `/memory search` runs (the `query` subcommand), and the
+# daemon search the evals and scorecards grade. The two session hooks left with
+# task 214: `agentmd hook session-start` and `agentmd hook prompt-submit`
+# (daemon/internal/recallhook/) read the vault and the index themselves.
 #
 # Recall engine. This was a hybrid of a vector stream and a lexical one until
 # the vector stack was removed (see `wiki/designs/agentm-rescope-week1-
@@ -21,19 +18,11 @@
 #
 # All steps degrade gracefully:
 #   - Time budget exceeded → the walk is discarded rather than ranked partially.
-#   - Vault path unresolvable → exit 0 with no output (never blocks hooks).
 #
 # Vault resolution chain (matches save.py):
 #   1. --vault-path arg (highest priority; overrides env).
 #   2. MEMORY_ROOT env var.
 #   3. No fallback — return None (caller decides what to do).
-#
-# Hook-invocation graceful-skip contract:
-#   - If MEMORY_ROOT unset OR vault doesn't exist → exit 0 with no
-#     stdout; stderr "no vault configured" line is optional. The hook
-#     never blocks session boot for missing config.
-#   - If _always-load/ directory missing → exit 0 with "Loaded 0" line.
-#   - If time budget exceeded mid-load → emit partial + warn + exit 0.
 
 from __future__ import annotations
 
@@ -56,21 +45,11 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
-import hook_delivery  # noqa: E402
-import hook_output_cap  # noqa: E402
 import recall_exclusion  # noqa: E402
-import recall_session  # noqa: E402
-
-# Hard time budgets per locked design call (plan #7a part 2):
-#   SessionStart: 500ms
-#   UserPromptSubmit: 600ms. It was 300ms until 2026-12-21. See DAEMON_BUDGET_MS
-#   for what that cost: about a third of recalls were cut off and showed nothing.
-SESSION_START_BUDGET_MS = 500
-PROMPT_SUBMIT_BUDGET_MS = 600
 
 # The standalone `query` CLI subcommand is an explicit, operator-initiated
 # search, so it can afford a full corpus walk (~3.1s measured on an M-series
-# Mac) where the two interactive hooks above cannot. This budget was sized for
+# Mac) where the prompt hook cannot. This budget was sized for
 # a cold sentence-transformers load instead, back when the subcommand was the
 # one surface that could reach the vector index; the walk it now covers is the
 # same order of magnitude, so the number stands on its own terms.
@@ -84,67 +63,6 @@ QUERY_CLI_BUDGET_MS = 10_000
 #   full BM25 corpus walk ....................... ~3050ms
 # Default top-K per locked design call (plan #7a part 2 recall-loop).
 DEFAULT_K = 5
-
-# Prompts nobody typed. The UserPromptSubmit hook fires on every record the host
-# submits, and a third of them are the host talking to itself: background jobs
-# reporting `pass: 15 | skipping: 2`, slash-command envelopes, the boilerplate
-# caveat wrapped around local command output. No vault note can be relevant to
-# any of them, and the sufficiency autorater agrees — it scores 86.3% of
-# machine-generated turns `n/a` ("not an information need") against 56.2% of
-# human-typed ones.
-#
-# Tags, matched as an opening tag at the start of the prompt (see
-# `_machine_prompt_marker` for why position, not presence, is the test).
-# `local-command-caveat` is not one the brief named: it turned up in the traffic
-# survey as 89 prompts that are byte-identical 245-character boilerplate with
-# nothing after the closing tag, which is the same class as the rest.
-_MACHINE_PROMPT_TAGS: tuple[str, ...] = (
-    "task-notification",
-    "system-reminder",
-    "local-command-stdout",
-    "local-command-caveat",
-    "command-name",
-    "command-message",
-    "command-args",
-)
-
-# Machine markers that are plain text rather than a tag. This banner prefixes a
-# `<task-notification>` instead of leading with it, so the tag rule alone would
-# serve the 20 prompts carrying it. Matched as a leading literal for the same
-# reason the tags are: a human discussing the banner writes it mid-sentence.
-_MACHINE_PROMPT_LITERALS: tuple[str, ...] = (
-    "[SYSTEM NOTIFICATION - NOT USER INPUT]",
-)
-
-# Default per-recall token budget (≈10% of a 200k Claude context).
-# 0 = unlimited. Override via --token-budget CLI arg or RECALL_TOKEN_BUDGET env.
-DEFAULT_TOKEN_BUDGET = 20_000
-
-# A recall hit below its floor is not sent. The two engines score on different
-# scales, so each has its own.
-#
-# A hybrid hit's score is a reciprocal-rank fusion of two arms, 1/(60+rank) each:
-# 0.0328 is first in both arms, 0.0164 is first in one arm and absent from the
-# other. The floor sits just under a lone first place, so a hit that neither arm
-# put first and the other did not also rank is dropped. A lexical hit's score is
-# a raw BM25 value, where the 5th percentile of 855 observed injections was 0.3
-# and the 25th 5.0; 2.0 drops the bottom tail that matched on one stray term.
-# Both are set from the observed distribution and not yet tuned against recall
-# sufficiency; `RECALL_SCORE_FLOOR_SCALE` (a multiplier, 0 turns the floor off)
-# is the one knob for that.
-SCORE_FLOOR_HYBRID = 0.0160
-SCORE_FLOOR_LEXICAL = 2.0
-# A vault with fewer notes than this has no lexical floor. BM25 weighs a word by
-# how rare it is: ln((N - n + 0.5) / (n + 0.5)) for a word in n of N notes, and
-# SQLite clamps anything at or under zero to 1e-6. In a vault of one or two
-# notes every word is in half of them or more, so every word score is near zero
-# and the floor dropped every match (issue 1051). A word found once in a single
-# note's body scores about that weight, which first reaches 2.0 at about 12
-# notes; 25 leaves room for longer notes. The hybrid floor ranks, not scores, so
-# it does not depend on the vault's size and stays.
-SMALL_VAULT_NOTES = 25
-SUMMARY_MAX_CHARS = 200
-_POINTER_READ_CHARS = 8192
 
 # --- daemon fast path --------------------------------------------------------
 # `agentmd` (the Go memory daemon) answers a search off a maintained index in
@@ -218,7 +136,6 @@ _DAEMON_VECTOR_LATE_MARK = "was not ready within"
 NO_ANSWER_NO_TERMS = "no_terms"            # nothing to search for ("yes", "ok")
 NO_ANSWER_TIMEOUT = "timeout"              # the daemon was cut off
 NO_ANSWER_NOT_INSTALLED = "not_installed"  # no agentmd on PATH
-NO_ANSWER_BUDGET_SPENT = "budget_spent"    # no time left to ask it
 NO_ANSWER_FAILED = "failed"                # it ran and did not answer
 
 # The daemon ranks the whole vault and knows none of recall's hygiene rules
@@ -607,13 +524,6 @@ def _in_always_load_area(key: str, vault, areas) -> bool:
     return storage_rules.in_always_load_set(_vault_root_rel(key, vault), areas)
 
 
-# Which surface a recall was served on, for the ledger's `surface:` field
-# (agentm-vault § Surfaces). The Go side has the same vocabulary in
-# `note/surface.go`; these are the two arms Python owns. A name, not a literal
-# at the call site, because the scorecard groups on these strings and a typo
-# would read as a new surface rather than as a mistake.
-SURFACE_SESSION_START = "session-start"
-SURFACE_PROMPT_SUBMIT = "prompt-submit"
 # `/memory search` is a person at a terminal reading their memory, so it is a
 # genuine recall and moves the clock — the same as `agentmd search` by hand.
 # Named here for the ledger's vocabulary; the daemon applies it as its own
@@ -630,32 +540,6 @@ SESSION_TRACE_KIND = "session-trace"
 # characters and more. A character cap large enough for that is a guess about
 # the widest line in the corpus; a line cap is a statement about frontmatter.
 _KIND_PROBE_LINES = 60
-
-
-def prompt_admits_traces(prompt: str) -> bool:
-    """Whether a session trace may be served for this prompt.
-
-    A trace is the handoff record of a session — what was asked and what
-    happened. It answers a time question well and almost nothing else, and it
-    is the best lexical match in the corpus for a prompt that was itself
-    pasted into a session, which is how one brief came back five times in its
-    own first recall, one copy per session that had pasted it.
-
-    So the rule is the one the design names: a trace is admitted when the
-    prompt carries a temporal bound, and dropped before the five are chosen
-    otherwise. Reusing `_extract_temporal_bound` rather than writing a second
-    "is this a time question" test — it already draws exactly this line, and
-    two heuristics for one question drift.
-
-    Note what this deliberately does *not* admit: "when did I decide X" bounds
-    nothing. The extractor abstains on every "when did I…" shape because those
-    ask for a date rather than supply one, and a trace is not the answer to
-    them either — the note that records the decision is.
-
-    Traces stay indexed and `memory_search` still returns them when asked.
-    This is the prompt hook's rule about what it injects unasked, not a wall.
-    """
-    return _extract_temporal_bound(prompt) is not None
 
 
 def _is_session_trace(path: Path) -> bool:
@@ -851,210 +735,6 @@ def _estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
-# An entry too big to inject whole is excerpted rather than dropped (see
-# `_apply_token_budget`'s second pass). The excerpt may claim at most this share
-# of the budget, so one enormous hit cannot swallow the room several oversized
-# hits should be splitting — 1/k at the default k, which is the fair share in
-# the case that motivated this: every hit oversized, every slot yielding nothing.
-_EXCERPT_BUDGET_SHARE = 1.0 / DEFAULT_K
-
-# Below this an excerpt is not worth emitting: the header and the truncation
-# marker are themselves ~65 tokens, and an allowance that leaves room for little
-# else spends a slot on ceremony instead of content.
-_MIN_EXCERPT_TOKENS = 200
-
-# Headroom over `token_budget` for the bounded entry read in `prompt_submit`.
-# Covers the frontmatter (which is stripped before the body is measured, so it
-# is not part of the budget but is part of the bytes) plus a margin, and
-# guarantees the read cap sits strictly above the largest block that could ever
-# fit whole — see the read-cap comment in `prompt_submit`.
-_ENTRY_READ_SLACK_CHARS = 8192
-
-# Marker that opens an excerpted block's body. Leads the body rather than
-# trailing it: the agent has to know a block is partial before reading it, not
-# after acting on it.
-_EXCERPT_MARKER = "> [!NOTE] Excerpt only"
-
-
-def _truncate_to_tokens(text: str, allowance_tokens: int) -> str:
-    """Cut `text` down to at most `allowance_tokens` estimated tokens.
-
-    Breaks on the last whitespace before the limit so an excerpt does not end
-    mid-word, but only when that boundary is actually near the limit — a run of
-    text with no whitespace in its last quarter should lose a few characters,
-    not a quarter of its allowance. Returns `text` unchanged when it already
-    fits, "" for a non-positive allowance.
-    """
-    if allowance_tokens <= 0:
-        return ""
-    limit = allowance_tokens * 4  # `_estimate_tokens` is len(chars) // 4
-    if len(text) <= limit:
-        return text
-    cut = text[:limit]
-    boundary = max(cut.rfind(" "), cut.rfind("\n"))
-    if boundary >= int(limit * 0.75):
-        cut = cut[:boundary]
-    return cut.rstrip()
-
-
-def _read_entry_head(path: Path, max_chars: int) -> tuple[str, bool]:
-    """Read `path`, stopping after `max_chars` characters.
-
-    Returns `(text, was_clipped)`. A `max_chars` of 0 or less reads the whole
-    file, which is what an unlimited token budget asks for.
-
-    Text mode, not bytes: the cut then falls on a character boundary and can
-    never split a multi-byte character in half. Reading one character past the
-    cap is how the clipped flag is learned without a second syscall.
-    """
-    if max_chars <= 0:
-        return path.read_text(encoding="utf-8"), False
-    with path.open("r", encoding="utf-8") as fh:
-        text = fh.read(max_chars + 1)
-    if len(text) > max_chars:
-        return text[:max_chars], True
-    return text, False
-
-
-# Always-load priority tiers (R0.8 / voice#0). `priority:` frontmatter maps
-# to a sort rank consumed before the token budget: `high` first, unset/
-# unrecognized in the middle, `low` last — so a large low-priority entry
-# can't crowd out smaller higher-priority ones by alphabetical luck alone.
-_ALWAYS_LOAD_PRIORITY_RANK = {"high": 0, "low": 2}
-_ALWAYS_LOAD_DEFAULT_PRIORITY_RANK = 1
-
-
-def _always_load_priority_rank(fm: dict[str, str]) -> int:
-    """Map an always-load entry's `priority:` frontmatter to a sort rank."""
-    value = (fm.get("priority") or "").strip().lower()
-    return _ALWAYS_LOAD_PRIORITY_RANK.get(value, _ALWAYS_LOAD_DEFAULT_PRIORITY_RANK)
-
-
-def _resolve_token_budget(arg_value: int | None) -> int:
-    """Resolve token budget: --token-budget arg → RECALL_TOKEN_BUDGET env → default.
-
-    Returns 0 for unlimited (0 or negative disables budget enforcement).
-    """
-    if arg_value is not None:
-        return arg_value
-    env_val = os.environ.get("RECALL_TOKEN_BUDGET", "").strip()
-    if env_val:
-        try:
-            return int(env_val)
-        except ValueError:
-            pass
-    return DEFAULT_TOKEN_BUDGET
-
-
-def _resolve_budget_ms(arg_value: int | None, default: int) -> int:
-    """Resolve an interactive time budget: --budget-ms → RECALL_BUDGET_MS env → default.
-
-    The two interactive subcommands are driven by shell/pwsh hook wrappers that
-    pass no flags, so the environment is the only channel a caller has to widen
-    the budget. `query` is excluded deliberately: it is invoked directly and can
-    already pass --budget-ms.
-
-    This exists because the budget is a production tuning constant that a test
-    driving the hook end-to-end would otherwise race. The setup a recall pays
-    before the corpus walk even starts is a FIXED cost, independent of corpus
-    size. It was 25-42ms of the prompt-submit budget (300ms then) on an idle M-series
-    Mac when opening the vector index dominated it, and is smaller now that
-    nothing loads a native extension. On a loaded CI
-    runner it can consume the whole budget, at which point `_bm25_search` finds
-    the deadline already elapsed, reports `walked 0 of N`, and `query()`
-    discards the stream — so recall emits nothing on a two-entry fixture vault
-    for reasons that have nothing to do with the behavior under test.
-
-    A non-positive value stays meaningful: 0 or negative is the forced-overrun
-    path, so the check here is `is not None`, never truthiness.
-    """
-    if arg_value is not None:
-        return arg_value
-    env_val = os.environ.get("RECALL_BUDGET_MS", "").strip()
-    if env_val:
-        try:
-            return int(env_val)
-        except ValueError:
-            pass
-    return default
-
-
-def _apply_token_budget(
-    blocks: list[str],
-    slugs: list,
-    token_budget: int,
-    *,
-    excerpt=None,
-) -> tuple[list[str], list, int]:
-    """Fit blocks into the token budget (highest-salience/priority first).
-
-    Walks blocks in order (caller must pass them pre-ordered, highest
-    priority/salience first). R0.8 / voice#0: an oversized block is SKIPPED,
-    not a hard stop — smaller entries later in the order can still fit after
-    a large one overflows, rather than the entire tail being dropped at the
-    first entry that doesn't fit. Returns (kept_blocks, kept_slugs,
-    omitted_count); output order matches the input order (not a repack).
-
-    `excerpt`, when given, gives those skipped blocks a second pass rather than
-    leaving them dropped. It is called as `excerpt(index, allowance_tokens)` and
-    returns a smaller replacement block for `blocks[index]`, or None when it
-    cannot build one — in which case that block stays omitted, exactly as
-    before. Passing nothing keeps the skip-only behavior.
-
-    Two passes, not one, and the order matters. Whole blocks are packed first,
-    so nothing that fits today starts arriving excerpted tomorrow; only the
-    budget those blocks left over is spent on excerpts, and a single hit may
-    claim at most `_EXCERPT_BUDGET_SHARE` of the whole budget so several
-    oversized hits split the remainder instead of the first one taking it all.
-    The problem this solves is a block that can never fit at any budget — a
-    1MB append-only log the daemon ranks highly for many queries — spending one
-    of k retrieval slots and yielding nothing at all.
-
-    `slugs` is measured only by its length matching `blocks` — each element
-    rides along with its block and is never itself inspected — so a caller
-    may pack a richer per-block payload in here (recall-trace, Loose Ends
-    Release 8: `prompt_submit` packs `(slug, hit_dict)` pairs) rather than
-    bare slug strings, with no change to which blocks are kept.
-
-    If token_budget <= 0, returns all blocks unchanged (0 = unlimited).
-    """
-    if token_budget <= 0 or not blocks:
-        return blocks, slugs, 0
-    kept: dict[int, str] = {}
-    overflowed: list[int] = []
-    tokens_used = 0
-    for i, block in enumerate(blocks):
-        est = _estimate_tokens(block)
-        if tokens_used + est > token_budget:
-            overflowed.append(i)  # doesn't fit — a smaller later entry still might
-            continue
-        kept[i] = block
-        tokens_used += est
-
-    if excerpt is not None:
-        cap = max(1, int(token_budget * _EXCERPT_BUDGET_SHARE))
-        for i in overflowed:
-            allowance = min(cap, token_budget - tokens_used)
-            if allowance < _MIN_EXCERPT_TOKENS:
-                # `tokens_used` only grows, so nothing later in the order will
-                # clear the floor either.
-                break
-            piece = excerpt(i, allowance)
-            if not piece:
-                continue
-            est = _estimate_tokens(piece)
-            if tokens_used + est > token_budget:
-                continue
-            kept[i] = piece
-            tokens_used += est
-
-    order = sorted(kept)
-    kept_blocks = [kept[i] for i in order]
-    kept_slugs = [slugs[i] for i in order]
-    omitted = len(blocks) - len(kept_blocks)
-    return kept_blocks, kept_slugs, omitted
-
-
 def _resolve_vault_path(arg_vault_path: str | None) -> Path | None:
     """Resolve vault path per the chain: --vault-path → MEMORY_ROOT env → None.
 
@@ -1113,7 +793,10 @@ MACHINE_BLOCK_LANGS = ("storage-rules",)
 
 
 def _strip_machine_blocks(body: str) -> str:
-    """The body an always-load entry injects, with its machine blocks removed.
+    """The body of an always-load entry with its machine blocks removed.
+
+    `agentmd hook session-start` sends the tier and does the same; this is for
+    what measures the tier's size (`check-always-load-budget.py`).
 
     The filing contract is 22 KB, and three fifths of it is one fenced
     `storage-rules` block — a parse target for the Go daemon, injected whole
@@ -1148,537 +831,6 @@ def _strip_machine_blocks(body: str) -> str:
         out.append(line)
         i += 1
     return "\n".join(out)
-
-
-def _format_entry_for_injection(slug: str, fm: dict[str, str], body: str) -> str:
-    """Format a single always-load entry for stdout injection.
-
-    Format (markdown):
-        ### <slug> (kind: <kind>, tags: <tags>)
-        <body>
-
-    Keeps the formatting minimal so the agent gets the entry's content
-    without ceremony. Frontmatter is summarized in the header so the agent
-    can see kind + tags without the full YAML.
-    """
-    kind = fm.get("kind", "unknown")
-    tags = fm.get("tags", "")
-    header = f"### {slug} (kind: {kind}"
-    if tags and tags not in {"[]", ""}:
-        header += f", tags: {tags}"
-    header += ")"
-    return f"{header}\n\n{body.strip()}"
-
-
-# What the always-load tier sends (operator decision D2, vault task 218, 2026-12-11).
-#
-# The tier used to send every `standards/` file whole: ~29 KB, which Claude Code
-# replaces with a ~2 KB preview (a hook's output is cut at 10,000 characters),
-# so the model got the header and the first slice of one note, and `user-
-# preferences` was never in it. What is sent now fits:
-#   - the entries in ALWAYS_LOAD_WHOLE whole, and any entry small enough to cost
-#     less than a pointer's worth of thought (ALWAYS_LOAD_SMALL_CHARS);
-#   - a digest of the entries in ALWAYS_LOAD_DIGEST, which says where secrets
-#     live and that their values are never printed, and points at the full note;
-#   - one pointer line for every other entry, which is how `storage-rules` (its
-#     routing table is read by the daemon, not by a session) is reached.
-# An entry that should go whole but would pass the cap is sent as a pointer with
-# the reason, so the cap holds however the operator's notes grow.
-ALWAYS_LOAD_WHOLE = frozenset({"user-preferences"})
-ALWAYS_LOAD_DIGEST = frozenset({"security-and-secret-governance"})
-# Always a pointer, however short: the contract's routing table is read by the
-# daemon, and a session needs to know where it is, not to read it.
-ALWAYS_LOAD_POINTER_ONLY = frozenset({"storage-rules"})
-ALWAYS_LOAD_SMALL_CHARS = 1_500
-# Under hook_output_cap.CAP, which the pending-state briefing (printed after
-# this text by the same hook) shares.
-ALWAYS_LOAD_CAP = 8_000
-_DIGEST_BULLET_CHARS = 150
-_DIGEST_MAX_BULLETS = 16
-# One line per file the tier does not send whole, and no more than this many:
-# the rest are named in one line. The tier is a handful of files; this is what
-# keeps a folder of fifty from filling the hook's output with pointers.
-ALWAYS_LOAD_MAX_POINTERS = 10
-_POINTER_GIST_CHARS = 110
-_DIGEST_RULE = (
-    "**Never print, quote, echo or reproduce a secret's value** — not in a note, "
-    "a commit, a log line, a chat reply or a test. Name the key, the file or "
-    "the keychain item instead."
-)
-_CLAUSE_END = re.compile(r"\. |; | — ")
-
-
-def _first_clause(text: str, limit: int = _DIGEST_BULLET_CHARS) -> str:
-    """The opening clause of a bullet: up to the first sentence or dash."""
-    flat = " ".join(text.split())
-    m = _CLAUSE_END.search(flat, 20)
-    if m:
-        flat = flat[: m.start()]
-    return _one_line(flat, limit).rstrip(".")
-
-
-_TOKEN_LIKE = re.compile(
-    r"\b(?:ghp_|gho_|ghs_|github_pat_|glpat-|sk-|xox[a-z]-|AKIA|AIza)[A-Za-z0-9_\-]{8,}"
-    r"|\b[A-Za-z0-9+/_\-]{32,}={0,2}")
-
-
-def _redact(text: str) -> str:
-    """Belt and braces: the note holds no secret value, but a token-shaped run
-    that landed there anyway is not carried into every session."""
-    return _TOKEN_LIKE.sub("[redacted]", text)
-
-
-def _secrets_digest(body: str) -> str:
-    return _redact(_secrets_digest_raw(body))
-
-
-def _secrets_digest_raw(body: str) -> str:
-    """A short digest of a secrets note's first section: where each secret lives.
-
-    The heading, the section's opening paragraph, and the first clause of each
-    bullet, which in the vault's note is where the secret is kept (a file, a
-    keychain item, a password manager). The note's own instruction never to
-    print a value is always added, in this function's words, so it holds even if
-    the note is reworded. Nothing here can carry a value: the note holds none.
-    """
-    lines = body.split("\n")
-    start = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), None)
-    out = []
-    if start is not None:
-        end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## ")),
-                   len(lines))
-        section = lines[start + 1:end]
-        out.append(f"**{lines[start][3:].strip()}**")
-        intro, bullets, cur = [], [], None
-        for ln in section:
-            if ln.startswith("- "):
-                cur = [ln[2:]]
-                bullets.append(cur)
-            elif cur is not None and ln.startswith("  "):
-                cur.append(ln.strip())
-            elif not bullets and ln.strip():
-                intro.append(ln.strip())
-            elif not ln.strip():
-                cur = None
-        if intro:
-            out.append(_one_line(" ".join(intro), 240))
-        out.extend(f"- {_first_clause(' '.join(b))}" for b in bullets[:_DIGEST_MAX_BULLETS])
-        if len(bullets) > _DIGEST_MAX_BULLETS:
-            out.append(f"- … and {len(bullets) - _DIGEST_MAX_BULLETS} more in the full note")
-    out.append(_DIGEST_RULE)
-    return "\n".join(out)
-
-
-def _always_load_pointer(slug: str, fm: dict, body: str, path: Path, why: str = "") -> str:
-    """One line naming an always-load note that is not sent whole."""
-    gist = (_one_line(fm.get("summary") or "", _POINTER_GIST_CHARS)
-            or _one_line(_first_prose_line(body), _POINTER_GIST_CHARS))
-    line = f"- **{slug}** — `{path}`"
-    if gist:
-        line += f" — {gist}"
-    if why:
-        line += f" ({why})"
-    return line
-
-
-def _build_always_load(
-    entries: list, paths: dict, cap: int, token_budget: int = 0,
-) -> tuple[str, list[str]]:
-    """The always-load text for `entries` (slug, fm, body), and the slugs it names.
-
-    Sends whole, digest and pointer entries as the constants above describe,
-    in the entries' own (priority) order within each part, and never more than
-    `cap` characters: a whole entry that would pass the cap is sent as a
-    pointer that says so. An explicit `token_budget` (RECALL_TOKEN_BUDGET) still
-    applies to the whole entries as it always did: those past it are omitted
-    and named.
-    """
-    digests, pointers, wholes, partial = [], [], [], []
-    for slug, fm, body in entries:
-        if slug in ALWAYS_LOAD_DIGEST:
-            digests.append((slug, fm, body))
-            partial.append(slug)
-            pointers.append(_always_load_pointer(
-                slug, fm, body, paths[slug], "the full note, read it for the rest"))
-        elif slug not in ALWAYS_LOAD_POINTER_ONLY and (
-                slug in ALWAYS_LOAD_WHOLE or len(body.strip()) <= ALWAYS_LOAD_SMALL_CHARS):
-            wholes.append((slug, fm, body))
-        else:
-            pointers.append(_always_load_pointer(slug, fm, body, paths[slug]))
-            partial.append(slug)
-    digest_text = "\n\n".join(
-        f"### {slug} — digest\n\n{_secrets_digest(body)}" for slug, _fm, body in digests)
-    fixed = "\n\n".join(t for t in (digest_text, "\n".join(pointers)) if t)
-    room = cap - len(fixed) - 600  # the header and the separators
-    whole_blocks, named = [], [slug for slug, _f, _b in digests]
-    fitted: list[tuple] = []
-    for slug, fm, body in wholes:
-        block = _format_entry_for_injection(slug, fm, body)
-        if len(block) + 8 <= room:
-            fitted.append((slug, fm, body, block))
-            room -= len(block) + 8
-        else:
-            # First in the list: a note that should have been whole is the
-            # one a reader most needs to find.
-            pointers.insert(0, _always_load_pointer(
-                slug, fm, body, paths[slug], "too large to send whole: read it"))
-            named.append(slug)
-            partial.append(slug)
-    kept_blocks, kept_slugs, omitted = _apply_token_budget(
-        [f[3] for f in fitted], [f[0] for f in fitted], token_budget)
-    whole_blocks.extend(kept_blocks)
-    named.extend(kept_slugs)
-    omitted_slugs = [f[0] for f in fitted if f[0] not in kept_slugs]
-    named.extend(re.findall(r"^- \*\*([^*]+)\*\*", "\n".join(pointers), re.M))
-    parts = [
-        "# MemoryVault — always-load entries",
-        "The standing rules every session starts from. Whole where short; "
-        "a digest or a pointer where the note is long. A pointer is a file to open "
-        "when the task touches it.",
-    ]
-    parts.extend(whole_blocks)
-    if digest_text:
-        parts.append(digest_text)
-    if pointers:
-        shown = pointers[:ALWAYS_LOAD_MAX_POINTERS]
-        if len(pointers) > len(shown):
-            shown.append(f"- … and {len(pointers) - len(shown)} more files in the same folder")
-        parts.append("### Also always-loaded, not sent here\n\n" + "\n".join(shown))
-    if partial:
-        parts.append(
-            f"> [!NOTE] recall truncated: {len(partial)} always-load entries are not "
-            f"sent whole ({', '.join(partial)}); open the file for the rest.")
-    if omitted:
-        parts.append(
-            f"> [!NOTE] recall truncated: {omitted} always-load entries omitted to "
-            f"stay within token budget (budget={token_budget:,} tokens estimated): "
-            f"{', '.join(omitted_slugs)}")
-    text = hook_output_cap.clamp("\n\n".join(parts), cap)
-    seen_slugs: list[str] = []
-    for slug in named:
-        if slug not in seen_slugs:
-            seen_slugs.append(slug)
-    return text, seen_slugs
-
-
-def session_start(
-    *,
-    vault: Path | None,
-    budget_ms: int = SESSION_START_BUDGET_MS,
-    token_budget: int = DEFAULT_TOKEN_BUDGET,
-    exclusion: recall_exclusion.Exclusion = recall_exclusion.NONE,
-    session_id: str | None = None,
-    source: str | None = None,
-    stdout=sys.stdout,
-    stderr=sys.stderr,
-) -> int:
-    """Load _always-load/*.md entries; emit to stdout; transparency line to stderr.
-
-    Sends `user-preferences` whole, a digest of the secret rules and pointers to
-    the long notes, under `ALWAYS_LOAD_CAP` characters (see the constants above).
-
-    A start that discards the conversation's context (`source` startup, clear or
-    compact) also clears the record of what recall has sent this session, so the
-    notes it already sent are sent again to a model that no longer has them.
-
-    Returns exit code:
-        0 — always, even on errors (graceful-skip contract).
-
-    Errors are surfaced to stderr but never propagated to exit code. The hook
-    contract is "never block session boot".
-    """
-    deadline = time.monotonic() + (budget_ms / 1000.0)
-
-    if source in recall_session.RESET_SOURCES:
-        recall_session.reset(session_id)
-
-    if vault is None:
-        # No vault configured. Exit 0 silently — session proceeds without memory.
-        return 0
-    if not vault.exists():
-        print(
-            f"[memory-recall-session-start] vault path not found: {vault} (skipping)",
-            file=stderr,
-        )
-        return 0
-
-    # Filing-v2 part 2a: `standards/` is the always-load surface — the
-    # operator-owned rule files every session starts from — with the legacy
-    # `memory/_always-load/` read in union while it still holds anything
-    # (today it is the holding pen for `lifecycle: pinned` saves until part
-    # 6's pinned loader lands). Standards sit at the vault root beside the
-    # memory root, so the sibling probe comes first, the flat layout second —
-    # the same two-probe order the rules loader uses.
-    # The tier is `standards/` (memory-root trims, plan 05): the loader
-    # resolves it through vault_layout, which also returns the retired pen
-    # while it still holds anything, in that order. The voice library under
-    # `standards/voice/` is on-demand and never in the glob.
-    import vault_layout  # noqa: E402 — lazy, mirrors this module's other cross-file imports
-
-    # Generated navigation (moc-*) carries no standing instruction and would
-    # spend the token budget on links, so it is not read. One injection per
-    # slug: the same stem on both surfaces means the pen still holds a copy of
-    # something standards/ now owns (the normal transition state while `save
-    # --always-load` targets the pen). Standards is the surface of record and
-    # is read first — first occurrence wins, so a stale pen copy never rides
-    # along, and the truncation NOTE's omitted-slug accounting stays truthful.
-    # The reader is `vault_layout.always_load_files`, which the miner shares.
-    candidates = vault_layout.always_load_files(vault)
-
-    if not candidates:
-        print(
-            "[memory-recall-session-start] Loaded 0 always-load entries "
-            "(no standards/ files and no legacy _always-load/ entries)",
-            file=stderr,
-        )
-        hook_delivery.record("session-start", session_id, chars=0, injected=0, cut=False)
-        return 0
-
-    if exclusion.problem:
-        print(
-            f"[memory-recall-session-start] recall exclusions could not be read "
-            f"({exclusion.problem}): entries that carry a project are withheld",
-            file=stderr,
-        )
-
-    # This alphabetical-per-dir order is only the READ order for the
-    # time-budget walk below; the order entries are token-budgeted in is
-    # priority-first (R0.8 / voice#0) — see the sort after the read loop.
-
-    parsed_entries: list[tuple[str, dict[str, str], str]] = []  # (slug, fm, body)
-    # A non-positive budget is interpreted as "deadline already exceeded".
-    # Forces immediate overrun + partial-results path regardless of
-    # platform-specific monotonic clock resolution (Windows + some
-    # high-resolution-but-quantized environments could otherwise observe
-    # `time.monotonic() == deadline` on the first iteration check with
-    # budget=0, where the `>=` comparison might or might not trip).
-    # Operators using zero/negative budgets in production is a category
-    # error; this branch makes the degraded-graceful path deterministic
-    # for smoke tests + signals "you set this too low" via the
-    # transparency warning.
-    overrun = budget_ms <= 0
-    if overrun:
-        # Skip the entire walk — record no slugs; transparency line will
-        # report 0 loaded + warning. Equivalent to deadline tripping on
-        # iteration 1.
-        candidates = []
-
-    for md_path in candidates:
-        # Budget check before each file.
-        if time.monotonic() >= deadline:
-            overrun = True
-            break
-        try:
-            content = md_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as e:
-            print(
-                f"[memory-recall-session-start] warning: unreadable entry {md_path.name}: {e}",
-                file=stderr,
-            )
-            continue
-        fm, body = _parse_frontmatter(content)
-        # Filter superseded entries (defense-in-depth; supersession normally
-        # moves entries to _archive/, but a stale _always-load/ entry could
-        # have been flagged superseded without being moved).
-        if _unserved(fm):
-            continue
-        # The tier is the operator's standing rules and carries no project, so
-        # the recall_excludes rule can only ever remove a stamped pen entry. With
-        # the rule unreadable, every stamped entry is one it might have removed.
-        if exclusion.hides(md_path.as_posix(), fm.get("project")) or (
-            exclusion.problem and _project_of(fm)
-        ):
-            continue
-        parsed_entries.append((md_path.stem, fm, _strip_machine_blocks(body)))
-
-    # Priority-first ordering (R0.8 / voice#0): `priority: low` entries (the
-    # heavy voice-style files) sort last, `priority: high` first, everything
-    # else in the middle tier — alphabetical is the tiebreaker within a tier,
-    # so ordering stays deterministic. This MUST run before the token budget
-    # below: without it, a large low-priority entry that alphabetically
-    # sorts early crowds out smaller higher-priority entries that sort
-    # later — the exact failure this fixes (19 of 37 entries dropped,
-    # including pii-guardrails-public-repo + vault-memory-overrides-default).
-    parsed_entries.sort(key=lambda e: (_always_load_priority_rank(e[1]), e[0]))
-
-    # What each entry becomes is the tier's policy (see ALWAYS_LOAD_WHOLE above),
-    # and the text is held under the cap whatever the notes grow to. An explicit
-    # `token_budget` (RECALL_TOKEN_BUDGET, which Antigravity sets per host) still
-    # omits whole entries past it, as it always did.
-    text, loaded_slugs = _build_always_load(
-        parsed_entries, {c.stem: c for c in candidates}, ALWAYS_LOAD_CAP,
-        token_budget) if parsed_entries else ("", [])
-    blocks = [text] if text else []
-    token_budget_omitted = len(parsed_entries) - len(loaded_slugs)
-
-    if text:
-        print(text, file=stdout)
-    # What reached the host, for the `memory-reached-model` health row: the
-    # characters printed, the entries in them, and whether the clamp cut them.
-    hook_delivery.record("session-start", session_id, chars=len(text) + 1 if text else 0,
-                         injected=len(loaded_slugs), cut=hook_delivery.was_cut(text))
-
-    # Transparency line on stderr (shown in hook logs, not agent context).
-    slug_list = ", ".join(loaded_slugs) if loaded_slugs else "(none)"
-    # The tier's size, as injected: the part file asks the hook to print
-    # its byte count, so a tier that creeps toward the 40,000-token ceiling
-    # (design § the always-load tier) is visible in every hook log.
-    injected_bytes = sum(len(b.encode("utf-8")) for b in blocks)
-    transparency = (
-        f"[memory-recall-session-start] Loaded {len(loaded_slugs)} "
-        f"MemoryVault always-load entries ({injected_bytes:,} bytes injected): {slug_list}"
-    )
-    if overrun:
-        transparency += (
-            f" (WARNING: {budget_ms}ms time budget exceeded; partial results — "
-            f"{len(candidates) - len(loaded_slugs)} entries skipped)"
-        )
-    if token_budget_omitted > 0:
-        transparency += (
-            f" (token budget: {token_budget_omitted} entries omitted; "
-            f"budget={token_budget:,})"
-        )
-    print(transparency, file=stderr)
-    return 0
-
-
-def _read_prompt_from_stdin(stdin=sys.stdin) -> str | None:
-    """Read the UserPromptSubmit JSON payload from stdin + extract `prompt`.
-
-    Claude Code's UserPromptSubmit hook receives JSON like:
-        {"hookEventName": "UserPromptSubmit", "prompt": "the user's text", ...}
-
-    Returns the prompt string, or None on any parse failure (including empty
-    stdin, malformed JSON, or missing `prompt` field). Caller treats None as
-    "graceful-skip — exit 0 silently".
-
-    The function does NOT raise on parse errors — it's the soft-failure layer
-    that keeps the hook from ever blocking the user prompt.
-    """
-    try:
-        raw = stdin.read()
-    except Exception:  # pragma: no cover — stdin EOF or similar
-        return None
-    if not raw or not raw.strip():
-        return None
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    prompt = payload.get("prompt")
-    if not isinstance(prompt, str):
-        return None
-    return prompt
-
-
-# The last payload `_read_prompt_payload` parsed, so `main` can read the
-# session id beside the (prompt, cwd) pair that function's callers rely on.
-_LAST_PAYLOAD: dict = {}
-
-
-def _read_prompt_payload(stdin=sys.stdin) -> tuple[str | None, str | None]:
-    """The prompt and the session's directory from a UserPromptSubmit payload.
-
-    The directory binds the session's project (agentm-vault plan 09); a payload
-    without one binds nothing. Soft-fails to `(None, None)`, like
-    `_read_prompt_from_stdin`. The whole parsed payload is kept in
-    `_LAST_PAYLOAD` for the session id.
-    """
-    global _LAST_PAYLOAD
-    _LAST_PAYLOAD = _read_hook_payload(stdin)
-    return _LAST_PAYLOAD["prompt"], _LAST_PAYLOAD["cwd"]
-
-
-def _read_hook_payload(stdin=sys.stdin) -> dict:
-    """The hook payload's fields recall uses: prompt, cwd, session_id and source.
-
-    Each is None when absent or not a string. Soft-fails to all None, like
-    `_read_prompt_payload`.
-    """
-    out = {"prompt": None, "cwd": None, "session_id": None, "source": None}
-    try:
-        raw = stdin.read()
-        payload = json.loads(raw) if raw and raw.strip() else None
-    except (OSError, ValueError):
-        return out
-    if not isinstance(payload, dict):
-        return out
-    for key in out:
-        value = payload.get(key)
-        if isinstance(value, str) and (key == "prompt" or value.strip()):
-            out[key] = value
-    return out
-
-
-def _session_project(cwd: str | None, memory_root=None) -> str | None:
-    """The vault project the session in `cwd` is bound to, or None."""
-    if not cwd:
-        return None
-    try:
-        import session_binding  # same skill dir
-    except ImportError:
-        return None
-    return session_binding.read_binding(cwd, memory_root).project
-
-
-def _machine_prompt_marker(prompt: str) -> str | None:
-    """Return the marker naming `prompt` as machine-generated, or None.
-
-    The UserPromptSubmit hook fires on every record the host submits, not only
-    the ones a person typed. Matched at the START of the prompt only — never as
-    a substring — because these markers are ordinary subject matter in a repo
-    whose sessions discuss its own hooks; the brief for this very change quotes
-    every tag below. A substring rule would drop recall for exactly the prompts
-    most likely to need it, and it would do so silently.
-
-    Measured over the operator's transcripts before this landed: of 9,107
-    prompts, 704 led with one of these markers, while 233 carried one only
-    mid-prompt — and every one of those 233 was a genuine information need (the
-    sufficiency autorater's judge prompts, which quote real transcript traffic
-    verbatim, plus the brief for this change). Position is what separates them.
-    """
-    head = prompt.lstrip()
-    for tag in _MACHINE_PROMPT_TAGS:
-        if head.startswith(f"<{tag}>") or head.startswith(f"<{tag} "):
-            return f"<{tag}>"
-    for literal in _MACHINE_PROMPT_LITERALS:
-        if head.startswith(literal):
-            return literal
-    return None
-
-
-def _collect_always_load_paths(vault: Path) -> set[str]:
-    """The retired pen's entries, for dedup. Empty on a vault that has none.
-
-    **Retired in favour of the contract's `always_load_areas`** (agentm-vault
-    plan 12). This used to be how the prompt hook avoided re-injecting what the
-    session had already read, and it is the reason the contract could be
-    injected twice: the set it collected covered `memory/_always-load/` and the
-    hook never learned that `standards/` had become the tier. A dedupe has to be
-    repeated in every reader, and one of them forgets. Exclusion by area is read
-    from the contract by both arms and by the daemon, so there is one place to
-    forget and three readers that would notice.
-
-    It stays, scoped to the legacy pen alone, for the vault that still has one.
-    `standards/` is deliberately not collected here any more — it is covered by
-    the contract, and collecting it too would hide a broken exclusion behind a
-    working dedupe.
-    """
-    import vault_layout  # noqa: E402 — lazy, mirrors this module's other cross-file imports
-
-    pen = vault_layout.legacy_pen_dir(vault)
-    if not pen.is_dir():
-        return set()
-    out: set[str] = set()
-    for md_path in pen.glob("*.md"):
-        if md_path.stem.startswith("moc-"):
-            continue
-        # Memory-root-relative POSIX path (consistent with save.py's path
-        # convention).
-        out.add(_vault_rel(md_path, vault))
-    return out
 
 
 def _tokenize(text: str) -> list[str]:
@@ -2365,21 +1517,6 @@ def query(
     return merged[:k]
 
 
-def _hit_space(rel_path: str) -> str:
-    """Which top-level space a hit's vault-relative path falls under.
-
-    The daemon's dense arm covers three named spaces — `memory/`, `desk/`,
-    `external/`, the scope task 2 landed — but the lexical arms range over the
-    whole indexed tree, so a hit can fall outside those three (`_meta/`, for
-    instance). Reporting the literal first path segment either way is more
-    honest than forcing an unmatched hit into one of the three names; it is
-    also the metadata task 5's injection policy asks for regardless of which
-    arm actually found this particular hit.
-    """
-    parts = PurePosixPath(rel_path).parts
-    return parts[0] if parts else "?"
-
-
 # The card's readable head, for `/memory search` (agentm-vault § Surfaces).
 #
 # The eleven fields in the card's own order, which is the order the operator
@@ -2429,207 +1566,6 @@ def format_head(hit: dict) -> str:
     if hit.get("snippet"):
         lines.append("   " + str(hit["snippet"]))
     return "\n".join(lines)
-
-
-def _score_floor(result: dict, *, small_vault: bool = False) -> float:
-    """The score a hit must reach to be sent, or 0.0 when it has no floor.
-
-    Only the daemon's scores have a known scale; the in-process engine's
-    sim-plus-keyword merge is left alone. A lexical hit has no floor in a
-    small vault (see `SMALL_VAULT_NOTES`).
-    """
-    if result.get("source") != "daemon":
-        return 0.0
-    try:
-        scale = float(os.environ.get("RECALL_SCORE_FLOOR_SCALE", "1"))
-    except ValueError:
-        scale = 1.0
-    if scale <= 0:
-        return 0.0
-    if result.get("mode") == "lexical":
-        return 0.0 if small_vault else SCORE_FLOOR_LEXICAL * scale
-    return SCORE_FLOOR_HYBRID * scale
-
-
-def _is_small_vault(vault: Path, daemon_root: str | None = None) -> bool:
-    """Whether the daemon's index holds fewer than `SMALL_VAULT_NOTES` notes.
-
-    BM25 weighs a word against every note the daemon indexed, so that is the
-    count that matters, and the daemon indexes from its own root: the Obsidian
-    root on a nested install, which holds the operator's own folders as well as
-    the memory root. `daemon_root` is that root as `_daemon_search` found it;
-    without it, the Obsidian root of a nested layout, else the memory root.
-    Counts `.md` files, skipping hidden folders, and stops at the limit, so a
-    large vault costs a few directory reads. A folder it cannot read counts as
-    nothing.
-    """
-    vault = Path(vault)
-    if daemon_root:
-        root = Path(daemon_root)
-    elif (vault.parent / ".obsidian").is_dir() and not (vault / ".obsidian").is_dir():
-        root = vault.parent
-    else:
-        root = vault
-    count = 0
-    for _dir, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
-        count += sum(1 for f in files if f.endswith(".md"))
-        if count >= SMALL_VAULT_NOTES:
-            return False
-    return True
-
-
-def _one_line(text: str, limit: int = SUMMARY_MAX_CHARS) -> str:
-    """`text` folded to one line and cut at a word to `limit` characters."""
-    line = _redact(" ".join(str(text or "").split()))
-    if len(line) <= limit:
-        return line
-    cut = line[: limit - 1]
-    space = cut.rfind(" ")
-    return (cut[:space] if space > limit // 2 else cut).rstrip(" ,;:—-") + "…"
-
-
-def _first_prose_line(body: str) -> str:
-    """The first paragraph of a body that reads as prose, on one line.
-
-    Skips headings, rules, quotes, lists and fences before it, and stops at the
-    first blank line after it starts.
-    """
-    in_fence = False
-    got: list[str] = []
-    for raw in (body or "").splitlines():
-        line = raw.strip()
-        if line.startswith("```"):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        if not line:
-            if got:
-                break
-            continue
-        if not got and (line[0] in "#>|-_*[<" or line.startswith("---")):
-            continue
-        got.append(line)
-    return " ".join(got)
-
-
-def _format_recall_pointer(result: dict, body: str, fm: dict[str, str]) -> str:
-    """One recall hit as a pointer: header, then title, path and a one-line summary.
-
-    The header is the one every recall hit has always had (slug, kind, the score
-    and the engine's mode, the space, tags), so a reader sees why the note was
-    recalled and what it is. Under it, where the note's body used to be, goes one
-    line: the note's title, its path and a one-line summary. The body is not
-    sent. On Claude Code a hook's output over 10,000 characters is replaced by a
-    ~2 KB preview, and five whole notes passed that limit on 1,075 of 1,191
-    injections in 14 days; a pointer is what fits, and the model opens the note
-    when the line says it matters. The title and summary come from the daemon's
-    answer when it sent them, else from the note's own frontmatter, else the
-    file name and the first line of prose.
-    """
-    path = str(result.get("path", "?"))
-    title = _one_line(result.get("title") or fm.get("title") or "", 120) or Path(path).stem
-    summary = _one_line(result.get("summary") or fm.get("summary") or _first_prose_line(body))
-    line = f"**{title}** — `{path}`"
-    if summary:
-        line += f" — {summary}"
-    return _format_recall_result(result, line, fm)
-
-
-def _format_recall_result(
-    result: dict,
-    body: str,
-    fm: dict[str, str],
-    *,
-    excerpt_of_tokens: int | None = None,
-) -> str:
-    """Format a single recall result for stdout injection.
-
-    Header includes slug + kind + the ranking evidence so the agent sees why
-    this entry was recalled. Body follows verbatim (frontmatter stripped by
-    caller).
-
-    Neither engine reports a similarity score in the `sim` sense. Quoting one
-    would be a small lie that reads as a real signal: the in-process engine
-    fuses no vector stream at all, and a daemon hit's `score` is an RRF-fused
-    rank (or a raw BM25 rank in `and`/`fusion`), never a cosine — so a `sim` of
-    0.00 would look like a semantic match that failed rather than one that was
-    never computed that way. A daemon-sourced hit instead carries `mode`
-    (`hybrid` when the dense arm actually had a vector to fuse with, `lexical`
-    when it degraded mid-query — see `_daemon_search`) and its `space`
-    (`memory`/`desk`/`external`/…), per the hook cutover's injection policy:
-    label what a hit is, rather than asserting it is correct.
-    """
-    kind = fm.get("kind", "unknown")
-    tags = fm.get("tags", "")
-    if result.get("source") == "daemon":
-        score = result.get("score", result.get("combined", 0.0))
-        mode = result.get("mode", "lexical")
-        header = f"### {result['slug']} (kind: {kind}, score={score:.2f} daemon-{mode}"
-        header += f", space: {_hit_space(result.get('path', ''))}"
-    else:
-        header = (
-            f"### {result['slug']} (kind: {kind}, "
-            f"keywords={result['keyword']}"
-        )
-    if tags and tags not in {"[]", ""}:
-        header += f", tags: {tags}"
-    if "lifecycle_tier" in result:
-        header += f", tier: {result['lifecycle_tier']}"
-    if result.get("external"):
-        header += ", outside the memory root"
-    if excerpt_of_tokens is not None:
-        header += f", excerpt of ~{excerpt_of_tokens:,} tokens"
-    header += ")"
-    return f"{header}\n\n{body.strip()}"
-
-
-def _build_excerpt_block(
-    result: dict,
-    fm: dict[str, str],
-    body: str,
-    *,
-    allowance_tokens: int,
-    full_tokens: int,
-    token_budget: int,
-) -> str | None:
-    """Build a partial block for a hit that will not fit whole.
-
-    Composition, in the order the agent reads it: the marker, so "this is
-    partial" arrives before the content; then the daemon's match snippet when
-    there is one, because it is centred on the region that matched and a head
-    excerpt of a long append-only log is centred on its oldest lines instead;
-    then as much of the entry's opening as the allowance still affords, which
-    at least says what the document is.
-
-    Returns None when the allowance cannot cover the marker and header, so the
-    caller omits the entry rather than emitting a block that is all frame.
-    """
-    marker = (
-        f"{_EXCERPT_MARKER} — this entry is ~{full_tokens:,} tokens, past this "
-        f"recall's {token_budget:,}-token budget. Read "
-        f"`{result.get('path', '?')}` in the vault for anything not shown here."
-    )
-    parts = [marker]
-    snippet = (result.get("snippet") or "").strip()
-    if snippet:
-        parts.append(f"**Matched here:** {snippet}")
-
-    scaffold = _format_recall_result(
-        result, "\n\n".join(parts), fm, excerpt_of_tokens=full_tokens
-    )
-    # Reserve the separator and ellipsis the body append costs, so the finished
-    # block lands under the allowance rather than one rounding away from it.
-    remaining = allowance_tokens - _estimate_tokens(scaffold) - 4
-    if remaining <= 0:
-        return None
-    head = _truncate_to_tokens(body.strip(), remaining)
-    if head:
-        parts.append(head + " …")
-    return _format_recall_result(
-        result, "\n\n".join(parts), fm, excerpt_of_tokens=full_tokens
-    )
 
 
 def trace(
@@ -2758,7 +1694,7 @@ def trace(
 # --- temporal bound extraction (task 5.5, hybrid-retrieval plan) -----------
 # Deterministic date-phrase extraction feeding the `-after`/`-before` bounds
 # `agentmd search` already accepts (index.Query.After/Before, search.go) but
-# the hook never set on its own. Re-scoped as non-regression, not a recall
+# the prompt hook never set on its own. Re-scoped as non-regression, not a recall
 # rung: a date bound is a filter, not a retrieval channel — applied to a
 # query that already succeeds it either changes nothing or removes the
 # answer, so a wrong bound is strictly worse than none. Every pattern below
@@ -3021,9 +1957,8 @@ def _daemon_admissible(
 
     The daemon indexes everything by design; these are recall's rules, not the
     index's, and nothing in the daemon knows them. Deliberately path-only so it
-    costs no I/O — the `status: superseded` half of the same policy runs in
-    `prompt_submit`, where the frontmatter has already been parsed to format the
-    entry anyway.
+    costs no I/O — the `status: superseded` half of the same policy is
+    `_unserved`, for a caller that has parsed the frontmatter.
     """
     for name in PurePosixPath(rel_posix).parts[:-1]:
         if name in _EXCLUDE_DIR_NAMES:
@@ -3039,8 +1974,7 @@ def _daemon_admissible(
     #
     # `recall_exempt_areas` is deliberately **not** re-checked here, and the
     # reason is the budget. Reading the contract from Python means spawning the
-    # daemon, and this function runs on the prompt-submit path, which has 600ms
-    # for everything — so a re-check would spend a second process per prompt to
+    # daemon, so a re-check would spend a second process per search to
     # re-derive what the process that just answered already enforced. The Go arm
     # walls twice, at the walk and again at search time by path, so a walled note
     # cannot be in a daemon answer at all: not from a fresh index, and not from a
@@ -3085,14 +2019,13 @@ def _daemon_search(
     POSIX), `slug`, `sim`, `keyword`, `combined` — so every downstream consumer
     works unchanged, plus `score`/`source` recording that this ranking came from
     the daemon's BM25 rather than this module's sim+keyword merge, plus
-    `snippet` when the daemon returned one (the match-centred extract
-    `_build_excerpt_block` prefers over a head excerpt), plus `mode` — the
+    `snippet` when the daemon returned one (the match-centred extract), plus `mode` — the
     effective arm this particular answer came from (`hybrid`, or `lexical` when
     the dense arm had nothing to embed with; see `_DAEMON_HYBRID_DEGRADE_MARK`).
 
     Returns None when the daemon could not answer, which is the caller's signal
-    to fall back to the in-process engine. **None and [] are different answers,
-    and `prompt_submit` branches on which one it gets** (GH #92): None is "no
+    to fall back to the in-process engine. **None and [] are different answers**
+    (GH #92): None is "no
     search happened", [] is "the daemon searched and nothing admissible matched".
     Collapsing them is how a broken recall reports itself as an empty vault.
 
@@ -3171,7 +2104,7 @@ def _daemon_search(
         # So the daemon walls the rule's notes before the k are chosen. The
         # check below is what holds the rule; this keeps a slot from going to a
         # note it would then throw away. Always sent, because a binary left to
-        # its own folder reads the rule for wherever the host ran this hook.
+        # its own folder reads the rule for wherever this process runs.
         argv += ["-cwd", session_cwd]
     argv.append(search_terms)
 
@@ -3244,7 +2177,7 @@ def _daemon_search(
     # A daemon that does the drop itself reports how many rows it removed, so
     # the field's *presence* is how this arm learns the work is already done —
     # and asking the contract anyway would mean a `agentmd rules --json`
-    # subprocess on every prompt, inside the interactive budget, to re-check
+    # subprocess on every search, inside its budget, to re-check
     # something that already happened. The window this covers is real but
     # narrow: a contract line lands before the binary that reads it is
     # deployed, which is the ordinary state on the day of a landing, and it is
@@ -3358,7 +2291,7 @@ def _daemon_search(
         }
         if external:
             # Not a curated memory entry: readable and rankable, but it gets no
-            # heat count and no decay-clock reset (see prompt_submit).
+            # heat count and no decay-clock reset.
             entry["external"] = True
         # The card's readable head, carried through from the daemon rather than
         # re-derived. This is what makes the design's "the three surfaces print
@@ -3408,489 +2341,12 @@ def _daemon_search(
     return out
 
 
-def _recall_answer(recall_status: dict, daemon_status: dict) -> dict:
-    """Who answered this recall, for the ledger: the engine, and either how the
-    daemon answered or why it did not. Without it a recall that was cut off and
-    a recall that matched nothing write the same row, and for a month a third
-    of recalls were the first kind while the empty rate counted them as the
-    second."""
-    if recall_status.get("engine") == "daemon":
-        out: dict = {"engine": "daemon",
-                     "mode": daemon_status.get("mode") or "",
-                     "elapsed_ms": int(daemon_status.get("elapsed_ms") or 0)}
-        if daemon_status.get("vector_late"):
-            out["vector_late"] = True
-        return out
-    out = {"engine": recall_status.get("engine") or "none"}
-    if daemon_status.get("no_answer"):
-        out["no_answer"] = daemon_status["no_answer"]
-    if (recall_status.get("lexical") or {}).get("complete") is False:
-        # The in-process walk was cut short and thrown away: nothing was searched.
-        out["searched"] = False
-    return out
-
-
-def prompt_submit(
-    *,
-    vault: Path | None,
-    prompt: str | None,
-    budget_ms: int = PROMPT_SUBMIT_BUDGET_MS,
-    k: int = DEFAULT_K,
-    token_budget: int = DEFAULT_TOKEN_BUDGET,
-    include_inbox: bool = False,
-    include_archive: bool = False,
-    project: str | None = None,
-    exclusion: recall_exclusion.Exclusion = recall_exclusion.NONE,
-    session_cwd: str | None = None,
-    session_id: str | None = None,
-    stdout=sys.stdout,
-    stderr=sys.stderr,
-) -> int:
-    """Inject query-relevant MemoryVault entries on user prompt submit.
-
-    Calls the recall engine for top-K entries relevant to the prompt,
-    dedups against the always-load set (already in session context per
-    the SessionStart hook), formats matches as markdown + emits on stdout
-    for context injection. Stderr gets a transparency line listing what
-    got loaded so the operator can see what memory shaped the response.
-
-    What is injected is a pointer per hit (title, path, score, one-line
-    summary), not the note: the host replaces a hook's output over 10,000
-    characters with a ~2 KB preview, and five whole notes were past that limit
-    on nearly every injection. A hit below its score floor is left out, and so
-    is a note this session was already sent (`session_id`; reset at compaction
-    by the SessionStart hook). With no session id nothing is skipped.
-
-    Returns exit code:
-        0 — always, even on errors (graceful-skip contract).
-
-    Errors are surfaced to stderr but never propagated to exit code. The
-    hook contract is "never block the user prompt".
-    """
-    deadline = time.monotonic() + (budget_ms / 1000.0)
-
-    if vault is None:
-        return 0
-    if not vault.exists():
-        print(
-            f"[memory-recall-prompt-submit] vault path not found: {vault} (skipping)",
-            file=stderr,
-        )
-        return 0
-    if prompt is None:
-        print(
-            "[memory-recall-prompt-submit] no prompt on stdin (skipping)",
-            file=stderr,
-        )
-        return 0
-
-    # A recall costs the same whether or not a person is on the other end. Over
-    # 688 real injections in the operator's transcripts, 233 (33.9%) were
-    # machine-generated, and the notes they pulled into context came to
-    # 14,797,695 characters — roughly 3.7M tokens spent matching the vault
-    # against text nobody wrote. Checked before the vault is touched, so a skip
-    # costs a string comparison and nothing else.
-    #
-    # Deliberately not recorded in the recall ledger, though `record_recall`
-    # would take it: that ledger's row is a recall event, and `count_since()`
-    # reports every row as one. Writing skips there would quietly redefine its
-    # "total recall calls" as "total hook fires" — the same conflation of "found
-    # nothing" with "never searched" that GH #92 was made of. The stderr line
-    # below is the durable signal instead, and `scripts/health/recall_traffic.py`
-    # parses it into a `skipped` field, which is where the traffic arc already
-    # asks how often something fires.
-    machine_marker = _machine_prompt_marker(prompt)
-    if machine_marker is not None:
-        print(
-            f"[memory-recall-prompt-submit] skipped: {machine_marker} prompt is "
-            "machine-generated, not an information need — no recall run",
-            file=stderr,
-        )
-        return 0
-
-    # The recall_excludes rule fails closed. The session cannot be told apart
-    # from one the rule covers, so it goes without recall this turn, and says so.
-    if exclusion.problem:
-        print(
-            f"[memory-recall-prompt-submit] recall exclusions could not be read "
-            f"({exclusion.problem}): no recall run",
-            file=stderr,
-        )
-        return 0
-
-    # Already in the conversation: the retired pen's entries, and whatever recall
-    # sent this session. Both go to the searches as a drop list, so a hit that
-    # is left out is replaced by the next one rather than leaving a short list.
-    sent_this_session = recall_session.seen(session_id)
-    retired_pen_paths = _collect_always_load_paths(vault)
-    always_load_paths = retired_pen_paths | sent_this_session
-
-    # The trace rule (agentm-vault § Surfaces). Computed once for the prompt
-    # and handed to whichever arm answers, so the two cannot disagree about
-    # what counts as a time question — the extractor is the only thing that
-    # decides, and it is the same one that puts `-after`/`-before` on the
-    # daemon call.
-    admit_traces = prompt_admits_traces(prompt)
-
-    # Non-positive budget → deterministic immediate-overrun path (matches
-    # session_start's force-overrun branch). Smoke tests rely on this to
-    # exercise the degraded-graceful path without depending on machine speed.
-    recall_status: dict = {}
-    daemon_status: dict = {}
-    # Why an empty recall was empty (task 3). A plain dict, filled by
-    # `_daemon_search` and handed to the ledger; nothing reads it in the
-    # prompt path, so it cannot affect what gets injected.
-    daemon_drops: dict = {}
-    results: list[dict] = []
-    if budget_ms > 0:
-        # Ask the daemon first. On a daemon-backed machine it is the only engine
-        # that fits an interactive budget at all — this module's own corpus walk
-        # needs ~3170ms against 600ms, and a walk cut short is discarded rather
-        # than ranked, so the in-process path returned nothing on every prompt.
-        # When the daemon cannot answer, the engine below runs exactly as it did
-        # before, with whatever budget the attempt did not spend.
-        daemon_results: list[dict] | None = None
-        remaining_ms = int((deadline - time.monotonic()) * 1000)
-        # The canary's second ask brings a longer budget than any session has,
-        # and the daemon gets all of it. Every other prompt keeps the limit,
-        # the canary's first ask included: that one stands in for a session.
-        patient = canary_asking() and budget_ms > PROMPT_SUBMIT_BUDGET_MS
-        daemon_ms = remaining_ms if patient else min(DAEMON_BUDGET_MS, remaining_ms)
-        if remaining_ms > 0:
-            try:
-                daemon_results = _daemon_search(
-                    vault=vault,
-                    query_text=prompt,
-                    k=k,
-                    dedup_paths=retired_pen_paths,
-                    sent_paths=sent_this_session,
-                    include_inbox=include_inbox,
-                    include_archive=include_archive,
-                    budget_ms=daemon_ms,
-                    status=daemon_status,
-                    drops=daemon_drops,
-                    project=project,
-                    admit_traces=admit_traces,
-                    exclusion=exclusion,
-                    session_cwd=session_cwd,
-                )
-            except Exception as e:  # noqa: BLE001 — never block the prompt
-                daemon_status.update(
-                    {"ran": False, "reason": f"{type(e).__name__}: {e}", "engine": "daemon",
-                     "no_answer": NO_ANSWER_FAILED}
-                )
-                daemon_results = None
-        else:
-            daemon_status.update(
-                {"ran": False, "reason": "budget exhausted before the daemon was asked",
-                 "engine": "daemon", "no_answer": NO_ANSWER_BUDGET_SPENT}
-            )
-
-        if daemon_results is not None:
-            results = daemon_results
-            recall_status.update({"searched": True, "engine": "daemon"})
-        else:
-            try:
-                results = query(
-                    vault=vault,
-                    query_text=prompt,
-                    k=k,
-                    dedup_paths=always_load_paths,
-                    include_inbox=include_inbox,
-                    include_archive=include_archive,
-                    deadline=deadline,
-                    status=recall_status,
-                    project=project,
-                    admit_traces=admit_traces,
-                    exclusion=exclusion,
-                    stderr=stderr,
-                )
-                recall_status.setdefault("engine", "in-process")
-            except Exception as e:  # noqa: BLE001 — never block the prompt
-                print(
-                    f"[memory-recall-prompt-submit] recall engine error ({type(e).__name__}: {e}); "
-                    "skipping injection",
-                    file=stderr,
-                )
-                return 0
-
-    # The score floor. A hit that scored under it is the engine's weakest
-    # guess and costs a line of context for little; counted in the ledger's
-    # drops so the floor's effect is visible.
-    small_vault = any(r.get("mode") == "lexical" for r in results) and _is_small_vault(
-        vault, daemon_status.get("root")
-    )
-    below_floor = [
-        r for r in results if r.get("score", 0.0) < _score_floor(r, small_vault=small_vault)
-    ]
-    if below_floor:
-        results = [r for r in results if r not in below_floor]
-        daemon_drops["below_score_floor"] = (
-            daemon_drops.get("below_score_floor", 0) + len(below_floor)
-        )
-
-    # Build the pointers from results (reading each entry's head).
-    # Results are already salience-ordered (combined-score desc) from query().
-    raw_blocks: list[str] = []
-    raw_slugs: list[str] = []
-    raw_hits: list[dict] = []
-    # A pointer needs the frontmatter and the first line of prose, so read a
-    # bounded head: a live project's progress log can be a megabyte the daemon
-    # ranks highly for a great many queries.
-    read_cap_chars = _POINTER_READ_CHARS
-    # Part G (#46): lazy-import heat_policy for on-demand hit recording.
-    # Best-effort — missing heat_policy never blocks the recall pipeline.
-    try:
-        from heat_policy import record_hit as _record_recall_hit  # type: ignore
-    except ImportError:
-        _record_recall_hit = None
-    try:
-        from lifecycle import record_recall_access as _record_lifecycle_access  # type: ignore
-    except ImportError:
-        _record_lifecycle_access = None
-    # recall-trace (Loose Ends Release 8): rank is this hit's 1-indexed
-    # position in the full `results` list -- enumerated over `results`
-    # itself, before the loop's own unreadable-file `continue` can skip an
-    # entry. Computing rank from a loop-local counter instead would
-    # silently renumber every hit after a skip.
-    servable_fm: dict = {}
-    for rank, result in enumerate(results, start=1):
-        md_path = vault / result["path"]
-        try:
-            content, _clipped = _read_entry_head(md_path, read_cap_chars)
-        except (OSError, UnicodeDecodeError):
-            continue
-        fm, body = _parse_frontmatter(content)
-        # `query()` filters superseded entries as it walks; the daemon indexes
-        # everything and knows nothing about the field, so the check lives here
-        # too. Harmless duplication for the in-process path, and the only such
-        # check on the daemon path — a retired entry must not come back just
-        # because a faster engine found it.
-        if _unserved(fm, include_archive=include_archive):
-            continue
-        # The stamp is in the frontmatter, which only this read has for certain:
-        # a binary older than the rule sends no `project` to check earlier.
-        if exclusion.hides(result["path"], fm.get("project")):
-            continue
-        raw_blocks.append(_format_recall_pointer(result, body, fm))
-        raw_slugs.append(result["slug"])
-        # The ledger records evidence about a hit, not the hit's own text, so
-        # the daemon's snippet stays out of what gets written there.
-        raw_hits.append(
-            {**{k: v for k, v in result.items() if k != "snippet"}, "rank": rank}
-        )
-        # The note's frontmatter, kept for the one recording this function makes
-        # once the token budget has decided what was actually served. Recording
-        # here instead would reset the clock for a candidate the budget then
-        # dropped — a note nobody was shown, kept alive by having been ranked.
-        # `external` hits are excluded: notes outside the memory root are
-        # readable context, not curated memory, and heat and decay bookkeeping
-        # on them would score a tree the memory engine does not own.
-        if not result.get("external"):
-            servable_fm[result["path"]] = fm
-
-    # Apply token budget: results are highest-salience first → truncation
-    # drops the least-relevant tail entries, never the top hits. Each
-    # slug's evidence rides through packed as (slug, hit) pairs rather than
-    # being recovered afterward by filtering `results` against the kept
-    # slug list -- slugs are not unique in a real vault (duplicate
-    # basenames, including the altitude-boosted `_index`/`_summary`
-    # anchors), so a post-hoc membership filter can attach the wrong
-    # entry's evidence to a kept slug. _apply_token_budget only ever
-    # measures `blocks`, so packing this payload cannot change which
-    # blocks survive (recall-trace, Loose Ends Release 8).
-    #
-    # A pointer is a line or two, so the budget only bites on a pathological k.
-    kept_pairs_in = list(zip(raw_slugs, raw_hits))
-
-    blocks, kept_pairs, token_budget_omitted = _apply_token_budget(
-        raw_blocks, kept_pairs_in, token_budget
-    )
-    loaded_slugs = [slug for slug, _hit in kept_pairs]
-    kept_hits = [hit for _slug, hit in kept_pairs]
-
-    # One record of one recall, and everything that reads a recall reads it.
-    #
-    # The ledger row, the decay clocks and the heat counters were three separate
-    # recordings on three different sets: the ledger wrote the slugs actually
-    # surfaced, while the clock and the counters were written per candidate
-    # inside the loop above, before the token budget had decided anything. So a
-    # note that was ranked and then dropped had its clock reset — kept alive by
-    # never being shown to anyone. The design's words are "the clock resets on
-    # any hit **served** to any surface", and this is the set that was served.
-    #
-    # `record_recall` is the single call site; the sidecar updates ride with it,
-    # batched, so the two files are read and written once each rather than once
-    # per hit under the vault mutex on a 600ms path.
-    served = [(hit["path"], slug) for slug, hit in kept_pairs
-              if hit.get("path") in servable_fm]
-    asking = canary_asking()
-    if asking:
-        served = []
-    try:
-        from recall_counter import record_recall as _record_recall_event  # type: ignore
-        if not asking:
-            _record_recall_event(prompt, loaded_slugs, hits=kept_hits,
-                                 drops=daemon_drops or None,
-                                 surface=SURFACE_PROMPT_SUBMIT,
-                                 answer=_recall_answer(recall_status, daemon_status))
-    except ImportError:
-        pass
-    if _record_recall_hit is not None and served:
-        try:
-            from heat_policy import record_hits as _record_recall_hits  # type: ignore
-            _record_recall_hits(vault, served)
-        except ImportError:
-            pass
-    if _record_lifecycle_access is not None and served:
-        try:
-            from lifecycle import record_recall_accesses as _record_lifecycle_accesses  # type: ignore
-            _record_lifecycle_accesses(
-                vault, [(rel, servable_fm[rel]) for rel, _slug in served])
-        except ImportError:
-            pass
-
-    # What this prompt's output came to, for the `memory-reached-model` health row.
-    printed_chars, delivered, was_cut = 0, 0, False
-
-    # Output assembly: only print stdout when we have hits or a truncation notice.
-    if blocks or token_budget_omitted > 0:
-        out: list[str] = ["# MemoryVault — recall hits for your prompt", ""]
-        if recall_status.get("engine") == "daemon":
-            ranked_by = f"daemon {daemon_status.get('mode', 'lexical')} rank"
-        else:
-            ranked_by = "semantic+keyword merge"
-        out.append(
-            f"{len(blocks)} notes match your prompt (by {ranked_by}; "
-            "deduped against the always-load set and what this session already "
-            "has). Each line is a pointer, not the note: open the file when its "
-            f"summary bears on the task. Paths are relative to `{vault}`."
-        )
-        if recall_status.get("engine") == "daemon":
-            # Injection policy (hook cutover, task 5): inject with metadata,
-            # never a manufactured empty. Task 3's cross-encoder investigation
-            # found positives and hard negatives interleave at every threshold,
-            # so the floor above only trims the weakest tail; these are still
-            # candidates matched by similarity, not verified answers.
-            out.append(
-                "These are candidates matched by similarity (lexical and/or "
-                "dense vector), not verified answers — judge them, don't just "
-                "relay them."
-            )
-        out.append("")
-        out.extend(blocks)
-        if token_budget_omitted > 0:
-            out.append(
-                f"> [!NOTE] recall truncated: {token_budget_omitted} entries omitted "
-                f"to stay within token budget "
-                f"(budget={token_budget:,} tokens estimated)"
-            )
-        text = hook_output_cap.clamp("\n".join(out))
-        print(text, file=stdout)
-        # What this session has now been sent, so the next prompt leaves it
-        # out: only the hits whose pointer survived the clamp and the print.
-        reached = [hit.get("path") for hit in kept_hits
-                   if hit.get("path") and f"`{hit['path']}`" in text]
-        if not asking:
-            recall_session.remember(session_id, reached)
-        printed_chars, delivered, was_cut = len(text) + 1, len(reached), hook_delivery.was_cut(text)
-    if not asking:
-        hook_delivery.record("prompt-submit", session_id, chars=printed_chars, injected=delivered, cut=was_cut)
-
-    overrun = (budget_ms <= 0) or (time.monotonic() >= deadline)
-    slug_list = ", ".join(loaded_slugs) if loaded_slugs else "(none)"
-    transparency = (
-        f"[memory-recall-prompt-submit] Loaded {len(loaded_slugs)} relevant "
-        f"entries: {slug_list}"
-    )
-    # Name the engine. Which one answered changes both the latency and the
-    # ranking, so an operator reading this line should never have to guess —
-    # and when the fast path declined, the reason is the first thing worth
-    # knowing. Kept out of `blocked` below on purpose: an absent daemon is not
-    # "partial coverage" when the in-process engine went on to walk the whole
-    # corpus, and overloading that phrase would blunt it where it matters.
-    if recall_status.get("engine") == "daemon":
-        # The searched terms are quoted because they are not the prompt: the
-        # daemon is asked with content words only, and an operator debugging a
-        # miss needs to see what was actually looked for. `mode` is what the
-        # strata clause in task 5's rule exists to catch: a cutover that
-        # silently degrades to a weaker arm than it believes it shipped would
-        # otherwise be invisible here. The daemon's own `note`, when it sent
-        # one, says why — most often that the dense arm had nothing to embed
-        # with (check `agentmd status`'s embedder line).
-        transparency += (
-            f" (engine: daemon, {daemon_status.get('elapsed_ms', 0.0):.0f}ms, "
-            f"mode={daemon_status.get('mode', '')}, "
-            f"scope={daemon_status.get('scope', DAEMON_SCOPE_DEFAULT)}, "
-            f"terms: {daemon_status.get('terms', '')!r})"
-        )
-        # Only named when the extractor actually matched (task 5.5) — the
-        # overwhelming common case is no bound at all, and printing that on
-        # every single prompt would bury the rare line worth reading.
-        temporal = daemon_status.get("temporal")
-        if temporal:
-            after, before = temporal
-            transparency += f" (temporal: after={after or '—'} before={before or '—'})"
-        note = daemon_status.get("note")
-        if note:
-            transparency += f" [{note}]"
-    elif daemon_status.get("reason"):
-        transparency += (
-            f" (engine: in-process — daemon declined: {daemon_status['reason']})"
-        )
-    # A zero-result recall has two very different causes, and reporting them
-    # identically is how GH #92 survived under green CI for months: the hook
-    # fired, exited 0, and honestly announced "Loaded 0" whether the vault
-    # genuinely held nothing relevant or no search had actually run. Name the
-    # blocked streams whenever nothing was loaded and something was blocked.
-    blocked: list[str] = []
-    lexical_status = recall_status.get("lexical") or {}
-    if lexical_status.get("complete") is False:
-        blocked.append(
-            f"lexical: discarded, walked {lexical_status.get('walked', 0)} of "
-            f"{lexical_status.get('total', 0)} entries before the budget elapsed"
-        )
-    # "Nothing was searched" is reserved for the case where no stream completed.
-    # With the vector stack gone the in-process engine has exactly one stream,
-    # so a blocked stream and an unsearched vault now coincide — the branch is
-    # kept because the daemon path can still report a search this one did not.
-    searched = recall_status.get("searched", True)
-    if blocked and not searched:
-        transparency += (
-            " (NOTHING WAS SEARCHED — this is not an empty vault: "
-            + "; ".join(blocked)
-            + ")"
-        )
-    elif blocked:
-        transparency += " (partial coverage — " + "; ".join(blocked) + ")"
-    # A folder rule's projects are left out of the line: naming them would tell
-    # a session outside the folder what the rule keeps from it.
-    excluded_by_rule = [s for s in exclusion.slugs if s not in exclusion.walled]
-    if excluded_by_rule:
-        transparency += f" (recall_excludes: {', '.join(excluded_by_rule)})"
-    if overrun:
-        transparency += (
-            f" (WARNING: {budget_ms}ms time budget exceeded)"
-        )
-    if token_budget_omitted > 0:
-        transparency += (
-            f" (token budget: {token_budget_omitted} entries omitted; "
-            f"budget={token_budget:,})"
-        )
-    if below_floor:
-        transparency += f" ({len(below_floor)} below the score floor)"
-    print(transparency, file=stderr)
-    return 0
-
-
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="memory-recall",
         description=(
-            "MemoryVault recall operations. Subcommands: session-start (load "
-            "_always-load/ entries; called by the SessionStart hook). "
-            "prompt-submit and query subcommands land in plan #7a part 2 "
-            "tasks 2-3."
+            "MemoryVault recall operations. The always-load tier is sent by "
+            "`agentmd hook session-start`."
         ),
     )
     parser.add_argument(
@@ -3899,65 +2355,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         help="MemoryVault root (overrides MEMORY_ROOT env var)",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
-
-    ss = sub.add_parser(
-        "session-start",
-        help="load _always-load/ entries + emit on stdout for session-boot injection",
-    )
-    ss.add_argument(
-        "--budget-ms",
-        type=int,
-        default=None,
-        help=(
-            f"time budget in milliseconds (default: {SESSION_START_BUDGET_MS}). "
-            "Also read from RECALL_BUDGET_MS env."
-        ),
-    )
-    ss.add_argument(
-        "--token-budget",
-        type=int,
-        default=None,
-        help=(
-            f"per-recall token budget (default: {DEFAULT_TOKEN_BUDGET}; "
-            "0 = unlimited). Also read from RECALL_TOKEN_BUDGET env."
-        ),
-    )
-    ss.add_argument(
-        "--stdin-payload",
-        action="store_true",
-        help=(
-            "read the SessionStart JSON from stdin for the session's folder, which "
-            "decides whether its project's recall_excludes rule applies (default: "
-            "the folder this command runs in)"
-        ),
-    )
-
-    ps = sub.add_parser(
-        "prompt-submit",
-        help=(
-            "read UserPromptSubmit JSON from stdin + inject query-relevant "
-            "entries on stdout (scaffold ships in task 2; recall engine wires "
-            "in task 3)"
-        ),
-    )
-    ps.add_argument(
-        "--budget-ms",
-        type=int,
-        default=None,
-        help=(
-            f"time budget in milliseconds (default: {PROMPT_SUBMIT_BUDGET_MS}). "
-            "Also read from RECALL_BUDGET_MS env."
-        ),
-    )
-    ps.add_argument(
-        "--token-budget",
-        type=int,
-        default=None,
-        help=(
-            f"per-recall token budget (default: {DEFAULT_TOKEN_BUDGET}; "
-            "0 = unlimited). Also read from RECALL_TOKEN_BUDGET env."
-        ),
-    )
 
     q = sub.add_parser(
         "query",
@@ -4032,32 +2429,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv if argv is not None else sys.argv[1:])
     vault = _resolve_vault_path(args.vault_path)
-    if args.cmd == "session-start":
-        payload = _read_hook_payload() if args.stdin_payload else {}
-        cwd = payload.get("cwd")
-        return session_start(
-            vault=vault,
-            budget_ms=_resolve_budget_ms(args.budget_ms, SESSION_START_BUDGET_MS),
-            token_budget=_resolve_token_budget(args.token_budget),
-            exclusion=recall_exclusion.for_session(
-                cwd or recall_exclusion.current_directory(), vault),
-            session_id=payload.get("session_id"),
-            source=payload.get("source"),
-        )
-    if args.cmd == "prompt-submit":
-        prompt, cwd = _read_prompt_payload()
-        payload = _LAST_PAYLOAD
-        session_cwd = cwd or recall_exclusion.current_directory()
-        return prompt_submit(
-            vault=vault,
-            prompt=prompt,
-            session_id=payload.get("session_id"),
-            project=_session_project(cwd, vault),
-            exclusion=recall_exclusion.for_session(session_cwd, vault),
-            session_cwd=session_cwd,
-            budget_ms=_resolve_budget_ms(args.budget_ms, PROMPT_SUBMIT_BUDGET_MS),
-            token_budget=_resolve_token_budget(args.token_budget),
-        )
     if args.cmd == "query":
         if vault is None:
             print(

@@ -396,37 +396,6 @@ class ArgvWiringTests(unittest.TestCase):
         self.assertEqual(argv[-1], "changed june 2024 vault transport")
 
 
-class TransparencyLineTests(unittest.TestCase):
-    """The stderr transparency line names the bound when one was applied,
-    and stays silent about it otherwise — mirrors
-    `test_recall_daemon_fast_path.py`'s `HookCutoverInjectionTests`.
-    """
-
-    def _submit(self, fake, prompt: str):
-        import io
-
-        with tempfile.TemporaryDirectory() as tmp:
-            vault = Path(tmp) / "agent"
-            vault.mkdir(parents=True)
-            out, err = io.StringIO(), io.StringIO()
-            with unittest.mock.patch.object(recall.subprocess, "run", fake):
-                recall.prompt_submit(vault=vault, prompt=prompt, stdout=out, stderr=err)
-        return out.getvalue(), err.getvalue()
-
-    def test_a_resolved_bound_is_named_on_the_transparency_line(self):
-        _, err = self._submit(
-            _FakeDaemon(stdout=_payload()), "vault transport notes since 2020-01-15"
-        )
-        self.assertIn("temporal: after=2020-01-15 before=—", err)
-
-    def test_no_match_leaves_the_transparency_line_unchanged(self):
-        _, err = self._submit(
-            _FakeDaemon(stdout=_payload()),
-            "what did we decide about the vault git transport?",
-        )
-        self.assertNotIn("temporal:", err)
-
-
 # `TransparencyLineTests` drives `prompt_submit()`, which records every recall
 # in the ledger at `recall_counter.default_history_path()`. That resolves under
 # the home directory unless `AGENTM_RECALL_HISTORY` says otherwise, so a hand
@@ -437,6 +406,20 @@ if str(_HERE) not in sys.path:
 from engine_state_isolation import isolate_module  # noqa: E402
 
 isolate_module(globals())
+
+
+class TheSharedTable(unittest.TestCase):
+    """The prompt hook reads these phrases in Go (task 214); both sides answer one
+    table, worked out by hand."""
+
+    def test_every_phrase_means_what_the_table_says(self):
+        table = json.loads((_HERE / "fixtures" / "date-phrases.json").read_text(encoding="utf-8"))
+        now = datetime.fromisoformat(table["now"].replace("Z", "+00:00"))
+        self.assertGreater(len(table["cases"]), 50)
+        for case in table["cases"]:
+            with self.subTest(case["prompt"]):
+                want = tuple(case["bound"]) if case["bound"] else None
+                self.assertEqual(recall._extract_temporal_bound(case["prompt"], now=now), want)
 
 
 if __name__ == "__main__":

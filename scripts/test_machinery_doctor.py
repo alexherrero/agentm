@@ -562,102 +562,6 @@ class JobConfigTests(unittest.TestCase):
             self.assertIn(f"{job_name}:config", names)
 
 
-@unittest.skipIf(os.name == "nt", "the resolver the check delegates to is the POSIX/bash half")
-class MemoryHookInterpreterTests(unittest.TestCase):
-    """The check that would have caught a silent multi-year outage: the memory
-    hooks ran an interpreter whose sqlite3 cannot load sqlite-vec, so the vector
-    index was unreachable and every caller read that as an empty index.
-
-    Hermetic. Each case builds a fixture repo with a fake
-    `harness/hooks/lib/resolve-python.sh` and a fake interpreter, so what is
-    asserted is the check's *verdict* given a known interpreter capability —
-    not which Pythons happen to be on the machine running the suite.
-    """
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.repo = Path(self._tmp.name)
-        self.libdir = self.repo / "harness" / "hooks" / "lib"
-        self.libdir.mkdir(parents=True)
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def _fake_interpreter(self, *, version: str = "3.13.13") -> Path:
-        """Stands in for a runnable Python. The check runs `<interp> -c
-        <probe>` and parses stdout as JSON, so emitting that JSON directly is
-        the same contract a real interpreter satisfies."""
-        p = self.repo / "fake-python"
-        payload = json.dumps({"version": version})
-        p.write_text(f"#!/bin/sh\ncat <<'EOF'\n{payload}\nEOF\n", encoding="utf-8")
-        p.chmod(0o755)
-        return p
-
-    def _write_resolver(self, prints: str) -> None:
-        r = self.libdir / "resolve-python.sh"
-        r.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' '{prints}'\n", encoding="utf-8")
-        r.chmod(0o755)
-
-    def test_ok_when_the_resolved_interpreter_runs(self):
-        """The sqlite-vec half of this row went with the vector index; what
-        remains is the half that made the original outage possible, which is
-        that the hooks run whatever the resolver prints."""
-        interp = self._fake_interpreter()
-        self._write_resolver(str(interp))
-        c = md.check_memory_hook_interpreter(self.repo)
-        self.assertEqual(c.status, "OK")
-        self.assertIn("working interpreter", c.detail)
-
-    def test_warn_when_resolver_is_absent(self):
-        c = md.check_memory_hook_interpreter(self.repo)
-        self.assertEqual(c.status, "WARN")
-        self.assertIn("bare `python3`", c.detail)
-
-    def test_fail_when_resolver_prints_nothing(self):
-        r = self.libdir / "resolve-python.sh"
-        r.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        r.chmod(0o755)
-        c = md.check_memory_hook_interpreter(self.repo)
-        self.assertEqual(c.status, "FAIL")
-        self.assertIn("printed nothing", c.detail)
-
-    def test_fail_when_resolved_interpreter_is_unrunnable(self):
-        self._write_resolver("/nonexistent/python3")
-        c = md.check_memory_hook_interpreter(self.repo)
-        self.assertEqual(c.status, "FAIL")
-        self.assertIn("could not run it", c.detail)
-
-    def test_names_the_override_as_the_cause_when_one_is_set(self):
-        """An operator who pointed $AGENTM_PYTHON somewhere must be told that
-        is what selected the interpreter, or the row sends them hunting the
-        wrong thing."""
-        interp = self._fake_interpreter()
-        self._write_resolver(str(interp))
-        prior = os.environ.get("AGENTM_PYTHON")
-        os.environ["AGENTM_PYTHON"] = str(interp)
-        try:
-            c = md.check_memory_hook_interpreter(self.repo)
-        finally:
-            if prior is None:
-                os.environ.pop("AGENTM_PYTHON", None)
-            else:
-                os.environ["AGENTM_PYTHON"] = prior
-        self.assertEqual(c.status, "OK")
-        self.assertIn("override", c.detail)
-
-    def test_delegates_rather_than_reimplementing_the_probe(self):
-        """The check must ask the real resolver, so it cannot report a healthy
-        interpreter the hooks never actually pick. Proven by making the fixture
-        resolver the *only* thing that could have produced the answer: it names
-        an interpreter that exists nowhere in normal resolution."""
-        interp = self._fake_interpreter(version="9.9.9")
-        self._write_resolver(str(interp))
-        c = md.check_memory_hook_interpreter(self.repo)
-        self.assertEqual(c.status, "OK")
-        self.assertIn("9.9.9", c.detail)
-        self.assertIn(str(interp), c.detail)
-
-
 class ProjectJsonPointerTests(unittest.TestCase):
     """The 2026-08-14 staleness shape: a pointer at a path that still EXISTS
     but sits outside the live vault, so every read returns a frozen tree and
@@ -933,9 +837,10 @@ class TheDoctorsRowCountFell(unittest.TestCase):
         rows = {c.name for c in md.run_inventory(md.repo_root())}
         self.assertNotIn("claude-desktop-entry", rows)
         for still_there in ("install-release", "install-binary", "storage-rules",
-                            "memory-hook-interpreter", "runner-cycle",
+                            "runner-cycle",
                             "crickets-sibling"):
             self.assertIn(still_there, rows, f"{still_there} went with the desktop row")
+        self.assertNotIn("memory-hook-interpreter", rows)  # no hook runs Python (task 214)
         self.assertFalse(hasattr(md, "check_claude_desktop_entry"))
         self.assertFalse(hasattr(md, "claude_desktop_config_path"))
 

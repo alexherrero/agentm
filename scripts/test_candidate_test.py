@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -115,9 +116,11 @@ class BrokenPartsFailTheirOwnLine(unittest.TestCase):
             h = ct.Home(self.candidate, self.install_sh, self.tmp / "clean", report)
             h.install()
             h.configure()
-            hook = h.current / "claude" / "agentm" / "hooks" / "project-brief-session-start"
-            for script in hook.glob("*.sh"):
-                script.write_text("#!/bin/bash\nexit 9\n", encoding="utf-8")
+            hooks = h.current / "claude" / "agentm" / "hooks" / "hooks.json"
+            broken = json.loads(hooks.read_text(encoding="utf-8"))
+            (entry,) = [e for g in broken["hooks"]["SessionStart"] for e in g["hooks"] if "hook project-brief" in e["command"]]
+            entry["command"] += "; exit 9"
+            hooks.write_text(json.dumps(broken), encoding="utf-8")
             job = h.current / "templates" / "jobs" / "vault-lint.yaml"
             job.write_text("schedule: weekly\ntier: T3\ndry_run: false\ncommand: exit 7\n", encoding="utf-8")
             h.while_daemon_up = [ct.check_jobs]
@@ -129,13 +132,13 @@ class BrokenPartsFailTheirOwnLine(unittest.TestCase):
             shutil.rmtree(u.home / ".local" / "share" / "agentm" / "releases" / old)
             ct.check_rollback(u, old, old_daemon)
         lines = out.getvalue()
-        self.assertIn("FAIL  hook SessionStart project-brief-session-start", lines)
+        self.assertIn("FAIL  hook SessionStart project-brief\n", lines)
         self.assertIn("FAIL  job vault-lint", lines)
         self.assertIn("FAIL  rollback", lines)
         self.assertIn("PASS  upgrade from the current release", lines)
         self.assertIn("PASS  capture", lines)
         others = [n for n in report.failures if n.startswith(("hook ", "job ")) and
-                  "project-brief-session-start" not in n and n != "job vault-lint"]
+                  "project-brief" not in n and n != "job vault-lint"]
         self.assertEqual(others, [], lines)
 
 

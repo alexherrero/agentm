@@ -13,7 +13,7 @@ You are running the `doctor` skill. Full canonical spec: `harness/skills/doctor.
 
 ## Where agentm is
 
-Run this once before a command below that uses `$AGENTM`. It is the lookup every hook uses (`harness/hooks/lib/locate-agentm.sh`): `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
+Run this once before a command below that uses `$AGENTM`. It follows the rule every hook does, as `harness/hooks/lib/locate-agentm.sh` has it: `AGENTM_HOME` when set, else the installed release, and nothing else. If `AGENTM_HOME` names a folder that isn't an agentm tree, stop and say so; don't use another copy.
 
 ```bash
 AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
@@ -149,7 +149,7 @@ Pass: verify command exits 0 on the empty file.
 
 ### 7. Synthetic SessionStart probe (V4 #39; best-effort per DC-3) — Claude Code only
 
-Skip on Antigravity/Gemini (no hook surface). **Run it from a scratch directory under `$TMPDIR`, never from the repo,** so nothing a hook writes lands in the clone. Send a synthetic SessionStart event JSON (`{"session_id":"doctor-probe","cwd":"<agentm clone>"}`) on stdin to the three hooks that only emit context — `memory-recall-session-start`, `project-brief-session-start`, `harness-context-session-start` — and capture stdout. **Never run `compaction-reanchor`** (its matcher is `compact`). Delete the scratch directory afterwards. **Best-effort:** skip gracefully (report **skip**, not fail) if a hook script can't be exercised standalone. The load-bearing gate is the structural hook-wiring check (#6 above); this probe confirms that a wired SessionStart hook actually fires.
+Skip on Antigravity/Gemini (no hook surface). **Run it from a scratch directory under `$TMPDIR`, never from the repo,** so nothing a hook writes lands in the clone. Send a synthetic SessionStart event JSON (`{"session_id":"doctor-probe","cwd":"<agentm clone>"}`) on stdin to the three hooks that only emit context — `memory-recall-session-start`, `project-brief-session-start`, `harness-context-session-start` — and capture stdout. Run each by the command its `settings.json` or plugin entry registers; none has a script: they are `agentmd hook session-start`, `agentmd hook project-brief` and `agentmd hook harness-context`. **Never run `compaction-reanchor`** (its matcher is `compact`). Delete the scratch directory afterwards. **Best-effort:** skip gracefully (report **skip**, not fail) if a hook can't be run standalone. The load-bearing gate is the structural hook-wiring check (#6 above); this probe confirms that a wired SessionStart hook actually fires.
 
 The project-state block belongs to `project-brief-session-start` whenever that hook is registered: confirm it emits a non-empty `[agentm] …` / `Project state:` block. `harness-context-session-start` is silent on purpose in that case (it says so on stderr); it emits the block itself only when the brief is not registered.
 

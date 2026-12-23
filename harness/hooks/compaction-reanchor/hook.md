@@ -1,27 +1,27 @@
 ---
 name: compaction-reanchor
-description: "SessionStart hook with matcher `compact`, registered once machine-wide, that tells the resuming session it lost its conversation and points it at the compaction marker in the active plan's progress log. Deliberately short — harness-context-session-start fires on the same event and already names where state lives. Silent no-op outside a harness project."
+description: SessionStart hook, matcher `compact`, that tells a session resuming from a compaction that its conversation is gone and which progress log holds the marker. Runs in `agentmd` within two seconds. Says nothing where there is no plan with a log.
 kind: hook
 supported_hosts: [claude-code]
-version: 0.1.0
+version: 0.2.0
 ---
 
 # compaction-reanchor — the summary is not enough
 
-Fires only on a session that resumes from a compaction (`SessionStart`, matcher `compact`), never on an ordinary start. Claude Code injects its stdout into the post-compaction context.
+The hook is `agentmd hook compaction-reanchor`. There is no script in this folder: the settings fragments register the command, and the code is `daemon/internal/planhook/` (task 214 moved it out of bash, PowerShell and Python).
 
-## Why it is this short
-
-`harness-context-session-start` is registered with matcher `.*`, so it fires on this same event and already prints where the active plan and progress log live. Repeating that here would print it twice on exactly the sessions that are already short on context.
-
-What that hook does not say — and should not, because it fires on *every* start — is that **this particular session lost its conversation.** That is the whole job here, and it is why this is a separate hook rather than a branch inside the other one: the two have different matchers and different audiences.
+It runs only when a session resumes from a compaction (`SessionStart`, matcher `compact`), never on an ordinary start. Claude Code puts what it prints into the new context.
 
 ## What it says
 
-That the previous conversation was discarded rather than paused; that the summary preserves themes and loses specifics — which files were mid-edit, which assertion was failing, which decision was already settled and should not be reopened; and where to find the most recent `## compaction event` marker written by [`compaction-marker`](compaction-marker), above which everything came from the session whose context is gone.
+That the conversation was discarded and not paused. That the summary keeps themes and loses specifics: which files were mid-edit, which assertion was failing, which decision was already settled. And that everything above the last `## compaction event` marker, written by [`compaction-marker`](../compaction-marker/hook.md), came from the session whose context is gone. It names the log by its file name.
 
-## What changed from the retired per-project version
+## Why it is this short
 
-The predecessor tested for a cwd-relative `.harness/PLAN.md` and hardcoded the three singleton filenames in its output. Both are wrong now: state may live in the vault, and the active plan may be a named `PLAN-<slug>.md`. This asks the seam whether the directory is a harness project at all, names the progress log the seam actually resolved, and says nothing when nothing resolves.
+Where the plan and its log are is said at every session start, this one included, by [`project-brief-session-start`](../project-brief-session-start/hook.md) or [`harness-context-session-start`](../harness-context-session-start/hook.md). Saying it here too would print it twice in the sessions that are already short on context.
 
-It reads the **event's** `cwd` rather than `$PWD` (DC-6).
+What those hooks cannot say, because they run at every start, is that **this session lost its conversation.** That is the whole job here.
+
+## When it says nothing
+
+When the session has no plan (none bound, and no `PLAN.md` of the repository's own), or the plan or its log is not on disk, or two seconds were not enough to find them. An `AGENTM_HOME` that names no agentm tree is exit 1, which the host shows without blocking.

@@ -23,7 +23,6 @@ set -uo pipefail
 
 file="${1:-}"
 [[ "$file" == *.md && -f "$file" ]] || exit 0
-command -v python3 >/dev/null 2>&1 || exit 0
 
 # The agentm tree, found by its own lookup: AGENTM_HOME's when that is set,
 # else the installed release's.
@@ -37,13 +36,16 @@ root="$(bash "$lib/locate-agentm.sh")" || { [[ $? -eq 2 ]] && exit 1; exit 0; }
 check="$root/scripts/vault_note_check.py"
 [[ -f "$check" ]] || exit 0
 
-# The interpreter the memory hooks run on, and the daemon that reads the
-# filing contract: a hook's PATH is often thinner than a terminal's.
-py="python3"
-if [[ -r "$lib/resolve-python.sh" ]]; then
-    py="$(bash "$lib/resolve-python.sh" 2>/dev/null || true)"
-    [[ -n "$py" ]] || py="python3"
-fi
+# The first name that runs as Python 3: one that is only a stand-in for an
+# installer answers nothing. A machine with neither checks nothing.
+py=""
+for name in python3 python; do
+    if "$name" -c 'import sys; sys.exit(sys.version_info[0] != 3)' >/dev/null 2>&1; then py="$name"; break; fi
+done
+[[ -n "$py" ]] || exit 0
+
+# The daemon reads the filing contract, and a hook's PATH is often thinner than
+# a terminal's.
 if [[ -z "${AGENTMD:-}" && -x "$HOME/.local/bin/agentmd" ]]; then
     export AGENTMD="$HOME/.local/bin/agentmd"
 fi

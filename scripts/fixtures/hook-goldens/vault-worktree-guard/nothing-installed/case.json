@@ -1,0 +1,9 @@
+{
+  "event": "PreToolUse",
+  "git": [
+    "vault",
+    "proj"
+  ],
+  "host": "claude",
+  "no_release": true
+}

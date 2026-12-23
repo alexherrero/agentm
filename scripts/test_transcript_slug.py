@@ -31,24 +31,24 @@ modes a mirror cannot catch. A fallback nothing exercises is a fallback that rot
 host old enough to need it is exactly the one least able to report that it
 broke, so the pinning stays as strict as when this was the only route.
 
-Skipped on non-POSIX (the slug expressions are bash, and `tr` is a POSIX tool) —
-the same skip the sibling hook suites take. CI runs these on the Linux and macOS
-matrices.
-
 Run: python3 scripts/test_transcript_slug.py
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-_HOOKS = _HERE.parent / "harness" / "hooks"
+sys.path.insert(0, str(_HERE))
 
-_STOP_HOOK = _HOOKS / "memory-reflect-stop" / "memory-reflect-stop.sh"
+import go_hook  # noqa: E402
+
 _GATE = _HERE / "verify-hook-resolution.sh"
 
 # Known-good pairs: (absolute cwd, the slug Claude Code actually uses).
@@ -69,7 +69,13 @@ _KNOWN_GOOD = [
         "/home/u/projects/demo/.claude/worktrees/wt-abc123",
         "-home-u-projects-demo--claude-worktrees-wt-abc123",
     ),
+    # A space and an underscore. The shell hook turned only `/` and `.`, so such
+    # a session was never found by this route; the operator's machine has some
+    # 1,600 folders of this shape.
+    ("/home/u/Application Support/my_demo", "-home-u-Application-Support-my-demo"),
 ]
+# Windows, where the gate does not run.
+_WINDOWS_KNOWN_GOOD = [(r"C:\Users\u\my.demo", "C--Users-u-my-demo")]
 
 _SLUG_LINE = re.compile(r'^\s*CWD_SLUG=(".*")\s*$', re.MULTILINE)
 
@@ -109,22 +115,31 @@ def _run_slug(script: Path, cwd_value: str, var: str) -> str:
     return out.stdout
 
 
-@unittest.skipIf(os.name == "nt", "bash hook expressions — POSIX only")
+def _hook_slug(cwd: str) -> str:
+    """The folder the Stop hook looks in for a session of `cwd`, by what it says
+    when the transcript is not there."""
+    with tempfile.TemporaryDirectory() as home:
+        env = {k: v for k, v in os.environ.items() if k not in ("AGENTM_INSTALL_PREFIX", "MEMORY_ROOT", "MEMORY_VAULT_PATH")}
+        env.update(HOME=home, USERPROFILE=home, AGENTM_HOME=str(_HERE.parent))
+        r = go_hook.run("reflect-stop", {"session_id": "s", "cwd": cwd}, env, cwd=home)
+    m = re.search(r"transcript not found: (.*) \(skipping\)", r.stderr)
+    if r.returncode != 0 or not m:
+        raise AssertionError(f"exit {r.returncode}: {r.stderr!r}")
+    path = Path(m.group(1))
+    if path.parent.parent != Path(home) / ".claude" / "projects":
+        raise AssertionError(f"looked in {path}")
+    return path.parent.name
+
+
 class TestTranscriptSlug(unittest.TestCase):
     def test_stop_hook_matches_known_good_slugs(self) -> None:
         """The regression test: the old '-' + tr '/'→'-' turns '/a/b' into '--a-b',
         which fails here rather than silently missing every lookup."""
-        for cwd, expected in _KNOWN_GOOD:
+        for cwd, expected in _KNOWN_GOOD + _WINDOWS_KNOWN_GOOD:
             with self.subTest(cwd=cwd):
-                self.assertEqual(_run_slug(_STOP_HOOK, cwd, "CWD"), expected)
+                self.assertEqual(_hook_slug(cwd), expected)
 
-    def test_session_start_hook_computes_no_path(self) -> None:
-        """Task 199: the session-start hook wrote a marker naming the transcript
-        and so computed the slug too. It writes no marker now, and a second copy
-        of the formula there would be one more to drift."""
-        start = _HOOKS / "memory-recall-session-start" / "memory-recall-session-start.sh"
-        self.assertNotIn("CWD_SLUG", start.read_text(encoding="utf-8"))
-
+    @unittest.skipIf(os.name == "nt", "the gate's expression is bash — POSIX only")
     def test_gate_agrees_with_the_hooks(self) -> None:
         """`verify-hook-resolution.sh` seeds a transcript at the path it expects.
         If it drifts from the hooks again, that gate goes green on broken
@@ -134,32 +149,28 @@ class TestTranscriptSlug(unittest.TestCase):
                 self.assertEqual(_run_slug(_GATE, cwd, "PROJ"), expected)
 
     def test_slug_is_only_reached_as_a_fallback(self) -> None:
-        """The Stop hook must read `transcript_path` off the payload, and the slug
-        must sit on the other side of that branch.
-
-        Without this, the two suites drift apart quietly: the payload-precedence
-        tests live in the hook-firing suites, so nothing here would notice a
-        hook that dropped the payload read and went back to computing. Matching
-        on the parse expression plus the guard keeps the check about which
-        route runs, not about how the branch happens to be written."""
-        for script in (_STOP_HOOK,):
-            with self.subTest(script=script.name):
-                text = script.read_text(encoding="utf-8")
-                self.assertIn(
-                    'd.get("transcript_path")', text,
-                    f"{script.name} no longer reads transcript_path from the payload",
-                )
-                self.assertIn(
-                    'if [[ -n "$PAYLOAD_TRANSCRIPT" ]]', text,
-                    f"{script.name} no longer prefers the payload path over the slug",
-                )
+        """A payload that names its transcript is taken at its word: with that
+        file gone, the hook says so and never looks in the computed folder."""
+        with tempfile.TemporaryDirectory() as home:
+            vault = Path(home) / "vault"
+            env = {k: v for k, v in os.environ.items() if k != "MEMORY_VAULT_PATH"}
+            env.update(HOME=home, USERPROFILE=home, AGENTM_HOME=str(_HERE.parent), MEMORY_ROOT=str(vault))
+            there = Path(home) / ".claude" / "projects" / "-home-u" / "s.jsonl"
+            there.parent.mkdir(parents=True)
+            there.write_text(json.dumps({"type": "user", "timestamp": "2026-06-15T12:00:00Z", "message": {
+                "role": "user", "content": "Always run the battery before a release tag."}}) + "\n", encoding="utf-8")
+            named = str(Path(home) / "gone.jsonl")
+            r = go_hook.run("reflect-stop", {"session_id": "s", "cwd": "/home/u", "transcript_path": named}, env, cwd=home)
+            self.assertEqual(r.returncode, 0)
+            self.assertEqual(r.stderr, f"[memory-reflect-stop] transcript not found: {named} (skipping)\n")
+            self.assertEqual(list(vault.rglob("*.md")), [])
 
     def test_no_slug_starts_with_a_double_hyphen(self) -> None:
         """The specific shape of the old bug, named so a regression reads clearly
         rather than as an opaque string mismatch."""
         for cwd, _ in _KNOWN_GOOD:
             with self.subTest(cwd=cwd):
-                slug = _run_slug(_STOP_HOOK, cwd, "CWD")
+                slug = _hook_slug(cwd)
                 self.assertFalse(
                     slug.startswith("--"),
                     f"slug for {cwd} starts with '--' ({slug!r}); an absolute path's "

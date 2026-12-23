@@ -1,0 +1,33 @@
+# MemoryVault — always-load entries
+
+The standing rules every session starts from. Whole where short; a digest or a pointer where the note is long. A pointer is a file to open when the task touches it.
+
+### user-preferences (kind: reference, tags: [preferences, always-load])
+
+# User preferences
+
+Short sentences. Say what a thing means before how it works.
+
+### bare
+
+Just a line.
+
+### crlf (kind: reference)
+
+Windows line.
+
+### security-and-secret-governance — digest
+
+**Where secrets live**
+This note names where a secret is kept. It never holds one.
+- The mail password is in the keychain
+- The deploy key is on the build box
+- A stray token [redacted] is redacted
+**Never print, quote, echo or reproduce a secret's value** — not in a note, a commit, a log line, a chat reply or a test. Name the key, the file or the keychain item instead.
+
+### Also always-loaded, not sent here
+
+- **security-and-secret-governance** — `{{ROOT}}/vault/standards/security-and-secret-governance.md` — The standing rules for secrets. (the full note, read it for the rest)
+- **storage-rules** — `{{ROOT}}/vault/standards/storage-rules.md` — This file decides where a memory goes and what shape it takes. The filing passes read it at runtime and work…
+
+> [!NOTE] recall truncated: 2 always-load entries are not sent whole (security-and-secret-governance, storage-rules); open the file for the rest.

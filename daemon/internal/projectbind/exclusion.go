@@ -247,6 +247,21 @@ func vaultFolderProject(vault, dir string) string {
 	return ""
 }
 
+// RuleError is a rule that could not be read: where it is, and why. A caller
+// that has its own sentence for it (the session-start hook) uses the parts.
+type RuleError struct {
+	Where   string // "project 'x'", or the vault folder that would not open
+	Problem string
+	msg     string
+}
+
+func (e *RuleError) Error() string { return e.msg }
+
+func projectError(r projectRule, format string) error {
+	return &RuleError{Where: "project '" + r.slug + "'", Problem: r.problem,
+		msg: fmt.Sprintf(format, r.slug, r.problem)}
+}
+
 // Exclusions returns the projects a session in dir must not be served: what
 // every project claiming dir excludes, less those projects themselves, since a
 // session is never walled out of its own notes. An error means a rule that would
@@ -267,7 +282,8 @@ func Exclusions(vaultRoot, dir string) ([]string, error) {
 	rules := readRules(vaultRoot)
 	for _, r := range rules {
 		if r.unlisted {
-			return nil, fmt.Errorf("recall exclusions cannot be read: the vault's %q folder: %s", r.slug, r.problem)
+			return nil, &RuleError{Where: "the vault's '" + r.slug + "' folder", Problem: r.problem,
+				msg: fmt.Sprintf("recall exclusions cannot be read: the vault's %q folder: %s", r.slug, r.problem)}
 		}
 	}
 	walled := folderWalled(rules, dir)
@@ -275,7 +291,7 @@ func Exclusions(vaultRoot, dir string) ([]string, error) {
 	if len(claims) == 0 {
 		for _, r := range rules {
 			if strings.HasPrefix(r.problem, readFailure) {
-				return nil, fmt.Errorf("recall exclusions cannot be read for this folder: project %q: %s", r.slug, r.problem)
+				return nil, projectError(r, "recall exclusions cannot be read for this folder: project %q: %s")
 			}
 		}
 		return walled, nil
@@ -288,7 +304,7 @@ func Exclusions(vaultRoot, dir string) ([]string, error) {
 	seen := map[string]bool{}
 	for _, r := range claims {
 		if r.problem != "" {
-			return nil, fmt.Errorf("recall exclusions for project %q cannot be read: %s", r.slug, r.problem)
+			return nil, projectError(r, "recall exclusions for project %q cannot be read: %s")
 		}
 		for _, name := range r.excludes {
 			if !own[name] && !seen[name] {
@@ -343,6 +359,13 @@ func folderWalled(rules []projectRule, dir string) []string {
 	return out
 }
 
+// FolderWalled is the part of what Exclusions returns that a folder rule walls,
+// for a caller that names the rest: a walled project's name must not reach a
+// session outside its folder.
+func FolderWalled(vaultRoot, dir string) []string {
+	return folderWalled(readRules(vaultRoot), dir)
+}
+
 func folderMatches(r projectRule, forms []string) bool {
 	if r.cwdProblem != "" {
 		return false
@@ -371,7 +394,7 @@ func EveryExclusion(vaultRoot string) ([]string, error) {
 	rules := readRules(vaultRoot)
 	for _, r := range rules {
 		if r.problem != "" {
-			return nil, fmt.Errorf("recall exclusions for project %q cannot be read: %s", r.slug, r.problem)
+			return nil, projectError(r, "recall exclusions for project %q cannot be read: %s")
 		}
 		for _, name := range r.excludes {
 			if !seen[name] {

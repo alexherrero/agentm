@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -File .claude/hooks/harness-context-session-start/harness-context-session-start.ps1",
+            "command": "agentmd hook harness-context",
             "timeout": 5
           }
         ]

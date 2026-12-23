@@ -22,9 +22,18 @@ _REPO = _HERE.parent
 sys.path.insert(0, str(_HERE))
 
 import build_claude_plugin as bcp  # noqa: E402
+import go_hook  # noqa: E402
 
 _CLAUDE = shutil.which("claude")
 _BASH = shutil.which("bash")
+# The hooks agentmd runs, by the name it knows them under (task 214).
+_IN_AGENTMD = {
+    "session-start": "memory-recall-session-start", "prompt-submit": "memory-recall-prompt-submit",
+    "harness-context": "harness-context-session-start", "compaction-marker": "compaction-marker",
+    "compaction-reanchor": "compaction-reanchor", "project-brief": "project-brief-session-start",
+    "vault-worktree-guard": "vault-worktree-guard", "verify-dispatch": "verify-dispatch",
+    "reflect-stop": "memory-reflect-stop", "automemory-note": "memory-automemory-note",
+}
 
 
 class _Built(unittest.TestCase):
@@ -67,9 +76,9 @@ class TestPlugin(_Built):
         for event, groups in self.hooks.items():
             for g in groups:
                 for h in g["hooks"]:
-                    m = re.fullmatch(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/([\w-]+)/\1\.sh"', h["command"])
-                    self.assertIsNotNone(m, h["command"])
-                    got.append((event, g.get("matcher"), h.get("timeout"), m.group(1)))
+                    self.assertTrue(h["command"].startswith(f"{bcp.AGENTMD} hook "), h["command"])
+                    name = _IN_AGENTMD[h["command"].removeprefix(f"{bcp.AGENTMD} hook ")]
+                    got.append((event, g.get("matcher"), h.get("timeout"), name))
         want = self.fragments()
         self.assertEqual(len(want), 10)  # 11 until memory-reflect-idle retired (2026-12-12)
         self.assertEqual(Counter(got), Counter(want))
@@ -77,10 +86,18 @@ class TestPlugin(_Built):
     def test_every_hook_dir_is_registered(self) -> None:
         self.assertEqual({d.name for d in bcp.hook_dirs(_REPO)}, {f[3] for f in self.fragments()})
 
-    def test_scripts_and_their_lookup_are_inside_the_plugin(self) -> None:
-        for d in bcp.hook_dirs(_REPO):
-            self.assertTrue((self.plugin / "hooks" / d.name / f"{d.name}.sh").is_file())
-        for name in ("locate-agentm.sh", "locate_agentm.py", "resolve-python.sh"):
+    def test_the_lookup_is_the_only_code_among_the_hooks(self) -> None:
+        """No file under harness/hooks/ starts Python for a hook: there is no script, and
+        every fragment, both shells', runs a hook the binary has and nothing else."""
+        code = {p.relative_to(self.plugin / "hooks").as_posix() for p in (self.plugin / "hooks").rglob("*")
+                if p.is_file() and p.suffix not in (".md", ".json")}
+        self.assertEqual(code, {"lib/locate-agentm.sh", "lib/locate-agentm.ps1", "lib/locate_agentm.py"})
+        known = subprocess.run([go_hook.agentmd(), "hook", "--help"], capture_output=True, text=True).stderr.split("Hooks:")[1].split()
+        said = [h["command"] for p in (_REPO / "harness" / "hooks").glob("*/settings-fragment-*.json")
+                for groups in json.loads(p.read_text(encoding="utf-8"))["hooks"].values() for g in groups for h in g["hooks"]]
+        self.assertEqual(sorted(said), sorted([f"agentmd hook {n}" for n in _IN_AGENTMD] * 2))
+        self.assertLessEqual(set(_IN_AGENTMD), set(known))
+        for name in ("locate-agentm.sh", "locate_agentm.py"):
             self.assertTrue((self.plugin / "hooks" / "lib" / name).is_file())
 
     def test_skills_and_no_agent(self) -> None:
@@ -110,17 +127,52 @@ class TestPlugin(_Built):
         with self.assertRaisesRegex(bcp.BuildError, "verify-dispatch"):
             bcp.hooks_json(repo)
 
+    def test_a_hook_that_runs_anything_but_agentmd_is_an_error(self) -> None:
+        repo = self.root / "repo"
+        shutil.copytree(_REPO / "harness" / "hooks", repo / "harness" / "hooks")
+        fragment = repo / "harness" / "hooks" / "memory-reflect-stop" / "settings-fragment-bash.json"
+        # A script that is there makes no difference.
+        (fragment.parent / "memory-reflect-stop.sh").write_text("exit 0\n", encoding="utf-8")
+        good = fragment.read_text(encoding="utf-8")
+        for command in ("bash .claude/hooks/memory-reflect-stop.sh", "agentmd hook reflect-stop && python3 x.py",
+                        "agentmd hook reflect-stop --host x", "agentmd hook reflect-stop\\n"):
+            with self.subTest(command=command):
+                fragment.write_text(good.replace("agentmd hook reflect-stop", command), encoding="utf-8")
+                with self.assertRaisesRegex(bcp.BuildError, "memory-reflect-stop: runs "):
+                    bcp.hooks_json(repo)
+
+    @unittest.skipIf(_BASH is None or os.name == "nt", "hosts run a hook's command with sh")
+    def test_the_command_runs_the_releases_own_binary(self) -> None:
+        """Through `current`, or the tree AGENTM_HOME names, with a home that has
+        a space in it."""
+        command = next(h["command"] for g in self.hooks["SessionStart"] for h in g["hooks"]
+                       if h["command"].endswith(" hook session-start"))
+        for env in ({"HOME": str(self.root / "a home")}, {"HOME": "/nowhere", "AGENTM_HOME": str(self.root / "a tree")}):
+            root = Path(env.get("AGENTM_HOME") or f"{env['HOME']}/.local/share/agentm/current")
+            (root / "bin").mkdir(parents=True)
+            (root / "bin" / "agentmd").write_text('#!/bin/sh\necho "$0 $*"\n')
+            (root / "bin" / "agentmd").chmod(0o755)
+            r = subprocess.run(["sh", "-c", command], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", **env})
+            self.assertEqual(r.stdout, f"{root}/bin/agentmd hook session-start\n", r.stderr)
+
+    # The plugin, the Antigravity plugin and the updater each write or read this
+    # command, and none can import another. That the updater knows it is
+    # test_agentm_update.py's: a release whose hooks it does not is refused.
+    def test_antigravitys_copy_of_the_command_agrees(self) -> None:
+        import emit_agy_hooks
+        self.assertTrue(bcp.AGENTMD.startswith(f"agentmd={emit_agy_hooks.AGENTMD}; "), bcp.AGENTMD)
+
+
 
 @unittest.skipIf(_BASH is None or os.name == "nt", "bash hooks")
 class TestPlanBlockPrintsOnce(_Built):
     def test_the_context_hook_leaves_the_block_to_the_brief_in_its_own_plugin(self) -> None:
         cwd = self.root / "work"
         cwd.mkdir()
-        script = self.plugin / "hooks" / "harness-context-session-start" / "harness-context-session-start.sh"
-        run = lambda: subprocess.run(  # noqa: E731
-            [_BASH, str(script)], input=json.dumps({"cwd": str(cwd)}), cwd=cwd, text=True, capture_output=True,
-            env=self.env(AGENTM_HOME=str(_REPO), MEMORY_ROOT=str(self.root / "m"),
-                         AGENTM_STATE_DIR=str(self.root / "s")), timeout=60)
+        run = lambda: go_hook.run(  # noqa: E731
+            "harness-context", {"cwd": str(cwd)}, cwd=cwd,
+            env=self.env(AGENTM_HOME=str(_REPO), MEMORY_ROOT=str(self.root / "m"), CLAUDE_PLUGIN_ROOT=str(self.plugin),
+                         AGENTM_STATE_DIR=str(self.root / "s")))
         self.assertIn("plan block left to project-brief-session-start", run().stderr)
         (self.plugin / "hooks" / "hooks.json").unlink()
         self.assertNotIn("plan block left to", run().stderr)
@@ -135,11 +187,10 @@ class TestAntigravity(_Built):
                             "--out", str(out), "--version", "1.2.3"], capture_output=True, text=True, env=self.env())
         self.assertEqual(r.returncode, 0, r.stderr)
         text = (out / "hooks.json").read_text()
-        scripts = re.findall(r"bash (\S+\.sh)", text)
-        self.assertTrue(scripts)
-        for s in scripts:
-            self.assertTrue(s.startswith(f"{current}/claude/agentm/hooks/"), s)
-            self.assertTrue(Path(s).is_file(), s)
+        for name in ("session-start", "prompt-submit", "project-brief", "vault-worktree-guard", "verify-dispatch",
+                     "post-tool-feedback"):
+            self.assertIn(f'/.local/share/agentm/current}}/bin/agentmd\\" hook {name} --host antigravity', text)
+        self.assertNotIn(".sh", text)  # every hook registered here is in agentmd
         self.assertNotIn(".claude/hooks", text)
         self.assertEqual(sorted(p.name for p in (out / "skills").iterdir()), ["console", "doctor", "memory"])
 
@@ -157,8 +208,8 @@ class TestClaudeLoadsIt(_Built):
     def test_validates_installs_and_reads_through_current(self) -> None:
         self.assertIn("Validation passed", self.claude("validate", str(self.out)))
         provides = self.claude("validate", str(self.plugin))
-        for d in bcp.hook_dirs(_REPO):
-            self.assertEqual(provides.count(f"/hooks/{d.name}/{d.name}.sh"), 1, d.name)
+        for name in _IN_AGENTMD:
+            self.assertEqual(provides.count(f"$agentmd\\\" hook {name}"), 1, name)
         for part in ("agentm:console", "agentm:doctor", "agentm:memory"):
             self.assertIn(part, provides)
         self.assertNotIn("adapt-evaluator", provides)

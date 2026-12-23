@@ -1,0 +1,7 @@
+{
+  "event": "PreCompact",
+  "git": [
+    "proj"
+  ],
+  "host": "claude"
+}

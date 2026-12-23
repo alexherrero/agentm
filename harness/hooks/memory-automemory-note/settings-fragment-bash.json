@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/memory-automemory-note.sh",
+            "command": "agentmd hook automemory-note",
             "timeout": 10
           }
         ]

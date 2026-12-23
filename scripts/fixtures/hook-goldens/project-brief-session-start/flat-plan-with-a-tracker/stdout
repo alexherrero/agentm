@@ -1,0 +1,9 @@
+[agentm] demo · task foo — pass both as project and task when you capture
+Task state (active): Step 1 is under way.
+  The jig is on the bench.
+Task next: Step 2: torque the flange
+Recent progress:
+  one
+  two
+Open follow-ups: 0 · unfiled captures with project demo: 0
+Plan: {{ROOT}}/proj/.harness/PLAN-foo.md

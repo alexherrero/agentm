@@ -1,30 +1,22 @@
 #!/usr/bin/env python3
-"""Hook-firing tests for harness/hooks/memory-recall-session-start (Hardening I #45 task 6).
+"""The session-start hook end to end: `agentmd hook session-start`, as a host starts it.
 
-Drives the bash hook as a subprocess with a synthetic SessionStart event JSON on
-stdin + a fixture vault, proving it ACTUALLY FIRES (the V4 #39 class of bug — a
-hook that lands but silently no-ops): it must emit the always-load entries,
-graceful-skip (exit 0) when the memory skill / vault is absent, and NEVER block
-session boot. It writes no `.harness/session-id-*.start` marker: the markers
-retired with task 199, when mining moved to the night.
+It must actually fire (the V4 #39 class of bug — a hook that lands but silently
+no-ops): emit the always-load entries, skip quietly with exit 0 when the engine
+or the vault is absent, and NEVER block session boot. It writes no
+`.harness/session-id-*.start` marker: the markers retired with task 199, when
+mining moved to the night.
 
-Both state modes are covered via the vault axis: vault-present (recall emits) vs
-no-vault / repo-local (recall silent, exit 0).
-
-Hermetic: a fake `HOME` whose `.claude/.agentm-config.json` resolves the memory
-scripts to THIS repo via a `current` link in the scratch HOME (CI has no `~/.claude` nor a
-`~/Antigravity/agentm` clone, so without this the hook would correctly skip and
-the fires-case couldn't be exercised). The fixture vault is selected via
-MEMORY_VAULT_PATH (env wins in the resolver).
+The binary runs on every OS, so this is one suite where a bash and a PowerShell
+one were (task 214). Hermetic: a scratch HOME, an engine named by AGENTM_HOME,
+and a fixture vault named by MEMORY_VAULT_PATH.
 
 Run: python3 scripts/test_memory_recall_hook.py
-Skipped on non-POSIX (bash hook).
 """
 from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -32,12 +24,13 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 _REPO = _HERE.parent
-_HOOK = _REPO / "harness" / "hooks" / "memory-recall-session-start" / "memory-recall-session-start.sh"
+sys.path.insert(0, str(_HERE))
+
+import go_hook  # noqa: E402
 
 _SENTINEL = "ALWAYS_LOAD_SENTINEL_BODY"
 
 
-@unittest.skipIf(os.name == "nt", "bash hook — POSIX only")
 class TestMemoryRecallSessionStartHook(unittest.TestCase):
 
     def setUp(self) -> None:
@@ -47,14 +40,10 @@ class TestMemoryRecallSessionStartHook(unittest.TestCase):
         (self.vault / "desk/projects").mkdir(parents=True)
         self.proj = self.root / "proj"
         (self.proj / ".harness").mkdir(parents=True)
-        # Fake HOME → .agentm-config.json points the memory-script resolver at THIS repo.
         self.fake_home = self.root / "home"
         (self.fake_home / ".claude").mkdir(parents=True)
         (self.fake_home / ".claude" / ".agentm-config.json").write_text(
             json.dumps({"schema_version": 2}), encoding="utf-8")
-        # An installed release, reached through `current` (task 211: no clone record).
-        (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
-        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -69,12 +58,13 @@ class TestMemoryRecallSessionStartHook(unittest.TestCase):
         )
 
     def _env(self, with_vault: bool = True, **over) -> dict:
-        env = {**os.environ, "HOME": str(self.fake_home)}
-        env.pop("AGENTM_INSTALL_PREFIX", None)
+        env = {**os.environ, "HOME": str(self.fake_home), "USERPROFILE": str(self.fake_home),
+               "AGENTM_HOME": str(_REPO), "AGENTM_STATE_DIR": str(self.root / "state"), "RECALL_BUDGET_MS": "60000"}
+        for k in ("AGENTM_INSTALL_PREFIX", "AGENTM_HOST", "MEMORY_ROOT"):
+            env.pop(k, None)
         if with_vault:
             env["MEMORY_VAULT_PATH"] = str(self.vault)
         else:
-            env.pop("MEMORY_ROOT", None)
             env.pop("MEMORY_VAULT_PATH", None)
         env.update(over)
         return env
@@ -90,10 +80,7 @@ class TestMemoryRecallSessionStartHook(unittest.TestCase):
             if source is not None:
                 payload["source"] = source
             raw_payload = json.dumps(payload)
-        return subprocess.run(
-            ["bash", str(_HOOK)], input=raw_payload, env=env,
-            cwd=str(cwd), capture_output=True, text=True,
-        )
+        return go_hook.run("session-start", raw_payload, env, cwd=cwd)
 
     # ── fires ────────────────────────────────────────────────────────────────
 
@@ -129,16 +116,65 @@ class TestMemoryRecallSessionStartHook(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn(_SENTINEL, r.stdout)           # no vault → nothing emitted
 
-    def test_graceful_skip_when_resolver_unavailable(self) -> None:
-        # Bare HOME (no .agentm-config.json) + project has no .claude/skills/ →
-        # recall.py is unresolvable → hook exits 0 before recall, emits nothing.
-        bare = self.root / "barehome"
-        bare.mkdir()
+    def test_graceful_skip_when_no_engine_is_installed(self) -> None:
+        # No AGENTM_HOME and a HOME with no release in it: the hook exits 0
+        # before recall and emits nothing.
+        self._seed_always_load()
         env = self._env()
-        env["HOME"] = str(bare)
+        del env["AGENTM_HOME"]
         r = self._run_hook(env)
         self.assertEqual(r.returncode, 0)
         self.assertEqual(r.stdout.strip(), "")
+
+    # ── what the payload decides ──────────────────────────────────────────────
+
+    def test_a_projects_recall_excludes_reaches_the_session_start_hook(self) -> None:
+        """The payload's `cwd` says which project this is, so a stamped entry
+        of a project it excludes stays out."""
+        self._seed_always_load()
+        for slug, extra in (("clean", f"code_paths:\n  - {self.proj}\nrecall_excludes:\n  - port\n"),
+                            ("port", "code_paths: []\n")):
+            d = self.vault / "projects" / slug
+            d.mkdir(parents=True)
+            (d / "project.yaml").write_text(f"slug: {slug}\n{extra}", encoding="utf-8")
+        (self.vault / "memory" / "_always-load" / "pin.md").write_text(
+            "---\ntitle: pin\nproject: port\n---\n\nPINNED-PORT-DETAIL\n", encoding="utf-8")
+        r = self._run_hook(self._env())
+        self.assertIn(_SENTINEL, r.stdout)
+        self.assertNotIn("PINNED-PORT-DETAIL", r.stdout)
+
+    # ── the briefing is Claude Code's: another host's session must not use up
+    #    its one showing (scripts/test_agy_recall_hooks.py has the agy chain) ──
+
+    def _pile(self) -> Path:
+        """Ten notes waiting for a judgment, and where showing them is recorded."""
+        d = self.vault / "memory" / "semantic"
+        d.mkdir(parents=True)
+        for i in range(10):
+            (d / f"w{i}.md").write_text("---\nstatus: unfiled\n---\n\nwaiting\n", encoding="utf-8")
+        return self.root / "state" / "auto-orchestration-state.json"
+
+    def test_a_declared_non_claude_host_runs_no_briefing(self) -> None:
+        shown = self._pile()
+        r = self._run_hook(self._env(AGENTM_HOST="antigravity"), sid="agy1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("inbox entries", r.stdout)
+        self.assertFalse(shown.exists())
+
+    def test_a_transcript_under_gemini_runs_no_briefing_even_with_no_host_variable(self) -> None:
+        shown = self._pile()
+        gemini = str(self.root / "home" / ".gemini" / "antigravity-cli" / "c1" / "transcript_full.jsonl")
+        r = self._run_hook(self._env(), sid="agy2", transcript_path=gemini)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("inbox entries", r.stdout)
+        self.assertFalse(shown.exists())
+
+    def test_claude_code_still_gets_its_briefing(self) -> None:
+        shown = self._pile()
+        r = self._run_hook(self._env(AGENTM_HOST="claude-code"), sid="cc1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("10 inbox entries to sort", r.stdout)
+        self.assertTrue(shown.exists(), "nothing records a showing, so the not-shown checks above prove nothing")
 
     def test_malformed_stdin_is_nonblocking(self) -> None:
         r = self._run_hook(self._env(), raw_payload="this is not json{")

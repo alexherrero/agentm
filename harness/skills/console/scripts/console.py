@@ -435,11 +435,9 @@ def count_inbox(vault: Path) -> "int | None":
     and the import error it hit otherwise was counted as an empty queue. A
     queue this cannot read is None now, and `section_memory()` says n/a.
 
-    NOTE: `orchestration_briefing.py` carries its own `count_inbox()`. The
-    two are duplicates that agree, and console.py keeps its own rather than
-    importing across the seam. That one needs no path step: the module puts
-    its own directory, which holds `needs_review.py`, on `sys.path` as it
-    loads."""
+    NOTE: `agentmd hook session-start` counts the same queue for its briefing
+    (daemon/internal/recallhook, countWaiting). test_go_session_records.py holds
+    the two to one answer."""
     mem_dir = _memory_scripts_dir()
     if mem_dir is None:
         return None

@@ -592,7 +592,7 @@ def in_always_load_set(rel, areas) -> bool:
     This one answers a question about a *file*: did the session already get it?
     Only the loader can say, so this mirrors the loader exactly —
     `<area>/*.md`, non-recursive, minus the `moc-` maps it skips
-    (`recall.py`'s `session_start`).
+    (`agentmd hook session-start`).
 
     Written as a subtree rule first, and the retrieval gate refused it:
     `standards/voice/` is the operator's voice library, the loader's glob has

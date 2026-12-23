@@ -29,14 +29,61 @@ New-Item -ItemType Directory -Path $fakeHome -Force | Out-Null
 $origHome = $env:HOME
 $origPrefix = $env:AGENTM_INSTALL_PREFIX
 $origCI = $env:CI
+$origPath = $env:PATH
+$origReleases = $env:AGENTM_RELEASES_URL
+# The install builds agentmd; the scratch HOME must not make Go fetch its modules again.
+if (Get-Command go -ErrorAction SilentlyContinue) {
+    $env:GOMODCACHE = & go env GOMODCACHE
+    $env:GOCACHE = & go env GOCACHE
+}
+$exe = if ($IsWindows) { 'agentmd.exe' } else { 'agentmd' }
+$server = $null
 
 function Invoke-Install {
-    param([string[]]$InstallArgs = @())
+    param([string[]]$InstallArgs = @(), [string]$Into = $prefix)
     $env:HOME = $fakeHome
-    $env:AGENTM_INSTALL_PREFIX = $prefix
+    $env:AGENTM_INSTALL_PREFIX = $Into
     $env:CI = 'true'
     & pwsh -NoProfile -File (Join-Path $HarnessRoot 'install.ps1') @InstallArgs
     if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
+}
+
+# The binary in $Into runs, says $Version when one is given, and is the one recorded.
+function Assert-Agentmd {
+    param([string]$Into, [string]$Version = '')
+    $bin = Join-Path $Into "bin/$exe"
+    if (-not (Test-Path -LiteralPath $bin)) { Write-Host "FAIL: no $bin"; exit 1 }
+    $says = & $bin version
+    if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: $bin version exited $LASTEXITCODE"; exit 1 }
+    if ($Version -and "$says" -notlike "agentmd $Version *") { Write-Host "FAIL: expected agentmd $Version, got: $says"; exit 1 }
+    $recorded = (Get-Content -Raw -LiteralPath (Join-Path $Into '.agentm-config.json') | ConvertFrom-Json).agentmd
+    if (-not $recorded -or [IO.Path]::GetFullPath($recorded) -ne [IO.Path]::GetFullPath($bin)) {
+        Write-Host "FAIL: .agentm-config.json records agentmd as '$recorded', not $bin"; exit 1
+    }
+    $left = @(Get-ChildItem -LiteralPath (Join-Path $Into 'bin') | Where-Object { $_.Name -ne $exe })
+    if ($left.Count) { Write-Host "FAIL: the install left $($left.Name -join ', ') in bin/"; exit 1 }
+    Write-Host "    $says"
+}
+
+# A release folder holding one Windows archive, whose agentmd.exe says $Version.
+function New-Release {
+    param([string]$Folder, [string]$Version, [switch]$WrongChecksum)
+    $top = "agentm-$Version-windows-amd64"
+    $stage = Join-Path $scratch "stage-$Version/$top"
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    & go -C (Join-Path $HarnessRoot 'daemon') build -ldflags "-X main.version=v$Version" -o (Join-Path $stage $exe) ./cmd/agentmd
+    if ($LASTEXITCODE -ne 0) { throw 'the release binary did not build' }
+    $zip = Join-Path $scratch "$top.zip"
+    Compress-Archive -Path $stage -DestinationPath $zip
+    $sum = if ($WrongChecksum) { '0' * 64 } else { (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower() }
+    # The installer asks for its checkout's tag, or for the latest when there is none.
+    $tag = & git -C $HarnessRoot describe --tags --abbrev=0 2>$null
+    foreach ($at in @('latest/download') + @(if ($tag) { "download/$tag" })) {
+        $dir = Join-Path $Folder $at
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        Copy-Item -LiteralPath $zip -Destination $dir
+        "$sum  $top.zip`n" | Set-Content -NoNewline -LiteralPath (Join-Path $dir 'SHA256SUMS.txt')
+    }
 }
 
 try {
@@ -68,21 +115,34 @@ try {
         'skills/doctor/SKILL.md'
         'skills/memory/SKILL.md'
         'skills/console/SKILL.md'
-        'hooks/harness-context-session-start/harness-context-session-start.ps1'
-        'hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.ps1'
-        'hooks/memory-recall-session-start/memory-recall-session-start.ps1'
-        'hooks/memory-reflect-stop/memory-reflect-stop.ps1'
-        'hooks/verify-dispatch/verify-dispatch.ps1'
-        'hooks/compaction-marker/compaction-marker.ps1'
-        'hooks/compaction-reanchor/compaction-reanchor.ps1'
-        'hooks/vault-worktree-guard/vault-worktree-guard.ps1'
-        'hooks/vault-worktree-guard/vault_worktree_guard.py'
-        'hooks/memory-automemory-note/memory-automemory-note.ps1'
+        'hooks/harness-context-session-start/hook.md'
+        'hooks/memory-recall-prompt-submit/hook.md'
+        "bin/$exe"
+        'hooks/memory-recall-session-start/hook.md'
+        'hooks/memory-reflect-stop/hook.md'
+        'hooks/verify-dispatch/hook.md'
+        'hooks/compaction-marker/hook.md'
+        'hooks/compaction-reanchor/hook.md'
+        'hooks/project-brief-session-start/hook.md'
+        'hooks/vault-worktree-guard/hook.md'
+        'hooks/memory-automemory-note/hook.md'
     )
     foreach ($p in $expected) {
         if (-not (Test-Path -LiteralPath (Join-Path $prefix $p))) {
             Write-Host "MISSING: $p"
             $fail = $true
+        }
+    }
+
+    # A hook that agentmd runs keeps no script (task 214).
+    foreach ($name in @('memory-recall-session-start', 'memory-recall-prompt-submit', 'harness-context-session-start',
+                        'compaction-marker', 'compaction-reanchor', 'project-brief-session-start',
+                        'vault-worktree-guard', 'verify-dispatch', 'memory-reflect-stop', 'memory-automemory-note')) {
+        foreach ($ext in @('sh', 'ps1')) {
+            if (Test-Path -LiteralPath (Join-Path $prefix "hooks/$name/$name.$ext")) {
+                Write-Host "FAIL: $name still installs its .$ext"
+                $fail = $true
+            }
         }
     }
 
@@ -185,17 +245,6 @@ try {
     # script. Dropping the dirs without merging is the bug GH #72 fixed on this
     # side, and it is silent — the hooks simply never fire. This assertion was
     # deferred when the pwsh merge did not yet exist; it does now.
-    $userHooks = @(
-        'harness-context-session-start'
-        'memory-recall-prompt-submit'
-        'memory-recall-session-start'
-        'memory-reflect-stop'
-        'verify-dispatch'
-        'compaction-marker'
-        'compaction-reanchor'
-        'vault-worktree-guard'
-        'memory-automemory-note'
-    )
     if (Test-Path -LiteralPath $settingsPath) {
         $settings = Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json
         $commands = @()
@@ -204,12 +253,13 @@ try {
                 foreach ($h in $entry.hooks) { $commands += $h.command }
             }
         }
-        $missing = @($userHooks | Where-Object { $name = $_; -not ($commands | Where-Object { $_ -like "*$name.ps1*" }) })
+        $moved = @('session-start', 'prompt-submit', 'harness-context', 'compaction-marker', 'compaction-reanchor', 'project-brief', 'vault-worktree-guard', 'verify-dispatch', 'reflect-stop', 'automemory-note')
+        $missing = @($moved | Where-Object { $name = $_; @($commands | Where-Object { $_ -like "*/bin/$exe hook $name" }).Count -ne 1 })
         if ($missing.Count -gt 0) {
             Write-Host "FAIL: settings.json has no merged fragment for: $($missing -join ', ')"
             $fail = $true
         } else {
-            Write-Host "    settings.json: all $($userHooks.Count) hook fragments merged"
+            Write-Host "    settings.json: all $($moved.Count) hook fragments merged"
         }
     }
 
@@ -224,6 +274,44 @@ try {
     if ($LASTEXITCODE -ne 0) {
         Write-Host 'FAIL: check-integrity-pwsh failed'
         exit 1
+    }
+
+    # ── agentmd: built here, or taken from the release ─────────────────────
+    Write-Host '==> agentmd is placed, runs and is recorded'
+    Assert-Agentmd -Into $prefix
+    if ($IsWindows) {
+        Write-Host '==> with no Go, the released agentmd.exe is placed'
+        $releases = Join-Path $scratch 'releases'
+        New-Release -Folder $releases -Version '9.9.9'
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
+        $server = Start-Process -PassThru -FilePath (Get-Command python).Source `
+            -ArgumentList '-m', 'http.server', $port, '--bind', '127.0.0.1', '--directory', "`"$releases`"" `
+            -RedirectStandardOutput (Join-Path $scratch 'server.out') -RedirectStandardError (Join-Path $scratch 'server.err')
+        $env:AGENTM_RELEASES_URL = "http://127.0.0.1:$port"
+        foreach ($try in 1..60) {
+            try { [Net.Sockets.TcpClient]::new('127.0.0.1', $port).Dispose(); break }
+            catch { if ($try -eq 60) { throw "the release server never answered: $_" }; Start-Sleep -Milliseconds 500 }
+        }
+        $noGo = ($origPath -split ';' | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'go.exe')) }) -join ';'
+        # An empty prefix: nothing an earlier run placed can stand in for the download.
+        $released = Join-Path $scratch 'released-prefix'
+        $env:PATH = $noGo
+        Invoke-Install -Into $released | Out-File (Join-Path $scratch 'released.log')
+        Assert-Agentmd -Into $released -Version 'v9.9.9'
+
+        Write-Host '==> a wrong checksum stops the install and leaves the binary that was there'
+        $env:PATH = $origPath
+        Remove-Item -Recurse -Force -LiteralPath (Join-Path $releases 'latest'), (Join-Path $releases 'download') -ErrorAction SilentlyContinue
+        New-Release -Folder $releases -Version '9.9.8' -WrongChecksum
+        $env:PATH = $noGo
+        $env:HOME = $fakeHome; $env:AGENTM_INSTALL_PREFIX = $released; $env:CI = 'true'
+        $said = & pwsh -NoProfile -File (Join-Path $HarnessRoot 'install.ps1') 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 1) { Write-Host "FAIL: the install went on without agentmd (exit $LASTEXITCODE): $said"; exit 1 }
+        if ($said -notlike '*does not match its checksum*') { Write-Host "FAIL: the bad checksum was not named: $said"; exit 1 }
+        Assert-Agentmd -Into $released -Version 'v9.9.9'
+        $env:PATH = $origPath
+        if ($origReleases) { $env:AGENTM_RELEASES_URL = $origReleases } else { Remove-Item Env:\AGENTM_RELEASES_URL }
     }
 
     # ── a re-run is idempotent, and preserves what the operator owns ───────
@@ -249,7 +337,19 @@ try {
         foreach ($entry in $settings.hooks.$evt) { $before += @($entry.hooks).Count }
     }
 
+    # An install from before the hook moved into agentmd: its script, and the
+    # entry that ran it. The refresh takes both out, or the hook would run twice.
+    $oldHook = Join-Path $prefix 'hooks/memory-recall-session-start/memory-recall-session-start.ps1'
+    'exit 0' | Set-Content -LiteralPath $oldHook
+    $old = [PSCustomObject]@{ matcher = '.*'; hooks = @([PSCustomObject]@{ type = 'command'; command = "pwsh -NoProfile -File $oldHook"; timeout = 5 }) }
+    $settings.hooks.SessionStart = @($settings.hooks.SessionStart) + $old
+    ($settings | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $settingsPath
+
     Invoke-Install | Out-File (Join-Path $scratch 'rerun.log')
+    if ((Test-Path -LiteralPath $oldHook) -or (Select-String -LiteralPath $settingsPath -SimpleMatch 'memory-recall-session-start.ps1' -Quiet)) {
+        Write-Host 'FAIL: a refresh left the old session-start script or its settings.json entry'
+        exit 1
+    }
 
     $after = Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json
     $afterCommands = @()
@@ -338,6 +438,9 @@ try {
 
     Write-Host '==> smoke-install-pwsh: OK'
 } finally {
+    if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    $env:PATH = $origPath
+    if ($origReleases) { $env:AGENTM_RELEASES_URL = $origReleases } else { Remove-Item Env:\AGENTM_RELEASES_URL -ErrorAction SilentlyContinue }
     if ($origHome) { $env:HOME = $origHome } else { Remove-Item Env:\HOME -ErrorAction SilentlyContinue }
     if ($origPrefix) { $env:AGENTM_INSTALL_PREFIX = $origPrefix } else { Remove-Item Env:\AGENTM_INSTALL_PREFIX -ErrorAction SilentlyContinue }
     if ($origCI) { $env:CI = $origCI } else { Remove-Item Env:\CI -ErrorAction SilentlyContinue }

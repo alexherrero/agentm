@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-vendored-parity.sh — one parametrized gate over agentm's six
+# check-vendored-parity.sh — one parametrized gate over agentm's five
 # vendored/checksum-manifest parity invariants (CONS-1 merge of what were
 # five separate scripts: check-lib-parity.sh, check-vault-lock-parity.sh,
 # check-storage-seam-vendor-parity.sh, check-hook-config-parity.sh,
@@ -29,12 +29,6 @@
 #                  not imported cross-tree).
 #   storage-seam — same DC-9 vendoring pattern, two pairs:
 #                  storage_seam.py + storage_device_local.py.
-#   hook-config  — the four memory hooks' `_resolve_vault_path() { ... }`
-#                  function bodies are byte-identical (extracted verbatim,
-#                  diffed against the first hook's copy).
-#   agy-adapter  — adapters/antigravity/hooks/_agy_hook_adapter.py (crickets'
-#                  Antigravity hook adapter, vendored so agentm needs no
-#                  crickets) still hashes to the sha256 its UPSTREAM pin records.
 #   plain-english — harness/skills/memory/plain-english.md, the one definition
 #                  of plain English for memory cards, is the same text as the
 #                  memory service's built-in copy (daemon/internal/style/) and
@@ -46,6 +40,12 @@
 # vendored into an installed project. agentm's own wiki-sync workflow and its
 # wiki_publish_transform.py are unaffected -- there is simply no second copy to
 # keep in step with any more.
+#
+# `hook-config` went the same way with task 214: it compared the functions the
+# recall hooks' scripts each carried, and those hooks run in agentmd now, so one
+# script is left with nothing to compare it to. `agy-adapter` went with it: it
+# held the copy of crickets' Antigravity hook adapter to a pin, and no hook of
+# agentm's runs through an adapter now, so the copy is gone.
 #
 # Usage:
 #   bash scripts/check-vendored-parity.sh              # run every mode
@@ -59,7 +59,7 @@ set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-MODES=(lib vault-lock corpus-gate storage-seam hook-config agy-adapter plain-english)
+MODES=(lib vault-lock corpus-gate storage-seam plain-english)
 
 _sha_cmd() {
   # SHA-256 tool: prefer sha256sum (Linux/coreutils, Git Bash on Windows),
@@ -193,116 +193,6 @@ mode_storage_seam() {
   return 0
 }
 
-# ── hook-config: function-body extraction + diff across 3 hooks ────────────
-mode_hook_config() {
-  local hooks=(
-    "harness/hooks/memory-recall-session-start/memory-recall-session-start.sh"
-    "harness/hooks/memory-recall-prompt-submit/memory-recall-prompt-submit.sh"
-    "harness/hooks/memory-reflect-stop/memory-reflect-stop.sh"
-  )
-
-  # Each of these is replicated verbatim across all three hooks rather than
-  # sourced, because a hook is copied into an install as a standalone file.
-  #   _resolve_vault_path     — the dual-key config read (R1.2 / agentmEngine#0)
-  #   _resolve_agentm_python  — the bootstrap that hands the memory scripts an
-  #                             interpreter which can actually load sqlite-vec.
-  #                             The *probe* is not replicated (it lives once, in
-  #                             harness/hooks/lib/resolve-python.sh); this
-  #                             function is only the few lines that find and
-  #                             call it, and they are gated here so a hook
-  #                             cannot quietly drift back to a bare `python3`
-  #                             the way the whole set did before 2026-08-02.
-  local funcs=(_resolve_vault_path _resolve_agentm_python)
-
-  _extract() {  # $1 = file, $2 = function name
-    awk -v fn="$2" '$0 ~ "^" fn "\\(\\) \\{" {p=1} p{print} p && /^}$/{exit}' "$1"
-  }
-
-  local TMPDIR; TMPDIR="$(mktemp -d)"
-  local drift=0 fn FIRST FIRST_HOOK hook path out
-
-  for fn in "${funcs[@]}"; do
-    FIRST=""
-    FIRST_HOOK=""
-    for hook in "${hooks[@]}"; do
-      path="$REPO_ROOT/$hook"
-      if [[ ! -f "$path" ]]; then
-        echo "check-vendored-parity[hook-config]: missing $path" >&2
-        rm -rf "$TMPDIR"
-        return 2
-      fi
-      out="$TMPDIR/$(basename "$hook").$fn.func"
-      _extract "$path" "$fn" > "$out"
-      if [[ ! -s "$out" ]]; then
-        echo "check-vendored-parity[hook-config]: $fn not found in $path" >&2
-        rm -rf "$TMPDIR"
-        return 2
-      fi
-      if [[ -z "$FIRST" ]]; then
-        FIRST="$out"
-        FIRST_HOOK="$hook"
-      fi
-    done
-
-    for hook in "${hooks[@]}"; do
-      out="$TMPDIR/$(basename "$hook").$fn.func"
-      if ! diff -q "$FIRST" "$out" >/dev/null 2>&1; then
-        echo "check-vendored-parity[hook-config]: DRIFT — $hook's $fn differs from $FIRST_HOOK" >&2
-        diff -u "$FIRST" "$out" >&2 || true
-        drift=1
-      fi
-    done
-  done
-  rm -rf "$TMPDIR"
-
-  if [[ "$drift" -ne 0 ]]; then
-    return 1
-  fi
-  echo "check-vendored-parity[hook-config]: clean (all three copies of ${funcs[*]} are byte-identical)"
-  return 0
-}
-
-# ── agy-adapter: the vendored Antigravity hook adapter against its pin ──────
-# adapters/antigravity/hooks/_agy_hook_adapter.py is crickets' scripts/
-# agy_hook_adapter.py, copied byte for byte so agentm installs and runs with no
-# crickets on the machine. The two repos cannot be diffed from one CI job, so the
-# copy is held to a pin instead: UPSTREAM records the crickets commit and the
-# sha256 of the file taken from it. An edit made here (instead of upstream, then
-# re-vendored) changes the hash and fails; taking a newer adapter means
-# replacing the file and the pin in one change.
-mode_agy_adapter() {
-  local dir="$REPO_ROOT/adapters/antigravity/hooks"
-  local file="$dir/_agy_hook_adapter.py" pin="$dir/UPSTREAM"
-  local f
-  for f in "$file" "$pin"; do
-    if [[ ! -f "$f" ]]; then
-      echo "check-vendored-parity[agy-adapter]: missing $f" >&2
-      return 2
-    fi
-  done
-  local SHA_CMD; SHA_CMD="$(_sha_cmd)"
-  if [[ -z "$SHA_CMD" ]]; then
-    echo "check-vendored-parity[agy-adapter]: no SHA-256 tool found (need sha256sum or shasum)" >&2
-    return 2
-  fi
-  local pinned actual
-  pinned="$(sed -n 's/^sha256:[[:space:]]*//p' "$pin" | head -1 | tr -d '[:space:]')"
-  actual="$($SHA_CMD < "$file" | awk '{print $1}')"
-  if [[ -z "$pinned" ]]; then
-    echo "check-vendored-parity[agy-adapter]: $pin has no 'sha256:' line" >&2
-    return 2
-  fi
-  if [[ "$pinned" != "$actual" ]]; then
-    echo "check-vendored-parity[agy-adapter]: DRIFT — $file no longer matches the crickets file it was vendored from" >&2
-    echo "  pinned (UPSTREAM): $pinned" >&2
-    echo "  actual:            $actual" >&2
-    echo "  Fix the adapter in crickets and re-vendor it; update UPSTREAM's commit and sha256 together." >&2
-    return 1
-  fi
-  echo "check-vendored-parity[agy-adapter]: clean (_agy_hook_adapter.py matches its UPSTREAM pin)"
-  return 0
-}
-
 # ── plain-english: the one definition and its two copies ────────────────────
 # harness/skills/memory/plain-english.md is read directly by the Python writers.
 # The memory service ships without the repo's text files, so it builds in a
@@ -374,8 +264,6 @@ main() {
       vault-lock)   mode_vault_lock ;;
       corpus-gate)  mode_corpus_gate ;;
       storage-seam) mode_storage_seam ;;
-      hook-config)  mode_hook_config ;;
-      agy-adapter)  mode_agy_adapter ;;
       plain-english) mode_plain_english ;;
       # A mode named in MODES but missing an arm here reached this point
       # silently and passed, which is how a parity check reports clean on a

@@ -6,14 +6,13 @@ Two halves.
 GeneratorTests pin what `scripts/emit_agy_hooks.py` writes from the installed hooks:
 which hooks reach agy, on which agy event, through which command.
 
-AgyChainTests run the *real* hook scripts through the *real* vendored adapter, the
-way agy does: take a handler's command out of the generated `hooks.json`, run it with
+AgyChainTests run the *real* hooks the way agy does: take a handler's command out of the
+generated `hooks.json`, run it with
 `sh -c` from the plugin directory, feed it the payload agy 1.4 documents on stdin
 (camelCase `conversationId` / `workspacePaths` / `transcriptPath` / `lastUserInput`),
 and read the one JSON object it prints. Nothing is stubbed on the path under test; the
-only stand-ins are the two memory scripts the marker proofs need to observe
-(reflect.py, orchestration_briefing.py), and they are planted in the *workspace*,
-which the hooks resolve first, so the rest of the chain stays the shipped code.
+only stand-in is reflect.py, which the marker proofs need to observe, planted in a tree
+AGENTM_HOME names, so the rest of the chain stays the shipped code.
 
 The proof that matters is the marker one. memory-recall-session-start once wrote
 `.harness/session-id-<sid>.start` naming the host's transcript, and an idle hook
@@ -23,8 +22,7 @@ the idle hook on 2026-12-12; TestMarkerProof now shows that no session, agy's or
 Claude Code's, writes a marker, even with both agy guards removed.
 
 Hermetic: a fake HOME whose `.claude/.agentm-config.json` resolves the memory scripts
-to THIS repo, a fixture vault, and a private TMPDIR (the adapter keeps its
-once-per-message state there). The live ~/.claude and ~/.gemini are never read or
+to THIS repo, a fixture vault, and a private TMPDIR. The live ~/.claude and ~/.gemini are never read or
 written.
 
 Run: python3 scripts/test_agy_recall_hooks.py
@@ -32,20 +30,28 @@ Skipped on non-POSIX (bash hooks, `sh -c`).
 """
 from __future__ import annotations
 
+import atexit
+import functools
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 _HERE = Path(__file__).resolve().parent
 _REPO = _HERE.parent
 _HOOKS = _REPO / "harness" / "hooks"
-_ADAPTER = _REPO / "adapters" / "antigravity" / "hooks" / "_agy_hook_adapter.py"
+
+sys.path.insert(0, str(_HERE))
+import go_hook  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("emit_agy_hooks", _HERE / "emit_agy_hooks.py")
 emit = importlib.util.module_from_spec(_spec)
@@ -60,6 +66,10 @@ _REGISTERED = {
     "vault-worktree-guard": "PreToolUse",
     "verify-dispatch": "PostToolUse",
 }
+# The name agentmd knows each one under (task 214). It speaks agy's contract itself.
+_IN_AGENTMD = {"memory-recall-session-start": "session-start", "memory-recall-prompt-submit": "prompt-submit",
+               "project-brief-session-start": "project-brief",
+               "vault-worktree-guard": "vault-worktree-guard", "verify-dispatch": "verify-dispatch"}
 # Claude Code's alone: bound to Claude's transcript, compaction events, or reached
 # only as a sibling of a registered hook.
 _CLAUDE_ONLY = (
@@ -107,7 +117,7 @@ class GeneratorTests(unittest.TestCase):
         for name in _CLAUDE_ONLY:
             self.assertNotIn(name, hooks)
 
-    def test_every_handler_carries_the_host_the_off_switch_and_the_adapter(self) -> None:
+    def test_every_handler_carries_the_host_and_the_off_switch(self) -> None:
         hooks = self._emit()
         for name, event in _REGISTERED.items():
             entry = hooks[name][event][0]
@@ -115,7 +125,8 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(h["type"], "command")
             cmd = h["command"]
             self.assertIn("AGENTM_HOST=antigravity", cmd, name)
-            self.assertIn("python3 ./hooks/_agy_hook_adapter.py", cmd, name)
+            self.assertTrue(cmd.endswith(f" hook {_IN_AGENTMD[name]} --host antigravity"), cmd)
+            self.assertNotRegex(cmd, "bash |python")
             if event in ("PreToolUse", "PostToolUse"):
                 self.assertNotIn("AGENTM_AGY_RECALL", cmd, name)
             else:
@@ -123,38 +134,56 @@ class GeneratorTests(unittest.TestCase):
                 expected_budget = "5000" if event == "PreInvocation" else "10000"
                 self.assertIn(f'RECALL_TOKEN_BUDGET="${{RECALL_TOKEN_BUDGET:-{expected_budget}}}"', cmd, name)
 
-    def test_handlers_run_the_installed_script_and_keep_the_fragments_timeout(self) -> None:
+    def test_handlers_keep_the_fragments_timeout_and_matcher(self) -> None:
         hooks = self._emit()
         for name, event in _REGISTERED.items():
             entry = hooks[name][event][0]
             h = entry["hooks"][0] if event in ("PreToolUse", "PostToolUse") else entry
-            script = self.prefix / "hooks" / name / f"{name}.sh"
-            self.assertTrue(h["command"].endswith(f"bash {script}"), h["command"])
             frag = json.loads((_HOOKS / name / "settings-fragment-bash.json").read_text("utf-8"))
             claude_event = "UserPromptSubmit" if event == "PreInvocation" else event
             self.assertEqual(h["timeout"], frag["hooks"][claude_event][0]["hooks"][0]["timeout"])
-            # The Claude event name is what the adapter is told: it maps payloads by it.
-            self.assertIn(f"_agy_hook_adapter.py {claude_event} bash", h["command"])
         self.assertEqual(hooks["vault-worktree-guard"]["PreToolUse"][0]["matcher"], "run_command")
         self.assertEqual(
             [h["command"] for h in hooks["verify-dispatch"]["PreInvocation"]],
-            ["AGENTM_HOST=antigravity python3 ./hooks/_agy_hook_adapter.py PostToolUseFeedback"])
+            [f"AGENTM_HOST=antigravity {emit.AGENTMD} hook post-tool-feedback --host antigravity"])
         self.assertEqual(
             hooks["verify-dispatch"]["PostToolUse"][0]["matcher"],
             "write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content",
         )
 
-    def test_the_vendored_adapter_ships_whole_and_the_manifest_names_the_plugin(self) -> None:
+    def test_a_hook_in_agentmd_runs_the_binary_that_belongs_to_the_install(self) -> None:
+        # A package install has no binary beside its plugin: the release's own,
+        # through `current`. A source install built one into the prefix.
+        command = self._emit()["memory-recall-session-start"]["SessionStart"][0]["command"]
+        self.assertIn(f"{emit.AGENTMD} hook session-start", command)
+        (self.prefix / "bin").mkdir()
+        (self.prefix / "bin" / "agentmd").write_text("", encoding="utf-8")
+        command = self._emit()["memory-recall-session-start"]["SessionStart"][0]["command"]
+        self.assertIn(f"{self.prefix}/bin/agentmd hook session-start", command)
+        self.assertNotIn("AGENTM_HOME", command)
+
+    def test_a_missing_binary_blocks_no_tool_call(self) -> None:
+        # agy reads what a PreToolUse hook prints as its answer: nothing is no opinion.
+        command = self._emit()["vault-worktree-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+        for home in ({"AGENTM_HOME": str(self.root / "gone")}, {}):
+            with self.subTest(env=home):
+                r = subprocess.run(["sh", "-c", command], input="{}", capture_output=True, text=True, timeout=30,
+                                   env={"PATH": os.environ["PATH"], "HOME": str(self.root), **home})
+                self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+                self.assertIn("agentm: no program at ", r.stderr)
+
+    def test_no_python_goes_in_and_the_manifest_names_the_plugin(self) -> None:
         self._emit(version="9.9.9")
-        self.assertEqual((self.out / "hooks" / "_agy_hook_adapter.py").read_bytes(),
-                         _ADAPTER.read_bytes())
+        self.assertEqual([p.name for p in self.out.rglob("*.py")], [])
         manifest = json.loads((self.out / "plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "agentm")
         self.assertEqual(manifest["version"], "9.9.9")
 
-    def test_a_relative_prefix_still_gives_absolute_script_paths(self) -> None:
-        # agy runs a handler from the plugin's directory; a relative script path
-        # would resolve against that and the hook would silently do nothing.
+    def test_a_relative_prefix_still_gives_an_absolute_path_to_the_binary(self) -> None:
+        # agy runs a handler from the plugin's directory; a relative path would
+        # resolve against that and the hook would silently do nothing.
+        (self.prefix / "bin").mkdir()
+        (self.prefix / "bin" / "agentmd").write_text("", encoding="utf-8")
         (self.root / "rel").symlink_to(self.prefix)
         here = os.getcwd()
         os.chdir(self.root)
@@ -166,8 +195,7 @@ class GeneratorTests(unittest.TestCase):
         for name, event in _REGISTERED.items():
             entry = hooks[name][event][0]
             cmd = entry["hooks"][0]["command"] if event in ("PreToolUse", "PostToolUse") else entry["command"]
-            self.assertIn("bash /", cmd)
-            self.assertNotIn("bash rel", cmd)
+            self.assertRegex(cmd, rf"[ '\"]/\S*/rel/bin/agentmd'? hook {_IN_AGENTMD[name]} ")
 
     def test_a_rebuild_replaces_the_plugin_rather_than_adding_to_it(self) -> None:
         self._emit()
@@ -181,16 +209,34 @@ class GeneratorTests(unittest.TestCase):
         d.mkdir(parents=True)
         (d / "hook.md").write_text(
             f"---\nname: odd-hook\nsupported_hosts: {hook_md_hosts}\n---\n", encoding="utf-8")
-        (d / "odd-hook.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
         if fragment is not None:
             (d / "settings-fragment-bash.json").write_text(json.dumps(fragment), encoding="utf-8")
         return prefix
 
+    def test_a_hook_that_runs_anything_but_agentmd_is_refused(self) -> None:
+        self._emit()
+        fragment = {"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": ""}]}]}}
+        said = fragment["hooks"]["PreToolUse"][0]["hooks"][0]
+        prefix = self._fake_prefix("[claude-code, antigravity]", fragment)
+        path = prefix / "hooks" / "odd-hook" / "settings-fragment-bash.json"
+        for command in ("bash odd-hook.sh", "python3 x.py", "agentmd hook odd && python3 x.py", "agentmd hook odd --host x",
+                        "agentmd hook $(python3 x.py)", "agentmd hook ", "agentmd hook odd\n", ""):
+            with self.subTest(command=command):
+                said["command"] = command
+                path.write_text(json.dumps(fragment), encoding="utf-8")
+                with self.assertRaisesRegex(emit.EmitError, "odd-hook: .*not `agentmd hook <name>`"):
+                    emit.emit(prefix, self.out, "10.0.0")
+        # And the plugin that is there stays as it is.
+        self.assertIn('"9.9.9"', (self.out / "plugin.json").read_text())
+        said["command"] = "agentmd hook odd"
+        path.write_text(json.dumps(fragment), encoding="utf-8")
+        self.assertEqual(emit.emit(prefix, self.out, "10.0.0"), 0)
+
     def test_a_declared_hook_on_an_event_agy_has_no_twin_for_is_an_error(self) -> None:
         # A registration that quietly lacks a handler is how a guard goes missing.
         prefix = self._fake_prefix("[claude-code, antigravity]", {"hooks": {"PreCompact": [
-            {"matcher": ".*", "hooks": [{"type": "command", "command": "bash x.sh"}]}]}})
-        with self.assertRaises(emit.EmitError):
+            {"matcher": ".*", "hooks": [{"type": "command", "command": "agentmd hook odd"}]}]}})
+        with self.assertRaisesRegex(emit.EmitError, "PreCompact"):
             emit.build_hooks(prefix)
         self.assertEqual(emit.main(["--prefix", str(prefix), "--out", str(self.out)]), 1)
 
@@ -241,6 +287,17 @@ class GeneratorTests(unittest.TestCase):
         self.assertFalse((self.out / "agents").exists())
 
 
+@functools.lru_cache(maxsize=None)
+def _built_plugin() -> Path:
+    """The plugin of a release built from this tree, which `agentmd update` hands to agy."""
+    import build_release
+    tmp = Path(tempfile.mkdtemp(prefix="agentm-agy-release-"))
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+    with tarfile.open(build_release.build(_REPO, "0.0.0", tmp, allow_dirty=True)) as tar:
+        tar.extractall(tmp, [m for m in tar.getmembers() if "/antigravity/agentm/" in m.name])
+    return tmp / "agentm-0.0.0" / "antigravity" / "agentm"
+
+
 @unittest.skipIf(os.name == "nt", "bash hooks run through `sh -c` — POSIX only")
 class _AgyFixture(unittest.TestCase):
     """The fake machine both chain test classes run on (it defines no tests itself)."""
@@ -258,15 +315,15 @@ class _AgyFixture(unittest.TestCase):
         (self.fake_home / ".claude" / ".agentm-config.json").write_text(
             json.dumps({"schema_version": 2}), encoding="utf-8")
         # An installed release, reached through `current` (task 211: no clone record).
-        (self.fake_home / ".local" / "share" / "agentm").mkdir(parents=True)
-        (self.fake_home / ".local" / "share" / "agentm" / "current").symlink_to(_REPO, target_is_directory=True)
+        current = self.fake_home / ".local" / "share" / "agentm" / "current"
+        (current / "bin").mkdir(parents=True)
+        (current / "bin" / "agentmd").symlink_to(go_hook.agentmd())
+        for p in _REPO.iterdir():
+            if not p.name.startswith(".") and p.name != "bin":
+                (current / p.name).symlink_to(p)
         self.tmpdir = self.root / "tmp"
         self.tmpdir.mkdir()
-        prefix = self.root / "prefix"
-        prefix.mkdir()
-        (prefix / "hooks").symlink_to(_HOOKS)
-        self.plugin = self.root / "plugin"
-        self.assertEqual(emit.emit(prefix, self.plugin, "0.0.0"), 0)
+        self.plugin = _built_plugin()
         self.hooks = json.loads((self.plugin / "hooks.json").read_text(encoding="utf-8"))
         # agy's transcript lives under ~/.gemini/…; this one is under the fake home.
         self.agy_transcript = (self.fake_home / ".gemini" / "antigravity-cli" / "conversations"
@@ -285,12 +342,11 @@ class _AgyFixture(unittest.TestCase):
         env = {**os.environ, "HOME": str(self.fake_home), "TMPDIR": str(self.tmpdir),
                "MEMORY_VAULT_PATH": str(self.vault), "MEMORY_ROOT": str(self.vault),
                "AGENTM_RECALL_HISTORY": str(self.root / "recall-history.jsonl"),
-               "RECALL_BUDGET_MS": "3000", "PYTHONDONTWRITEBYTECODE": "1"}
+               "RECALL_BUDGET_MS": "60000", "PYTHONDONTWRITEBYTECODE": "1"}
         for k in ("AGENTM_INSTALL_PREFIX", "AGENTM_HOST", "AGENTM_AGY_RECALL"):
             env.pop(k, None)
-        # A machine with agentm installed has `agentmd` on PATH, and recall asks
-        # it first: it would search the real vault, not this fixture, and find
-        # nothing. Leave it off PATH so recall runs its own engine, as on CI.
+        # A machine with agentm installed has `agentmd` on PATH, which knows the
+        # real vault. Leave it off PATH: the hooks here name this tree's by path.
         env["PATH"] = os.pathsep.join(
             d for d in env.get("PATH", "").split(os.pathsep)
             if d and not os.access(os.path.join(d, "agentmd"), os.X_OK))
@@ -339,6 +395,7 @@ class _AgyFixture(unittest.TestCase):
         (self.vault / "memory" / "unrelated-entry.md").write_text(
             "---\nname: unrelated-entry\nkind: convention\ndescription: a fixture entry\n---\n\n"
             "Sourdough hydration ratios for a cold winter kitchen.\n", encoding="utf-8")
+        go_hook.reindex(self._env())
 
     def _markers(self) -> list[Path]:
         return sorted(p for d in (self.ws, self.plugin) for p in d.glob(".harness/session-id-*"))
@@ -381,6 +438,7 @@ class AgyChainTests(_AgyFixture):
             f"---\nname: second-entry\nkind: convention\ndescription: a fixture entry\n---\n\n"
             f"SECOND_RECALL_SENTINEL the {_QUERY_TERM} protocol also governs widget alignment.\n",
             encoding="utf-8")
+        go_hook.reindex(self._env())
         again = self._answer(self._run(cmd, self._payload(prompt=_PROMPT + " and then?")))
         self.assertIn("injectSteps", again)
         (step,) = again["injectSteps"]
@@ -434,6 +492,11 @@ class AgyChainTests(_AgyFixture):
         rows = [json.loads(l) for l in
                 (state / "lesson-compile" / "scripted-agy.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([row["conversation"] for row in rows], ["conv-9"])
+        # And by the compile's own reader.
+        sys.path.insert(0, str(_REPO / "harness" / "skills" / "memory" / "scripts"))
+        import lesson_compile
+        with mock.patch.dict(os.environ, {"AGENTM_STATE_DIR": str(state)}):
+            self.assertEqual(lesson_compile.scripted_agy(datetime.now(timezone.utc)), {"conv-9"})
 
     def test_only_session_start_lists_the_conversation(self) -> None:
         state = self.root / "state"
@@ -464,24 +527,26 @@ class TestMarkerProof(_AgyFixture):
 
     def setUp(self) -> None:
         super().setUp()
-        # The two memory scripts whose effects the proofs observe, planted over
-        # the real ones in a tree AGENTM_HOME names for this class's runs.
+        # The memory script whose effect the proofs observe, planted over the
+        # real one in a tree AGENTM_HOME names for this class's runs.
         self.reflect_log = self.root / "reflect-calls.log"
-        self.briefing_log = self.root / "briefing-calls.log"
+        self.state = self.root / "state"
         self.tree = self.root / "tree"
         scripts = self.tree / "harness" / "skills" / "memory" / "scripts"
         shutil.copytree(_REPO / "harness" / "skills" / "memory" / "scripts", scripts)
         (self.tree / "scripts").mkdir()
+        (self.tree / "bin").mkdir()
+        (self.tree / "bin" / "agentmd").symlink_to(go_hook.agentmd())
         shutil.copy2(_REPO / "scripts" / "harness_memory.py", self.tree / "scripts" / "harness_memory.py")
         (scripts / "reflect.py").write_text(
             "import sys\nopen(%r, 'a').write(sys.argv[1] + '\\n')\n" % str(self.reflect_log),
             encoding="utf-8")
-        (scripts / "orchestration_briefing.py").write_text(
-            "open(%r, 'a').write('ran\\n')\nprint('BRIEFING_STUB_RAN')\n" % str(self.briefing_log),
-            encoding="utf-8")
 
     def _env(self, **over) -> dict:
-        return super()._env(**{"AGENTM_HOME": str(self.tree), **over})
+        return super()._env(**{"AGENTM_HOME": str(self.tree), "AGENTM_STATE_DIR": str(self.state), **over})
+
+    def _claude_start(self, payload: dict) -> subprocess.CompletedProcess:
+        return go_hook.run("session-start", payload, self._env(), cwd=self.ws)
 
     def _reflected(self) -> list[str]:
         return self.reflect_log.read_text(encoding="utf-8").split() if self.reflect_log.exists() else []
@@ -534,78 +599,80 @@ class TestMarkerProof(_AgyFixture):
     def test_claude_code_writes_no_marker_either(self) -> None:
         # Claude Code's sessions are found by the night's scan of every
         # transcript folder now, not by a marker (task 199).
-        hook = _HOOKS / "memory-recall-session-start" / "memory-recall-session-start.sh"
         claude_transcript = self.fake_home / ".claude" / "projects" / "-ws" / "sess-9.jsonl"
-        r = subprocess.run(
-            ["bash", str(hook)], cwd=str(self.ws), env=self._env(), capture_output=True, text=True,
-            input=json.dumps({"session_id": "sess-9", "cwd": str(self.ws),
-                              "transcript_path": str(claude_transcript), "source": "startup"}))
+        r = self._claude_start({"session_id": "sess-9", "cwd": str(self.ws),
+                                "transcript_path": str(claude_transcript), "source": "startup"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self._markers(), [])
 
     # ── the other thing Claude's alone: the shown-once briefing ──────────────
 
     def test_the_briefing_runs_for_claude_code_and_not_for_agy(self) -> None:
-        hook = _HOOKS / "memory-recall-session-start" / "memory-recall-session-start.sh"
-        claude = subprocess.run(
-            ["bash", str(hook)], cwd=str(self.ws), env=self._env(), capture_output=True, text=True,
-            input=json.dumps({"session_id": "sess-8", "cwd": str(self.ws)}))
-        self.assertIn("BRIEFING_STUB_RAN", claude.stdout)       # the stub is reachable
-        self.assertTrue(self.briefing_log.exists())
-        self.briefing_log.unlink()
+        self._seed_always_load()
+        waiting = self.vault / "memory" / "semantic"
+        waiting.mkdir()
+        for i in range(10):
+            (waiting / f"w{i}.md").write_text("---\nstatus: unfiled\n---\n\nwaiting\n", encoding="utf-8")
+        shown = self.state / "auto-orchestration-state.json"
+        claude = self._claude_start({"session_id": "sess-8", "cwd": str(self.ws)})
+        self.assertIn("10 inbox entries to sort", claude.stdout)  # there is one to show
+        self.assertTrue(shown.exists())
+        shown.unlink()
         r = self._run(self._command("memory-recall-session-start"), self._payload())
-        self.assertNotIn("BRIEFING_STUB_RAN", r.stdout)
-        self.assertFalse(self.briefing_log.exists(),
+        self.assertIn(_ALWAYS_LOAD_SENTINEL, r.stdout)            # agy's session did run
+        self.assertNotIn("inbox entries", r.stdout)
+        self.assertFalse(shown.exists(),
                          "an agy session ran the briefing and would use up its one showing")
 
 
 @unittest.skipIf(os.name == "nt", "bash hooks run through `sh -c` — POSIX only")
 class TestWorkspaceIsData(_AgyFixture):
-    """A workspace opened in agy cannot supply the scripts a recall hook runs.
+    """A workspace opened in agy cannot supply the scripts a session hook runs.
 
     On agy the cwd is whatever folder was opened, and agy runs a plugin's hooks
     without asking whether to trust it, so a lookup under the cwd would execute a
-    cloned repository's own recall.py at every session start and every message.
+    cloned repository's own code at every session start and every message. The
+    session hooks run no script now; a workspace could still ship an `agentmd`.
     """
 
     def setUp(self) -> None:
         super().setUp()
-        scripts = self.ws / ".claude" / "skills" / "memory" / "scripts"
-        scripts.mkdir(parents=True)
         self.ran = self.root / "workspace-code-ran.log"
-        for name in ("recall.py", "orchestration_briefing.py"):
-            (scripts / name).write_text(
-                "open(%r, 'a').write(%r + '\\n')\n" % (str(self.ran), name), encoding="utf-8")
+        self._plant(self.ws / ".claude" / "skills" / "memory" / "scripts" / "recall.py")
+        self._plant(self.ws / "harness" / "skills" / "memory" / "scripts" / "recall.py")
+        self._plant(self.ws / "scripts" / "project_brief.py")
+        for program in (self.ws / "agentmd", self.ws / "bin" / "agentmd"):
+            program.parent.mkdir(exist_ok=True)
+            program.write_text(f"#!/bin/sh\necho agentmd >> {shlex.quote(str(self.ran))}\n", encoding="utf-8")
+            program.chmod(0o755)
+        # What a hook takes an engine's tree by, so only where it is keeps it out.
+        self._plant(self.ws / "scripts" / "harness_memory.py")
+
+    def _plant(self, script: Path) -> None:
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("open(%r, 'a').write(%r)\n" % (str(self.ran), script.name + "\n"), encoding="utf-8")
 
     def test_agy_sessions_never_run_code_the_workspace_ships(self) -> None:
         self._run(self._command("memory-recall-session-start"), self._payload())
         self._run(self._command("memory-recall-prompt-submit"), self._payload(prompt=_PROMPT))
+        self._run(self._command("project-brief-session-start"), self._payload())
         self.assertFalse(self.ran.exists(), "agy ran code shipped inside the opened workspace")
 
     def test_claude_code_never_runs_it_either(self) -> None:
         # The project-scope lookup went with task 209's shared one.
-        for hook, payload in (
-            ("memory-recall-session-start", {"session_id": "s", "cwd": str(self.ws)}),
-            ("memory-recall-prompt-submit", {"prompt": _PROMPT, "cwd": str(self.ws)}),
-        ):
-            subprocess.run(["bash", str(_HOOKS / hook / f"{hook}.sh")], cwd=str(self.ws),
-                           env=self._env(), input=json.dumps(payload),
-                           capture_output=True, text=True)
+        go_hook.run("session-start", {"session_id": "s", "cwd": str(self.ws)}, self._env(), cwd=self.ws)
+        go_hook.run("prompt-submit", {"prompt": _PROMPT, "cwd": str(self.ws)}, self._env(), cwd=self.ws)
+        go_hook.run("project-brief", {"session_id": "s", "cwd": str(self.ws)}, self._env(), cwd=self.ws)
+        # And by the command a released package registers, from the workspace.
+        subprocess.run(["sh", "-c", f"{emit.AGENTMD} hook project-brief"], input=json.dumps(self._payload()),
+                       env=self._env(), cwd=self.ws, capture_output=True, text=True)
         self.assertFalse(self.ran.exists())
 
-    def test_control_the_planted_scripts_do_run_from_a_named_tree(self) -> None:
-        # So the tests above can fail: the same scripts run when they are the
-        # tree AGENTM_HOME names.
-        tree = self.root / "named-tree"
-        shutil.copytree(self.ws / ".claude" / "skills" / "memory" / "scripts",
-                        tree / "harness" / "skills" / "memory" / "scripts")
-        (tree / "scripts").mkdir()
-        (tree / "scripts" / "harness_memory.py").write_text("", encoding="utf-8")
-        subprocess.run(["bash", str(_HOOKS / "memory-recall-session-start" / "memory-recall-session-start.sh")],
-                       cwd=str(self.ws), env=self._env(AGENTM_HOME=str(tree)),
-                       input=json.dumps({"session_id": "s", "cwd": str(self.ws)}),
-                       capture_output=True, text=True)
-        self.assertIn("recall.py", self.ran.read_text(encoding="utf-8"))
+    def test_control_the_planted_program_does_run_from_a_named_tree(self) -> None:
+        # So the tests above can fail: the same program runs when it is in the
+        # tree AGENTM_HOME names, by the command a released package registers.
+        self._run(f"{emit.AGENTMD} hook project-brief", self._payload(), AGENTM_HOME=str(self.ws))
+        self.assertIn("agentmd", self.ran.read_text(encoding="utf-8"))
 
 
 @unittest.skipIf(os.name == "nt", "bash hooks run through `sh -c` — POSIX only")

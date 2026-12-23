@@ -53,7 +53,6 @@ import importlib.util
 import json
 import os
 import re
-import shutil
 import site
 import subprocess
 import sys
@@ -73,6 +72,7 @@ if str(_REPO / "scripts") not in sys.path:
 
 import engine_state  # noqa: E402
 import engine_state_isolation  # noqa: E402 — names every variable both runners must move
+import go_hook  # noqa: E402 — builds the agentmd the hook suites run
 import graph_snapshot  # noqa: E402 — the resolver every graph snapshot is written through
 import harness_memory  # noqa: E402 — the resolver the repo registry writes through
 import recall_counter  # noqa: E402 — the resolver the recall ledger writes through
@@ -339,6 +339,8 @@ def _hand_run_env(home: str) -> dict:
     # failing an import that a hand run passes.
     env.update(HOME=home, USERPROFILE=home, PYTHONIOENCODING="utf-8",
                PYTHONUSERBASE=site.getuserbase())
+    # Built once out here: a home with no build cache compiles all of it again.
+    env["AGENTMD"] = go_hook.agentmd()
     return env
 
 
@@ -388,14 +390,12 @@ def _seed_default_ledger(case: unittest.TestCase, env: dict, home: str) -> Path:
     return ledger.parent
 
 
-# The tests in `test_recall_exclusion.py` that write. The second drives the bash
-# hook, so it is skipped on Windows, and a skipped test fails the plain-OK check
-# a named run makes.
+# The tests in `test_recall_exclusion.py` that write: both run the prompt hook,
+# as the two they replaced called `prompt_submit()` (task 214).
 _RECALL_EXCLUSION_WRITERS = (
-    "TheInProcessEngine.test_the_daemon_fallback_prompt_path_holds_the_rule",
-) + (() if os.name == "nt" else (
-    "TheDaemonIsToldTheFolder.test_it_gets_the_payloads_folder_whichever_the_process_is_in",
-))
+    "ThePromptHook.test_a_worktree_of_the_project_gets_no_hit_and_keeps_the_rest",
+    "ThePromptHook.test_the_payloads_folder_decides_not_the_process_folder",
+)
 
 
 def _run_by_hand(case: unittest.TestCase, suite: str, names: tuple, seed, place: str) -> None:
@@ -489,8 +489,7 @@ class TheStateWritingSuitesRunByHand(unittest.TestCase):
     gives every test a state directory of its own.
 
     Each suite runs by hand twice, with no `AGENTM_STATE_DIR`: whole, then only
-    the tests named against it, each of which wrote the machine's state before
-    the fix. Both runs must pass and leave the seeded default state directory
+    the tests named against it, each of which writes engine state. Both runs must pass and leave the seeded default state directory
     exactly as it was. The second run is what keeps the check from passing by
     running nothing, since every named test has to run and none may be skipped.
 
@@ -520,7 +519,6 @@ class TheStateWritingSuitesRunByHand(unittest.TestCase):
         ),
         "test_memory_heat_policy.py": (
             "TestRecordHit.test_first_hit_creates_sidecar",
-            "TestRecallHitIntegration.test_prompt_submit_records_hits",
         ),
         "test_memory_lifecycle.py": (
             "TestAccessDrivenReset.test_genuine_recall_access_resets_volatile_clock",
@@ -528,20 +526,15 @@ class TheStateWritingSuitesRunByHand(unittest.TestCase):
             # TestSteppedDecayScore.test_genuine_recall_access_resets_the_stepped_clock_too.
             "TestTheDecayCurve.test_genuine_recall_access_resets_the_clock",
         ),
-        "test_recall_daemon_fast_path.py": (
-            "PromptSubmitIntegrationTests.test_the_daemon_answer_is_used_and_the_walk_never_runs",
+        # The suites that run the prompt hook, which writes both sidecars (task 214).
+        "test_go_session_records.py": (
+            "WhatAPromptLeaves.test_the_ledger_is_one_the_trace_and_the_counter_read",
         ),
-        "test_recall_machine_prompt_skip.py": (
-            "AHumanPromptQuotingAMarkerIsStillServed.test_a_marker_quoted_mid_sentence_is_served",
+        "test_hook_delivery.py": (
+            "TheHooksWriteARow.test_prompt_submit_records_the_pointers_that_reached_the_output",
         ),
-        "test_recall_stream_admission.py": (
-            "TransparencyTests.test_a_matching_entry_is_injected_when_the_budget_is_sufficient",
-        ),
-        "test_recall_token_budget.py": (
-            "TestPromptSubmitTokenBudget.test_truncation_marker_in_prompt_submit",
-        ),
-        "test_recall_trace.py": (
-            "TestPackedCaptureAlignment.test_hits_carry_the_same_evidence_query_already_computed",
+        "test_recall_pointers_and_always_load.py": (
+            "RecallSkipsWhatTheSessionHas.test_another_session_gets_it",
         ),
         "test_recall_exclusion.py": _RECALL_EXCLUSION_WRITERS,
         "test_always_load_priority.py": (
@@ -556,12 +549,6 @@ class TheStateWritingSuitesRunByHand(unittest.TestCase):
             "TestSessionStartPrefixStable.test_session_start_emits_byte_identical_prefix_across_runs",
         ),
     }
-    # The PowerShell hook suite skips itself where `pwsh` is missing, and a
-    # skipped test fails the plain-OK check the named run makes.
-    if shutil.which("pwsh"):
-        WRITERS["test_memory_recall_hook_pwsh.py"] = (
-            "TestMemoryRecallSessionStartHookPwsh.test_fires_recall_emits_always_load_entry",
-        )
 
     def test_each_leaves_the_default_state_directory_as_it_found_it(self):
         for suite, names in self.WRITERS.items():
@@ -578,36 +565,35 @@ class TheLedgerWritingSuitesRunByHand(unittest.TestCase):
     `~/.cache/agentm/telemetry/recall-history.jsonl`, whatever `XDG_CACHE_HOME`
     says. So the hand runs that found the suites above also found four writing
     the operator's ledger through `prompt_submit()` (2026-09-13), three of them
-    with `isolate_module(globals())` already in place. The battery wrote it as
+    with `isolate_module(globals())` already in place. `prompt_submit()` is the
+    Go hook's now, and the suites below run that. The battery wrote it as
     well, because its runner rotated only the state directory. By then the
     ledger held 7,756 rows naming `zorbulax`, a fixture slug, and because
     `record_recall` prunes the file in place, a run could drop real rows too.
 
     Each suite runs by hand twice, as above: whole, then only the tests named
-    against it, each of which wrote the ledger before the fix. A ledger is
+    against it, each of which writes a ledger row. A ledger is
     seeded where the default resolves, and every file in its directory must
     keep its mtime and SHA-256.
 
     `test_recall_exclusion` was a fifth, found on 2026-12-22: two tests there
-    call `prompt_submit()` with no isolation, and each hand run added two rows
+    called `prompt_submit()` with no isolation, and each hand run added two rows
     naming its fixture notes, 86 of them in seven weeks on one machine.
     """
 
     WRITERS = {
-        "test_recall_daemon_fast_path.py": (
-            "HookCutoverInjectionTests.test_the_daemons_note_is_surfaced_on_the_transparency_line",
-            "PromptSubmitIntegrationTests.test_the_daemon_answer_is_used_and_the_walk_never_runs",
+        # The suites that run the prompt hook, which writes the ledger (task 214).
+        "test_go_session_records.py": (
+            "WhatAPromptLeaves.test_the_ledger_is_one_the_trace_and_the_counter_read",
         ),
-        "test_recall_machine_prompt_skip.py": (
-            "AHumanPromptQuotingAMarkerIsStillServed.test_a_marker_quoted_mid_sentence_is_served",
-            "AnEmptyPromptKeepsItsExistingBehavior.test_an_empty_prompt_still_reaches_the_engine",
+        "test_hook_delivery.py": (
+            "TheHooksWriteARow.test_prompt_submit_records_the_pointers_that_reached_the_output",
         ),
-        "test_recall_stream_admission.py": (
-            "TransparencyTests.test_a_blocked_search_is_labelled_unsearched",
+        "test_recall_pointers_and_always_load.py": (
+            "RecallSkipsWhatTheSessionHas.test_another_session_gets_it",
         ),
-        "test_recall_temporal.py": (
-            "TransparencyLineTests.test_a_resolved_bound_is_named_on_the_transparency_line",
-            "TransparencyLineTests.test_no_match_leaves_the_transparency_line_unchanged",
+        "test_recall_prefix_stability.py": (
+            "TestPromptSubmitNoFloorReemission.test_prompt_submit_does_not_reemit_always_load_floor",
         ),
         "test_recall_exclusion.py": _RECALL_EXCLUSION_WRITERS,
     }

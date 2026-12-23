@@ -7,14 +7,14 @@ it. A late answer was thrown away and the hook showed nothing, and the ledger
 wrote the same row it writes when nothing matched. These tests pin the three
 changes that fixed it: the dense arm has its own deadline and the words answer
 when it is missed, the limits are longer, and each ledger row says which engine
-answered or why none did.
+answered or why none did. The prompt hook's own half of it is in Go since task 214
+(`daemon/internal/recallhook`); this holds `_daemon_search` and the readers.
 """
 from __future__ import annotations
 
-import io
 import json
-import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -93,22 +93,10 @@ class _Vault(unittest.TestCase):
             got = recall._daemon_search(vault=self.vault, query_text=PROMPT, status=status, **kw)
         return got, status
 
-    def submit(self, daemon, prompt: str = PROMPT, **kw) -> tuple:
-        """One prompt through the hook's own function. Returns (stdout, row)."""
-        out = io.StringIO()
-        env = {"AGENTM_RECALL_HISTORY": str(self.ledger)}
-        with mock.patch.dict(os.environ, env), mock.patch.object(recall.subprocess, "run", daemon):
-            recall.prompt_submit(vault=self.vault, prompt=prompt, session_id="s-1",
-                                 stdout=out, stderr=io.StringIO(), **kw)
-        rows = [json.loads(ln) for ln in self.ledger.read_text(encoding="utf-8").splitlines()]
-        return out.getvalue(), rows[-1]
-
 
 class TheLimits(unittest.TestCase):
-    def test_the_hook_has_600ms_and_the_daemon_500_of_it(self):
-        self.assertEqual(recall.PROMPT_SUBMIT_BUDGET_MS, 600)
+    def test_the_daemon_has_500ms(self):
         self.assertEqual(recall.DAEMON_BUDGET_MS, 500)
-        self.assertLess(recall.DAEMON_BUDGET_MS, recall.PROMPT_SUBMIT_BUDGET_MS)
 
     def test_the_word_search_keeps_room_inside_the_daemons_share(self):
         # Measured 60-97ms for the lexical arm alone, process start included.
@@ -227,77 +215,6 @@ class WhyTheDaemonGaveNoAnswer(_Vault):
         self.assertEqual(status["no_answer"], "no_terms")
 
 
-class TheLedgerSaysWhoAnswered(_Vault):
-    def test_an_answer_from_the_daemon(self):
-        out, row = self.submit(Daemon(answer(["agent/memory/widgets.md"])), budget_ms=10_000)
-        self.assertIn("widgets.md", out)
-        self.assertEqual(row["engine"], "daemon")
-        self.assertEqual(row["mode"], "hybrid")
-        self.assertIsInstance(row["elapsed_ms"], int)
-        self.assertNotIn("no_answer", row)
-        self.assertNotIn("vector_late", row)
-
-    def test_a_late_vector_is_shown_and_marked(self):
-        out, row = self.submit(Daemon(answer(["agent/memory/widgets.md"], LATE_NOTE)),
-                               budget_ms=10_000)
-        self.assertIn("widgets.md", out, "the words' answer was not shown")
-        self.assertEqual(row["hit_count"], 1)
-        self.assertEqual(row["mode"], "lexical")
-        self.assertIs(row["vector_late"], True)
-
-    def test_a_daemon_that_was_cut_off_and_a_fallback_that_was_too(self):
-        # What a real vault does: the in-process walk cannot finish in what is
-        # left, so it is thrown away and nothing is shown.
-        late = subprocess.TimeoutExpired(cmd="agentmd", timeout=0.5)
-
-        def cut_short(*, status, **_kw):
-            status.update({"searched": False,
-                           "lexical": {"complete": False, "walked": 70, "total": 1745}})
-            return []
-
-        with mock.patch.object(recall, "query", cut_short):
-            out, row = self.submit(Daemon(late), budget_ms=10_000)
-        self.assertEqual(out, "")
-        self.assertEqual(row["hit_count"], 0)
-        self.assertEqual(row["engine"], "in-process")
-        self.assertEqual(row["no_answer"], "timeout")
-        self.assertIs(row["searched"], False)
-        self.assertNotIn("drops", row, "a recall nobody answered recorded drop counts")
-        self.assertTrue(recall_counter.unanswered(row))
-
-    def test_a_daemon_that_was_cut_off_and_a_fallback_that_answered(self):
-        # A vault this small is walked in time. The row still says the daemon
-        # was cut off, and it is not an unanswered recall: something was shown.
-        late = subprocess.TimeoutExpired(cmd="agentmd", timeout=0.5)
-        out, row = self.submit(Daemon(late), budget_ms=10_000)
-        self.assertIn("widgets.md", out)
-        self.assertEqual(row["engine"], "in-process")
-        self.assertEqual(row["no_answer"], "timeout")
-        self.assertNotIn("searched", row)
-        self.assertFalse(recall_counter.unanswered(row))
-
-    def test_a_prompt_with_nothing_to_search_for(self):
-        _out, row = self.submit(Daemon(answer([])), prompt="ok do it", budget_ms=10_000)
-        self.assertEqual(row["no_answer"], "no_terms")
-        self.assertFalse(recall_counter.unanswered(row), "a prompt that asked nothing is not a miss")
-
-    def test_a_search_that_matched_nothing_is_an_answer(self):
-        _out, row = self.submit(Daemon(answer([])), budget_ms=10_000)
-        self.assertEqual(row["hit_count"], 0)
-        self.assertEqual(row["engine"], "daemon")
-        self.assertNotIn("no_answer", row)
-        self.assertFalse(recall_counter.unanswered(row))
-
-    def test_the_row_holds_codes_and_never_a_reasons_words(self):
-        # A failing binary's stderr can quote a path or a prompt.
-        leaky = subprocess.CompletedProcess(
-            [], 1, stdout="", stderr="agentmd: cannot open /srv/data/secret-plans.db")
-        _out, row = self.submit(Daemon(leaky), budget_ms=10_000)
-        self.assertEqual(row["no_answer"], "failed")
-        self.assertNotIn("secret-plans", json.dumps(row))
-        self.assertNotIn("widgets alignment", json.dumps(row))
-
-
 class TheLedgerRow(unittest.TestCase):
     def row(self, **kw) -> dict:
         with tempfile.TemporaryDirectory() as d:
@@ -358,9 +275,12 @@ class TheTrafficSummary(unittest.TestCase):
             self.assertEqual(recall_traffic.unanswered(row), recall_counter.unanswered(row), row)
 
     def test_every_code_the_hook_writes_is_one_the_readers_know(self):
-        written = {recall.NO_ANSWER_NO_TERMS, recall.NO_ANSWER_TIMEOUT, recall.NO_ANSWER_NOT_INSTALLED,
-                   recall.NO_ANSWER_BUDGET_SPENT, recall.NO_ANSWER_FAILED}
-        self.assertEqual(written - {recall.NO_ANSWER_NO_TERMS}, set(recall_counter.UNANSWERED_CODES))
+        src = (_REPO / "daemon" / "internal" / "recallhook" / "records.go").read_text(encoding="utf-8")
+        said = re.findall(r"return (.+)", src[src.index("func noAnswer("):src.index("// recordRecall")])
+        written = {json.loads(code) for code in said}  # each one a plain string, or this fails
+        # `recall.py query` has one more: it runs the search as a command.
+        self.assertEqual(written - {"no_terms"} | {recall.NO_ANSWER_NOT_INSTALLED}, set(recall_counter.UNANSWERED_CODES))
+        self.assertIn("no_terms", written)
 
 
 class TheDaemonsWordsMatch(unittest.TestCase):

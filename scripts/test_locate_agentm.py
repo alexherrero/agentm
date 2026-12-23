@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,9 @@ _BASH = shutil.which("bash")
 _PWSH = shutil.which("pwsh")
 
 sys.path.insert(0, str(_LIB))
+sys.path.insert(0, str(_REPO / "scripts"))
+import build_claude_plugin  # noqa: E402
+import go_hook  # noqa: E402
 import locate_agentm  # noqa: E402
 
 _RUNNERS = {"py": [sys.executable, str(_LIB / "locate_agentm.py")]}
@@ -39,6 +43,17 @@ def _tree(root: Path) -> Path:
     (root / "scripts").mkdir(parents=True)
     (root / "scripts" / "harness_memory.py").write_text("", encoding="utf-8")
     return root
+
+
+def _said(d: Path) -> str:
+    """The command a hook's settings fragment gives."""
+    groups = next(iter(json.loads((d / "settings-fragment-bash.json").read_text(encoding="utf-8"))["hooks"].values()))
+    return groups[0]["hooks"][0]["command"]
+
+
+def _in_agentmd(d: Path) -> bool:
+    """Whether the hook runs in the Go binary (task 214), which has no script."""
+    return _said(d).startswith("agentmd hook ")
 
 
 class _Scratch(unittest.TestCase):
@@ -155,10 +170,6 @@ class TestLookup(_Scratch):
             locate_agentm.locate({"HOME": str(self.home), "AGENTM_HOME": str(self.home / "gone")})
 
 
-# Hooks that look for nothing of agentm's beyond their own directory.
-_NO_LOOKUP = {"verify-dispatch"}
-
-
 class TestEveryHookUsesIt(unittest.TestCase):
     def test_no_hook_carries_a_lookup_of_its_own(self) -> None:
         own = re.compile(r"source_clones|installer_source|Antigravity/|\.claude/skills/memory|skills/memory/scripts/\$")
@@ -168,18 +179,12 @@ class TestEveryHookUsesIt(unittest.TestCase):
             with self.subTest(hook=p.relative_to(_HOOKS)):
                 self.assertNotRegex(p.read_text(encoding="utf-8"), own)
 
-    def test_every_hook_that_needs_agentm_calls_the_shared_lookup(self) -> None:
+    def test_every_hook_runs_in_agentmd_and_keeps_no_script(self) -> None:
+        # Its lookup is hookrt.Locate, held to these cases by its own Go tests.
         for d in sorted(p for p in _HOOKS.iterdir() if p.is_dir() and p != _LIB):
-            if d.name in _NO_LOOKUP:
-                continue
-            if d.name == "vault-worktree-guard":  # both shells run the one Python file
-                text = (d / "vault_worktree_guard.py").read_text(encoding="utf-8")
-                self.assertIn("locate_agentm.locate()", text)
-                continue
-            for suffix in (".sh", ".ps1"):
-                with self.subTest(hook=d.name, suffix=suffix):
-                    text = (d / f"{d.name}{suffix}").read_text(encoding="utf-8")
-                    self.assertIn(f"locate-agentm{suffix}", text)
+            with self.subTest(hook=d.name):
+                self.assertTrue(_in_agentmd(d), _said(d))
+                self.assertFalse(list(d.glob("*.sh")) + list(d.glob("*.ps1")))
 
     def test_the_lookup_travels_with_the_hooks(self) -> None:
         """Every hook finds it at ../lib, in the repo and in an install."""
@@ -208,9 +213,6 @@ def _payload(event: str, cwd: Path) -> str:
 class TestHooksRun(_Scratch):
     """Each hook, run against this working copy (named in AGENTM_HOME) in a scratch HOME."""
 
-    # compaction-marker splits its event's cwd at a space.
-    PREFIX = "agentm-locate-"
-
     def hooks(self) -> list[Path]:
         return sorted(p for p in _HOOKS.iterdir() if p.is_dir() and p != _LIB)
 
@@ -219,7 +221,13 @@ class TestHooksRun(_Scratch):
         cwd.mkdir(exist_ok=True)
         (cwd / "t.jsonl").write_text("", encoding="utf-8")
         event = next(iter(json.loads((d / "settings-fragment-bash.json").read_text())["hooks"]))
-        return subprocess.run([_BASH, str(d / f"{d.name}.sh")], input=_payload(event, cwd), cwd=cwd,
+        argv = [_BASH, str(d / f"{d.name}.sh")]
+        if _in_agentmd(d):
+            # As the plugin registers it. A working copy holds no binary, so a
+            # dev session's plugin names the one it built (dev_session.py).
+            own = {"agentmd": shlex.quote(go_hook.agentmd())} if env.get("AGENTM_HOME") == str(_REPO) else {}
+            argv = ["sh", "-c", build_claude_plugin.command(d, _said(d), **own)]
+        return subprocess.run(argv, input=_payload(event, cwd), cwd=cwd,
                               env=self.env(AGENTM_STATE_DIR=str(self.home / "state"),
                                            XDG_CACHE_HOME=str(self.home / "cache"), **env),
                               capture_output=True, text=True, timeout=120)
@@ -239,22 +247,12 @@ class TestHooksRun(_Scratch):
     def test_a_bad_agentm_home_is_shown_and_never_blocks(self) -> None:
         self.current()
         for d in self.hooks():
-            if d.name in _NO_LOOKUP:
-                continue
             with self.subTest(hook=d.name):
                 r = self.run_hook(d, AGENTM_HOME=str(self.home / "gone"))
-                # Exit 2 would block the session; the guard stays open at 0.
-                self.assertEqual(r.returncode, 0 if d.name == "vault-worktree-guard" else 1)
+                # Exit 2 would block the session or the tool call; 1 is only shown.
+                self.assertEqual(r.returncode, 1)
                 self.assertIn("AGENTM_HOME", r.stderr)
                 self.assertEqual(r.stdout, "")
-
-    def test_the_guard_without_its_lib_stays_open(self) -> None:
-        alone = self.home / "hooks" / "vault-worktree-guard"
-        shutil.copytree(_HOOKS / "vault-worktree-guard", alone)
-        r = subprocess.run([sys.executable, str(alone / "vault_worktree_guard.py")],
-                           input=_payload("PreToolUse", self.home), env=self.env(), cwd=self.home,
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual((r.returncode, r.stderr), (0, ""))
 
     def test_a_workspace_copy_of_the_engine_is_never_run(self) -> None:
         bait = self.home / "work" / ".claude" / "skills" / "memory" / "scripts"
@@ -313,6 +311,8 @@ class TestRunner(_Scratch):
         (root / "scripts" / "runner" / "__init__.py").write_text("", encoding="utf-8")
         (root / "scripts" / "runner" / "cli.py").write_text(
             "import os\nprint(os.environ['AGENTM_ROOT'], os.environ.get('AGENTM_HOME', '-'), sep='|')\n", encoding="utf-8")
+        # The runner asks for PyYAML before a cycle, and this machine may have none.
+        (root / "scripts" / "yaml.py").write_text("", encoding="utf-8")
         return root
 
     def run_it(self, script: Path, **env: str) -> subprocess.CompletedProcess:

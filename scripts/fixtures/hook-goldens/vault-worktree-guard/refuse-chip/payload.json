@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "00000000-0000-0000-0000-000000000214",
+  "cwd": "{{ROOT}}/proj",
+  "tool_name": "mcp__ccd_session__spawn_task",
+  "tool_input": {
+    "cwd": "{{ROOT}}/vault",
+    "title": "t"
+  }
+}

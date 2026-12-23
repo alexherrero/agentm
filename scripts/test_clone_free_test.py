@@ -6,7 +6,7 @@ a scratch HOME would reach `launchctl kickstart` on the machine's own memory
 daemon, so a hand run of the clone-free test restarted it. `Run` hands the
 installers two guards: AGENTM_SERVICE_MANAGER=none, so an install sets up no
 login service at all, and a stand-in launchctl through AGENTM_LAUNCHCTL. These
-tests hold both ends: with Run's own environment, `agentm_update.ensure_service`
+tests hold both ends: with Run's own environment, `agentmd update`
 reaches no launchctl; with the first guard taken away, it reaches only the
 stand-in, and what it writes stays in the scratch HOME.
 
@@ -26,17 +26,24 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
+import build_release  # noqa: E402
 import clone_free_test as cft  # noqa: E402
-
-_SERVICE = (
-    "import sys; sys.path.insert(0, sys.argv[1]); import agentm_update as u; "
-    "u.on_mac = lambda: True; u.time.sleep = lambda s: None; problems = []; u.ensure_service(True, problems); "
-    "print('problems', problems)"
-)
-
+import go_hook  # noqa: E402
+import test_agentm_update as updates  # noqa: E402
 
 @unittest.skipIf(os.name == "nt", "Run links bash into its PATH and the stand-in is a shell script")
 class StandInLaunchctlTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.dist = Path(tempfile.mkdtemp(prefix="agentm-clone-free-dist-"))
+        cls.addClassCleanup(shutil.rmtree, cls.dist, ignore_errors=True)
+        build_release.build(_HERE.parent, "1.0.0", cls.dist, allow_dirty=True)
+        updates._Case.agentmd = cls.agentmd = go_hook.agentmd()
+        updates._Case.daemon_archive(cls.dist, "1.0.0")
+
+    def install(self, **env: str):
+        return self.run_.sh([self.agentmd, "update", "--from", self.dist / "agentm-1.0.0.tar.gz"], **env)
+
     def setUp(self) -> None:
         self.root = Path(os.path.realpath(tempfile.mkdtemp(prefix="agentm-clone-free-test-")))
         self.run_ = cft.Run(self.root / "dist", self.root / "install.sh", self.root)
@@ -54,17 +61,16 @@ class StandInLaunchctlTests(unittest.TestCase):
             self.assertNotEqual(stub.resolve(), Path(real).resolve())
 
     def test_an_install_sets_up_no_login_service(self) -> None:
-        r = self.run_.sh(["python3", "-c", _SERVICE, _HERE])
+        r = self.install()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("problems []", r.stdout)
         self.assertIn("run `agentmd serve` yourself", r.stdout)
         self.assertFalse(self.log.exists(), "a launchctl was called")
         self.assertFalse((self.run_.home / "Library" / "LaunchAgents").exists())
 
     def test_without_that_guard_only_the_stand_in_is_reached(self) -> None:
-        r = self.run_.sh(["python3", "-c", _SERVICE, _HERE], AGENTM_SERVICE_MANAGER="launchd")
+        r = self.install(AGENTM_SERVICE_MANAGER="launchd")
         calls = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
-        self.assertTrue(calls, "agentm_update never called the stand-in: it reached some other launchctl")
+        self.assertTrue(calls, "agentm-update never called the stand-in: it reached some other launchctl")
         self.assertTrue(calls[0].startswith("print gui/") and calls[0].endswith("/com.agentm.daemon"), calls)
         self.assertFalse([c for c in calls if c.startswith("kickstart")], calls)
         self.assertIn("did not load", r.stdout + r.stderr)

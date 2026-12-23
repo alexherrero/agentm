@@ -21,8 +21,7 @@ const (
 	// `mcp:claude-code`, `mcp:claude-desktop`. The suffix is the name the
 	// client sent at `initialize`, lowercased.
 	SurfaceMCPPrefix = "mcp:"
-	// SurfaceSessionStart and SurfaceSubmit are the two hook arms. Written by
-	// the Python side, named here so one file holds the whole vocabulary.
+	// SurfaceSessionStart and SurfaceSubmit are the two hook arms.
 	SurfaceSessionStart = "session-start"
 	SurfaceSubmit       = "prompt-submit"
 	// SurfaceMeasure is every pass that searches in order to grade the search.

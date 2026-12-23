@@ -89,6 +89,50 @@ class TestRetireHooks(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (0, ""))
         self.assertEqual(p.read_bytes(), before)
 
+    # ── a hook that moved into agentmd keeps its folder, not its script ──────
+
+    def moved(self, command: str = "agentmd hook session-start") -> Path:
+        name = "memory-recall-session-start"
+        d = self.prefix / "hooks" / name
+        d.mkdir()
+        (d / "hook.md").write_text(f"---\nname: {name}\n---\n")
+        (d / "settings-fragment-bash.json").write_text(json.dumps(
+            {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}}))
+        for ext in ("sh", "ps1"):
+            (d / f"{name}.{ext}").write_text("exit 0\n")
+        return d
+
+    def test_a_moved_hook_loses_its_scripts_and_their_entries(self) -> None:
+        d = self.moved()
+        new = f"{self.prefix}/bin/agentmd hook session-start"
+        p = self.settings({"SessionStart": [
+            {"matcher": ".*", "hooks": [{"type": "command", "command": f"bash {d}/{d.name}.sh"}]},
+            {"matcher": ".*", "hooks": [{"type": "command", "command": new}]}]})
+        r = self.run_it()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(f.name for f in d.iterdir()), ["hook.md", "settings-fragment-bash.json"])
+        commands = [h["command"] for gs in json.loads(p.read_text())["hooks"].values() for g in gs for h in g["hooks"]]
+        self.assertEqual(commands, [new])
+
+    def test_a_hook_that_still_runs_its_script_keeps_it(self) -> None:
+        d = self.moved(command="bash .claude/hooks/memory-recall-session-start.sh")
+        entry = {"SessionStart": [{"hooks": [{"type": "command", "command": f"bash {d}/{d.name}.sh"}]}]}
+        p = self.settings(entry)
+        self.run_it()
+        self.assertTrue((d / f"{d.name}.sh").is_file())
+        self.assertEqual(json.loads(p.read_text())["hooks"], entry)
+
+    def test_a_linked_moved_hook_loses_its_entry_and_no_file_of_the_tree(self) -> None:
+        d = self.moved()
+        tree = Path(self._tmp.name) / "clone" / "harness" / "hooks"
+        tree.mkdir(parents=True)
+        d.rename(tree / d.name)
+        d.symlink_to(tree / d.name)
+        p = self.settings({"SessionStart": [{"hooks": [{"type": "command", "command": f"bash {d}/{d.name}.sh"}]}]})
+        self.run_it()
+        self.assertTrue((tree / d.name / f"{d.name}.sh").is_file())
+        self.assertNotIn("hooks", json.loads(p.read_text()))
+
     def test_only_a_hook_command_matches(self) -> None:
         self.assertTrue(rh.runs_retired(f"bash /x/.claude/hooks/{_NAME}/{_NAME}.sh"))
         self.assertTrue(rh.runs_retired(f"pwsh -File C:\\u\\.claude\\hooks\\{_NAME}.ps1"))

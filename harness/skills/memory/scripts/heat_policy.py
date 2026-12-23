@@ -6,8 +6,9 @@ Part G of ROADMAP #46 (token-efficiency). Implements:
   - Conservative promote/demote policy for always-load entry set
   - Pin (never-demote) support via heat_pin frontmatter field
 
-Heat signal: on-demand recall hits recorded by recall.py's prompt_submit()
-via record_hit(). Always-load emission frequency is uniform across all entries
+Heat signal: on-demand recall hits. The prompt hook records them, from
+`agentmd` since task 214 (`daemon/internal/recallhook/records.go`), in the
+shape record_hit() writes here. Always-load emission frequency is uniform across all entries
 and carries no salience signal — only on-demand hits are tracked.
 
 Public API (called by recall.py):
