@@ -11,12 +11,17 @@ AgentM no longer needs Python for its everyday work. On macOS and Linux the one-
 
 **Updating from 10.30.0 or earlier: run `agentm-update --version 10.30.1` first, then `agentm-update`.** The older updater doesn't recognize the new hooks. It stops with an error and changes nothing. Running the install one-liner again works too; it updates in place and keeps your settings and memory. From 10.30.1, `agentm-update` is all you need.
 
+Every nightly record now names the model that really answered, so a change of model shows in the logs.
+
 ### Added
 
 - **`agentmd hook <name>`** runs each session hook, for Claude Code and Antigravity (task 214). Memory at session start, recall on each prompt, the project brief, the worktree guard and the rest work on a machine with no Python.
 - **`agentmd config`** reads and changes the settings file: `--get`, `--set`, `--unset` and `--vault-path`. It writes what `agentm_config.py` writes. A settings file it can't read is left as it is, where the Python started it again from nothing.
 - **`agentmd update`** installs, updates, rolls back and uninstalls. `agentm-update` is now a short command that calls it, with the same options.
 - **A check that nothing starts Python.** `scripts/verify-no-python.sh` installs a release into an empty home where `python3` only logs and fails, runs every hook on both hosts, changes a setting and updates. It fails on a single call, in `check-all.sh` and in CI on macOS and Linux.
+- **Each nightly record names the model that answered.** The jobs ask for `opus` or `sonnet`, and those names move to a new model whenever `claude` updates. The records of enrichment, crystallize, restated, judge-ideas and the tier audit, and those of the lesson compile, the weekly brief, the canary and the card grades, now give the full name from the reply, such as `claude-opus-5-6`, with the number of calls it answered. A reply that names no model counts as `unknown`.
+- **The daily release check looks at what a new Claude model needs.** For three weeks after a release it reports a model with no row in crickets' price table (its spend is recorded as $0 until there is one) or routing table, and a `claude` too old for it on the nightly runner. The audit prompt it stages starts with the same three checks.
+- **A doctor row, `runner-claude-version`,** compares the runner's `claude` with the version the newest Claude models need. It changes nothing: which `claude` the machine runs is your choice.
 
 ### Changed
 
@@ -26,6 +31,7 @@ AgentM no longer needs Python for its everyday work. On macOS and Linux the one-
 - **With no index, recall says so once** and names the command that builds one. It used to read every note on each prompt.
 - **Search counts fall.** The Python hook ran its search as a command, so each prompt also counted as a search of yours. The scorecard's `cli` count drops sharply with this release, and what is left is real.
 - **A source install needs Go or a prebuilt `agentmd`**, and stops when it has neither. On Windows, `install.ps1` builds `agentmd.exe`, or downloads it and checks its SHA-256.
+- **Every unattended call states its effort, `medium`.** That is what they already ran at, but it was the CLI's default and a new version could have moved it.
 
 ### Fixed
 
@@ -38,6 +44,8 @@ AgentM no longer needs Python for its everyday work. On macOS and Linux the one-
 - **A note cut from a long answer no longer counts as sent**, so it can come up again.
 - **The updater finishes what it started.** It recorded a rollback only when nothing went wrong, didn't retry a daemon restart that had failed, and made a new memory folder when it couldn't read your settings.
 - **Uninstall says what it left behind.** It passed over a host that couldn't list its plugins, and could remove a marketplace that wasn't AgentM's. `--purge` now also recognizes your memory folder when a setting spells it with other capitals.
+- **Four more unattended callers leave your personal instructions out:** the weekly brief, the completeness grader, the answerhood labeller and the alias backfill. The CLI loads `~/.claude/CLAUDE.md` from any folder, so each call paid for it and could be steered by it. A grader call now sends about 900 tokens in place of 6,000.
+- **The Go example in `templates/verify.sh` works.** The hook passes a full path, and the old line turned it into a package that doesn't exist, so every Go edit failed. If you un-commented it, copy the new line.
 
 ### Removed
 
