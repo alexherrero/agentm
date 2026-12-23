@@ -260,7 +260,7 @@ class Check:
 
     def cards(self) -> dict:
         """Every card's path and a hash of its text. The canary's own is left
-        out, and so are the folders' index pages, which the night rewrites."""
+        out, and so are the daemon's test card and the folders' index pages."""
         out = {}
         for sub in CARD_FOLDERS:
             for p in sorted((self.memory_root / sub).rglob("*.md")):
@@ -269,7 +269,7 @@ class Check:
                 except OSError:
                     continue
                 front = canary.frontmatter_of(raw.decode("utf-8", errors="replace"))
-                if not canary.marked(front, canary._WORD) and not nr.index_page(front):
+                if not canary.marked(front, canary._WORD) and not nr.no_card(front):
                     out[p.relative_to(self.memory_root).as_posix()] = hashlib.sha256(raw).hexdigest()[:16]
         return out
 

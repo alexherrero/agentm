@@ -240,6 +240,9 @@ class ANight(Vault):
                 "A test", "x", "instrument: canary\ncanary: canarybcdfghjk\n"), encoding="utf-8")
         self.assertEqual(self.night(change)["changed"], 0)
 
+    def test_the_daemons_own_test_card_is_not_a_change(self):
+        page = card("A self-probe", "This note is not a memory.", "probe: self-probe\n")
+        self.assertEqual(self.night(lambda: (self.semantic / "p.md").write_text(page, encoding="utf-8"))["changed"], 0)
 
     def test_an_evening_try_does_not_stand_in_for_the_night(self):
         self.now = at(1, 20)

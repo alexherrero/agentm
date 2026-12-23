@@ -196,7 +196,7 @@ class Card:
         return (bool(self.created and field(self.front, "title"))
                 and field(self.front, "status") not in ("superseded", "archived", "merged", "unfiled")
                 and field(self.front, "lifecycle") not in ("superseded", "archived")
-                and not field(self.front, "instrument") and not nr.index_page(self.front))
+                and not field(self.front, "instrument") and not nr.no_card(self.front))
 
 
 def live_cards(memory_root: pathlib.Path) -> list:

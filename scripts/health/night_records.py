@@ -70,9 +70,10 @@ def safe_output() -> None:
             stream.reconfigure(errors="replace")
 
 
-def index_page(front: str) -> bool:
-    """Whether frontmatter is a folder's own index page, which is no card."""
-    return bool(re.search(r"^kind: *['\"]?dir-index\b", front, re.M))
+def no_card(front: str) -> bool:
+    """Whether frontmatter is a page in the card folders that holds no memory:
+    a folder's own index page, or the test card the daemon writes once a day."""
+    return bool(re.search(r"^(?:kind: *['\"]?dir-index\b|probe: *['\"]?self-probe\b)", front, re.M))
 
 
 def nights(check: str, state: Optional[pathlib.Path] = None) -> list:
