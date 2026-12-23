@@ -166,6 +166,42 @@ def _read_by_day(db_path: "str | Path") -> list[dict]:
         conn.close()
 
 
+def _read_price_notes(db_path: "str | Path", *, now: datetime, lookback_seconds: int) -> list[dict]:
+    """`price_notes` rows (day, reason, model, cost_usd) for the days in the
+    lookback; empty on a rollup built before the table existed."""
+    p = Path(db_path)
+    if not p.is_file():
+        return []
+    cutoff = (now - timedelta(seconds=lookback_seconds)).strftime("%Y-%m-%d")
+    conn = sqlite3.connect(str(p))
+    try:
+        rows = conn.execute("SELECT day, reason, model, cost_usd FROM price_notes WHERE day >= ? "
+                            "ORDER BY day, reason, model", (cutoff,)).fetchall()
+        return [{"day": r[0], "reason": r[1], "model": r[2], "cost_usd": r[3]} for r in rows]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+
+
+def _price_note_lines(notes: "list[dict] | None") -> list[str]:
+    """Why these totals are higher than what was first recorded. The morning
+    note says the same in `morning_note.price_note_lines`."""
+    lines = []
+    later: dict[str, float] = {}
+    for n in notes or []:
+        if n["reason"] == "priced-later":
+            later[n["model"]] = later.get(n["model"], 0.0) + n["cost_usd"]
+        elif n["reason"] == "hour-long-cache":
+            lines.append(f"- Totals step up from {n['day']}: hour-long cache writes now count at twice the "
+                         "input price, not 1.25 times")
+    if later:
+        models = ", ".join(f"{m} ${c:,.2f}" for m, c in sorted(later.items()))
+        lines.insert(0, f"- Totals step up: ${sum(later.values()):,.2f} was first recorded at $0, before its "
+                        f"model had a price ({models})")
+    return lines
+
+
 def compute_subagent_share(by_day_rows: list[dict], *, now: datetime, lookback_seconds: int) -> dict:
     """Sub-agent share of the spend `by_day` captured in the lookback.
 
@@ -208,7 +244,8 @@ def render_digest_body(cadence: str, slice_data: "dict | None", *, now: datetime
                         trend_rows: "list[dict] | None" = None,
                         total_slice: "dict | None" = None,
                         unpriced_models: "list[dict] | None" = None,
-                        subagent_share: "dict | None" = None) -> str:
+                        subagent_share: "dict | None" = None,
+                        price_notes: "list[dict] | None" = None) -> str:
     """Render the digest note's markdown body. Deterministic given its inputs."""
     label = _CADENCE_LABELS[cadence]
     lines = [f"# Observability digest — {cadence} ({label})", ""]
@@ -241,6 +278,8 @@ def render_digest_body(cadence: str, slice_data: "dict | None", *, now: datetime
         lines.append(f"- Spend: ${slice_data['cost_usd']:.4f} (list prices)")
         lines.append(f"- Events: {slice_data['event_count']}")
         lines.append(f"- 5h windows in range: {slice_data['window_count']}")
+
+    lines += _price_note_lines(price_notes)
 
     share_line = _share_line(subagent_share)
     if share_line:
@@ -402,6 +441,7 @@ def run_digest(cadence: str, db_path: "str | Path", vault_path: "str | Path", *,
             cadence, None, now=now, trend_rows=trend_rows,
             total_slice=total_slice, unpriced_models=unpriced_models,
             subagent_share=compute_subagent_share(by_day_rows, now=now, lookback_seconds=30 * 86400),
+            price_notes=_read_price_notes(db_path, now=now, lookback_seconds=30 * 86400),
         )
     else:
         lookback = _CADENCE_LOOKBACK_SECONDS[cadence]
@@ -412,6 +452,7 @@ def run_digest(cadence: str, db_path: "str | Path", vault_path: "str | Path", *,
         body = render_digest_body(
             cadence, slice_data, now=now, unpriced_models=unpriced_models,
             subagent_share=compute_subagent_share(by_day_rows, now=now, lookback_seconds=lookback),
+            price_notes=_read_price_notes(db_path, now=now, lookback_seconds=lookback),
         )
 
     return write_digest_note(vault_path, cadence, body, now=now)

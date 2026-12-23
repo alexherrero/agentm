@@ -323,6 +323,37 @@ def session_spend(rollup: Path, now: float) -> Optional[tuple]:
     return cost, events
 
 
+def price_note_lines(rollup: Path, now: float) -> list:
+    """Why the last day's session spend is higher than what was first recorded
+    (task 241), from the rollup's `price_notes`; [] when it has none. The
+    digests say the same in `inbox_digest._price_note_lines`."""
+    p = Path(rollup)
+    if not p.is_file():
+        return []
+    cutoff = datetime.fromtimestamp(now - 86400, tz=timezone.utc).strftime("%Y-%m-%d")
+    try:
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        try:
+            rows = conn.execute("SELECT day, reason, model, cost_usd FROM price_notes WHERE day >= ? "
+                                "ORDER BY day, reason, model", (cutoff,)).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    lines, later = [], {}
+    for day, reason, model, cost in rows:
+        if reason == "priced-later":
+            later[model] = later.get(model, 0.0) + float(cost or 0)
+        elif reason == "hour-long-cache":
+            lines.append(f"  - totals step up from {day}: hour-long cache writes now count at twice the "
+                         "input price, not 1.25 times")
+    if later:
+        models = ", ".join(f"{m} ${c:,.2f}" for m, c in sorted(later.items()))
+        lines.insert(0, f"  - totals step up: ${sum(later.values()):,.2f} was first recorded at $0, before its "
+                        f"model had a price ({models})")
+    return lines
+
+
 # ── the night, gathered ──────────────────────────────────────────────────────
 
 Ask = Callable[[list], object]
@@ -354,6 +385,7 @@ class Night:
     coverage_missing: str = ""
     scorecard: str = ""
     sessions: Optional[tuple] = None
+    price_notes: list = field(default_factory=list)  # why session spend stepped up (task 241)
     worktrees: list = field(default_factory=list)  # signs of a git worktree in the vault
     writes: Optional[dict] = None   # the write meter over the last 24 hours
     offenders: list = field(default_factory=list)  # notes the vault gates fail (task 195)
@@ -589,6 +621,7 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
         night.queue_missing = str(exc)
     night.coverage, night.coverage_missing = _coverage(ask, night.populations, pause)
     night.sessions = session_spend(rollup, now)
+    night.price_notes = price_note_lines(rollup, now)
     return night
 
 
@@ -1342,6 +1375,7 @@ def spend(night: Night) -> list:
     if night.sessions and (night.sessions[0] > 0 or night.sessions[1] > 0):
         lines.append(f"- Sessions, the last day: ${night.sessions[0]:,.2f} across "
                      f"{night.sessions[1]} event(s)")
+        lines += night.price_notes
     return lines
 
 

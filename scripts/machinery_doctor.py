@@ -1704,6 +1704,64 @@ def check_backup_push(*, binary: "Path | None" = None, status: "dict | None" = N
 
 
 # ── composition ───────────────────────────────────────────────────────────
+_PRICE_LOOKBACK_DAYS = 30
+
+
+def check_unpriced_models(*, telemetry_root: Optional[Path] = None, analyzer=None,
+                          now: Optional[float] = None) -> Check:
+    """Does every model used lately have a price? (task 241; the 5.6 re-audit's finding O2.)
+
+    A model released before crickets' `tokens` plugin has its price is recorded
+    at $0, and every spend figure is low without saying so. This asks the
+    installed price table, not the rollup, which can be hours old, about each
+    model in the last 30 days of `session-cost` events. UNVERIFIED when the
+    plugin or the event log can't be read. Reported, never repaired: the price
+    is a row in the plugin's `pricing.py`, and the rollup prices the old events
+    once it is there."""
+    name = "unpriced-models"
+    try:
+        from runner import aggregator  # noqa: PLC0415
+        root = Path(telemetry_root) if telemetry_root is not None else _telemetry_dir()
+        logs = sorted(root.glob("events-*.jsonl"))
+        if not logs:
+            return Check(name, "UNVERIFIED", f"no cost events in {root} yet")
+        for log in logs:
+            log.open("rb").close()  # `load_events` skips a file it can't read; this row must not
+        if analyzer is None:
+            analyzer = aggregator.load_analyzer_module()
+        if analyzer is None:
+            return Check(name, "UNVERIFIED", _crickets_plugins().missing("tokens", "scripts/analyzer.py"))
+        since = datetime.fromtimestamp((time.time() if now is None else now) - _PRICE_LOOKBACK_DAYS * 86400,
+                                       tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        latest: dict = {}
+        for e in aggregator.load_events(root):
+            if (e.get("event") == "session-cost" and (e.get("ts") or "") >= since
+                    and e.get("model") != "<synthetic>"):
+                key = (e.get("session_id"), e.get("model") or "unknown")
+                if key not in latest or e["ts"] >= latest[key]["ts"]:
+                    latest[key] = e
+        used, unpriced = set(), {}
+        for (_, model), e in latest.items():
+            # Recorded cost left out: a model that had a price and lost it counts too.
+            _, no_price, tokens = aggregator._effective_cost_and_unpriced({**e, "cost_usd": 0.0}, analyzer)
+            if tokens:
+                used.add(model)
+            if no_price:
+                n = unpriced.setdefault(model, [0, 0])
+                n[0] += tokens
+                n[1] += 1
+    except Exception as exc:  # noqa: BLE001 — a doctor row reports, never raises
+        return Check(name, "UNVERIFIED", f"the cost events or the price table did not read: {exc}")
+    if unpriced:
+        named = ", ".join(f"{m} ({t:,} tokens, {n} session{'s' if n != 1 else ''})"
+                          for m, (t, n) in sorted(unpriced.items()))
+        return Check(name, "WARN", f"no price for {named}, so new use counts as $0; add it to crickets' "
+                                   "tokens plugin (pricing.py)")
+    if not used:
+        return Check(name, "OK", f"no model use recorded in the last {_PRICE_LOOKBACK_DAYS} days")
+    return Check(name, "OK", f"all {len(used)} model(s) used in the last {_PRICE_LOOKBACK_DAYS} days have a price")
+
+
 def run_inventory(
     repo: Optional[Path] = None, *, state_root: Optional[Path] = None,
     telemetry_root: Optional[Path] = None,
@@ -1744,6 +1802,7 @@ def run_inventory(
     checks.append(check_memory_reached_model())
     checks.append(check_cross_review_fallback_rate())
     checks.append(check_model_release_watch())
+    checks.append(check_unpriced_models(telemetry_root=telemetry_root))
     crickets_check = check_crickets_sibling()
     checks.append(crickets_check)
     crickets_root = find_crickets_root()

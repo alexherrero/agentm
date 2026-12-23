@@ -7,12 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.28.0] - 2026-12-22
+
+**Spend totals step up with this release.** Models released before their price was added were counted at $0, and hour-long cache writes at too low a price. The prices are in [crickets v9.6.0](https://github.com/alexherrero/crickets/releases/tag/v9.6.0). The doctor now warns when a model you use has no price.
+
 ### Added
 
+- **The doctor says when a model you use has no price** (task 241). `python3 scripts/machinery_doctor.py` has an `unpriced-models` row. It asks the installed price table about every model used in the last 30 days, and warns with the names of any that have none, because their use counts as $0.
+- **The morning note and the digests say why a total stepped up.** One line gives the dollars that were first recorded at $0, and for which models. Another marks the first day that hour-long cache writes counted at twice the input price.
 - **The night's page lists the cards recall may have missed (task 215).** Each night the lesson compile already worked out which cards were on file when a conversation learned the same thing again, and whether recall had shown them. `latest_night.md` now lists the ones it hadn't, by name, once in seven days. They are possible misses: in a check by hand, six of ten were right. The morning note's line for the night counts them, and a night with none writes nothing new.
 
 ### Fixed
 
+- **A day recorded at $0 is counted once its model has a price.** The rollup already corrected its totals by model and by five-hour window, but its per-day table kept the $0, so the sub-agent share was worked out on part of the spend. A session that ran over several days is split by what it had spent at each point.
+- **Hour-long cache writes keep their own price when old events are priced again.** Events written before `tokens` 0.13.0 don't say which writes were hour-long, and keep the five-minute price.
 - **The doctor's cross-review row counts fairly** (task 235). A step still being worked on no longer counts as a review that fell back. The row now says how many fallbacks came from the setup (model not served, quota spent, change too large) and how many from the reviewer itself (out of time, or an answer in the wrong form).
 - **The vault lock leaves no empty folder behind.** Each vault path that took a lock left one empty folder in `~/.cache/agentm/locks` for good, and every scratch vault a test makes is a new path; one machine had collected 188,000. Releasing the lock now removes the folder too, and a waiter that finds it gone makes it again. Folders left by earlier versions stay until you remove them.
 - **A good pull request no longer fails because GitHub was busy.** The `aggregate` check asked GitHub twelve questions every half minute, and a few open pull requests used up the repository's hourly limit. The first refusal failed the check. It now asks once a minute, waits out a refusal or an outage, and gives slow macOS jobs 90 minutes. When it does fail, the `FAIL:` line in its log says why. The loop is now `scripts/ci_aggregate.py`, with tests.

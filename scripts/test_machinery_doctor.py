@@ -1286,6 +1286,76 @@ class CrossReviewFallbackRateRow(unittest.TestCase):
         self.assertEqual(row.status, "UNVERIFIED")
 
 
+class UnpricedModelsRow(unittest.TestCase):
+    """Task 241: a model with no price counts as $0, and nothing said so."""
+
+    NOW = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc).timestamp()
+
+    def telemetry(self, *events):
+        root = Path(tempfile.mkdtemp(prefix="doctor-prices-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        if events:
+            (root / "events-202612.jsonl").write_text(
+                "".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        return root
+
+    @staticmethod
+    def event(model, session="s1", ts="2026-12-22T10:00:00Z", tokens=1000, cost=0.0):
+        return {"event": "session-cost", "ts": ts, "model": model, "session_id": session, "cost_usd": cost,
+                "tokens_by_kind": {"input": tokens, "cache_write": 0, "cache_read": 0, "output": 0}}
+
+    def row(self, root, *priced):
+        analyzer = mock.Mock(cost_usd_or_none=lambda usage, model: 1.0 if model in priced else None)
+        return md.check_unpriced_models(telemetry_root=root, analyzer=analyzer, now=self.NOW)
+
+    def test_every_model_priced_is_ok(self):
+        row = self.row(self.telemetry(self.event("a"), self.event("b", "s2")), "a", "b")
+        self.assertEqual((row.name, row.status), ("unpriced-models", "OK"))
+        self.assertIn("all 2 model(s)", row.detail)
+
+    def test_a_model_with_no_price_is_a_warn_that_names_it(self):
+        row = self.row(self.telemetry(self.event("a"), self.event("new", "s2", tokens=400),
+                                      self.event("new", "s2", ts="2026-12-22T11:00:00Z"),
+                                      self.event("new", "s3")), "a")
+        self.assertEqual(row.status, "WARN")
+        # Each snapshot is a running total, so only a session's latest counts.
+        self.assertIn("no price for new (2,000 tokens, 2 sessions)", row.detail)
+
+    def test_a_price_that_was_removed_is_a_warn_though_the_events_have_a_cost(self):
+        root = self.telemetry(self.event("a", cost=3.0))
+        self.assertEqual(self.row(root, "a").status, "OK")
+        self.assertEqual(self.row(root).status, "WARN")
+
+    def test_synthetic_and_empty_messages_are_never_named(self):
+        row = self.row(self.telemetry(self.event("<synthetic>"), self.event("idle", "s2", tokens=0),
+                                      self.event("a", "s3")), "a")
+        self.assertEqual(row.status, "OK")
+        self.assertIn("all 1 model(s)", row.detail)
+
+    def test_a_model_not_used_in_thirty_days_is_left_out(self):
+        row = self.row(self.telemetry(self.event("old", ts="2026-11-01T10:00:00Z")))
+        self.assertEqual(row.status, "OK")
+        self.assertIn("no model use recorded", row.detail)
+
+    def test_an_event_log_that_cannot_be_read_is_unverified(self):
+        root = self.telemetry(self.event("a"))
+        (root / "events-202611.jsonl").mkdir()  # opening a directory raises OSError
+        row = self.row(root, "a")
+        self.assertEqual(row.status, "UNVERIFIED")
+        self.assertIn("did not read", row.detail)
+
+    def test_no_event_log_or_no_plugin_is_unverified(self):
+        self.assertEqual(self.row(self.telemetry()).status, "UNVERIFIED")
+        from runner import aggregator
+        with mock.patch.object(aggregator, "load_analyzer_module", return_value=None):
+            row = md.check_unpriced_models(telemetry_root=self.telemetry(self.event("a")), now=self.NOW)
+        self.assertEqual(row.status, "UNVERIFIED")
+        self.assertIn("tokens", row.detail)
+
+    def test_the_inventory_carries_the_row(self):
+        self.assertIn("unpriced-models", {c.name for c in md.run_inventory(md.repo_root())})
+
+
 class ModelReleaseWatchRow(unittest.TestCase):
     """Task 230: an unreadable model source is an UNVERIFIED row, never a failure."""
 

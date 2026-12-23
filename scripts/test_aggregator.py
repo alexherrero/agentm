@@ -69,6 +69,7 @@ class _FakeAnalyzer:
             return (
                 int(usage.get("input_tokens", 0)) * 4.0 / 1_000_000
                 + int(usage.get("output_tokens", 0)) * 20.0 / 1_000_000
+                + int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0)) * 8.0 / 1_000_000
             )
         return None
 
@@ -338,6 +339,86 @@ class BuildRollupTests(unittest.TestCase):
     def test_by_day_ignores_malformed_entries(self):
         bad = {**_event("2026-12-11T10:00:00Z", "m", 1.0), "by_day": {"2026-12-11": "x", 5: 1.0, "2026-12-12": 2.0}}
         self.assertEqual(self._by_day([bad]), [("2026-12-12", "main", 2.0, 1)])
+
+    # A $0 event whose model has a price now (task 241). The fake analyzer
+    # prices claude-opus-5-5 at $4 a million input tokens.
+    def _unpriced(self, ts, millions, days, **extra):
+        e = {**_event(ts, "claude-opus-5-5", 0.0, session_id="s1"), **extra}
+        e["tokens_by_kind"] = {"input": millions * 1_000_000, "cache_write": 0, "cache_read": 0, "output": 0}
+        if days is not None:
+            e["by_day"] = dict.fromkeys(days, 0.0)
+        return e
+
+    def _price_notes(self, events):
+        with TemporaryDirectory() as td:
+            db = Path(td) / "rollup.db"
+            aggregator.build_rollup(events, db, analyzer=_ANALYZER)
+            conn = sqlite3.connect(str(db))
+            try:
+                return conn.execute(
+                    "SELECT day, reason, model, cost_usd FROM price_notes ORDER BY day, reason, model").fetchall()
+            finally:
+                conn.close()
+
+    def test_a_day_recorded_at_zero_is_priced_once_the_model_has_a_price(self):
+        self.assertEqual(self._by_day([self._unpriced("2026-12-22T10:00:00Z", 2, ["2026-12-22"])]),
+                         [("2026-12-22", "main", 8.0, 1)])
+
+    def test_a_repriced_subagent_lands_on_the_subagent_row(self):
+        main = self._unpriced("2026-12-22T10:00:00Z", 2, ["2026-12-22"])
+        sub = self._unpriced("2026-12-22T10:00:00Z", 1, ["2026-12-22"], session_id="agent-a", parent_id="s1")
+        self.assertEqual(self._by_day([main, sub]), [
+            ("2026-12-22", "main", 8.0, 1), ("2026-12-22", "subagent", 4.0, 1)])
+
+    def test_a_repriced_session_over_two_days_splits_by_its_own_snapshots(self):
+        events = [self._unpriced("2026-12-21T20:00:00Z", 1, ["2026-12-21"]),
+                  self._unpriced("2026-12-21T22:00:00Z", 2, ["2026-12-21"]),
+                  self._unpriced("2026-12-22T10:00:00Z", 5, ["2026-12-21", "2026-12-22"])]
+        self.assertEqual(self._by_day(events), [
+            ("2026-12-21", "main", 8.0, 1), ("2026-12-22", "main", 12.0, 1)])
+        self.assertEqual(self._price_notes(events), [
+            ("2026-12-21", "priced-later", "claude-opus-5-5", 8.0),
+            ("2026-12-22", "priced-later", "claude-opus-5-5", 12.0)])
+
+    def test_repriced_days_always_add_up_to_the_sessions_total(self):
+        # The latest snapshot lists fewer days than its history covers: nothing
+        # may be lost. The first has no by_day at all, the second a later day.
+        events = [self._unpriced("2026-12-19T12:00:00Z", 1, None),
+                  self._unpriced("2026-12-23T12:00:00Z", 3, ["2026-12-23"]),
+                  self._unpriced("2026-12-24T12:00:00Z", 4, ["2026-12-20", "2026-12-22"])]
+        self.assertEqual(self._by_day(events), [
+            ("2026-12-20", "main", 4.0, 1), ("2026-12-22", "main", 12.0, 1)])
+
+    def test_a_repriced_total_that_drops_scales_the_earlier_days(self):
+        events = [self._unpriced("2026-12-21T20:00:00Z", 4, ["2026-12-21"]),
+                  self._unpriced("2026-12-22T10:00:00Z", 8, ["2026-12-21", "2026-12-22"]),
+                  self._unpriced("2026-12-22T11:00:00Z", 4, ["2026-12-21", "2026-12-22"])]
+        self.assertEqual(self._by_day(events), [
+            ("2026-12-21", "main", 8.0, 1), ("2026-12-22", "main", 8.0, 1)])
+
+    def test_a_model_still_without_a_price_keeps_its_zero_day_and_has_no_note(self):
+        e = {**self._unpriced("2026-12-22T10:00:00Z", 2, ["2026-12-22"]), "model": "claude-opus-future"}
+        self.assertEqual(self._by_day([e]), [("2026-12-22", "main", 0.0, 1)])
+        self.assertEqual(self._price_notes([e]), [])
+
+    def test_hour_long_cache_writes_reach_the_price_and_mark_their_first_day(self):
+        old = self._unpriced("2026-12-21T10:00:00Z", 0, ["2026-12-21"], session_id="old")
+        old["tokens_by_kind"]["cache_write"] = 1_000_000
+        new = self._unpriced("2026-12-22T10:00:00Z", 0, ["2026-12-22"])
+        new["tokens_by_kind"].update(cache_write=1_000_000, cache_write_1h=1_000_000)
+        later = {**_event("2026-12-23T10:00:00Z", "m", 1.0, session_id="s3"), "tokens_by_kind": new["tokens_by_kind"]}
+        self.assertEqual(self._by_day([old, new, later]), [
+            ("2026-12-21", "main", 0.0, 1), ("2026-12-22", "main", 8.0, 1)])
+        self.assertEqual(self._price_notes([old, new, later]), [
+            ("2026-12-22", "hour-long-cache", "", 0.0),
+            ("2026-12-22", "priced-later", "claude-opus-5-5", 8.0)])
+
+    def test_an_event_with_no_time_does_not_hide_the_first_hour_long_day(self):
+        no_ts = self._unpriced("", 0, ["2026-12-21"], session_id="no-ts")
+        dated = self._unpriced("2026-12-22T10:00:00Z", 0, ["2026-12-22"])
+        for e in (no_ts, dated):
+            e["tokens_by_kind"].update(cache_write=1_000_000, cache_write_1h=1_000_000)
+        self.assertIn(("2026-12-22", "hour-long-cache", "", 0.0), self._price_notes([no_ts, dated]))
 
     def test_rebuild_twice_is_byte_identical(self):
         events = [
