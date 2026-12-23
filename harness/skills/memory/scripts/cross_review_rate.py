@@ -19,9 +19,16 @@ A record says how its review ran in a structured field, `cross_review`:
 `loop_record.py cross-review`, task 231). That field is read first: `self-review` is a
 fallback, `cross-model` is not, and `none` is a fallback unless the record has no
 review pass at all (a small step), in which case it is not a review and is left out of
-the count. A record without the field (written before it existed) falls back to the
+the count. A record whose review has no outcome written yet is still being worked on, and
+is left out too. A record without the field (written before it existed) falls back to the
 text marker. A run that wrote neither is not seen, so the count is a floor and the row
 says so.
+
+A fallback is one of two kinds, read from its reason, and the row gives both numbers. A
+model fault is a reviewer that ran and gave nothing usable: out of time, cut off, or an
+answer in the wrong form. Everything else is a setup fault: no reviewer was reached
+(the model is not served, the quota is spent, the change is too large, the brief ruled it
+out). They need different fixes, and until 2026-12-22 one number held both (task 235, G11).
 
 WARN at or above the pre-fix baseline, 21 of 38 (task 225, plan step 9), with at
 least `MIN_RECORDS` records; fewer is too few to judge. Stdlib only.
@@ -29,6 +36,7 @@ least `MIN_RECORDS` records; fewer is too few to judge. Stdlib only.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -46,6 +54,13 @@ BASELINE_TOTAL = 38
 WINDOW_RECORDS = 10
 WINDOW_DAYS = 7
 MIN_RECORDS = 3
+CROSS_MODEL, SETUP, MODEL = "cross-model", "setup", "model"
+# crickets' loop_record.py writes this until a pass's outcome is recorded.
+UNFINISHED = "no cross-review outcome recorded yet"
+# How cross-review.sh says that a reviewer ran and gave no usable answer. "before its 300s
+# print timeout" is not one: that call ended for another reason.
+_MODEL_FAULT = re.compile(r"print timeout (?:may have )?fired|partial output|output contract|timed out|ran out of its",
+                          re.IGNORECASE)
 
 
 def registry_repos(state_dir: Optional[Path] = None) -> list:
@@ -91,10 +106,16 @@ def newest(files: Iterable, *, now: Optional[float] = None) -> list:
     return [Path(f) for _m, f in dated[:WINDOW_RECORDS]]
 
 
-def classify(path) -> Optional[bool]:
-    """True when the record's review fell back, False when it ran cross-model, None when the
-    file is unreadable or the record ran no review at all (so it says nothing about the rate).
-    The structured `cross_review` field first, the text marker second."""
+def fault(reason: str) -> str:
+    """Which kind of fallback a reason describes: `MODEL` or `SETUP`. A record's reason joins its
+    passes' reasons, so one pass whose reviewer failed makes it a model fault."""
+    return MODEL if _MODEL_FAULT.search(reason or "") else SETUP
+
+
+def classify(path) -> Optional[str]:
+    """`CROSS_MODEL`, or the kind of fallback (`SETUP` or `MODEL`). None when the file is
+    unreadable, the record ran no review at all, or its review has no outcome yet (so it says
+    nothing about the rate). The structured `cross_review` field first, the text marker second."""
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -106,32 +127,32 @@ def classify(path) -> Optional[bool]:
     cr = data.get("cross_review") if isinstance(data, dict) else None
     ran = cr.get("ran") if isinstance(cr, dict) else None
     if ran == "cross-model":
-        return False
-    if ran == "self-review":
-        return True
-    if ran == "none":
-        return True if data.get("passes") else None
-    return MARKER in text
+        return CROSS_MODEL
+    if ran in ("self-review", "none"):
+        reason = str(cr.get("reason") or "")
+        if ran == "none" and (not data.get("passes") or reason == UNFINISHED):
+            return None
+        return fault(reason)
+    at = text.find(MARKER)
+    # The marker's own line; in JSON it ends at the closing quote.
+    return CROSS_MODEL if at < 0 else fault(re.split(r'["\n]', text[at:], maxsplit=1)[0])
 
 
 def count(files: Iterable) -> tuple:
-    """`(degraded, total)` over `files`; an unreadable file, or a record that ran no review, is not counted."""
-    degraded = total = 0
-    for f in files:
-        verdict = classify(f)
-        if verdict is None:
-            continue
-        total += 1
-        degraded += bool(verdict)
-    return degraded, total
+    """`(setup, model, total)` over `files`: the two kinds of fallback, and every record that says how
+    its review ran."""
+    verdicts = [v for v in map(classify, files) if v is not None]
+    return verdicts.count(SETUP), verdicts.count(MODEL), len(verdicts)
 
 
 def at_or_above_baseline(degraded: int, total: int) -> bool:
     return total > 0 and degraded * BASELINE_TOTAL >= BASELINE_DEGRADED * total
 
 
-def grade(degraded: int, total: int, *, repos: int = 0) -> tuple:
-    """`(status, detail)` for the doctor row and the morning note."""
+def grade(setup: int, model: int, total: int, *, repos: int = 0) -> tuple:
+    """`(status, detail)` for the doctor row and the morning note. Both kinds of fallback count
+    towards the WARN: either way the change got a same-model review."""
+    degraded = setup + model
     threshold = f"{BASELINE_DEGRADED} of {BASELINE_TOTAL} ({BASELINE_DEGRADED / BASELINE_TOTAL:.0%})"
     if total == 0:
         return ("UNVERIFIED", f"no loop records in the last {WINDOW_DAYS} days across {repos} registered "
@@ -141,7 +162,9 @@ def grade(degraded: int, total: int, *, repos: int = 0) -> tuple:
                               f"{MARKER}); {MIN_RECORDS} are needed to judge. WARN is at {threshold}")
     rate = degraded / total
     facts = (f"{degraded} of the newest {total} loop records (last {WINDOW_DAYS} days, {repos} registered "
-             f"repo(s)) fell back to a same-model review ({MARKER}): {rate:.0%}. A record counts through its "
+             f"repo(s)) fell back to a same-model review ({MARKER}): {rate:.0%}. {setup} for a setup fault (no "
+             "reviewer was reached: not served, quota, size, or ruled out by the brief) and "
+             f"{model} for a model fault (it ran out of time or answered in the wrong form). A record counts through its "
              "`cross_review` field, or the marker for an older one; a run that wrote neither is not seen, "
              "so this is a floor")
     if at_or_above_baseline(degraded, total):
@@ -157,5 +180,4 @@ def measure(*, repos: Optional[list] = None, projects_dir: Optional[Path] = None
     repos = registry_repos() if repos is None else repos
     reviewed = [f for f in loop_record_files(repos, projects_dir) if classify(f) is not None]
     files = newest(reviewed, now=now)
-    degraded, total = count(files)
-    return grade(degraded, total, repos=len(repos))
+    return grade(*count(files), repos=len(repos))

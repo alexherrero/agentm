@@ -137,32 +137,32 @@ class TheStructuredField(Scratch):
     def test_a_self_review_record_counts_as_degraded_with_no_marker_text(self):
         f = self.record(self.projects / "repo" / "tasks" / "012-x", structured("self-review", "agy timed out"))
         self.assertNotIn(crr.MARKER, f.read_text(encoding="utf-8"))
-        self.assertEqual(crr.count([f]), (1, 1))
+        self.assertEqual(crr.count([f]), (0, 1, 1))
 
     def test_a_cross_model_record_is_clean(self):
         f = self.record(self.repo / ".harness", structured("cross-model"))
-        self.assertEqual(crr.count([f]), (0, 1))
+        self.assertEqual(crr.count([f]), (0, 0, 1))
 
     def test_none_with_review_passes_is_degraded_and_none_without_any_is_not_a_review(self):
         a = self.record(self.repo / ".harness", structured("none", "no review ran"))
         b = self.record(self.repo / ".harness", structured("none", "no review at this size", passes=False))
-        self.assertEqual(crr.count([a, b]), (1, 1))
+        self.assertEqual(crr.count([a, b]), (1, 0, 1))
 
     def test_the_field_wins_over_the_marker_text(self):
         clean_with_marker = json.dumps({"passes": [{"name": "c"}], "note": crr.MARKER,
                                         "cross_review": {"ran": "cross-model", "reason": ""}})
         f = self.record(self.repo / ".harness", clean_with_marker)
-        self.assertEqual(crr.count([f]), (0, 1))
+        self.assertEqual(crr.count([f]), (0, 0, 1))
 
     def test_an_old_record_falls_back_to_the_marker(self):
         a = self.record(self.repo / ".harness", DEGRADED_TEXT)
         b = self.record(self.repo / ".harness", CLEAN_TEXT)
         c = self.record(self.repo / ".harness", "not json " + crr.MARKER)
-        self.assertEqual(crr.count([a, b, c]), (2, 3))
+        self.assertEqual(crr.count([a, b, c]), (1, 1, 3))
 
     def test_a_malformed_field_falls_back_to_the_marker(self):
         f = self.record(self.repo / ".harness", json.dumps({"cross_review": {"ran": "maybe"}, "passes": []}))
-        self.assertEqual(crr.count([f]), (0, 1))
+        self.assertEqual(crr.count([f]), (0, 0, 1))
 
     def test_records_with_no_review_do_not_crowd_the_window(self):
         for _ in range(12):
@@ -179,6 +179,64 @@ class TheStructuredField(Scratch):
         status, detail = self.measure()
         self.assertEqual(status, "WARN")
         self.assertIn("4 of the newest 5", detail)
+
+
+class TheTwoKindsOfFallback(Scratch):
+    """Reasons as real records hold them (2026-12-22): what a reader has to fix differs."""
+
+    MODEL_FAULTS = (
+        "correctness: agy returned no output (exit 3 after 302s; its 300s print timeout fired)",
+        "correctness: agy returned no output (exit 0 after 181s; its 180s print timeout may have fired)",
+        "correctness: agy response violated the output contract twice, using same-model reviewer",
+        "correctness: agy returned partial output (exit 3 after 303s; its 300s print timeout fired) holding one finding",
+        "correctness: the claude CLI ran out of its 300s timeout after agy CLI unavailable",
+        "direction: agy CLI unavailable; correctness: agy returned partial output (exit 0 after 300s; its 300s print timeout fired)",
+    )
+    SETUP_FAULTS = (
+        "direction: agy does not serve model 'Gemini 4 Neon (High)' (see agy models; CROSS_REVIEW_MODEL names another)",
+        "direction: agy quota exhausted (429); claude CLI reviewed direction round 1",
+        "correctness: adversarial-reviewer agent used; cross-review.sh not run (brief: no live model calls to other models)",
+        "correctness: review material is 170000 bytes, over the 160000-byte ceiling for one review",
+        "correctness: agy returned no output (exit 1 after 4s, before its 300s print timeout)",
+        "correctness: agy models did not answer in 90s, so Gemini Neon (High) could not be looked up",
+        "",
+    )
+
+    def test_each_reason_is_read_as_the_fault_it_is(self):
+        for kind, reasons in ((crr.MODEL, self.MODEL_FAULTS), (crr.SETUP, self.SETUP_FAULTS)):
+            for reason in reasons:
+                with self.subTest(reason=reason):
+                    f = self.record(self.repo / ".harness", structured("self-review", reason))
+                    self.assertEqual(crr.classify(f), kind)
+
+    def test_an_unfinished_record_is_left_out(self):
+        # What crickets' loop_record.py writes at init: counted as a fallback until 2026-12-22.
+        f = self.record(self.repo / ".harness", structured("none", "no cross-review outcome recorded yet"))
+        self.assertIsNone(crr.classify(f))
+        self.assertEqual(crr.count([f]), (0, 0, 0))
+
+    def test_unfinished_records_do_not_crowd_the_window(self):
+        self.many(0, 3, ago_days=2)
+        for _ in range(12):
+            self.record(self.repo / ".harness", structured("none", "no cross-review outcome recorded yet"))
+        status, detail = self.measure()
+        self.assertEqual(status, "OK")
+        self.assertIn("0 of the newest 3", detail)
+
+    def test_the_marker_of_an_old_record_is_read_to_the_end_of_its_own_line(self):
+        served = "CROSS-REVIEW-DEGRADED: agy CLI unavailable, using same-model reviewer"
+        f = self.record(self.repo / ".harness", json.dumps({"passes": [], "a": served, "b": "the test timed out"}))
+        self.assertEqual(crr.classify(f), crr.SETUP)
+
+    def test_the_row_gives_the_two_numbers_and_warns_on_their_sum(self):
+        for reason in self.MODEL_FAULTS[:2] + self.SETUP_FAULTS[:4]:
+            self.record(self.repo / ".harness", structured("self-review", reason))
+        self.many(0, 4)
+        status, detail = self.measure()
+        self.assertEqual(status, "WARN")
+        self.assertIn("6 of the newest 10", detail)
+        self.assertIn("4 for a setup fault", detail)
+        self.assertIn("2 for a model fault", detail)
 
 
 class TheDoctorRow(Scratch):

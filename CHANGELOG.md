@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The doctor's cross-review row counts fairly** (task 235). A step still being worked on no longer counts as a review that fell back. The row now says how many fallbacks came from the setup (model not served, quota spent, change too large) and how many from the reviewer itself (out of time, or an answer in the wrong form).
 - **The vault lock leaves no empty folder behind.** Each vault path that took a lock left one empty folder in `~/.cache/agentm/locks` for good, and every scratch vault a test makes is a new path; one machine had collected 188,000. Releasing the lock now removes the folder too, and a waiter that finds it gone makes it again. Folders left by earlier versions stay until you remove them.
 - **A good pull request no longer fails because GitHub was busy.** The `aggregate` check asked GitHub twelve questions every half minute, and a few open pull requests used up the repository's hourly limit. The first refusal failed the check. It now asks once a minute, waits out a refusal or an outage, and gives slow macOS jobs 90 minutes. When it does fail, the `FAIL:` line in its log says why. The loop is now `scripts/ci_aggregate.py`, with tests.
 
