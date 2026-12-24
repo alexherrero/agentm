@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.34.0] - 2026-12-24
+
+The page that says whether AgentM works has a new look, four charts, and a numbers-only copy that another program can draw.
+
+**After updating, the first build of the page can take half a minute or more.** It counts two weeks of session transcripts once. Later builds are quicker, because each finished day's count is kept.
+
+**Updating from 10.30.0 or earlier: run `agentm-update --version 10.30.1` first, then `agentm-update`.** The older updater doesn't recognize the hooks since 10.31.0. It stops with an error and changes nothing. Running the install one-liner again works too. From 10.30.1 or later, `agentm-update` is all you need.
+
+**Updating from 10.30.x or earlier: close your Claude Code sessions first, or restart them right after.** A session left open keeps calling the old hook scripts, which 10.31.0 removed, so its hooks, the vault worktree guard included, can fail until it restarts.
+
 ### Added
 
 - **Four charts on the page that says whether AgentM works:** hook runs that failed and jobs that ran on each of the last 14 days, the cards in memory over 30 days, and what each night cost against that night's own limit. A day with no record is a gap, never a zero. The first run counts two weeks of session transcripts and can take half a minute or more; each finished day's count is then kept.
