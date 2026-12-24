@@ -13,6 +13,8 @@ Another machine can now send AgentM's mail, so a laptop that sleeps doesn't have
 
 **Updating from 10.30.0 or earlier: run `agentm-update --version 10.30.1` first, then `agentm-update`.** The older updater doesn't recognize the hooks since 10.31.0. It stops with an error and changes nothing. Running the install one-liner again works too. From 10.30.1 or later, `agentm-update` is all you need.
 
+**Updating from 10.30.x or earlier: close your Claude Code sessions first, or restart them right after.** A session left open keeps calling the old hook scripts, which 10.31.0 removed, so its hooks, the vault worktree guard included, can fail until it restarts.
+
 ### Added
 
 - **A mail drop.** Set `plugins.autonomy.mail_drop` to a host this machine can reach over SSH, and the finished weekly report and every urgent message are handed to it to send. A new job, `weekly-report`, builds the report once a day and writes it over the same week's note, so a week is one note. A message that can't be handed over is kept and tried again. The daemon hands over its own urgent alerts the same way. With no drop configured, nothing changes. [How to enable the weekly email](https://github.com/alexherrero/agentm/wiki/Enable-The-Weekly-Email) has the steps.
