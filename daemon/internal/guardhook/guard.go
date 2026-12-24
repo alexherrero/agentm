@@ -204,8 +204,8 @@ func (r *reader) guardCommand(ctx context.Context, command, cwd string) hookrt.R
 		(cwd != "" && under(cwd, v.root) || v.namedIn(command, r.env) || v.owns(ctx, cwd, "")) {
 		return hookrt.Result{Code: 2, Stderr: fmt.Sprintf(
 			"Refused by vault-worktree-guard: this command holds the words git and worktree and points at the vault (%s), "+
-				"and the guard cannot read it to its end: it is over %d characters, or runs more than %d shells inside one "+
-				"another. So nobody can say it adds no git worktree there. %s Nothing was run. Split it into shorter commands "+
+				"and the guard cannot read it to its end: it is over %d characters, or runs more than %d shells, or a long "+
+				"`env -S`, inside one another. So nobody can say it adds no git worktree there. %s Nothing was run. Split it into shorter commands "+
 				"with fewer shells inside one another, and put long text in a file with the Write tool.\n",
 			v.root, maxCommand, maxDepth, why)}
 	}

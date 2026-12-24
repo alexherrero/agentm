@@ -50,7 +50,7 @@ The `WorktreeCreate` hook event would catch some of these, but it replaces workt
 
 ## A command it can't read to its end
 
-The guard reads a command of up to 100,000 characters, and up to three shells inside one another. Past either limit it can't say whether there is a `git worktree add` further on. So it refuses the command when all of this is true:
+The guard reads a command of up to 100,000 characters, and up to three shells inside one another. An `env -S` whose text is itself full of `-S` has a limit too. Past any of them it can't say whether there is a `git worktree add` further on. So it refuses the command when all of this is true:
 
 - The command holds both words, `git` and `worktree`.
 - It points at the vault: the session's folder is in the vault, or the command names the vault's path. A path counts written out, or from `~` or `$HOME`.

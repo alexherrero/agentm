@@ -261,10 +261,11 @@ var errQuoting = errors.New("quoting the hook cannot follow")
 // shellWords splits the text into words and runs of punctuation, as Python's
 // shlex does in POSIX mode with these punctuation characters: quotes are taken
 // off, and a newline is an operator.
-func shellWords(text string) ([]string, error) { return splitWords(text, punctuation) }
+func shellWords(text string) ([]string, error) { return splitWords(text, punctuation, false) }
 
-// splitWords is shellWords with other operators, or none.
-func splitWords(text, operators string) ([]string, error) {
+// splitWords is shellWords with other operators, or none, and for env its own
+// two escapes: `\_` is a blank outside quotes, and `\'` stays inside single ones.
+func splitWords(text, operators string, env bool) ([]string, error) {
 	const none, word, operator = ' ', 'a', 'c' // the other states are a quote and a backslash
 	var words []string
 	var token []byte
@@ -278,6 +279,16 @@ func splitWords(text, operators string) ([]string, error) {
 	}
 	for i := 0; i < len(text); i++ {
 		c := text[i]
+		if env && c == '\\' && i+1 < len(text) {
+			next := text[i+1]
+			if next == '_' && (state == none || state == word) {
+				i, c = i+1, ' '
+			} else if state == '\'' && (next == '\'' || next == '\\') {
+				i++
+				token = append(token, next)
+				continue
+			}
+		}
 		operates := strings.IndexByte(operators, c) >= 0
 		blank := c == ' ' || c == '\t' || c == '\r' || c == '\n' && !operates
 		if state == operator && !operates {
@@ -411,7 +422,8 @@ type reader struct {
 	// what the command runs is still found.
 	blind bool
 	// unread is true once some of a command was not read: it is over maxCommand,
-	// or its shells go deeper than maxDepth.
+	// or its shells go deeper than maxDepth, or its `env -S` texts, one inside
+	// another, come to more than maxCommand.
 	unread bool
 }
 
@@ -481,9 +493,9 @@ func setGitDir(env map[string]string, assigned string) {
 
 // stripPrefix takes off keywords, assignments and the words that run another
 // command, and gives GIT_DIR when it was assigned and what is left.
-func stripPrefix(words []string) (map[string]string, []string) {
+func (r *reader) stripPrefix(words []string) (map[string]string, []string) {
 	env := map[string]string{}
-	i := 0
+	i, split := 0, 0
 	for i < len(words) {
 		w := words[i]
 		if keywords[w] {
@@ -504,6 +516,12 @@ func stripPrefix(words []string) (map[string]string, []string) {
 		for i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "-" {
 			if base == "env" {
 				if text, used, ok := splitString(words[i:]); ok {
+					// `-S-S-S…` is one text in another thousands deep, and splitting
+					// each would take longer than a host waits.
+					if split += len(strings.Join(words[i:i+used], "")); split > maxCommand {
+						r.unread = true
+						return env, nil
+					}
 					// The text's words take the option's place, and env reads on from them.
 					if i += used; len(text) <= i {
 						i -= len(text)
@@ -556,7 +574,7 @@ func splitString(words []string) ([]string, int, bool) {
 		}
 		text = words[1]
 	}
-	split, err := splitWords(text, "")
+	split, err := splitWords(text, "", true)
 	return split, used, err == nil
 }
 
@@ -695,7 +713,7 @@ func (r *reader) read(command, cwd string, depth int, env map[string]string) []s
 			}
 			continue
 		}
-		here, words := stripPrefix(s.words)
+		here, words := r.stripPrefix(s.words)
 		if len(words) == 0 {
 			continue
 		}

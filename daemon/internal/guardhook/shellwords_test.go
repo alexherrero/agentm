@@ -70,6 +70,11 @@ func TestWhereGitRunsAndWhatItAdds(t *testing.T) {
 		"zsh -oerrexit -c 'git worktree add x'":                     {cwd: "/w", dest: "/w/x"},
 		"zsh -co errexit 'git worktree add x'":                      {cwd: "/w", dest: "/w/x"},
 		"env -S 'git -C /a worktree add x'":                         {cwd: "/a", dest: "/a/x"},
+		"env -S 'git\\_worktree\\_add x'":                           {cwd: "/w", dest: "/w/x"},
+		`env -S "bash -c 'echo \'x\'; git worktree add x'"`:         {cwd: "/w", dest: "/w/x"},
+		`env -S "bash -c 'cd /a\\\\b; git worktree add x'"`:         {cwd: "/ab", dest: "/ab/x"},
+		"bash +e -c 'git worktree add x'":                           {cwd: "/w", dest: "/w/x"},
+		"bash -c - 'git worktree add x'":                            {cwd: "/w", dest: "/w/x"},
 		"env -S'git -C /a worktree' add x":                          {cwd: "/a", dest: "/a/x"},
 		"env -iS '-u FOO GIT_DIR=/g git worktree' add x":            {cwd: "/w", dest: "/w/x", gitDir: "/g"},
 		"env --split-string='git worktree add \"/p q\"'":            {cwd: "/w", dest: "/p q"},
@@ -123,6 +128,8 @@ func TestWhatIsNotReadIsSaid(t *testing.T) {
 		nested("bash <<EOF\n"+add+"\nEOF", maxDepth):           true,
 		nested("eval "+add, maxDepth):                          true,
 		nested("bash script.sh; ls", maxDepth):                 false,
+		"env " + strings.Repeat("-S", 1_000) + " " + add:       true, // a thousand texts, one in another
+		"env -S -S -S 'ls'; ls":                                false,
 		"git worktree add 'x " + strings.Repeat("y", 10):       false, // quoting it cannot follow is not one of them
 	} {
 		r := &reader{blind: true}

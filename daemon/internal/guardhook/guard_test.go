@@ -453,6 +453,7 @@ func TestReadingTheLongestCommandIsQuick(t *testing.T) {
 		"documents_again":        forged(strings.Repeat("a;", 24_000), 1_000),
 		"documents_again_inside": forged(strings.ReplaceAll(forged(strings.Repeat("a;", 10_000), 400), "X", "Y"), 400),
 		"split_strings":          "env " + strings.Repeat("-S -i ", 10_000) + "ls;",
+		"split_in_split":         "env " + strings.Repeat("-S", 45_000) + " ls;",
 		"exports":                names + ";", "folders": "", "subshells": strings.Repeat("(", 50_000), "documents": strings.Repeat("<<a ", 10_000) + "\n",
 	} {
 		command := padding + strings.Repeat("cd a;", (maxCommand-len(padding)-100)/5) + "git worktree add x"
@@ -463,7 +464,7 @@ func TestReadingTheLongestCommandIsQuick(t *testing.T) {
 			t.Errorf("%s: took %v", name, took)
 		}
 		// Documents that never end hold all that follows, one inside another.
-		if deep := strings.HasPrefix(name, "documents"); name != "documents" && (r.unread != deep || !deep && len(found) != 1) {
+		if deep := strings.HasPrefix(name, "documents") || name == "split_in_split"; name != "documents" && (r.unread != deep || !deep && len(found) != 1) {
 			t.Errorf("%s: found %d worktrees, unread %v", name, len(found), r.unread)
 		}
 	}
