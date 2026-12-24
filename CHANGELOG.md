@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Another machine can now send AgentM's mail, so a laptop that sleeps doesn't have to.
+## [10.32.0] - 2026-12-23
+
+Another machine can now send AgentM's mail, so a laptop that sleeps doesn't have to. A daily row can say whether crickets worked yesterday.
+
+**Updating from 10.30.0 or earlier: run `agentm-update --version 10.30.1` first, then `agentm-update`.** The older updater doesn't recognize the hooks since 10.31.0. It stops with an error and changes nothing. Running the install one-liner again works too. From 10.30.1 or later, `agentm-update` is all you need.
 
 ### Added
 
