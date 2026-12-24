@@ -15,7 +15,7 @@ import (
 
 func read(t *testing.T, command string) []spawn {
 	t.Helper()
-	r := reader{env: hookrt.Env{Getenv: func(string) string { return "" }}}
+	r := &reader{env: hookrt.Env{Getenv: func(string) string { return "" }}}
 	return r.spawns(command, realPath("/w"))
 }
 
@@ -60,6 +60,26 @@ func TestWhereGitRunsAndWhatItAdds(t *testing.T) {
 		"cd - && git worktree add x":                                {},
 		"git worktree add `pwd`":                                    {cwd: "/w"},
 		"echo ok # git worktree add y\n/usr/bin/git worktree add x": {cwd: "/w", dest: "/w/x"},
+		"bash -c -- 'cd /a; git worktree add x'":                    {cwd: "/a", dest: "/a/x"},
+		"bash -co errexit 'cd /a; git worktree add x'":              {cwd: "/a", dest: "/a/x"},
+		"bash --login --norc --rcfile f -c 'git worktree add x'":    {cwd: "/w", dest: "/w/x"},
+		"env -iS'git -C /a worktree add x'":                         {cwd: "/a", dest: "/a/x"},
+		"env -S 'bash -c \"echo \\\"a b\\\"; git worktree add x\"'": {cwd: "/w", dest: "/w/x"},
+		"bash -euo pipefail -c 'git worktree add x'":                {cwd: "/w", dest: "/w/x"},
+		"bash -c -O extglob +o posix -x 'git worktree add x'":       {cwd: "/w", dest: "/w/x"},
+		"zsh -oerrexit -c 'git worktree add x'":                     {cwd: "/w", dest: "/w/x"},
+		"zsh -co errexit 'git worktree add x'":                      {cwd: "/w", dest: "/w/x"},
+		"env -S 'git -C /a worktree add x'":                         {cwd: "/a", dest: "/a/x"},
+		"env -S'git -C /a worktree' add x":                          {cwd: "/a", dest: "/a/x"},
+		"env -iS '-u FOO GIT_DIR=/g git worktree' add x":            {cwd: "/w", dest: "/w/x", gitDir: "/g"},
+		"env --split-string='git worktree add \"/p q\"'":            {cwd: "/w", dest: "/p q"},
+		"env --split-string 'bash -c \"git worktree add x\"'":       {cwd: "/w", dest: "/w/x"},
+		`echo foo\ #1 && git worktree add x`:                        {cwd: "/w", dest: "/w/x"},
+		"bash <<E'O'F\ncd /a\ngit worktree add x\nEOF":              {cwd: "/a", dest: "/a/x"},
+		"cat <<E'O'F\ngit worktree add y\nEOF\ngit worktree add x":  {cwd: "/w", dest: "/w/x"},
+		"cat <<-\"E O\"\\F\n\ty\n\tE OF\ngit worktree add x":        {cwd: "/w", dest: "/w/x"},
+		"cat <<''\ngit worktree add y\n\ngit worktree add x":        {cwd: "/w", dest: "/w/x"},
+		"echo $((1<<\"$n\"))\ngit worktree add x":                   {cwd: "/w", dest: "/w/x"}, // a shift, not a here-document
 	} {
 		for _, p := range []*string{&want.cwd, &want.dest, &want.gitDir} {
 			if *p != "" {
@@ -81,11 +101,33 @@ func TestWhatIsNotAWorktreeAdd(t *testing.T) {
 		"bash script.sh worktree add", // a script file is not read
 		"echo '&&' git worktree add x",
 		"cat <<EOF\ngit worktree add x\nEOF",
-		"git worktree add x " + strings.Repeat("y", maxCommand),
-		"bash -c 'bash -c \"bash -c \\\"bash -c \\\\\\\"git worktree add x\\\\\\\"\\\"\"'", // four deep
+		"env -u -S git worktree list",
+		"env -S 'ls && git worktree add x'", // `ls` is given the rest: no shell reads it
+		"bash -o c script.sh 'git worktree add x'",
+		"cat <<E'O'F\ngit worktree add x\nEOF",
 	} {
 		if got := read(t, command); len(got) != 0 {
 			t.Errorf("%.60q: %+v, want nothing", command, got)
+		}
+	}
+}
+
+// Past either limit nothing is found, and the reader says that it did not look.
+func TestWhatIsNotReadIsSaid(t *testing.T) {
+	add := "git worktree add x"
+	for command, want := range map[string]bool{
+		add + " " + strings.Repeat("y", maxCommand):            true,
+		add + " " + strings.Repeat("y", maxCommand-len(add)-1): false,
+		nested(add, maxDepth+1):                                true,
+		nested(add, maxDepth):                                  false,
+		nested("bash <<EOF\n"+add+"\nEOF", maxDepth):           true,
+		nested("eval "+add, maxDepth):                          true,
+		nested("bash script.sh; ls", maxDepth):                 false,
+		"git worktree add 'x " + strings.Repeat("y", 10):       false, // quoting it cannot follow is not one of them
+	} {
+		r := &reader{blind: true}
+		if found := r.spawns(command, ""); r.unread != want || want && len(found) != 0 {
+			t.Errorf("%.60q: unread %v, found %d", command, r.unread, len(found))
 		}
 	}
 }
@@ -103,7 +145,7 @@ func TestCommentsAndHereDocumentsAreStripped(t *testing.T) {
 func TestAVariableAndAHomeAreExpanded(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("GUARD_TEST_DIR", filepath.ToSlash(home))
-	r := reader{env: hookrt.Env{Getenv: func(k string) string { return map[string]string{"HOME": home, "USERPROFILE": home}[k] }}}
+	r := &reader{env: hookrt.Env{Getenv: func(k string) string { return map[string]string{"HOME": home, "USERPROFILE": home}[k] }}}
 	want := realPath(filepath.Join(home, "w"))
 	for _, raw := range []string{"~/w", "$GUARD_TEST_DIR/w", "${GUARD_TEST_DIR}/w"} {
 		if got := r.resolve("", raw); got != want {

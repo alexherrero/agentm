@@ -17,15 +17,15 @@ import (
 // Reading a command line the way bash would, far enough to find each `git
 // worktree add` in it and where it runs: through `cd` and `pushd` (undone at
 // the end of a subshell or `$(…)`), `-C`, `--git-dir`, `GIT_DIR=` and `export`,
-// line continuations, `bash -c` and `-lc`, `eval`, and a here-document fed to a
-// shell. A path built from a variable the hook cannot see, quoting it cannot
+// line continuations, `bash -c` and `-lc`, `env -S`, `eval`, and a here-document
+// fed to a shell. A path built from a variable the hook cannot see, quoting it cannot
 // follow, or a script file that runs git itself gets past it.
 
-// maxCommand: past this many characters the command is not read, and the call
-// is allowed.
+// maxCommand: past this many characters the command is not read (reader.unread).
 const maxCommand = 100_000
 
-// maxDepth is how many shells or evals inside one another are read.
+// maxDepth is how many shells or evals inside one another are read, and what is
+// deeper is not (reader.unread).
 const maxDepth = 3
 
 const (
@@ -53,7 +53,7 @@ var (
 	// Words that run the command after them, each with its options that take a
 	// value: `env GIT_DIR=x git …`, `command git …`.
 	prefixCommands = map[string]map[string]bool{
-		"env":     set("-u", "-C", "-S"),
+		"env":     set("-u", "-C"),
 		"command": nil,
 		"exec":    nil,
 		"nohup":   nil,
@@ -66,10 +66,13 @@ var (
 	// Shell words that come before a command without being one.
 	keywords = set("{", "}", "!", "if", "then", "elif", "else", "while", "until", "do", "time")
 	shells   = set("bash", "sh", "zsh", "dash", "ksh")
-	cdOpts   = set("-L", "-P", "-e", "-@", "--")
+	// The shells where `-oerrexit` is one option, and not `-o` and a word after it.
+	gluedNames = set("zsh", "ksh")
+	cdOpts     = set("-L", "-P", "-e", "-@", "--")
 
 	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-	heredoc    = regexp.MustCompile(`^<<(-)?[ \t]*(?:'([A-Za-z0-9_.-]+)'|"([A-Za-z0-9_.-]+)"|([A-Za-z0-9_.-]+))`)
+	heredoc    = regexp.MustCompile(`^<<(-)?[ \t]*`)
+	bareWord   = regexp.MustCompile(`^[A-Za-z0-9_.-]+`)
 	docMarkRE  = regexp.MustCompile(`^` + docMark + `(\d+)$`)
 	ansiEscape = regexp.MustCompile("[\\\\\"$`]")
 	variable   = regexp.MustCompile(`\$(?:[A-Za-z0-9_]+|\{[^}]*\})`)
@@ -87,7 +90,8 @@ type spawn struct {
 //
 //   - A backslash before a newline, outside single quotes, goes with the newline.
 //   - `$'…'` becomes an ordinary double-quoted word.
-//   - A `#` starts a comment only at the start of a word and outside quotes.
+//   - A `#` starts a comment only at the start of a word and outside quotes, and
+//     an escaped blank before it is part of the word.
 //   - A quoted word made only of shell punctuation, such as `'&&'`, gets a marker
 //     inside its quotes, or it would read as the operator.
 //   - A here-document's body leaves the text, with a marker in place of its
@@ -126,7 +130,7 @@ func shellText(command string) (string, []string) {
 				continue
 			}
 			out = append(out, command[i:i+2]...)
-			prev, i = command[i+1], i+2
+			prev, i = '\\', i+2 // whatever is escaped, a word goes on after it
 		case quote == '"':
 			out = append(out, ch)
 			if ch == '"' {
@@ -183,11 +187,12 @@ func shellText(command string) (string, []string) {
 			prev = '\n'
 		default:
 			if strings.HasPrefix(command[i:], "<<") && !strings.HasPrefix(command[i:], "<<<") {
-				if m := heredoc.FindStringSubmatch(command[i:]); m != nil {
-					pending = append(pending, doc{word: m[2] + m[3] + m[4], dash: m[1] != "", index: len(bodies)})
+				m := heredoc.FindStringSubmatch(command[i:])
+				if word, size := endWord(command[i+len(m[0]):]); size > 0 {
+					pending = append(pending, doc{word: word, dash: m[1] != "", index: len(bodies)})
 					out = append(out, "<< "+docMark+strconv.Itoa(len(bodies))...)
 					bodies = append(bodies, "")
-					i += len(m[0])
+					i += len(m[0]) + size
 					prev = command[i-1]
 					continue
 				}
@@ -199,6 +204,54 @@ func shellText(command string) (string, []string) {
 	return string(out), bodies
 }
 
+// endWord is the word that ends a here-document, its quotes taken off as bash
+// does (`E'O'F` is EOF), and how much of the text it takes. 0 is no here-document.
+// With nothing quoted only a plain name counts, and a word with a `$` that bash
+// might expand elsewhere is none: `$((1<<"$n"))` shifts a number, and reading on
+// to a line that says `$n` would skip the commands between.
+func endWord(text string) (string, int) {
+	var word []byte
+	quoted := false
+	var quote byte
+	i := 0
+scan:
+	for ; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c == '\\' && quote != '\'' && i+1 < len(text) && (quote == 0 || strings.IndexByte("\\\"$`\n", text[i+1]) >= 0):
+			i++
+			if text[i] != '\n' { // a line continuation goes
+				word, quoted = append(word, text[i]), true
+			}
+		case quote != 0 && c == '\n':
+			return "", 0
+		case (c == '$' || c == '`') && quote != '\'':
+			if quoted {
+				return "", 0
+			}
+			break scan
+		case c == quote:
+			quote = 0
+		case quote != 0:
+			word = append(word, c)
+		case c == '\'' || c == '"':
+			quote, quoted = c, true
+		case strings.IndexByte(" \t\r"+punctuation, c) >= 0:
+			break scan
+		default:
+			word = append(word, c)
+		}
+	}
+	switch {
+	case quote != 0:
+		return "", 0
+	case !quoted:
+		name := bareWord.FindString(text)
+		return name, len(name)
+	}
+	return string(word), i
+}
+
 func isPunctuation(word string) bool {
 	return word != "" && strings.Trim(word, punctuation) == ""
 }
@@ -208,7 +261,10 @@ var errQuoting = errors.New("quoting the hook cannot follow")
 // shellWords splits the text into words and runs of punctuation, as Python's
 // shlex does in POSIX mode with these punctuation characters: quotes are taken
 // off, and a newline is an operator.
-func shellWords(text string) ([]string, error) {
+func shellWords(text string) ([]string, error) { return splitWords(text, punctuation) }
+
+// splitWords is shellWords with other operators, or none.
+func splitWords(text, operators string) ([]string, error) {
 	const none, word, operator = ' ', 'a', 'c' // the other states are a quote and a backslash
 	var words []string
 	var token []byte
@@ -222,8 +278,8 @@ func shellWords(text string) ([]string, error) {
 	}
 	for i := 0; i < len(text); i++ {
 		c := text[i]
-		blank := c == ' ' || c == '\t' || c == '\r'
-		operates := strings.IndexByte(punctuation, c) >= 0
+		operates := strings.IndexByte(operators, c) >= 0
+		blank := c == ' ' || c == '\t' || c == '\r' || c == '\n' && !operates
 		if state == operator && !operates {
 			emit()
 			if blank {
@@ -354,11 +410,14 @@ type reader struct {
 	// blind reads the words and leaves the disk alone: every path is "", and
 	// what the command runs is still found.
 	blind bool
+	// unread is true once some of a command was not read: it is over maxCommand,
+	// or its shells go deeper than maxDepth.
+	unread bool
 }
 
 // resolve is a path as the command wrote it, from base, with links followed; ""
 // when it holds something the hook cannot see.
-func (r reader) resolve(base, raw string) string {
+func (r *reader) resolve(base, raw string) string {
 	if raw == "" || r.blind {
 		return ""
 	}
@@ -372,7 +431,7 @@ func (r reader) resolve(base, raw string) string {
 	return realPath(joined(base, p))
 }
 
-func (r reader) expandUser(p string) string {
+func (r *reader) expandUser(p string) string {
 	if !strings.HasPrefix(p, "~") {
 		return p
 	}
@@ -443,6 +502,18 @@ func stripPrefix(words []string) (map[string]string, []string) {
 		}
 		i++
 		for i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "-" {
+			if base == "env" {
+				if text, used, ok := splitString(words[i:]); ok {
+					// The text's words take the option's place, and env reads on from them.
+					if i += used; len(text) <= i {
+						i -= len(text)
+						copy(words[i:], text)
+					} else {
+						words, i = append(text, words[i:]...), 0
+					}
+					continue
+				}
+			}
 			if takesValue[words[i]] {
 				i++
 			}
@@ -455,7 +526,41 @@ func stripPrefix(words []string) (map[string]string, []string) {
 	return env, words[min(i, len(words)):]
 }
 
-func (r reader) cd(cwd string, args []string) string {
+// splitString is the words env takes from its option `-S text`, however that is
+// written (`-Stext`, `-iS text`, `--split-string=text`), and how many words the
+// option is. No shell reads the text: `&&` in it is a word like any other.
+func splitString(words []string) ([]string, int, bool) {
+	option, text, used := words[0], "", 1
+	long, isLong := strings.CutPrefix(option, "--")
+	switch {
+	case isLong:
+		name, value, given := strings.Cut(long, "=")
+		if name != "split-string" {
+			return nil, 0, false
+		}
+		if text = value; !given {
+			used = 2
+		}
+	default:
+		at := strings.IndexByte(option, 'S')
+		if at < 0 || strings.ContainsAny(option[:at], "uC") { // those two take the rest as their value
+			return nil, 0, false
+		}
+		if text = option[at+1:]; text == "" {
+			used = 2
+		}
+	}
+	if used == 2 {
+		if len(words) < 2 {
+			return nil, 0, false
+		}
+		text = words[1]
+	}
+	split, err := splitWords(text, "")
+	return split, used, err == nil
+}
+
+func (r *reader) cd(cwd string, args []string) string {
 	for _, a := range args {
 		switch {
 		case cdOpts[a]:
@@ -468,27 +573,47 @@ func (r reader) cd(cwd string, args []string) string {
 	return r.resolve("", "~")
 }
 
-// dashC is the script a shell is told to run with `-c` (or `-lc`, `-ec` …).
+// dashC is the script a shell is told to run with `-c`: the first word after its
+// options, whichever of them holds the c (`-lc`, `-co errexit`, `-c --`).
 func dashC(words []string) (string, bool) {
-	for i := 1; i < len(words); i++ {
+	glued := gluedNames[baseName(words[0])]
+	given := false
+	i := 1
+options:
+	for ; i < len(words); i++ {
 		w := words[i]
 		switch {
-		case w == "--" || !strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "+"):
-			return "", false // a script file, which the hook does not read
-		case w == "-o" || w == "+o" || w == "-O" || w == "+O":
+		case w == "--" || w == "-":
 			i++
-		case !strings.HasPrefix(w, "--") && strings.Contains(w[1:], "c"):
-			if i+1 < len(words) {
-				return words[i+1], true
+			break options
+		case strings.HasPrefix(w, "--"):
+			if w == "--rcfile" || w == "--init-file" {
+				i++
 			}
-			return "", false
+			continue
+		case !strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "+"):
+			break options
+		}
+		for at, letter := range w[1:] {
+			if letter == 'c' {
+				given = true
+			}
+			if letter == 'o' || letter == 'O' { // the option's name is a word of its own
+				if glued && at+2 < len(w) {
+					break
+				}
+				i++
+			}
 		}
 	}
-	return "", false
+	if !given || i >= len(words) {
+		return "", false // a script file, which the hook does not read
+	}
+	return words[i], true
 }
 
 // gitSpawn reads one git command, and answers when it is a `worktree add`.
-func (r reader) gitSpawn(words []string, cwd string, env map[string]string) (spawn, bool) {
+func (r *reader) gitSpawn(words []string, cwd string, env map[string]string) (spawn, bool) {
 	gitDir := env["GIT_DIR"]
 	i := 1
 	for i < len(words) && strings.HasPrefix(words[i], "-") {
@@ -539,10 +664,11 @@ func (r reader) gitSpawn(words []string, cwd string, env map[string]string) (spa
 }
 
 // spawns is every `worktree add` the command line would run, with where it runs.
-func (r reader) spawns(command, cwd string) []spawn { return r.read(command, cwd, 0, nil) }
+func (r *reader) spawns(command, cwd string) []spawn { return r.read(command, cwd, 0, nil) }
 
-func (r reader) read(command, cwd string, depth int, env map[string]string) []spawn {
-	if utf8.RuneCountInString(command) > maxCommand {
+func (r *reader) read(command, cwd string, depth int, env map[string]string) []spawn {
+	if depth > maxDepth || utf8.RuneCountInString(command) > maxCommand {
+		r.unread = true
 		return nil
 	}
 	text, bodies := shellText(command)
@@ -599,10 +725,10 @@ func (r reader) read(command, cwd string, depth int, env map[string]string) []sp
 			if f, ok := r.gitSpawn(words, cwd, here); ok {
 				found = append(found, f)
 			}
-		case depth < maxDepth && head == "eval":
+		case head == "eval":
 			script := strings.ReplaceAll(strings.Join(words[1:], " "), quotedMark, "")
 			found = append(found, r.read(script, cwd, depth+1, here)...)
-		case depth < maxDepth && shells[head]:
+		case shells[head]:
 			if script, ok := dashC(words); ok {
 				found = append(found, r.read(script, cwd, depth+1, here)...)
 				continue
