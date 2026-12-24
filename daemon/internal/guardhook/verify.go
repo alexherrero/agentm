@@ -16,7 +16,9 @@ import (
 
 // VerifyHook is `agentmd hook verify-dispatch`: it runs the saved file's own
 // project's check, `.harness/verify.sh` (`verify.ps1` first on Windows), with
-// the file's path as its one argument. The check's exit code is the hook's.
+// the file's path as its one argument. The check's exit code is the hook's. It
+// runs only for a project on this machine's list (SaveChecks); in any other the
+// session is told once that it did not.
 //
 // The project is found from the file, never from the session's folder, which is
 // often another project's. One with no check is the normal case: the hook runs
@@ -41,18 +43,26 @@ func verify(c *hookrt.Context) hookrt.Result {
 	if err != nil {
 		return hookrt.Result{}
 	}
-	home := c.Env.Home()
 	for _, d := range above(dir) {
-		// A stray ~/.harness/verify.sh must not take every file on the machine,
-		// and neither must one at `/`. A Windows drive can be a project itself.
-		if home != "" && sameDir(d, home) || runtime.GOOS != "windows" && d == "/" {
+		if noProject(c.Env, d) {
 			break
 		}
 		if argv := check(d); argv != nil {
+			d = realPath(d)
+			if ok, err := SaveChecksIn(c.Env).allows(d); !ok {
+				return didNotRun(c, d, argv[len(argv)-1], err)
+			}
 			return runCheck(append(argv, path))
 		}
 	}
 	return hookrt.Result{}
+}
+
+// noProject: a stray ~/.harness/verify.sh must not take every file on the
+// machine, and neither must one at `/`. A Windows drive can be a project itself.
+func noProject(env hookrt.Env, dir string) bool {
+	home := env.Home()
+	return home != "" && sameDir(dir, home) || runtime.GOOS != "windows" && dir == "/"
 }
 
 // check is how to run the folder's check, nil when it has none.

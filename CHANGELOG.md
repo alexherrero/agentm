@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+A project's save-time check now runs only where you allowed it, and the vault worktree guard reads the ways of writing a command that it used to miss.
+
+**After updating, allow each project that has a `.harness/verify.sh`.** Until you do, its check does not run. Your vault has one, which AgentM installed. On each machine, run `agentmd save-check allow <folder>` for the vault and for every project whose check you want. If you forget one, the first save there tells the session, with the command to run.
+
+### Added
+
+- **`agentmd save-check allow <folder>`, `remove <folder>` and `list`** keep this machine's list of projects whose check may run. The list is `save-checks.json` in `~/.local/state/agentm`.
+
+### Security
+
+- **A repository you clone can't run its own script when a file in it is saved.** `verify-dispatch` ran the nearest `.harness/verify.sh` above a saved file, whoever wrote it. It now runs only a listed project's, on Claude Code and on Antigravity. Worktrees of a listed project count as that project. Anywhere else nothing runs, and the session is told once.
+- **The settings file can't be read by another user while it is being written.** `scripts/agentm_config.py` wrote a temporary file under a fixed name and made it private afterwards. The file can hold a mail password. It is now private from the first byte, under a name nobody can guess. `agentmd config` already did this.
+
+### Fixed
+
+- **The worktree guard reads more ways of writing a command** (task 245). A `git worktree add` aimed at the vault got through behind `bash -c -- '…'`, `bash -co errexit '…'` or `env -S '…'`, after `echo foo\ #1 &&`, and in or after a here-document whose end word is partly quoted.
+- **The worktree guard refuses a command it can't read to its end, if it may be about the vault.** That is one over 100,000 characters, or with more than three shells inside one another. It is refused only when it holds both `git` and `worktree`, and runs from the vault or names the vault's path. The message says how to split it.
+
 ## [10.34.0] - 2026-12-24
 
 The page that says whether AgentM works has a new look, four charts, and a numbers-only copy that another program can draw.

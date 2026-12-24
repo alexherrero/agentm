@@ -164,6 +164,8 @@ class Run:
         verify = self.home / ".claude" / "projects" / ".harness" / "verify.sh"
         verify.parent.mkdir(exist_ok=True)
         verify.write_text("#!/bin/sh\necho verified\n", encoding="utf-8")
+        # A project's check runs only once it is allowed on this machine.
+        self.sh([self.current / "bin" / "agentmd", "save-check", "allow", verify.parent.parent])
         return json.dumps({
             "hook_event_name": event, "session_id": "00000000-0000-0000-0000-000000000001", "cwd": str(self.project),
             "transcript_path": str(transcript), "source": "startup", "trigger": "manual",

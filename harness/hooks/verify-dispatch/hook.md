@@ -1,6 +1,6 @@
 ---
 name: verify-dispatch
-description: "PostToolUse hook, registered once machine-wide, that runs the edited file's OWN project verification script. Reads the Write|Edit payload from stdin, resolves the project by walking up from the edited file's path (never the cwd), and runs that project's .harness/verify.sh (on Windows, verify.ps1 first) with the path as $1. Silent no-op when the project has no verify script. Replaces the retired per-project --hooks registration."
+description: "PostToolUse hook, registered once machine-wide, that runs the edited file's OWN project verification script. Reads the Write|Edit payload from stdin, resolves the project by walking up from the edited file's path (never the cwd), and runs that project's .harness/verify.sh (on Windows, verify.ps1 first) with the path as $1, if the operator has put the project on this machine's list. In a project that is not on it nothing runs, and the session is told once. Silent no-op when the project has no verify script. Replaces the retired per-project --hooks registration."
 kind: hook
 supported_hosts: [claude-code, antigravity]
 version: 0.1.0
@@ -12,9 +12,27 @@ Per-project verification survived the retirement of the per-project install, but
 
 ## What it does
 
-On every `Write` and `Edit`, Claude Code hands the hook a JSON payload on stdin. The hook pulls the edited file's path out of it, walks up from that path until it finds a `.harness/verify.sh`, and runs it with the path as `$1`. If no ancestor has one, it exits 0 and prints nothing.
+On every `Write` and `Edit`, Claude Code hands the hook a JSON payload on stdin. The hook pulls the edited file's path out of it, walks up from that path until it finds a `.harness/verify.sh`, and runs it with the path as `$1` if you have allowed that project. If no ancestor has one, it exits 0 and prints nothing.
 
 `templates/verify.sh` in this repo is the reference to copy from. Nothing installs it for you — whether a project has verification, and what it checks, is the operator's call per project.
+
+## Which projects may run theirs
+
+A `verify.sh` is a program that whoever wrote the repository wrote, and it runs as you. If every one ran, a repository you cloned could run anything at the first saved file. So this machine keeps a list of the projects whose check may run, outside every repository: `save-checks.json` in agentm's state folder (`$AGENTM_STATE_DIR`, else `~/.local/state/agentm`).
+
+| To | Run |
+|---|---|
+| Allow a project | `agentmd save-check allow <folder>` |
+| Stop it | `agentmd save-check remove <folder>` |
+| See the list | `agentmd save-check list` |
+
+The folder is the one that holds `.harness`. Read the script before you allow it: you aren't asked again when it changes.
+
+**In a project that isn't on the list, nothing runs, and the session is told once.** The message names the project and gives the command that allows it. It asks the agent to leave the choice to you. The nearest check above the file is the only one considered, so a repository copied into a listed project is still not allowed.
+
+**A worktree counts as its project.** The hook believes the project's own git folder about that, never the worktree's `.git` file, which could say anything. So a downloaded folder can't pass itself off as a worktree of a listed project. Allowing a worktree puts its main project on the list.
+
+**A list that can't be read allows nothing.** The session is told why, and `allow` won't write over it.
 
 ## Why resolution starts at the file, not the cwd
 
@@ -26,7 +44,7 @@ The edited file's own path is the only anchor that is always right. The walk sto
 
 ## Three deliberate behaviours
 
-**Silence is the default.** A project with no verify script is the normal case, not a problem. This hook fires on every Write and Edit in every project on the machine; anything it prints on the ordinary path is noise multiplied by every edit you will ever make.
+**Silence is the default.** A project with no verify script is the normal case, not a problem, and one that isn't allowed is mentioned once a session. This hook fires on every Write and Edit in every project on the machine; anything it prints on the ordinary path is noise multiplied by every edit you will ever make.
 
 **A non-executable `verify.sh` still runs.** When the file is executable it is exec'd directly, so its own shebang chooses the interpreter and you may write verification in something other than bash. When it is present but not executable, it runs under `bash` anyway rather than being skipped. So does an executable one with no `#!` line, as in a shell. A verify script that exists and silently never runs because of a missing `+x` bit is the most confusing outcome available here, and the shipped reference is bash. One that cannot be started at all is named on stderr, with exit code 126.
 

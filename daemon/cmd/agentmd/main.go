@@ -80,6 +80,7 @@ const usage = `agentmd — the agentm memory daemon
   agentmd door       ask whether a write inside a project needs alignment
   agentmd hook       run one session hook on the payload on stdin (Claude Code, Antigravity)
   agentmd config     read or change one of this machine's settings
+  agentmd save-check  allow a project's own check to run when a file in it is saved, or list the allowed
   agentmd update     install, update or roll back AgentM's release: what agentm-update runs
 
 Run any subcommand with -h for its flags.
@@ -150,6 +151,8 @@ func main() {
 		runHookCommand()
 	case "config":
 		err = cmdConfig(os.Args[2:], os.Stdout)
+	case "save-check":
+		err = cmdSaveCheck(os.Args[2:], os.Stdout)
 	case "update":
 		err = cmdUpdate(os.Args[2:], os.Stdout, os.Stderr)
 	case "version", "-v", "--version":

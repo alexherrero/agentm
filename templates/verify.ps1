@@ -1,6 +1,7 @@
 # verify.ps1 — per-project verification hook (PowerShell twin of verify.sh).
 # Called by the Claude Code PostToolUse hook after every Write|Edit with the
-# path of the file that was just written or edited as $args[0].
+# path of the file that was just written or edited as $args[0], once you have allowed
+# this project on your machine: `agentmd save-check allow <project folder>`.
 #
 # Customize the switch statement below to match your project's typecheck/lint.
 # Leave commands commented until you know you want them — a noisy hook is

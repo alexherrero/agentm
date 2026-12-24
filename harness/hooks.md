@@ -4,7 +4,7 @@ Claude Code hooks that strengthen the harness. They ship in `harness/hooks/<name
 
 ## PostToolUse — verification after every Write/Edit
 
-After every Write or Edit, runs `.harness/verify.sh <file>`. Lets the harness's verification gates fire incrementally, not just at review time.
+After every Write or Edit, runs `.harness/verify.sh <file>` in a project you have allowed with `agentmd save-check allow <folder>` ([contract](hooks/verify-dispatch/hook.md)). Lets the harness's verification gates fire incrementally, not just at review time.
 
 - Script: `.harness/verify.sh` (per-project — uncomment your stack's typecheck/lint)
 - Matcher: `Write|Edit`

@@ -710,14 +710,22 @@ class TestToolHooksChain(_AgyFixture):
                           encoding="utf-8")
         verify.chmod(0o755)
         cmd = self._command("verify-dispatch")
+        feedback = self._command("verify-dispatch", "PreInvocation")
         payload = self._payload()
         payload["toolCall"] = {"name": "write_file", "args": {"Path": str(target)}}
+        # Nobody has allowed this project: its check does not run, and the session is told.
+        self.assertEqual(self._answer(self._run(cmd, payload)), {})
+        self.assertFalse(log.exists(), "a check ran that was not allowed")
+        ans = self._answer(self._run(feedback, self._payload()))
+        self.assertIn("agentmd save-check allow", ans["injectSteps"][0]["ephemeralMessage"])
+
+        subprocess.run([go_hook.agentmd(), "save-check", "allow", str(self.ws)], env=self._env(), check=True,
+                       capture_output=True)
         r = self._run(cmd, payload)
         # agy rejects any field in a PostToolUse answer, so the failure is
         # delivered by the hook's own PreInvocation handler, once.
         self.assertEqual(self._answer(r), {})
         self.assertEqual(log.read_text(encoding="utf-8").strip(), str(target))
-        feedback = self._command("verify-dispatch", "PreInvocation")
         ans = self._answer(self._run(feedback, self._payload()))
         self.assertIn("lint failed on line 1", ans["injectSteps"][0]["ephemeralMessage"])
         self.assertEqual(self._answer(self._run(feedback, self._payload())), {})

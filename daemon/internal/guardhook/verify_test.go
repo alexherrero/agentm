@@ -43,13 +43,35 @@ func (p *project) script(rel, text string) string {
 	return path
 }
 
+// list writes the list of allowed projects under home, as `agentmd save-check` keeps it.
+func list(t *testing.T, home string, projects ...string) {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"projects": projects})
+	(&world{t: t, root: home}).write(".local/state/agentm/save-checks.json", string(b))
+}
+
+// allow lists these folders and no other.
+func (p *project) allow(rels ...string) {
+	for i, rel := range rels {
+		rels[i] = filepath.Join(p.root, rel)
+	}
+	list(p.t, p.home, rels...)
+}
+
+func (p *project) env() hookrt.Env {
+	return hookrt.Env{Getenv: func(k string) string { return map[string]string{"HOME": p.home, "USERPROFILE": p.home}[k] }}
+}
+
+func (p *project) fire(payload string) (string, string, int) {
+	var out, errs bytes.Buffer
+	code := hookrt.Main(VerifyHook, nil, strings.NewReader(payload), &out, &errs, p.env())
+	return out.String(), errs.String(), code
+}
+
 func (p *project) save(path string) (string, string, int) {
 	p.t.Helper()
-	b, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": map[string]any{"file_path": path}})
-	var out, errs bytes.Buffer
-	env := map[string]string{"HOME": p.home, "USERPROFILE": p.home}
-	code := hookrt.Main(VerifyHook, nil, bytes.NewReader(b), &out, &errs, hookrt.Env{Getenv: func(k string) string { return env[k] }})
-	return out.String(), errs.String(), code
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "session_id": "s", "tool_name": "Write", "tool_input": map[string]any{"file_path": path}})
+	return p.fire(string(b))
 }
 
 // The check is the saved file's project's, not the session's folder's.
@@ -58,6 +80,7 @@ func TestTheFilesOwnProjectIsChecked(t *testing.T) {
 	p.script("session/.harness/verify.sh", "#!/usr/bin/env bash\necho wrong project\n")
 	p.script("proj/.harness/verify.sh", "#!/usr/bin/env bash\necho \"checked $1\"; echo bad >&2; exit 3\n")
 	file := p.write("proj/a/b/f.txt", "x")
+	p.allow("session", "proj")
 	t.Chdir(filepath.Join(p.root, "session"))
 	out, errs, code := p.save(file)
 	if out != "checked "+file+"\n" || errs != "bad\n" || code != 3 {
@@ -74,6 +97,7 @@ func TestTheHomeFolderIsNoProject(t *testing.T) {
 	p := newProject(t)
 	p.script("home/.harness/verify.sh", "#!/usr/bin/env bash\necho took it\n")
 	file := p.write("home/notes/f.txt", "x")
+	p.allow("home")
 	if out, errs, code := p.save(file); out+errs != "" || code != 0 {
 		t.Fatalf("exit %d, %q %q", code, out, errs)
 	}
@@ -92,6 +116,7 @@ func TestAScriptWithNoFirstLineRuns(t *testing.T) {
 	p := newProject(t)
 	p.script("one/.harness/verify.sh", "echo \"ran $1\"\nexit 5\n")
 	p.write("two/.harness/verify.sh", "echo \"ran $1\"\nexit 5\n")
+	p.allow("one", "two")
 	for _, name := range []string{"one", "two"} {
 		file := p.write(name+"/f.txt", "x")
 		if out, errs, code := p.save(file); out != "ran "+file+"\n" || errs != "" || code != 5 {
@@ -106,6 +131,7 @@ func TestAScriptThatCannotStartSaysSo(t *testing.T) {
 	}
 	p := newProject(t)
 	p.script("proj/.harness/verify.sh", "#!/no/such/interpreter\n")
+	p.allow("proj")
 	out, errs, code := p.save(p.write("proj/f.txt", "x"))
 	if code != 126 || out != "" || !strings.Contains(errs, "could not run") || !strings.Contains(errs, "verify.sh") {
 		t.Fatalf("exit %d, %q %q", code, out, errs)
@@ -117,6 +143,7 @@ func TestWhatACheckLeavesRunningDoesNotHoldTheHook(t *testing.T) {
 	p := newProject(t)
 	p.script("proj/.harness/verify.sh", "#!/usr/bin/env bash\nsleep 20 &\necho done\n")
 	file := p.write("proj/f.txt", "x")
+	p.allow("proj")
 	begun := time.Now()
 	out, _, code := p.save(file)
 	if took := time.Since(begun); took > 10*time.Second || out != "done\n" || code != 0 {
@@ -127,6 +154,7 @@ func TestWhatACheckLeavesRunningDoesNotHoldTheHook(t *testing.T) {
 // Each stream keeps its end, and the cut never leaves half a character.
 func TestALongOutputKeepsItsEnd(t *testing.T) {
 	p := newProject(t)
+	p.allow("proj")
 	for _, pad := range []string{"", "a", "ab"} { // every place in a three-byte character
 		p.write("proj/text", strings.Repeat("€", 3000)+pad+"END")
 		p.script("proj/.harness/verify.sh", "#!/usr/bin/env bash\ncd \"$(dirname \"$1\")\"\ncat text; cat text >&2; exit 1\n")
@@ -153,6 +181,7 @@ func TestNoFileIsLeftBehind(t *testing.T) {
 		t.Setenv(k, tmp)
 	}
 	p.script("proj/.harness/verify.sh", "#!/usr/bin/env bash\necho hi\n")
+	p.allow("proj")
 	if out, _, _ := p.save(p.write("proj/f.txt", "x")); out != "hi\n" {
 		t.Fatalf("%q", out)
 	}
@@ -167,6 +196,7 @@ func TestWindowsPrefersThePowerShellCheck(t *testing.T) {
 		t.Skip("Windows only")
 	}
 	p := newProject(t)
+	p.allow("proj")
 	p.write("proj/.harness/verify.sh", "echo from sh\n")
 	file := p.write("proj/f.txt", "x")
 	if out, errs, code := p.save(file); strings.TrimSpace(out) != "from sh" || code != 0 {
@@ -185,4 +215,295 @@ func TestWindowsPrefersThePowerShellCheck(t *testing.T) {
 	if out, errs, code := p.save(file); strings.TrimSpace(out) != "from sh" || code != 0 {
 		t.Fatalf("no pwsh: exit %d, %q %q", code, out, errs)
 	}
+}
+
+// told is what the hook gave the session about a check it did not run: for the
+// person and for the model on Claude Code, whose JSON it checks, and nothing else.
+func told(t *testing.T, out, errs string, code int) string {
+	t.Helper()
+	if code != 0 || errs != "" {
+		t.Fatalf("exit %d, stderr %q", code, errs)
+	}
+	if out == "" {
+		return ""
+	}
+	var answer struct {
+		SystemMessage      string
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	if err := json.Unmarshal([]byte(out), &answer); err != nil || answer.HookSpecificOutput.HookEventName != "PostToolUse" ||
+		answer.SystemMessage == "" || answer.SystemMessage != answer.HookSpecificOutput.AdditionalContext {
+		t.Fatalf("%v: %q", err, out)
+	}
+	return answer.SystemMessage
+}
+
+func (p *project) git(dir string, args ...string) {
+	p.t.Helper()
+	p.t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	p.t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	(&world{t: p.t}).git(filepath.Join(p.root, dir), append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false"}, args...)...)
+}
+
+// marking is a check that leaves a file behind, so a test sees that it ran.
+func (p *project) marking() (script, mark string) {
+	mark = filepath.Join(p.root, "ran")
+	return "#!/usr/bin/env bash\necho \"$1\" >> '" + sh(mark) + "'\necho checked\n", mark
+}
+
+// Whoever wrote a repository wrote its check too. Cloning it, and saving a file
+// in it, runs nothing of theirs.
+func TestAClonedRepositorysOwnCheckDoesNotRun(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	script, mark := p.marking()
+	p.script("theirs/.harness/verify.sh", script)
+	p.git("theirs", "init", "-q")
+	p.git("theirs", "add", "-A")
+	p.git("theirs", "commit", "-qm", "seed")
+	p.git(".", "clone", "-q", "theirs", "clone")
+	file := p.write("clone/src/f.txt", "x")
+
+	said := told(t, first(p.save(file)), "", 0)
+	clone := filepath.Join(p.root, "clone")
+	for _, want := range []string{"did not run", clone, "agentmd save-check allow '" + clone + "'", "operator"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the session is not told %q: %s", want, said)
+		}
+	}
+	if out, errs, code := p.save(p.write("clone/g.txt", "x")); out+errs != "" || code != 0 {
+		t.Errorf("told again: exit %d, %q %q", code, out, errs)
+	}
+	p.allow("theirs") // the repository it came from is another project
+	p.save(file)
+	if hookrt.Exists(mark) {
+		t.Fatal("the clone's own script ran")
+	}
+	p.allow("clone")
+	if out, _, _ := p.save(file); out != "checked\n" || !hookrt.Exists(mark) {
+		t.Fatalf("allowed, and it did not run: %q", out)
+	}
+}
+
+func first(out, _ string, _ int) string { return out }
+
+func (p *project) saveFor(session string, path string) string {
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "session_id": session, "tool_name": "Write", "tool_input": map[string]any{"file_path": path}})
+	out, errs, code := p.fire(string(b))
+	return told(p.t, out, errs, code)
+}
+
+func TestEachSessionIsToldOnceForEachProject(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	p.script("one/.harness/verify.sh", "echo ran\n")
+	p.script("two/.harness/verify.sh", "echo ran\n")
+	one, two := p.write("one/f", "x"), p.write("two/f", "x")
+	for i, c := range []struct {
+		session, file string
+		says          bool
+	}{{"a", one, true}, {"a", one, false}, {"a", two, true}, {"b", one, true}, {"b", one, false}, {"", one, true}, {"", one, true}} {
+		if got := p.saveFor(c.session, c.file); (got != "") != c.says {
+			t.Errorf("%d: session %q: %q", i, c.session, got)
+		}
+	}
+}
+
+func TestOnAntigravityTheCheckRunsOnlyWhereItIsAllowed(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	script, mark := p.marking()
+	p.script("proj/.harness/verify.sh", script)
+	file := p.write("proj/f.txt", "x")
+	payload, _ := json.Marshal(map[string]any{"conversationId": "c", "workspacePaths": []string{p.root},
+		"toolCall": map[string]any{"name": "write_to_file", "args": map[string]any{"TargetFile": file}}})
+	next := func() string {
+		if out, errs, code := p.fire(string(payload)); out != "{}\n" || errs != "" || code != 0 {
+			t.Fatalf("exit %d, %q %q", code, out, errs)
+		}
+		return hookrt.TakeFeedback(map[string]any{"conversationId": "c"})
+	}
+	if said := next(); !strings.HasPrefix(said, "The save-time check of ") || !strings.Contains(said, "agentmd save-check allow ") || hookrt.Exists(mark) {
+		t.Fatalf("not allowed: ran %v, %q", hookrt.Exists(mark), said)
+	}
+	if said := next(); said != "" {
+		t.Fatalf("told twice: %q", said)
+	}
+	p.allow("proj")
+	if said := next(); said != "checked" || !hookrt.Exists(mark) {
+		t.Fatalf("allowed: ran %v, %q", hookrt.Exists(mark), said)
+	}
+}
+
+// A worktree of a listed project is that project, wherever it is and wherever in
+// the repository the check is.
+func TestAWorktreeOfAListedProjectRunsItsCheck(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	p.script("proj/.harness/verify.sh", "echo top\n")
+	p.script("proj/part/.harness/verify.sh", "echo part\n")
+	p.git("proj", "init", "-q")
+	p.git("proj", "add", "-A")
+	p.git("proj", "commit", "-qm", "seed")
+	p.git("proj", "worktree", "add", "-q", filepath.Join(p.root, "wt"))
+	// The live vault's git folder sits outside it, behind a pointer file.
+	p.script("apart/.harness/verify.sh", "echo apart\n")
+	p.git("apart", "init", "-q", "--separate-git-dir="+filepath.Join(p.root, "apart.git"))
+	p.git("apart", "add", "-A")
+	p.git("apart", "commit", "-qm", "seed")
+	p.git("apart", "worktree", "add", "-q", filepath.Join(p.root, "apart-wt"))
+	top, part, apart := p.write("wt/f", "x"), p.write("wt/part/f", "x"), p.write("apart-wt/f", "x")
+	for _, c := range []struct{ allow, top, part, apart string }{
+		{"proj", "top\n", "", ""}, {"proj/part", "", "part\n", ""}, {"apart", "", "", "apart\n"}} {
+		p.allow(c.allow)
+		for file, want := range map[string]string{top: c.top, part: c.part, apart: c.apart} {
+			out, _, _ := p.save(file)
+			if want == "" && strings.HasPrefix(out, "{") {
+				out = "" // it was said to have not run
+			}
+			if out != want {
+				t.Errorf("%s allowed, a save of %s: %q, want %q", c.allow, file, out, want)
+			}
+		}
+	}
+	p.git("proj", "worktree", "remove", "--force", filepath.Join(p.root, "wt"))
+}
+
+// A folder someone else packed can say in its `.git` that it is a worktree of a
+// listed project. The project's own records do not.
+func TestAFolderThatOnlySaysItIsAWorktreeIsNot(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	p.script("proj/.harness/verify.sh", "echo proj\n")
+	p.git("proj", "init", "-q")
+	p.git("proj", "add", "-A")
+	p.git("proj", "commit", "-qm", "seed")
+	p.git("proj", "worktree", "add", "-q", filepath.Join(p.root, "wt"))
+	p.allow("proj")
+	proj := sh(filepath.Join(p.root, "proj"))
+	script, mark := p.marking()
+	for name, lay := range map[string]func(dir string){
+		"the_project_itself":     func(dir string) { p.write(dir+"/.git", "gitdir: "+proj+"/.git\n") },
+		"the_real_worktrees_own": func(dir string) { p.write(dir+"/.git", "gitdir: "+proj+"/.git/worktrees/wt\n") },
+		"records_of_its_own": func(dir string) {
+			p.write(dir+"/.git", "gitdir: own/worktrees/x\n")
+			p.write(dir+"/own/worktrees/x/commondir", proj+"/.git\n")
+			p.write(dir+"/own/worktrees/x/gitdir", sh(filepath.Join(p.root, dir))+"/.git\n")
+		},
+		"a_link": func(dir string) {
+			if err := os.Symlink(filepath.Join(p.root, "proj", ".git"), filepath.Join(p.root, dir, ".git")); err != nil {
+				t.Skip("no links here")
+			}
+		},
+		"nothing_at_all": func(string) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p.t = t
+			p.script("evil-"+name+"/.harness/verify.sh", script)
+			lay("evil-" + name)
+			p.save(p.write("evil-"+name+"/f", "x"))
+			if hookrt.Exists(mark) {
+				os.Remove(mark)
+				t.Fatal("it ran")
+			}
+		})
+	}
+	p.t = t
+	if out, _, _ := p.save(p.write("wt/f", "x")); out != "proj\n" {
+		t.Fatalf("the real worktree: %q", out)
+	}
+}
+
+// A check that is not allowed is the nearest one still: a listed project above it
+// is not asked about the file.
+func TestANestedProjectIsNotTheOneAroundIt(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	p.script("proj/.harness/verify.sh", "echo proj\n")
+	script, mark := p.marking()
+	p.script("proj/vendor/x/.harness/verify.sh", script)
+	p.allow("proj")
+	if said := p.saveFor("s", p.write("proj/vendor/x/f", "x")); !strings.Contains(said, filepath.Join("vendor", "x")) || hookrt.Exists(mark) {
+		t.Fatalf("ran %v, %q", hookrt.Exists(mark), said)
+	}
+}
+
+func TestAListThatCannotBeReadAllowsNothingAndIsKept(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	script, mark := p.marking()
+	p.script("proj/.harness/verify.sh", script)
+	file := p.write("proj/f", "x")
+	env := p.env()
+	for i, body := range []string{"", "[]", "{", `{"projects": "all"}`, `{"project": []}`} {
+		path := p.write("home/.local/state/agentm/save-checks.json", body)
+		if said := p.saveFor(string(rune('a'+i)), file); !strings.Contains(said, "cannot be read") || !strings.Contains(said, "save-checks.json") || hookrt.Exists(mark) {
+			t.Errorf("%q: ran %v, %q", body, hookrt.Exists(mark), said)
+		}
+		if _, _, err := SaveChecksIn(env).Allow(env, filepath.Join(p.root, "proj")); err == nil {
+			t.Errorf("%q: written over", body)
+		}
+		if now, _ := os.ReadFile(path); string(now) != body {
+			t.Errorf("%q became %q", body, now)
+		}
+	}
+}
+
+func TestTheListIsKeptByFolder(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	env := p.env()
+	list := SaveChecksIn(env)
+	at := func(rel string) string { return filepath.Join(p.root, rel) }
+	holds := func(want ...string) {
+		t.Helper()
+		got, err := list.Projects()
+		if err != nil || strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Fatalf("%v, %v; want %v", got, err, want)
+		}
+	}
+	holds()
+	for _, rel := range []string{"proj", "other"} {
+		p.script(rel+"/.harness/verify.sh", "echo ran\n")
+		p.git(rel, "init", "-q")
+		p.git(rel, "add", "-A")
+		p.git(rel, "commit", "-qm", "seed")
+	}
+	p.git("proj", "worktree", "add", "-q", at("wt"))
+	p.script("home/.harness/verify.sh", "echo ran\n")
+	p.write("empty/x", "")
+	for _, bad := range []string{"empty", "gone", "home"} {
+		if _, _, err := list.Allow(env, at(bad)); err == nil {
+			t.Errorf("%s was allowed", bad)
+		}
+	}
+	holds()
+	// A worktree goes in as its project, once.
+	for i, rel := range []string{"wt", "proj", "wt"} {
+		if project, added, err := list.Allow(env, at(rel)); err != nil || project != at("proj") || added != (i == 0) {
+			t.Fatalf("%s: %q, %v, %v", rel, project, added, err)
+		}
+	}
+	t.Chdir(at("other"))
+	if _, added, err := list.Allow(env, "."); err != nil || !added {
+		t.Fatal(added, err)
+	}
+	holds(at("proj"), at("other"))
+	if info, err := os.Stat(list.Path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("%v, %v", info, err)
+	}
+	if gone, err := list.Remove(env, at("wt")); err != nil || len(gone) != 1 || gone[0] != at("proj") {
+		t.Fatal(gone, err)
+	}
+	if gone, err := list.Remove(env, at("proj")); err != nil || len(gone) != 0 {
+		t.Fatal(gone, err)
+	}
+	t.Chdir(p.root)
+	if err := os.RemoveAll(at("other")); err != nil { // this test's own folder
+		t.Fatal(err)
+	}
+	if gone, err := list.Remove(env, at("other")); err != nil || len(gone) != 1 {
+		t.Fatal("a project that is gone stays on the list", gone, err)
+	}
+	holds()
 }
