@@ -456,6 +456,82 @@ class TheNumbers(unittest.TestCase):
         self.assertEqual(n, {"crickets_unreadable_1d": 0, "crickets_used_1d": 0})
 
 
+class ManyDaysAtOnce(unittest.TestCase):
+    """One pass over the transcripts gives each day what `read_hooks` gives it."""
+
+    DAYS = [DAY - timedelta(days=i) for i in range(4)]
+
+    def both_ways(self, s, now=NOW) -> dict:
+        got = cr.hooks_by_day(s.transcripts, self.DAYS, now)
+        self.assertEqual(sorted(got), sorted(self.DAYS))
+        for d in self.DAYS:
+            alone = cr.read_hooks(s.transcripts, at(0, d), at(0, d + timedelta(days=1)), now)
+            self.assertEqual((got[d].counts(), got[d].unreadable), (alone.counts(), alone.unreadable), d)
+        return {d: (got[d].counts()["runs"], got[d].counts()["failed"]) for d in self.DAYS}
+
+    def test_each_day_gets_its_own_hooks(self):
+        d0, d1, d2, d3 = self.DAYS
+        with scratch() as s:
+            missing = dict(kind="hook_non_blocking_error", exitCode=127)
+            # A session that ran over midnight, copied when it was resumed, and one before the days asked for.
+            over = [hook(at(23.9, d1), event="SessionStart", **missing), turn_end(at(0.1, d0), [COST, REFLECT_GO], turn="t")]
+            s.session(*over, name="a")
+            s.session(*over, hook(at(9, d0), event="SessionStart"), name="b")
+            s.session(hook(at(5, d3), event="PreToolUse", **missing), hook(at(5, d3 - timedelta(days=1)), event="SessionStart"),
+                      name="c", mtime=at(6, d3))
+            self.assertEqual(self.both_ways(s), {d0: (3, 0), d1: (1, 1), d2: (0, 0), d3: (1, 1)})
+
+    def test_a_torn_line_counts_on_its_own_day_or_on_every_day_it_could_be_from(self):
+        d0, d1, d2, d3 = self.DAYS
+        timed = json.dumps(hook(at(9, d2))).encode()[:-9] + b"\n"
+        with scratch() as s:
+            s.session(raw=timed, name="a")
+            self.both_ways(s)
+            self.assertEqual({d for d, h in cr.hooks_by_day(s.transcripts, self.DAYS, NOW).items() if h.unreadable}, {d2})
+            # This one can't say when: written on d1, it is from d1 or before.
+            s.session(raw=b'{"attachment": {"type": "hook_succ\n', name="b", mtime=at(12, d1))
+            self.both_ways(s)
+            self.assertEqual({d for d, h in cr.hooks_by_day(s.transcripts, self.DAYS, NOW).items() if h.unreadable}, {d1, d2, d3})
+
+    def test_an_id_that_is_not_one_spoils_only_its_own_day(self):
+        d0, d1 = self.DAYS[:2]
+        for odd in ({"uuid": ["x"]}, {"attachment": {**hook(0)["attachment"], "toolUseID": {}}}):
+            with scratch() as s:
+                s.session({**hook(at(9, d1)), **odd}, hook(at(9, d0), event="SessionStart"))
+                self.both_ways(s)
+                got = cr.hooks_by_day(s.transcripts, self.DAYS, NOW)
+                self.assertEqual([got[d].unreadable for d in self.DAYS], [0, 1, 0, 0])
+                self.assertEqual(got[d0].counts()["runs"], 1)
+
+    def test_a_hook_that_failed_did_run(self):
+        """A turn's summary can leave out a hook that has a record of its own."""
+        with scratch() as s:
+            s.session(hook(at(9), kind="hook_non_blocking_error", exitCode=127, turn="t"), turn_end(at(9), ["callback"], turn="t"))
+            c = s.row()["hooks"]
+        self.assertEqual((c["runs"], c["failed"]), (1, 1))
+
+    def test_no_folder_is_no_answer_for_any_day(self):
+        with scratch() as s:
+            got = cr.hooks_by_day(s.transcripts / "gone", self.DAYS, NOW)
+        self.assertTrue(all(h.unreadable for h in got.values()))
+        self.assertEqual(cr.hooks_by_day(Path("/nowhere"), [], NOW), {})
+
+
+class FailuresUnderFixedNames(unittest.TestCase):
+    def test_only_names_from_the_lists_and_other(self):
+        bad = "hook_non_blocking_error"
+        with scratch() as s:
+            s.session(hook(at(1), kind=bad, event="Stop", exitCode=127), hook(at(2), kind=bad, event="PreToolUse", exitCode=1),
+                      hook(at(3), kind=bad, event="AnEventNobodyKnows", exitCode=77),
+                      hook(at(4), kind=bad, event=["odd"], exitCode="127"), hook(at(5), kind=bad, event="Stop", exitCode=True),
+                      hook(at(6), kind="hook_error_during_execution", event="SessionStart"),
+                      hook(at(7), kind="hook_cancelled", event="SessionEnd", timedOut=True))
+            c = s.row()["hooks"]
+        self.assertEqual(c["failed"], 7)
+        self.assertEqual(c["by_event"], {"stop": 2, "other": 2, "pre_tool_use": 1, "session_start": 1, "session_end": 1})
+        self.assertEqual(c["by_exit"], {"other": 3, "127": 1, "1": 1, "not_started": 1, "out_of_time": 1})
+
+
 class TheCommandLine(unittest.TestCase):
     def test_it_reads_the_configured_folders_and_prints_the_row(self):
         with scratch() as s:

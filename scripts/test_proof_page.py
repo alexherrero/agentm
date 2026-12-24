@@ -274,7 +274,7 @@ class JobsRun(Case):
         self.reads("jobs", pp.FAILED, "missed: canary on 2026-12-17", "off or asleep")
         page = self.m.page()
         self.assertEqual([g["job"] for g in page["missed"]], ["canary"])
-        self.assertIn('<td class="name">canary</td>', pp.render(page))
+        self.assertIn('<li><b>canary</b> <span class="due">due 17 Dec, 02:00, not run since</span>', pp.render(page))
         self.assertEqual(pp.numbers(page)["missed_at_canary"], int(local(0, 2)))
 
     def test_a_skipped_job_says_the_runner_was_up(self):
@@ -516,7 +516,7 @@ class TheCap(Case):
             ledger.ask("card-grades", 0.25, model="sonnet")
         page = self.m.page()
         self.assertIn("The spending cap stopped card-grades on the night of 2026-12-16.", pp.cap_words(page["spending"]))
-        self.assertIn("of $0.01 on 2026-12-16", pp.render(page))
+        self.assertIn("of $0.01 on 16 Dec", pp.render(page))
         self.assertEqual((pp.numbers(page)["checks_stopped"], pp.numbers(page)["checks_cap_usd"]), (1, 0.01))
 
     def test_each_stop_is_on_its_own_night(self):
@@ -612,17 +612,22 @@ class ThePage(Case):
         text = pp.render(page)
         self.assertNotRegex(text, r"(?:src|href)=|https?://|@import")
         for r in page["rows"]:
-            self.assertIn(f'data-until="{int(r["until"])}"', text)
-        self.assertIn("setInterval(age", text)
+            # Both places a link is drawn: its card, and its stop on the path.
+            self.assertIn(f'id="card-{r["key"]}" data-state="PROVEN" data-until="{int(r["until"])}"', text)
+            self.assertIn(f'data-stop data-state="PROVEN" data-until="{int(r["until"])}"', text)
+        self.assertIn("setInterval(tick", text)
 
     def test_the_worst_row_is_first_and_text_is_escaped(self):
         self.m.grades(stale=1)
         self.m.edit(f"{pp.card_grades.CHECK}/{NIGHT}.json", older=[
-            {"card": "<script>.md", "graded": True, "stale": True, "why": "<b>", "claim": "", "compared_with": []}])
+            {"card": "<script>.md", "graded": True, "stale": True, "why": "<mark>", "claim": "", "compared_with": []}])
         text = pp.render(self.m.page())
-        first = re.search(r'<td class="name">([^<]+)</td>', text).group(1)
+        first = re.search(r'<article class="card act"[^>]*><header><h3>([^<]+)</h3>', text).group(1)
         self.assertEqual(first, "Card quality")
-        self.assertNotIn("<b>", text)
+        self.assertLess(text.index('id="card-card_quality"'), text.index('id="drills"'))
+        self.assertIn("&lt;script&gt; is out of date: &lt;mark&gt;", text)
+        self.assertNotIn("<mark>", text)
+        self.assertEqual(text.count("<script>"), 1)  # the page's own
 
     def test_a_record_with_an_odd_value_in_it_does_not_stop_the_page(self):
         self.m.edit("missed-runs.json", gaps=[{"job": "canary", "due_at": local(0, 2), "noticed_at": local(0, 8),
@@ -646,6 +651,7 @@ class ThePage(Case):
         kept = json.loads((self.m.state / pp.PAGE / "latest.json").read_text(encoding="utf-8"))
         self.assertEqual([r["key"] for r in kept["rows"]], KEYS)
         self.assertTrue((self.m.state / pp.PAGE / "index.html").is_file())
+        self.assertTrue((self.m.state / pp.PAGE / "view.json").is_file())
         self.assertIn("Jobs run", out.getvalue())
 
 

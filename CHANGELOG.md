@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Four charts on the page that says whether AgentM works:** hook runs that failed and jobs that ran on each of the last 14 days, the cards in memory over 30 days, and what each night cost against that night's own limit. A day with no record is a gap, never a zero. The first run counts two weeks of session transcripts and can take half a minute or more; each finished day's count is then kept.
+- **`view.json`, the same page as numbers alone.** The `proof-page` job writes it beside the page for another program to draw. It holds states, times, counts and names from fixed lists, and nothing is written if anything else gets in. `scripts/health/proof_view.py` lists every field.
+
+### Changed
+
+- **The page has a new look** (task 212). It follows the path a memory takes, from capture to recall. What needs a look comes first, with its reason in full, then what works, then the charts. A card that goes out of date while the page is open moves over by itself. It reads well in light and dark, from a phone to a wide screen. What each link checks, and when its proof runs out, hasn't changed.
+
 ## [10.33.0] - 2026-12-23
 
 One page says whether AgentM works, link by link, and weekly drills check that the page would notice if it didn't.
