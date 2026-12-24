@@ -90,7 +90,9 @@ The page is rebuilt every hour. Once it has been built, open it:
 python3 ~/.local/share/agentm/current/scripts/health/proof_page.py open
 ```
 
-Each row reads PROVEN, FAILED or STALE, with the date of its evidence. STALE means there is nothing recent enough to say. A row whose job you haven't turned on reads STALE too.
+The page follows the path a memory takes, from capture to recall. Each link is a card that reads Proven, Failed, Out of date or Unchecked, with the date of its evidence and, when it isn't proven, the reason. Out of date means there is nothing recent enough to say; a link whose job you haven't turned on has no proof. The charts show the last two weeks to a month, and leave a gap for a day with no record.
+
+The same folder holds `view.json`, the page as numbers alone, for another program to draw. It holds no note's name, no path and no reason. `scripts/health/proof_view.py` lists every field.
 
 ## Troubleshooting
 

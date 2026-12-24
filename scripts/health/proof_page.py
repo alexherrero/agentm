@@ -40,14 +40,16 @@ stay on this machine, in the page itself.
     proof_page.py show [--json]   # print the rows now; writes nothing
     proof_page.py open            # open the page last built
 
-The page is `proof-page/index.html` in the runner's state folder, and the same
-rows are in `proof-page/latest.json` beside it.
+Four files make the page: this one works out the rows, `proof_history.py` the
+charts' numbers, `proof_look.py` draws `proof-page/index.html` in the runner's
+state folder, and `proof_view.py` writes `proof-page/view.json` beside it, the
+same page as numbers alone for another program to draw. `proof-page/latest.json`
+is everything the page was built from, and stays on this machine.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
-import html
 import json
 import pathlib
 import re
@@ -65,6 +67,9 @@ import canary  # noqa: E402  (also puts the memory skill's scripts on the path)
 import card_grades  # noqa: E402
 import dreaming_check  # noqa: E402
 import night_records as nr  # noqa: E402
+import proof_history  # noqa: E402
+import proof_look  # noqa: E402
+import proof_view  # noqa: E402
 import spend_ledger  # noqa: E402
 
 import claude_login  # noqa: E402
@@ -117,6 +122,10 @@ def _epoch(v) -> Optional[float]:
     return float(v) if ok else None
 
 
+def _whole(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
 def aged(p: dict, now: float) -> dict:
     """The rule every row passes through: past `until`, evidence is out of date.
     So is evidence dated in the future, left by a clock that was wrong: it would
@@ -130,6 +139,12 @@ def aged(p: dict, now: float) -> dict:
         return p
     return {**p, "state": STALE,
             "why": f"the evidence is out of date since {nr.local_time(p['until'])}. It read {p['state']}: {p['why']}"}
+
+
+def with_facts(p: dict, **facts) -> dict:
+    """A row with the numbers its card draws. They are counts, dates and names
+    from fixed lists, never words, because `view.json` carries them too."""
+    return {**p, "facts": facts}
 
 
 def worst(pieces: list, now: float) -> dict:
@@ -173,6 +188,7 @@ class Evidence:
         self.state = pathlib.Path(state) if state else spend_ledger.default_state_dir()
         self._memory_root, self._ask = memory_root, ask or metrics_push._agentmd_status
         self._health: Optional[dict] = None
+        self._crickets: Optional[dict] = None
 
     @property
     def memory_root(self) -> Optional[pathlib.Path]:
@@ -192,6 +208,13 @@ class Evidence:
             self._health = h if isinstance(h, dict) else {}
         return self._health
 
+    @property
+    def crickets(self) -> dict:
+        """The crickets row's own answer, read once: it reads a day of transcripts."""
+        if self._crickets is None:
+            self._crickets = crickets_row.row(now=self.now, state=self.state)
+        return self._crickets
+
     def part(self, name: str) -> dict:
         v = self.health.get(name)
         return v if isinstance(v, dict) else {}
@@ -200,7 +223,8 @@ class Evidence:
         return piece(FAILED, "the memory daemon does not answer", self.now, self.now + AWAKE_LIMIT)
 
     def canary_piece(self, stages: tuple) -> dict:
-        """What last night's canary proves about some of its stages."""
+        """What last night's canary proves about some of its stages. `stages` says
+        how far it got, and is left out when there is no such record."""
         night = nr.current(canary.CHECK, self.now, self.state)
         known = nr.nights(canary.CHECK, self.state)
         if night not in known:
@@ -218,13 +242,14 @@ class Evidence:
             detail = str(ran[failed[0]].get("detail") or "") if failed else ""
         except (KeyError, TypeError, AttributeError):
             return piece(FAILED, f"the canary's record for the night of {night} can't be read", at, until)
+        got = {"stages": {s: "not_reached" if s in missing else "failed" if s in failed else "passed" for s in stages}}
         if failed:
-            return piece(FAILED, f"the canary stopped at its {failed[0]} stage: {detail}", at, until)
+            return {**piece(FAILED, f"the canary stopped at its {failed[0]} stage: {detail}", at, until), **got}
         if missing:
-            return piece(STALE, f"the canary stopped before it reached {missing[0]}", at, until)
+            return {**piece(STALE, f"the canary stopped before it reached {missing[0]}", at, until), **got}
         slow = " (a real session would have missed it: the first ask ran out of time)" if (
             rec.get("ask_needed_longer") and "ask" in stages) else ""
-        return piece(PROVEN, f"the canary passed {', '.join(stages)}{slow}", at, until)
+        return {**piece(PROVEN, f"the canary passed {', '.join(stages)}{slow}", at, until), **got, "slow": bool(slow)}
 
 
 def _started(rec) -> Optional[float]:
@@ -234,8 +259,11 @@ def _started(rec) -> Optional[float]:
 # ── the rows ─────────────────────────────────────────────────────────────────
 
 def missed_runs(ev: Evidence) -> Optional[list]:
-    """The runs missed in the last seven days, newest first, each with whether
-    the job is still `open`: no real run of it since, or noticed within a day.
+    """The runs missed in the last seven days, and any older one of a job that
+    still hasn't run (`recent` is False), newest first. Each says whether the job
+    has `still` not run since, whether it has `run_since` (neither, for a job
+    switched off), and whether the row counts it as `open`: still not run, or
+    noticed within a day.
     None when the runner's record can't be read."""
     rec = nr.read(ev.state / "missed-runs.json")
     if rec is None or not isinstance(rec.get("gaps"), list) or not isinstance(rec.get("jobs"), dict):
@@ -248,9 +276,10 @@ def missed_runs(ev: Evidence) -> Optional[list]:
         ran = nr.last_started(nr.read(ev.state / f"{g['job']}.json") or {})
         noticed, why = _epoch(g.get("noticed_at")) or due, g.get("why")
         still = g["job"] in rec["jobs"] and (ran is None or ran <= due)
-        if still or ev.now - max(due, noticed) < MISSED_DAYS * DAY:
+        recent = ev.now - max(due, noticed) < MISSED_DAYS * DAY
+        if still or recent:
             out.append({"job": g["job"], "due_at": due, "why": GAP_WHY.get(why if isinstance(why, str) else "", "it did not run"),
-                        "open": still or ev.now - noticed < MISSED_SHOWN})
+                        "still": still, "run_since": ran is not None and ran > due, "recent": recent, "open": still or ev.now - noticed < MISSED_SHOWN})
     return sorted(out, key=lambda g: (-g["due_at"], g["job"]))
 
 
@@ -303,17 +332,33 @@ def jobs_row(ev: Evidence) -> dict:
     if not watched:
         return piece(STALE, "no job is switched on", at)
     still, broken = [g for g in gaps if g["open"]], broken_jobs(ev, watched, last)
+    recent = sum(g["recent"] for g in gaps)
+    facts = {"missed": recent, "older": len(gaps) - recent, "open": len(still), "broken": len(broken)}
     if still or broken:
-        return piece(FAILED, "; ".join(([f"missed: {_missed_words(still)}"] if still else []) + broken), at, until)
-    return piece(PROVEN, "every job due has run" + (
-        f". Missed in the last {MISSED_DAYS} days, and run since: {_missed_words(gaps)}" if gaps else
-        f", with none missed in the last {MISSED_DAYS} days"), at, until)
+        out = with_facts(piece(FAILED, "; ".join(([f"missed: {_missed_words(still)}"] if still else []) + broken), at, until), **facts)
+        # The page lists every missed run under the row, each with its own reason.
+        out["finding"] = "; ".join(broken)
+        return out
+    since = "run since" if all(g["run_since"] for g in gaps) else "run since or switched off"
+    return with_facts(piece(PROVEN, "every job due has run" + (
+        f". Missed in the last {MISSED_DAYS} days, and {since}: {_missed_words(gaps)}" if gaps else
+        f", with none missed in the last {MISSED_DAYS} days"), at, until), **facts)
+
+
+PASSED = {PROVEN: "passed", FAILED: "failed", STALE: "none"}
+
+
+def _canary_facts(said: dict, now: float) -> dict:
+    """What the canary's piece lets a card draw: nothing once it is out of date."""
+    current = aged(said, now)["state"] == said["state"]
+    return {"stages": said.get("stages") if current else None, "slow": current and said.get("slow", False)}
 
 
 def capture_row(ev: Evidence) -> dict:
     canary_said = ev.canary_piece(CAPTURE_STAGES)
+    stages = _canary_facts(canary_said, ev.now)["stages"]
     if not ev.health:
-        return worst([ev.no_daemon(), canary_said], ev.now)
+        return with_facts(worst([ev.no_daemon(), canary_said], ev.now), stages=stages, daemon_answers=False)
     probe, contract = ev.part("probe"), ev.part("contract")
     at = metrics_push._epoch(probe.get("at"))
     if not probe.get("recorded") or at is None:
@@ -331,7 +376,9 @@ def capture_row(ev: Evidence) -> dict:
     if refused:
         pieces.append(piece(FAILED, f"{refused} capture(s) refused since the daemon started",
                             ev.now, ev.now + AWAKE_LIMIT))
-    return worst(pieces, ev.now)
+    return with_facts(worst(pieces, ev.now), stages=stages, daemon_answers=True,
+                      self_test=PASSED[aged(probed, ev.now)["state"]],
+                      refused=refused if _whole(refused) else None)
 
 
 def check_shape(ev: Evidence, *, run: Callable = subprocess.run) -> dict:
@@ -362,10 +409,14 @@ def shape_row(ev: Evidence) -> dict:
     if at is None or at > ev.now + HOUR or not isinstance(rec.get("clean"), bool):
         return piece(FAILED, "the check's record can't be read", ev.now, ev.now + AWAKE_LIMIT)
     if not rec["clean"]:
-        return piece(FAILED, f"the frontmatter check says: {said}", at, at + DAILY_LIMIT)
+        found = re.search(r"(\d+) violation\(s\) across (\d+) notes", said)
+        return with_facts(piece(FAILED, f"the frontmatter check says: {said}", at, at + DAILY_LIMIT),
+                          **({"violations": int(found.group(1)), "notes": int(found.group(2))} if found else {}))
     if rec.get("empty"):
         return piece(STALE, "the check found no notes to read", at)
-    return piece(PROVEN, f"every note's properties can be read: {said}", at, at + DAILY_LIMIT)
+    found = re.search(r"(\d+) notes clean", said)
+    return with_facts(piece(PROVEN, f"every note's properties can be read: {said}", at, at + DAILY_LIMIT),
+                      **({"notes": int(found.group(1)), "violations": 0} if found else {}))
 
 
 def _night_piece(check: str, r: dict, why: str, ev: Evidence, at_of: Callable) -> dict:
@@ -383,6 +434,7 @@ def _night_piece(check: str, r: dict, why: str, ev: Evidence, at_of: Callable) -
 def quality_row(ev: Evidence) -> dict:
     r = card_grades.row(now=ev.now, state_dir=ev.state)
     s, why = r["score"], r["why"]
+    lapsed = ""
     if s and not (s["new"] or s["older"]):
         s = None  # a night that graded nothing has no score
     if s:
@@ -392,9 +444,13 @@ def quality_row(ev: Evidence) -> dict:
     if _login_lapsed(rec):
         # The ledger's own words for this are "no price for a call", which sends
         # nobody to the login.
-        why = f"{claude_login.ADVICE}. {why}"
-    out = _night_piece(card_grades.CHECK, r, why, ev, lambda rec: rec.get("at"))
-    out["score"] = s if r["state"] != STALE else None
+        lapsed = f"{claude_login.ADVICE}. "
+    out = _night_piece(card_grades.CHECK, r, lapsed + why, ev, lambda rec: rec.get("at"))
+    out["score"] = s = s if r["state"] != STALE else None
+    if s:
+        out["finding"] = lapsed + r["why"]
+        out = with_facts(out, new_good=s["new_good"], new=s["new"], older_true=s["older_ok"], older=s["older"],
+                         older_compared=s["older_compared"])
     return out
 
 
@@ -410,13 +466,19 @@ def dreaming_row(ev: Evidence) -> dict:
     r = dreaming_check.row(now=ev.now, state_dir=ev.state)
     out = _night_piece(dreaming_check.CHECK, r, r["why"], ev, asked)
     out["lost"] = r["lost"]
+    rec = nr.read(nr.path(dreaming_check.CHECK, r["night"], ev.state)) or {}
+    if r["lost"] is not None:  # the check finished, so its two askings can be compared
+        had, changed = len(rec["before"]["answered"]), rec.get("changed")
+        out = with_facts(out, had=had, kept=had - r["lost"], changed=changed if _whole(changed) else None)
     return out
 
 
 def search_row(ev: Evidence) -> dict:
-    pieces = [_gate_piece(ev), ev.canary_piece(SEARCH_STAGES)]
+    gate, canary_said = _gate_piece(ev), ev.canary_piece(SEARCH_STAGES)
+    pieces = [gate, canary_said]
+    facts = {**_canary_facts(canary_said, ev.now), "gate": PASSED[aged(gate, ev.now)["state"]]}
     if not ev.health:
-        return worst([ev.no_daemon()] + pieces, ev.now)
+        return with_facts(worst([ev.no_daemon()] + pieces, ev.now), **facts, daemon_answers=False)
     index = ev.part("index")
     at = metrics_push._epoch(index.get("last_at"))
     until = ev.now + AWAKE_LIMIT
@@ -426,7 +488,7 @@ def search_row(ev: Evidence) -> dict:
             at or ev.now, until))
     else:
         pieces.append(piece(PROVEN, "the index is up to date", at or ev.now, until))
-    return worst(pieces, ev.now)
+    return with_facts(worst(pieces, ev.now), **facts, daemon_answers=True, index_fresh=index.get("fresh") is True)
 
 
 def _gate_piece(ev: Evidence) -> dict:
@@ -455,19 +517,32 @@ def recall_piece(ev: Evidence) -> dict:
         until = ev.now + AWAKE_LIMIT
     else:
         until = _midnight(r["evidence"]) + recall_row.WINDOW_NIGHTS * DAY
-    return piece(r["state"], why, at, None if r["state"] == STALE else until)
+    out = piece(r["state"], why, at, None if r["state"] == STALE else until)
+    if t is None or not r["nights"]:
+        return out
+    return with_facts(out, nights=r["nights"], missed=t["missed"], given_unused=t["given_unused"], unknown=t["unknown"],
+                      accepted=r["accepted"] is not None)
 
 
 def crickets_piece(ev: Evidence) -> dict:
-    r = crickets_row.row(now=ev.now, state=ev.state)
+    r = ev.crickets
     until = _midnight(r["day"]) + DAY + DAILY_LIMIT
     if r["state"] == PROVEN:
         until = min(until, r["doctor"]["at"] + crickets_row.DOCTOR_MAX_AGE)
     why = r["why"]
     if r["used"] and r["hooks"] is not None:
         why = f"{crickets_row._plural(r['hooks']['runs'], 'hook run')}, {r['hooks']['failed']} failed, {r['hooks']['refused']} refused. " + why
-    return piece(r["state"], why, _midnight(r["evidence"]) if r["evidence"] else None,
-                 None if r["state"] == STALE else until)
+    out = piece(r["state"], why, _midnight(r["evidence"]) if r["evidence"] else None,
+                None if r["state"] == STALE else until)
+    if r["used"] and r["hooks"] is not None:
+        out["finding"] = r["why"]
+        if r["state"] == FAILED and r["hooks"]["failed"]:
+            # Which hooks failed is a list, and what the doctor found is a reason.
+            hooks, doctor, found = r["why"].partition("the machinery doctor found")
+            out["detail"], out["finding"] = hooks.rstrip("; "), doctor + found
+        out = with_facts(out, date=r["day"], **{k: r["hooks"][k] for k in ("runs", "failed", "refused", "by_event", "by_exit")},
+                         doctor={k.lower(): n for k, n in r["doctor"]["counts"].items()} if r["doctor_current"] else None)
+    return out
 
 
 # key (as sent), the link's name, what works out its row
@@ -488,7 +563,10 @@ def row(key: str, ev: Evidence) -> dict:
     must not leave yesterday's answer standing."""
     name, build = next((n, b) for k, n, b in ROWS if k == key)
     try:
-        r = aged(build(ev), ev.now)
+        said = build(ev)
+        r = aged(said, ev.now)
+        if r["state"] != said["state"]:  # its numbers went out of date with it
+            r = {k: v for k, v in r.items() if k not in ("facts", "finding", "detail")}
     except Exception as e:  # noqa: BLE001 — whatever it was, the link is not proven
         r = piece(FAILED, f"the row could not be worked out ({type(e).__name__})", None, ev.now + AWAKE_LIMIT)
     return {"key": key, "name": name, **r}
@@ -498,14 +576,15 @@ def row(key: str, ev: Evidence) -> dict:
 
 def drills(ev: Evidence) -> list:
     """The weekly drills' results, each a row. A drill whose fault went unseen is
-    FAILED; results past their limit are STALE."""
+    FAILED; results past their limit are STALE. `ran` is False when there is no
+    run on record, so nothing to be out of date."""
     import proof_drills
     p = ev.state / DRILLS / "latest.json"
     rec = nr.read(p) or {}
     at, kept = _epoch(rec.get("at")), rec.get("drills")
     if p.exists() and (at is None or not isinstance(kept, list)):
         bad = piece(FAILED, "the drills' record can't be read", None, ev.now + AWAKE_LIMIT)
-        return [{"key": d.key, "name": d.title, "row": d.row, **bad} for d in proof_drills.DRILLS]
+        return [{"key": d.key, "name": d.title, "row": d.row, "ran": True, **bad} for d in proof_drills.DRILLS]
     ran = {d["key"]: d for d in kept or [] if isinstance(d, dict) and isinstance(d.get("key"), str)}
     out = []
     for d in proof_drills.DRILLS:
@@ -514,7 +593,7 @@ def drills(ev: Evidence) -> list:
             p = piece(STALE, "it has not run yet" if not ran else "the last run has no result for it", at)
         else:
             p = aged(piece(PROVEN if got["caught"] else FAILED, str(got.get("why") or ""), at, at + DRILLS_LIMIT), ev.now)
-        out.append({"key": d.key, "name": d.title, "row": d.row, **p})
+        out.append({"key": d.key, "name": d.title, "row": d.row, "ran": bool(ran), **p})
     return out
 
 
@@ -529,22 +608,32 @@ def spending(ev: Evidence) -> dict:
             n = nights.get(night)
             if not n:
                 continue
-            out["nights"].append({"night": night, "spent": float(n["spent_usd"]), "cap": float(n["cap_usd"])})
-            out["stops"] += [{"night": night, "check": s["check"], "why": s["why"], "first": metrics_push._epoch(s["first"])}
-                             for s in n.get("stops", {}).values()]
-    except (spend_ledger.Stopped, KeyError, TypeError, ValueError, AttributeError, RecursionError):
-        out["problem"] = "the spend ledger can't be read, so no check may spend"
+            spent, cap = (spend_ledger._number(n[k]) for k in ("spent_usd", "cap_usd"))
+            stops = [{"night": night, "check": s["check"], "why": s["why"], "first": metrics_push._epoch(s["first"])}
+                     for s in n.get("stops", {}).values()]
+            if spent is None or cap is None or not all(isinstance(s[k], str) for s in stops for k in ("check", "why")):
+                raise ValueError(night)
+            out["nights"].append({"night": night, "spent": spent, "cap": cap})
+            out["stops"] += stops
+    except (spend_ledger.Stopped, KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return {"stops": [], "nights": [], "problem": "the spend ledger can't be read, so no check may spend"}
     return out
 
 
-def build(ev: Evidence) -> dict:
-    """The whole page as data."""
+def build(ev: Evidence, *, fill: bool = False) -> dict:
+    """The whole page as data. With `fill`, days of history not kept yet are read
+    and kept, which writes a file and can take a while the first time."""
     rows = [row(key, ev) for key, _, _ in ROWS]
-    try:
-        missed = missed_runs(ev)
-    except Exception:  # noqa: BLE001 — the jobs row has said so; the page is still built
-        missed = None
-    return {"at": ev.now, "rows": rows, "drills": drills(ev), "missed": missed, "spending": spending(ev)}
+
+    def tried(work: Callable):
+        try:
+            return work()
+        except Exception:  # noqa: BLE001 — a row above has said so; the page is still built
+            return None
+    history = proof_history.build(state=ev.state, memory_root=tried(lambda: ev.memory_root), now=ev.now,
+                                  yesterday=tried(lambda: ev.crickets["hooks"]), finders=FINDERS, fill=fill)
+    return {"at": ev.now, "rows": rows, "drills": drills(ev), "missed": tried(lambda: missed_runs(ev)),
+            "spending": spending(ev), "series": history}
 
 
 def cap_words(sp: dict) -> str:
@@ -602,77 +691,9 @@ def numbers(page: dict) -> dict:
     return out
 
 
-# ── the page as HTML ─────────────────────────────────────────────────────────
-
-# The live page's own look (Grafana, dark): its greys, its status colours.
-_CSS = """
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;background:#111217;color:#ccccdc;font:14px/1.45 Inter,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
-main{max-width:1440px;margin:0 auto;padding:16px}
-h1{font-size:20px;font-weight:500;margin:0 0 2px}
-.sub{color:#9899a6;margin:0 0 14px}
-section{background:#181b1f;border:1px solid #25272e;border-radius:3px;margin:0 0 8px;overflow-x:auto}
-h2{font-size:14px;font-weight:500;margin:0;padding:8px 10px}
-table{border-collapse:collapse;width:100%}
-th{color:#6e9fff;font-weight:500;text-align:left;font-size:12px;padding:6px 10px;border-bottom:1px solid #25272e}
-td{padding:7px 10px;border-bottom:1px solid #22252b;vertical-align:top}
-tr:last-child td{border-bottom:0}
-td.state{width:112px;color:#fff;font-weight:500}
-td.name{width:170px;white-space:nowrap}
-td.why{overflow-wrap:anywhere}
-td.when{width:150px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.PROVEN{background:#73bf69}.FAILED{background:#f2495c}.STALE{background:#8e8e8e}.UNCHECKED{background:#5794f2}
-.note{padding:10px;border-left:4px solid #ff9830}
-.key{color:#9899a6;font-size:12px;margin:8px 2px}
-@media(max-width:700px){td.when{white-space:normal;width:96px}td.name{white-space:normal;width:96px}td,th{padding:6px}}
-"""
-_JS = """
-function age(){var now=Date.now()/1000;document.querySelectorAll('tr[data-until]').forEach(function(r){
- if(now<+r.dataset.until)return;var s=r.querySelector('.state');if(s.textContent==='STALE')return;
- r.querySelector('.why').prepend('Out of date. It read '+s.textContent+'. ');s.textContent='STALE';s.className='state STALE'})}
-age();setInterval(age,60000);
-"""
-
-
-def _table(heads: tuple, rows: list) -> str:
-    out = ["<table><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr></thead><tbody>"]
-    for r in rows:
-        until = f' data-until="{int(r["until"])}"' if r["until"] is not None else ""
-        extra = f'<td class="when">{html.escape(r["row_name"])}</td>' if "row_name" in r else ""
-        why = r["why"][:1].upper() + r["why"][1:]
-        out.append(f'<tr{until}><td class="name">{html.escape(r["name"])}</td>'
-                   f'<td class="state {r["state"]}">{r["state"]}</td><td class="when">{when(r["at"])}</td>{extra}'
-                   f'<td class="why">{html.escape(why)}</td></tr>')
-    return "".join(out) + "</tbody></table>"
-
-
 def render(page: dict) -> str:
     """The page, whole and on its own: no other file, no network."""
-    names = {k: n for k, n, _ in ROWS}
-    rows = sorted(page["rows"], key=lambda r: -CODES[r["state"]])
-    said = [f"{sum(r['state'] == s for r in rows)} {s}" for s in (FAILED, STALE, UNCHECKED, PROVEN)
-            if any(r["state"] == s for r in rows)]
-    parts = [f"<h1>Does AgentM work?</h1><p class=\"sub\">{', '.join(said)}. Built {nr.local_time(page['at'])}.</p>"]
-    cap = cap_words(page["spending"])
-    if cap:
-        parts.append(f'<section class="note">{html.escape(cap)}</section>')
-    parts.append("<section><h2>Every link, worst first</h2>"
-                 + _table(("Link", "State", "Evidence from", "Why"), rows) + "</section>")
-    if page["missed"]:
-        parts.append(f"<section><h2>Runs missed in the last {MISSED_DAYS} days</h2><table><thead><tr><th>Job</th>"
-                     "<th>Due</th><th>What happened</th></tr></thead><tbody>" + "".join(
-                         f'<tr><td class="name">{html.escape(g["job"])}</td><td class="when">{nr.local_time(g["due_at"])}</td>'
-                         f'<td>{html.escape(g["why"][:1].upper() + g["why"][1:])}</td></tr>' for g in page["missed"])
-                     + "</tbody></table></section>")
-    parts.append("<section><h2>Weekly drills: does a planted fault show?</h2>" + _table(
-        ("Fault", "State", "Drilled", "Should show on", "What the row said"),
-        [{**d, "row_name": names[d["row"]]} for d in page["drills"]]) + "</section>")
-    parts.append('<p class="key">PROVEN: fresh evidence that it worked. FAILED: evidence that it did not. '
-                 "STALE: no evidence recent enough to say. UNCHECKED: fresh, but nobody has accepted the counts, or there was nothing to check.</p>")
-    return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Does AgentM work?</title>'
-            f"<style>{_CSS}</style></head><body><main>{''.join(parts)}</main><script>{_JS}</script></body></html>\n")
+    return proof_look.render(page, cap_words(page["spending"]))
 
 
 # ── the run ──────────────────────────────────────────────────────────────────
@@ -685,6 +706,8 @@ def save(page: dict, state: pathlib.Path) -> pathlib.Path:
     # A job file's name can hold a character that has no code; it prints as `?`.
     tmp.write_bytes(render(page).encode("utf-8", "replace"))
     tmp.replace(out)
+    # Last, and refused whole if anything but numbers got into it.
+    proof_view.save(page, folder / proof_view.NAME)
     return out
 
 
@@ -723,7 +746,7 @@ def main(argv=None) -> int:
         print(json.dumps(page, sort_keys=True)) if args.json else _print(page)
         return 0
     check_shape(ev)
-    page = build(ev)
+    page = build(ev, fill=True)
     out = save(page, ev.state)
     _print(page)
     print(f"proof page: written to {out}")

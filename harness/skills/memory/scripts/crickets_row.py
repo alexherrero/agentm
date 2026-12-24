@@ -94,6 +94,14 @@ _FAILED_TYPES = ("hook_non_blocking_error", "hook_error_during_execution", "hook
 _RUN_TYPES = ("hook_success", "hook_blocking_error") + _FAILED_TYPES
 _UNREADABLE = (OSError, ValueError, RecursionError)
 
+# Failed hooks are also counted under names from these two lists, and "other",
+# for a reader that may hold no text: a record can put anything in either field.
+EVENTS = {"SessionStart": "session_start", "UserPromptSubmit": "user_prompt_submit", "PreToolUse": "pre_tool_use",
+          "PostToolUse": "post_tool_use", "Stop": "stop", "SubagentStop": "subagent_stop", "PreCompact": "pre_compact",
+          "SessionEnd": "session_end"}
+EXITS = {1: "1", 2: "2", 126: "126", 127: "127"}
+NOT_STARTED, OUT_OF_TIME, OTHER = "not_started", "out_of_time", "other"
+
 
 def _day_start(day: date) -> float:
     return datetime(day.year, day.month, day.day).timestamp()
@@ -137,6 +145,7 @@ class _Hooks:
         self.stops = {}               # end of turn -> hooks its summary lists
         self.stop_records = Counter()  # end of turn -> hooks recorded one by one
         self.failures = Counter()
+        self.by_event, self.by_exit = Counter(), Counter()
         self.refused = set()
         self.used_days = set()        # days a crickets hook was seen
         self.unreadable = 0
@@ -154,11 +163,18 @@ class _Hooks:
         if kind == "hook_blocking_error":
             self.refused.add(a.get("toolUseID"))
         elif kind == "hook_non_blocking_error":
-            self.failures[f"{_label(command)} at {event}, exit {a.get('exitCode')}"] += 1
+            code = a.get("exitCode")
+            known = isinstance(code, int) and not isinstance(code, bool)
+            self._failed(command, event, f"exit {code}", EXITS.get(code, OTHER) if known else OTHER)
         elif kind == "hook_error_during_execution":
-            self.failures[f"{_label(command)} at {event}, did not run"] += 1
+            self._failed(command, event, "did not run", NOT_STARTED)
         elif kind == "hook_cancelled" and a.get("timedOut"):
-            self.failures[f"{_label(command)} at {event}, out of time"] += 1
+            self._failed(command, event, "out of time", OUT_OF_TIME)
+
+    def _failed(self, command, event, how: str, code: str) -> None:
+        self.failures[f"{_label(command)} at {event}, {how}"] += 1
+        self.by_event[EVENTS.get(event, OTHER) if isinstance(event, str) else OTHER] += 1
+        self.by_exit[code] += 1
 
     def summary(self, r: dict, day: date) -> None:
         """The end of a turn lists every hook it ran, silent ones too. The app's
@@ -187,41 +203,72 @@ class _Hooks:
     def counts(self) -> dict:
         stops = sum(self.stops.values()) + sum(
             n for turn, n in self.stop_records.items() if turn not in self.stops)
-        return {"runs": self.runs + stops, "failed": sum(self.failures.values()),
-                "refused": len(self.refused), "failures": dict(self.failures.most_common())}
+        failed = sum(self.failures.values())
+        # A summary can leave out a hook that has a record of its own. One that
+        # failed did run.
+        return {"runs": max(self.runs + stops, failed), "failed": failed,
+                "refused": len(self.refused), "failures": dict(self.failures.most_common()),
+                "by_event": dict(self.by_event.most_common()), "by_exit": dict(self.by_exit.most_common())}
 
 
-def _transcripts(root: Path, since: float, bad: list) -> Iterable[Path]:
-    """Every transcript written to at or after `since`. An older one can't hold
-    a record of the day, and is not opened. No folder at all is a fault, not a
-    day with no hooks."""
+def _transcripts(root: Path, since: float, bad: list) -> Iterable[tuple]:
+    """Every transcript written to at or after `since`, with when that was. An
+    older one can't hold a record of the day, and is not opened. No folder at all
+    is a fault, not a day with no hooks."""
     for folder, _dirs, names in os.walk(root, onerror=lambda exc: bad.append(exc)):
         for name in names:
             if not name.endswith(".jsonl"):
                 continue
             p = Path(folder) / name
             try:
-                if p.stat().st_mtime >= since:
-                    yield p
+                written = p.stat().st_mtime
             except FileNotFoundError:
                 continue
             except OSError as exc:
                 bad.append(exc)
+                continue
+            if written >= since:
+                yield p, written
 
 
 def read_hooks(root: Path, start: float, end: float, now: float) -> _Hooks:
-    """The hooks recorded from `start` up to `end`. A resumed session copies
-    records into a new file under their old ids, so an id counts once."""
-    got, seen, bad = _Hooks(), set(), []
+    """The hooks recorded from `start` up to `end`."""
+    got = _Hooks()
+    _read_into(root, start, end, now, lambda at: got, lambda written: (got,))
+    return got
 
-    def broken(line: bytes) -> None:
+
+def hooks_by_day(root: Path, days: Iterable[date], now: float) -> dict:
+    """Each of these days as `read_hooks` would read it, from one pass over the
+    transcripts: a busy fortnight is gigabytes, and most of them span days."""
+    got = {d: _Hooks() for d in days}
+    if got:
+        starts = {d: _day_start(d) for d in got}
+        _read_into(root, min(starts.values()), _day_start(max(got) + timedelta(days=1)), now,
+                   lambda at: got.get(date.fromtimestamp(at)),
+                   lambda written: [h for d, h in got.items() if starts[d] <= written])
+    return got
+
+
+def _read_into(root: Path, start: float, end: float, now: float, holder, holders) -> None:
+    """Read every hook recorded from `start` up to `end` into what `holder` gives
+    for its time, None to leave it out. A fault that can't say its own time goes
+    to all that `holders` gives for the file's: any of those days may be short.
+    A resumed session copies records into a new file under their old ids, so an
+    id counts once."""
+    seen, bad = set(), []
+
+    def broken(line: bytes, written: float) -> None:
         # A torn line that still shows another day's time is not this day's.
         m = _STAMP.search(line)
         at = _epoch(m.group(1).decode("ascii", "replace")) if m else None
-        if at is None or start <= at < end:
-            got.unreadable += 1
+        if at is None:
+            for h in holders(written):
+                h.unreadable += 1
+        elif start <= at < end and holder(at) is not None:
+            holder(at).unreadable += 1
 
-    for path in _transcripts(root, start, bad):
+    for path, written in _transcripts(root, start, bad):
         try:
             with path.open("rb") as f:
                 for line in f:
@@ -231,39 +278,46 @@ def read_hooks(root: Path, start: float, end: float, now: float) -> _Hooks:
                     if not (body.startswith(b"{") and body.endswith(b"}")):
                         writing = not line.endswith(b"\n") and now - path.stat().st_mtime < SETTLE_SECONDS
                         if not writing:
-                            broken(line)
+                            broken(line, written)
                         continue
                     if not any(mark in body for mark in _MARKS):
                         continue
                     try:
                         r = _dict(json.loads(body))
                     except _UNREADABLE:
-                        broken(line)
+                        broken(line, written)
                         continue
                     at = _epoch(r.get("timestamp"))
                     if at is None and (r.get("subtype") == "stop_hook_summary"
                                        or _dict(r.get("attachment")).get("type") in _RUN_TYPES):
-                        broken(line)  # a hook's record that can't say when it ran
+                        broken(line, written)  # a hook's record that can't say when it ran
                     if at is None or not start <= at < end:
                         continue
-                    uid = r.get("uuid")
-                    if uid is not None:
-                        if uid in seen:
-                            continue
-                        seen.add(uid)
-                    day = date.fromtimestamp(at)
-                    if r.get("type") == "attachment":
-                        got.attachment(_dict(r.get("attachment")), day)
-                    elif r.get("subtype") == "stop_hook_summary":
-                        got.summary(r, day)
-                    elif r.get("type") == "user":
-                        got.tool_results(r)
+                    got = holder(at)
+                    if got is None:
+                        continue
+                    try:
+                        uid = r.get("uuid")
+                        if uid is not None:
+                            if uid in seen:
+                                continue
+                            seen.add(uid)
+                        day = date.fromtimestamp(at)
+                        if r.get("type") == "attachment":
+                            got.attachment(_dict(r.get("attachment")), day)
+                        elif r.get("subtype") == "stop_hook_summary":
+                            got.summary(r, day)
+                        elif r.get("type") == "user":
+                            got.tool_results(r)
+                    except TypeError:  # a list where an id belongs
+                        got.unreadable += 1
         except FileNotFoundError:
             continue
         except OSError:
-            got.unreadable += 1
-    got.unreadable += len(bad)
-    return got
+            for h in holders(written):
+                h.unreadable += 1
+    for h in holders(float("inf")):
+        h.unreadable += len(bad)
 
 
 # ── done-checks and findings, from the loop records ──────────────────────────
