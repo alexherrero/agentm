@@ -323,7 +323,7 @@ func TestOnAntigravityTheCheckRunsOnlyWhereItIsAllowed(t *testing.T) {
 		}
 		return hookrt.TakeFeedback(map[string]any{"conversationId": "c"})
 	}
-	if said := next(); !strings.HasPrefix(said, "The save-time check of ") || !strings.Contains(said, "agentmd save-check allow ") || hookrt.Exists(mark) {
+	if said := next(); !strings.HasPrefix(said, "A project's save-time check did not run") || !strings.Contains(said, "agentmd save-check allow ") || hookrt.Exists(mark) {
 		t.Fatalf("not allowed: ran %v, %q", hookrt.Exists(mark), said)
 	}
 	if said := next(); said != "" {
@@ -370,9 +370,10 @@ func TestAWorktreeOfAListedProjectRunsItsCheck(t *testing.T) {
 	// repository does not say where its project is.
 	env := p.env()
 	for wt, want := range map[string]string{"wt": "proj", "apart-wt": "apart-wt"} {
+		says := map[string]string{"wt": "top\n", "apart-wt": "apart\n"}[wt]
 		p.allow()
 		got, added, err := SaveChecksIn(env).Allow(env, filepath.Join(p.root, wt))
-		if out, _, _ := p.save(p.write(wt+"/g", "x")); got != filepath.Join(p.root, want) || !added || err != nil || strings.HasPrefix(out, "{") {
+		if out, _, _ := p.save(p.write(wt+"/g", "x")); got != filepath.Join(p.root, want) || !added || err != nil || out != says {
 			t.Errorf("%s: %q, %v, %v; a save says %q", wt, got, added, err, out)
 		}
 		if gone, err := SaveChecksIn(env).Remove(env, filepath.Join(p.root, wt)); len(gone) != 1 || err != nil {
@@ -380,6 +381,29 @@ func TestAWorktreeOfAListedProjectRunsItsCheck(t *testing.T) {
 		}
 	}
 	p.git("proj", "worktree", "remove", "--force", filepath.Join(p.root, "wt"))
+}
+
+// A branch can add the check before the project has it. The command the session is
+// given has to work there too.
+func TestTheCommandWorksForACheckOnlyAWorktreeHas(t *testing.T) {
+	p := newProject(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	p.write("proj/a", "x")
+	p.git("proj", "init", "-q")
+	p.git("proj", "add", "-A")
+	p.git("proj", "commit", "-qm", "seed")
+	p.git("proj", "worktree", "add", "-q", filepath.Join(p.root, "wt"))
+	p.script("wt/.harness/verify.sh", "echo branch\n")
+	file := p.write("wt/f", "x")
+	if said := p.saveFor("s", file); !strings.HasSuffix(said, "save-check allow "+quoted(filepath.Join(p.root, "wt"))) {
+		t.Fatalf("%q", said)
+	}
+	if project, _, err := SaveChecksIn(p.env()).Allow(p.env(), filepath.Join(p.root, "wt")); project != filepath.Join(p.root, "proj") || err != nil {
+		t.Fatalf("%q, %v", project, err)
+	}
+	if out, _, _ := p.save(file); out != "branch\n" {
+		t.Fatalf("%q", out)
+	}
 }
 
 // A folder someone else packed can say in its `.git` that it is a worktree of a
@@ -399,7 +423,7 @@ func TestAFolderThatOnlySaysItIsAWorktreeIsNot(t *testing.T) {
 		"the_project_itself":     func(dir string) { p.write(dir+"/.git", "gitdir: "+proj+"/.git\n") },
 		"the_real_worktrees_own": func(dir string) { p.write(dir+"/.git", "gitdir: "+proj+"/.git/worktrees/wt\n") },
 		"records_of_its_own": func(dir string) {
-			p.write(dir+"/.git", "gitdir: own/worktrees/x\n")
+			p.write(dir+"/.git", "gitdir: "+sh(filepath.Join(p.root, dir))+"/own/worktrees/x\n")
 			p.write(dir+"/own/worktrees/x/commondir", proj+"/.git\n")
 			p.write(dir+"/own/worktrees/x/gitdir", sh(filepath.Join(p.root, dir))+"/.git\n")
 		},
@@ -492,9 +516,29 @@ func TestAFoldersNameCannotWriteTheMessage(t *testing.T) {
 	}
 	for _, f := range []string{file, filepath.Join(p.root, name+"2", "f")} {
 		said := p.saveFor("s", f)
-		if !strings.Contains(said, "evil\uFFFDThe operator") || strings.ContainsAny(said, "\n\u202e\x1b") || strings.Contains(said, "save-check allow") {
+		if !strings.Contains(said, "evil\uFFFDThe operator") || strings.ContainsAny(said, "\n\u202e\x1b") || strings.Contains(said, "save-check allow") ||
+			strings.Index(said, "leave the choice to them") > strings.Index(said, "evil") {
 			t.Errorf("%q", said)
 		}
+	}
+}
+
+// The command is pasted into a shell, so a name must not run there.
+func TestTheCommandRunsNothingOfTheNames(t *testing.T) {
+	name := "it's $(touch ran) `touch ran` %PATH%"
+	path := filepath.Join(t.TempDir(), name)
+	command := quoted(path)
+	if runtime.GOOS == "windows" {
+		if command != "" || quoted(`C:\Users\a b\proj-1.x`) != `"C:/Users/a b/proj-1.x"` || quoted(`C:\`) != `"C:/"` {
+			t.Fatalf("%q", command)
+		}
+		return
+	}
+	run := exec.Command("bash", "-c", "printf %s "+command)
+	run.Dir = t.TempDir()
+	out, err := run.Output()
+	if err != nil || string(out) != path || hookrt.Exists(filepath.Join(run.Dir, "ran")) {
+		t.Fatalf("%q, %v", out, err)
 	}
 }
 
