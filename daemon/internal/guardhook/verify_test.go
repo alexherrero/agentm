@@ -523,6 +523,26 @@ func TestAFoldersNameCannotWriteTheMessage(t *testing.T) {
 	}
 }
 
+// Antigravity passes on the end of a long message, and the warning is not there.
+func TestALongNameDoesNotPushTheWarningOut(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	c := &hookrt.Context{Env: newProject(t).env(), In: &hookrt.Input{Payload: map[string]any{}}}
+	for dir, command := range map[string]bool{
+		"/" + strings.Repeat("'", longestName-30): runtime.GOOS != "windows", // each takes four characters in the command
+		"/" + strings.Repeat("x", 4_000):          false,
+		"/" + strings.Repeat("é", 2_000):          false,
+	} {
+		out := didNotRun(c, dir, dir+"/.harness/verify.sh", nil).Stdout
+		var answer struct{ SystemMessage string }
+		if err := json.Unmarshal([]byte(out), &answer); err != nil {
+			t.Fatal(err)
+		}
+		if said := answer.SystemMessage; len(said) > 6_000 || !strings.Contains(said, "leave the choice to them") || strings.Contains(said, "save-check allow") != command {
+			t.Errorf("%d characters: %q", len(said), said)
+		}
+	}
+}
+
 // The command is pasted into a shell, so a name must not run there.
 func TestTheCommandRunsNothingOfTheNames(t *testing.T) {
 	name := "it's $(touch ran) `touch ran` %PATH%"

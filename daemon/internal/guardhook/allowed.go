@@ -240,7 +240,7 @@ func didNotRun(c *hookrt.Context, dir, script string, broken error) hookrt.Resul
 		printed(project), printed(script))
 	switch command := quoted(dir); { // the folder whose script it is: a worktree can have one before its project does
 	case printed(script) != script || command == "":
-		text += "No command is given, because a name there holds characters that do not print (\uFFFD here) or that a shell reads."
+		text += "No command is given, because a name there is very long, or holds characters that do not print (\uFFFD here) or that a shell reads."
 	case broken == nil:
 		text += "The command that allows it: agentmd save-check allow " + command
 	}
@@ -253,9 +253,15 @@ func didNotRun(c *hookrt.Context, dir, script string, broken error) hookrt.Resul
 	return hookrt.Result{Stdout: string(answer) + "\n"}
 }
 
+const longestName = 700
+
 // printed is the path with a mark in place of a line break, or any other character
-// that does not print: whoever packed the folder chose its name.
+// that does not print: whoever packed the folder chose its name. A long one is cut,
+// or it would push the words before it out of what Antigravity passes on.
 func printed(path string) string {
+	if len(path) > longestName {
+		path = path[:longestName] + "\n"
+	}
 	return strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
 			return unicode.ReplacementChar
