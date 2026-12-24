@@ -418,6 +418,7 @@ func TestTheVaultIsNamedInEveryWayAPathIsWritten(t *testing.T) {
 	root := sh(v.root)
 	for text, want := range map[string]bool{
 		"cd '" + root + "'": true, "cd " + strings.ReplaceAll(root, " ", `\ `) + "/x": true, "cd " + strings.ToUpper(root): true,
+		`cd "$HOME//My Vault"`: true, "cd " + strings.Replace(v.root, "My", `"My`, 1) + `"`: true,
 		`cd ~/"My Vault"`: true, `cd "$HOME/My Vault"/x`: true, `cd "${HOME}/My Vault"`: true, "see " + root + ".": true,
 		"cd '" + root + "-copy' '" + root + "'": true,
 		"bash -c \"cd '" + strings.ReplaceAll(v.root, string(filepath.Separator), strings.Repeat(string(filepath.Separator), 2)) + "'\"": true,

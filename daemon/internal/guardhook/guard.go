@@ -219,7 +219,9 @@ func (v vault) namedIn(command string, env hookrt.Env) bool {
 	plain := func(s string) string { // `C:\\a`, as another shell's text has it, is `C:\a`
 		return strings.ToLower(slashes.ReplaceAllString(filepath.ToSlash(s), "/"))
 	}
-	texts := []string{plain(command), strings.ToLower(unquote.Replace(command))}
+	// A backslash is part of a path on Windows, and a quote elsewhere.
+	bare := unquote.Replace(command)
+	texts := []string{plain(command), plain(bare), plain(strings.ReplaceAll(bare, `\`, ""))}
 	for _, folder := range []string{v.root, hookrt.VaultRoot(env), v.commonDir} {
 		if folder == "" {
 			continue
@@ -241,7 +243,7 @@ func (v vault) namedIn(command string, env hookrt.Env) bool {
 
 var slashes = regexp.MustCompile(`//+`)
 
-var unquote = strings.NewReplacer(`"`, "", `'`, "", `\`, "")
+var unquote = strings.NewReplacer(`"`, "", `'`, "")
 
 // holdsPath is true when the text names the path itself, or something in it.
 func holdsPath(text, path string) bool {
