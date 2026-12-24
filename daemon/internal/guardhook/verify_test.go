@@ -665,7 +665,11 @@ func TestTheListIsKeptByFolder(t *testing.T) {
 	if gone, err := list.Remove(env, at("proj")); err != nil || len(gone) != 0 {
 		t.Fatal(gone, err)
 	}
-	t.Chdir(p.root)
+	// t.Chdir would hold the folder it leaves open, and Windows deletes no open folder.
+	// The one above still goes back to the start at the end.
+	if err := os.Chdir(p.root); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.RemoveAll(at("other")); err != nil { // this test's own folder
 		t.Fatal(err)
 	}
