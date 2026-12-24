@@ -17,7 +17,7 @@ A project's save-time check now runs only where you allowed it, and the vault wo
 
 ### Security
 
-- **A repository you clone can't run its own script when a file in it is saved.** `verify-dispatch` ran the nearest `.harness/verify.sh` above a saved file, whoever wrote it. It now runs only a listed project's, on Claude Code and on Antigravity. Worktrees of a listed project count as that project. Anywhere else nothing runs, and the session is told once.
+- **A repository you clone can't run its own script when a file in it is saved.** `verify-dispatch` ran the nearest `.harness/verify.sh` above a saved file, whoever wrote it. It now runs only a listed project's, on Claude Code and on Antigravity. Worktrees of a listed project count as that project, except one made with git's `--relative-paths`, which you allow by itself: a downloaded archive could fake that kind. Anywhere else nothing runs, and the session is told once.
 - **The settings file can't be read by another user while it is being written.** `scripts/agentm_config.py` wrote a temporary file under a fixed name and made it private afterwards. The file can hold a mail password. It is now private from the first byte, under a name nobody can guess. `agentmd config` already did this.
 
 ### Fixed

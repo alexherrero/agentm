@@ -17,8 +17,9 @@ const saveCheckUsage = `usage: agentmd save-check <one of these>
   list            print the allowed projects, one to a line
 
 A project's check is a script of its own, so it runs only when the project is on
-this machine's list. A worktree counts as its project. Read a script before you
-allow it: it runs as you, on every save, and it is not asked about again when it
+this machine's list. A worktree counts as its project, unless it was made with
+git's --relative-paths: allow that one by itself. Read a script before you allow
+it: it runs as you, on every save, and it is not asked about again when it
 changes. The list is save-checks.json in $AGENTM_STATE_DIR, else ~/.local/state/agentm.
 `
 
