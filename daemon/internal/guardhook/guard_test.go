@@ -3,12 +3,15 @@ package guardhook
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 )
@@ -276,6 +279,167 @@ func TestTheSessionsOwnGitDirIsNotAsked(t *testing.T) {
 	w.allowed(enter, in{}, w.code)
 	t.Setenv("GIT_DIR", filepath.Join(w.code, ".git"))
 	w.refused("Bash", bash("git -C "+sh(w.vault)+" worktree add ../wt"), w.code)
+}
+
+// slowGit puts a git on PATH that takes seconds to say whose repository a
+// folder is, but for folders matching quick, and is git for everything else.
+func (w *world) slowGit(seconds, quick string) {
+	w.t.Helper()
+	if runtime.GOOS == "windows" {
+		w.t.Skip("the stand-in is a shell script")
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	p := w.write("slow/git", fmt.Sprintf("#!/bin/sh\ncase \"$PWD:$*\" in\n%s:*) ;;\n*--git-common-dir*) sleep %s ;;\nesac\nexec '%s' \"$@\"\n", quick, seconds, real))
+	if err := os.Chmod(p, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Setenv("PATH", filepath.Dir(p)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func judgeWithin(t *testing.T, d time.Duration) {
+	was := judgeTime
+	judgeTime = d
+	t.Cleanup(func() { judgeTime = was })
+}
+
+const tooSlow = "the guard could not tell within"
+
+func TestAGitTooSlowToAnswerRefusesTheWorktree(t *testing.T) {
+	add := "git worktree add ../w"
+	for name, c := range map[string]struct {
+		seconds, quick, command string
+		within                  time.Duration
+	}{
+		"about_the_vault": {"20", "none", add, 300 * time.Millisecond},
+		// The vault answered, and the other repository did not.
+		"about_the_repository": {"20", "*/vault", add, time.Second},
+		// No one call is too slow. Together they are.
+		"about_several": {"0.3", "none", strings.Repeat(add+"; ", 6), time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.slowGit(c.seconds, c.quick)
+			judgeWithin(t, c.within)
+			errs, code := w.call("Bash", bash(c.command), w.code)
+			if code != 2 || !strings.Contains(errs, tooSlow) {
+				t.Fatalf("exit %d, stderr %q; want a refusal", code, errs)
+			}
+			// agy blocks on exit 0 with a deny, and on nothing else.
+			b, _ := json.Marshal(in{"conversationId": "c", "workspacePaths": []string{w.code},
+				"toolCall": in{"name": "run_command", "args": in{"CommandLine": c.command}}})
+			out, _, code := w.fire(string(b))
+			var answer struct{ Decision, Reason string }
+			if err := json.Unmarshal([]byte(out), &answer); err != nil || code != 0 ||
+				answer.Decision != "deny" || !strings.Contains(answer.Reason, tooSlow) {
+				t.Fatalf("agy is told %q, exit %d", out, code)
+			}
+		})
+	}
+	t.Run("for_the_other_tools", func(t *testing.T) {
+		w := newWorld(t)
+		w.slowGit("20", "*/vault")
+		judgeWithin(t, time.Second)
+		if errs, code := w.call(enter, in{}, w.code); code != 2 || !strings.Contains(errs, tooSlow) {
+			t.Fatalf("exit %d, stderr %q", code, errs)
+		}
+	})
+}
+
+// Reading a long command and resolving its paths counts too: each `cd` to a folder
+// that is not there makes the next path longer. bash goes on past them all.
+func TestAPaddedCommandIsRefusedWhenTimeRunsOut(t *testing.T) {
+	w := newWorld(t)
+	judgeWithin(t, 300*time.Millisecond)
+	padding := strings.Repeat("cd a;", 3_000)
+	began := time.Now()
+	errs, code := w.call("Bash", bash(padding+"git worktree add "+sh(w.vault)+"/x"), w.code)
+	if code != 2 || !strings.Contains(errs, tooSlow) {
+		t.Errorf("exit %d, stderr %q; want a refusal", code, errs)
+	}
+	w.allowed("Bash", bash(padding+"git worktree list"), w.code)
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("took %v", took)
+	}
+}
+
+const oldMark = "__vault_worktree_guard_heredoc_0__"
+
+// A command that names the guard's own marker cannot have a here-document read
+// in one folder and run in another.
+func TestAHereDocumentIsReadWhereItRuns(t *testing.T) {
+	w := newWorld(t)
+	run := "bash <<X\ngit worktree add ../x\nX\n"
+	w.refused("Bash", bash("bash <<\\"+oldMark+"\ncd "+sh(w.vault)+"\n"+run), w.code)
+	w.allowed("Bash", bash("bash <<\\"+oldMark+"\n"+run), w.code)
+}
+
+// Whether a command makes a worktree is read before the clock starts, so no
+// command may make that slow.
+func TestReadingTheLongestCommandIsQuick(t *testing.T) {
+	names := "export"
+	for i := range 6_000 {
+		names += fmt.Sprintf(" a%d=1", i)
+	}
+	// A marker the guard once used, typed into the command, asked for a body again.
+	forged := func(body string, times int) string {
+		return "cat <<X\n" + body + "\nX\n" + strings.Repeat("bash <<\\"+oldMark+"\n", times)
+	}
+	for name, padding := range map[string]string{
+		"documents_again":        forged(strings.Repeat("a;", 24_000), 1_000),
+		"documents_again_inside": forged(strings.ReplaceAll(forged(strings.Repeat("a;", 10_000), 400), "X", "Y"), 400),
+		"exports":                names + ";", "folders": "", "subshells": strings.Repeat("(", 50_000), "documents": strings.Repeat("<<a ", 10_000) + "\n",
+	} {
+		command := padding + strings.Repeat("cd a;", (maxCommand-len(padding)-100)/5) + "git worktree add x"
+		began := time.Now()
+		found := reader{blind: true}.spawns(command, "")
+		if took := time.Since(began); took > 2*time.Second {
+			t.Errorf("%s: took %v", name, took)
+		}
+		if name != "documents" && len(found) != 1 {
+			t.Errorf("%s: found %d worktrees", name, len(found))
+		}
+	}
+}
+
+func TestASlowGitHoldsUpNoOtherCommand(t *testing.T) {
+	w := newWorld(t)
+	w.slowGit("20", "none")
+	judgeWithin(t, time.Minute) // past the test's own patience: a git asked here shows
+	began := time.Now()
+	for _, command := range []string{"ls", "git status", "git worktree list", "git commit -m 'worktree add'", "grep worktree notes.md"} {
+		w.allowed("Bash", bash(command), w.vault)
+	}
+	w.allowed(agent, in{"prompt": "p"}, w.vault)
+	if took := time.Since(began); took > 15*time.Second {
+		t.Errorf("took %v: git was asked", took)
+	}
+}
+
+func TestNoGitAtAllStillPasses(t *testing.T) {
+	w := newWorld(t)
+	t.Setenv("PATH", w.root)
+	w.allowed("Bash", bash("git worktree add ../w"), w.code)
+}
+
+// The hosts stop a hook at the time it is registered with, and read that as "allow".
+func TestTheGuardAnswersBeforeItsHostStopsIt(t *testing.T) {
+	for _, name := range []string{"settings-fragment-bash.json", "settings-fragment-pwsh.json"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "..", "harness", "hooks", "vault-worktree-guard", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`"timeout": (\d+)`).FindSubmatch(b)
+		if m == nil {
+			t.Fatalf("%s names no timeout", name)
+		}
+		limit, _ := time.ParseDuration(string(m[1]) + "s")
+		if judgeTime+3*time.Second > limit {
+			t.Errorf("%s: %v to judge and %v to run", name, judgeTime, limit)
+		}
+	}
 }
 
 func TestBothRegistrationsNameTheFourTools(t *testing.T) {

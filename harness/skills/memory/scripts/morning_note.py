@@ -402,7 +402,7 @@ class Night:
     model_releases: list = field(default_factory=list)  # new models whose re-audit task is still queued (task 230)
     model_removals: list = field(default_factory=list)  # models that left the list lately, one line each (crickets task 113)
     model_pins: list = field(default_factory=list)      # preferred models agy does not serve (crickets task 113)
-    memory_reached: Optional[tuple] = None  # (status, detail): did memory reach the model (task 230)
+    memory_reached: list = field(default_factory=list)  # (host, status, detail): did memory reach the model (task 230)
     cross_review: Optional[tuple] = None    # (status, detail): the cross-review fallback rate (task 230)
 
 
@@ -601,10 +601,9 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
     # The two health rows the doctor shares (task 230), named in the note only
     # when they WARN. Read from the same engine state the doctor reads.
     try:
-        night.memory_reached = hook_delivery.grade(hook_delivery.read(
-            now=now, hours=24, file=Path(engine_dir) / hook_delivery.FILE_NAME))
+        night.memory_reached = hook_delivery.grade_hosts(now=now, file=Path(engine_dir) / hook_delivery.FILE_NAME)
     except Exception:
-        night.memory_reached = None
+        night.memory_reached = []
     try:
         night.cross_review = cross_review_rate.measure(
             repos=cross_review_rate.registry_repos(Path(engine_dir)),
@@ -937,9 +936,12 @@ def delivery_lines(night: Night) -> list:
     back to a same-model reviewer, are the audit's two worst findings. Quiet
     when they are fine; the doctor's rows carry the figures either way."""
     lines = []
-    if night.memory_reached and night.memory_reached[0] == "WARN":
-        lines.append(f"- **Memory is not reaching the model as it should:** {night.memory_reached[1]}. "
-                     "The doctor's `memory-reached-model` row has the detail.")
+    names = {"claude-code": " on Claude Code", "antigravity": " on Antigravity",
+             "unknown": " (the records name no host)"}
+    for host, status, detail in night.memory_reached:
+        if status == "WARN":
+            lines.append(f"- **Memory is not reaching the model as it should{names.get(host, '')}:** {detail}. "
+                         f"The doctor's `memory-reached-model:{host}` row has the detail.")
     if night.cross_review and night.cross_review[0] == "WARN":
         lines.append(f"- **Cross-review is falling back to a same-model reviewer:** {night.cross_review[1]}. "
                      "The doctor's `cross-review-fallback-rate` row has the detail.")

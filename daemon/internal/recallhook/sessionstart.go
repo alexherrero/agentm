@@ -53,6 +53,7 @@ func sendAlwaysLoad(ctx *hookrt.Context, root string) (res hookrt.Result) {
 	say := func(format string, args ...any) {
 		res.Stderr += logPrefix + fmt.Sprintf(format, args...) + "\n"
 	}
+	host := limitsOf(ctx.In.Host)
 	session := field(ctx, "session_id")
 	switch field(ctx, "source") {
 	case "startup", "clear", "compact": // a resume keeps the conversation
@@ -68,7 +69,7 @@ func sendAlwaysLoad(ctx *hookrt.Context, root string) (res hookrt.Result) {
 	files := AlwaysLoadFiles(root)
 	if len(files) == 0 {
 		say("Loaded 0 always-load entries (no standards/ files and no legacy _always-load/ entries)")
-		recordDelivery(ctx.Env, "session-start", session, 0, 0, false, ctx.Env.Now())
+		recordDelivery(ctx.Env, host, "session-start", session, 0, 0, false, ctx.Env.Now())
 		return res
 	}
 
@@ -122,11 +123,11 @@ func sendAlwaysLoad(ctx *hookrt.Context, root string) (res hookrt.Result) {
 	var sent []string
 	chars := 0
 	if len(entries) > 0 {
-		text, sent = buildAlwaysLoad(entries, alwaysLoadCap, tokenBudget)
+		text, sent = buildAlwaysLoad(entries, host, tokenBudget)
 		res.Stdout = text + "\n"
 		chars = pytext.Len(text) + 1
 	}
-	recordDelivery(ctx.Env, "session-start", session, chars, len(sent), wasCut(text), ctx.Env.Now())
+	recordDelivery(ctx.Env, host, "session-start", session, chars, len(sent), wasCut(text, host.cutNote()), ctx.Env.Now())
 
 	names := "(none)"
 	if len(sent) > 0 {

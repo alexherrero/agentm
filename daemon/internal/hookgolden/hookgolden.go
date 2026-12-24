@@ -144,7 +144,7 @@ type Options struct {
 	// Prepare runs once the files are laid out and before the hook does.
 	Prepare func(t *testing.T, root string)
 	// Expect is what the Go hook should have left of a file Python wrote, or have
-	// printed where Python printed something else ("stdout"), where the two differ
+	// printed where Python printed something else ("stdout", "stderr"), where the two differ
 	// on purpose; "" is no file. The recording is not changed.
 	Expect func(t *testing.T, rel, recorded string) string
 }
@@ -278,12 +278,12 @@ func run(t *testing.T, hook hookrt.Hook, dir string, o Options) {
 			t.Errorf("%s differs\n--- got\n%s\n--- want\n%s", what, got, want)
 		}
 	}
-	wantOut := mustRead(t, filepath.Join(dir, "stdout"))
+	wantOut, wantErrs := mustRead(t, filepath.Join(dir, "stdout")), mustRead(t, filepath.Join(dir, "stderr"))
 	if o.Expect != nil {
-		wantOut = o.Expect(t, "stdout", wantOut)
+		wantOut, wantErrs = o.Expect(t, "stdout", wantOut), o.Expect(t, "stderr", wantErrs)
 	}
 	same("stdout", scrub(out), wantOut)
-	same("stderr", scrub(errs), mustRead(t, filepath.Join(dir, "stderr")))
+	same("stderr", scrub(errs), wantErrs)
 	if want := strings.TrimSpace(mustRead(t, filepath.Join(dir, "exit"))); want != string(rune('0'+code)) {
 		t.Errorf("exit %d, want %s", code, want)
 	}
@@ -334,4 +334,23 @@ func run(t *testing.T, hook hookrt.Hook, dir string, o Options) {
 		}
 		same(rel, body, want[rel])
 	}
+}
+
+// NamesItsHost is a recorded file with what the delivery record has gained since
+// (vault task 235): each row names the host the hook ran for.
+func NamesItsHost(t *testing.T, rel, recorded string) string {
+	if !strings.HasSuffix(rel, "/hook-delivery.jsonl") {
+		return recorded
+	}
+	host := "claude-code"
+	if OnAntigravity(t) {
+		host = "antigravity"
+	}
+	return strings.ReplaceAll(recorded, `, "injected": `, `, "host": "`+host+`", "injected": `)
+}
+
+// OnAntigravity is whether the running case is one of Antigravity's, by its name.
+func OnAntigravity(t *testing.T) bool {
+	name := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
+	return strings.HasPrefix(name, "agy") || strings.HasPrefix(name, "gemini")
 }

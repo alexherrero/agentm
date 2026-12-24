@@ -104,9 +104,10 @@ func TestTheTierStaysUnderItsCap(t *testing.T) {
 	entries = append(entries,
 		entry{slug: wholeSlug, path: "/v/p.md", body: strings.Repeat("whole ", 5_000)},
 		entry{slug: digestSlug, path: "/v/s.md", body: "## Where\n" + strings.Repeat("- a place. more\n", 90)})
-	text, sent := buildAlwaysLoad(entries, alwaysLoadCap, 0)
-	if n := pytext.Len(text); n > alwaysLoadCap {
-		t.Errorf("%d characters, over the cap of %d", n, alwaysLoadCap)
+	host := limitsOf(hookrt.Claude)
+	text, sent := buildAlwaysLoad(entries, host, 0)
+	if n := pytext.Len(text); n > host.alwaysLoad {
+		t.Errorf("%d characters, over the cap of %d", n, host.alwaysLoad)
 	}
 	if len(sent) == 0 || !strings.Contains(text, "- **"+wholeSlug+"** — `/v/p.md` — whole ") {
 		t.Errorf("the note that should go whole is not named:\n%s", text)
@@ -116,19 +117,94 @@ func TestTheTierStaysUnderItsCap(t *testing.T) {
 	}
 }
 
+// securityVault holds a made-up security note of about size characters beside
+// the filing contract.
+func securityVault(t *testing.T, size int) string {
+	t.Helper()
+	vault := t.TempDir()
+	write(t, "---\npriority: high\n---\nPlain words.\n", vault, "standards", "user-preferences.md")
+	write(t, strings.Repeat("rule ", 1_000)+"\nThe contract ends.", vault, "standards", "storage-rules.md")
+	write(t, "---\nkind: reference\n---\n## Where secrets live\n\n- The boat key is in the shed. It hangs left of the door.\n"+
+		"- A stray one: ghp_"+strings.Repeat("a", 20)+"\n- A path: /srv/a-long-folder-name/with-another-inside/deploy-key\n"+
+		"\n## A later section\n\n"+strings.Repeat("More words here.\n", size/17)+"The last line.\n",
+		vault, "standards", "security-and-secret-governance.md")
+	return vault
+}
+
+func TestTheSecurityNoteGoesWholeOnAntigravityOnly(t *testing.T) {
+	vault := securityVault(t, 9_600)
+	whole := []string{"It hangs left of the door.", "/srv/a-long-folder-name/with-another-inside/deploy-key", "## A later section", "The last line."}
+	out, _ := start(t, vault, map[string]string{"AGENTM_HOST": "antigravity", "RECALL_TOKEN_BUDGET": "10000"})
+	has(t, "Antigravity", out, append(whole, "Plain words.", "- **storage-rules** — `", "(storage-rules)", "[redacted]")...)
+	hasNot(t, "Antigravity", out, "— digest", "The contract ends.", "ghp_", "- **security-and-secret-governance**")
+
+	out, _ = start(t, vault, nil)
+	has(t, "Claude Code", out, "— digest", digestRule, "- The boat key is in the shed\n", "- **storage-rules** — `", "- **security-and-secret-governance** — `")
+	hasNot(t, "Claude Code", out, append(whole, "The contract ends.", "ghp_")...)
+	if pytext.Len(out) > 8_001 {
+		t.Errorf("Claude Code is sent %d characters", pytext.Len(out))
+	}
+}
+
+func TestAWholeNoteKeepsItsPathsAndLosesItsKeys(t *testing.T) {
+	for _, path := range []string{"/srv/a-long-folder-name/with-another-inside/deploy-key",
+		"/srv/Library/LaunchAgents/com-example-v2-service-files", "2026-12-23-a-dated-note-with-a-long-name"} {
+		if got := redactKeys("in " + path + " here"); got != "in "+path+" here" {
+			t.Errorf("a path was taken for a key: %s", got)
+		}
+	}
+	// Made up, one of each shape: a prefix, hex, base64 with "/", URL-safe with "-".
+	for _, key := range []string{"ghp_" + strings.Repeat("a", 20), strings.Repeat("0a1b", 8),
+		"aB3" + strings.Repeat("xY7/zQ2+", 5), "aB3" + strings.Repeat("xY7-zQ2_", 5)} {
+		if got := redactKeys("is " + key + " here"); got != "is [redacted] here" {
+			t.Errorf("%s came out as %s", key, got)
+		}
+	}
+}
+
+// The rule on secrets is sent whatever else gives way.
+func TestASecurityNoteThatDoesNotFitGoesAsItsDigest(t *testing.T) {
+	for name, c := range map[string]struct {
+		size   int
+		budget string
+	}{"past the cut": {41_000, "0"}, "past the token budget": {9_600, "100"}} {
+		out, _ := start(t, securityVault(t, c.size), map[string]string{"AGENTM_HOST": "antigravity", "RECALL_TOKEN_BUDGET": c.budget})
+		has(t, name, out, "— digest", digestRule, "- **security-and-secret-governance** — `")
+		hasNot(t, name, out, "The last line.")
+		if pytext.Len(out) > 40_001 {
+			t.Errorf("%s: %d characters", name, pytext.Len(out))
+		}
+	}
+}
+
+func TestEachHostsLimits(t *testing.T) {
+	claude, agy := limitsOf(hookrt.Claude), limitsOf(hookrt.Antigravity)
+	if claude != (limits{host: "claude-code", shown: 10_000, recall: 9_000, alwaysLoad: 8_000}) {
+		t.Errorf("Claude Code: %+v", claude)
+	}
+	if agy != (limits{host: "antigravity", shown: 49_309, recall: 40_000, alwaysLoad: 40_000, wholeSecurity: true}) {
+		t.Errorf("Antigravity: %+v", agy)
+	}
+	has(t, "Claude Code's note", claude.cutNote(), "10,000-character")
+	has(t, "Antigravity's note", agy.cutNote(), "49,309-character")
+	// The Python that reads the record holds the same numbers.
+	has(t, "hook_output_cap.py", read(t, repoRoot, "harness", "skills", "memory", "scripts", "hook_output_cap.py"),
+		"HOST_LIMIT = 10_000", "CAP = 9_000", `"antigravity": (40_000, 49_309)`)
+}
+
 func TestClampCutsAtALineAndSaysSo(t *testing.T) {
-	text := strings.Repeat("ünïcode line\n", 100)
-	got := clamp(text, 300)
-	if pytext.Len(got) > 300 || !wasCut(got) || !wasCut(got+"\n") {
-		t.Errorf("%d characters, cut=%v", pytext.Len(got), wasCut(got))
+	text, cutNote := strings.Repeat("ünïcode line\n", 100), limitsOf(hookrt.Claude).cutNote()
+	got := clamp(text, 300, cutNote)
+	if pytext.Len(got) > 300 || !wasCut(got, cutNote) || !wasCut(got+"\n", cutNote) {
+		t.Errorf("%d characters, cut=%v", pytext.Len(got), wasCut(got, cutNote))
 	}
 	if body := strings.TrimSuffix(got, "\n"+cutNote); !strings.HasSuffix(body, "ünïcode line") {
 		t.Errorf("cut inside a line: %q", body)
 	}
-	if got := clamp("short", 300); got != "short" || wasCut(got) {
+	if got := clamp("short", 300, cutNote); got != "short" || wasCut(got, cutNote) {
 		t.Errorf("a short text became %q", got)
 	}
-	if got := clamp(text, 20); pytext.Len(got) != 20 {
+	if got := clamp(text, 20, cutNote); pytext.Len(got) != 20 {
 		t.Errorf("no room for the note: %q", got)
 	}
 }
@@ -211,10 +287,17 @@ func TestTheDeliveryRecordIsTrimmed(t *testing.T) {
 		return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	}
 	old := now.Add(-deliveryRetention - time.Hour)
-	recordDelivery(env, "session-start", "the-session", 9, 1, false, old)
-	recordDelivery(env, "session-start", "", 10_001, 2, true, now)
+	recordDelivery(env, limitsOf(hookrt.Claude), "session-start", "the-session", 9, 1, false, old)
+	recordDelivery(env, limitsOf(hookrt.Claude), "session-start", "", 10_001, 2, true, now)
+	recordDelivery(env, limitsOf(hookrt.Antigravity), "session-start", "", 10_001, 2, false, old)
+	recordDelivery(env, limitsOf(hookrt.Antigravity), "session-start", "", 49_310, 2, false, old)
 	got := rows()
-	if len(got) != 2 {
+	for i, want := range []string{`"host": "claude-code"`, `"over": true`, `"over": false`, `"over": true`} {
+		if !strings.Contains(got[i], want) {
+			t.Errorf("row %d does not say %s: %s", i, want, got[i])
+		}
+	}
+	if len(got) != 4 {
 		t.Fatalf("%d rows; a small file is left alone", len(got))
 	}
 	if strings.Contains(got[0], "the-session") || !strings.Contains(got[1], `"cut": true`) ||
@@ -240,7 +323,7 @@ func TestTheDeliveryRecordIsTrimmed(t *testing.T) {
 		fmt.Fprintf(&b, `{"ts": %d, "hook": "prompt-submit", "chars": %d, "pad": %q}`+"\n", goldenNow, i, strings.Repeat("x", 60))
 	}
 	write(t, b.String(), path)
-	recordDelivery(env, "session-start", "", 5, 1, false, now)
+	recordDelivery(env, limitsOf(hookrt.Claude), "session-start", "", 5, 1, false, now)
 	got = rows()
 	if fi, _ := os.Stat(path); fi.Size() > deliveryMaxBytes/2 || len(got) < 100 {
 		t.Fatalf("%d bytes, %d rows", fi.Size(), len(got))

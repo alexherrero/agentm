@@ -12,8 +12,10 @@ import (
 	"github.com/alexherrero/agentm/daemon/internal/vaultlock"
 )
 
-// gitTime is how long one git call has.
-const gitTime = 5 * time.Second
+// judgeTime is how long the guard has for one call, every path it resolves and
+// every git it asks included. The host gives the hook 15 seconds, and reads one
+// that runs past that as "allow".
+var judgeTime = 10 * time.Second
 
 // realPath is os.path.realpath: absolute, with links followed as far as the
 // path exists, and a link to nowhere followed too.
@@ -117,7 +119,7 @@ func existing(p string) string {
 // commonDir is the resolved git common dir of the repository at where, or of
 // gitDir: the same for a repository and every worktree of it. "" when there is
 // none or git cannot say.
-func commonDir(where, gitDir string) string {
+func commonDir(ctx context.Context, where, gitDir string) string {
 	args := []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}
 	in := existing(where)
 	if gitDir != "" {
@@ -127,8 +129,6 @@ func commonDir(where, gitDir string) string {
 	if in == "" {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), gitTime)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = in
 	// A GIT_DIR the session holds would answer for that repository, not this one.

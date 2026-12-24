@@ -31,10 +31,9 @@ message at 49,309 characters whatever it holds, keeping the head and replacing t
 rest with `<truncated N bytes>` (measured on agy 1.4.12 with English text and with
 hex text: the stored message was the same length both times, so it is a character
 cap, not a token cap). Left at 20,000 the engine would hand agy a message it then
-cuts mid-entry. For agy, SessionStart keeps a default of 10,000 (about 40 KB, leaving room
-for header lines) so an always-load payload is not truncated (it is held to 9,000 characters regardless), while PreInvocation
-(per-message prompt recall) defaults to 5,000 to conserve context on prompt turns. A
-`RECALL_TOKEN_BUDGET` already in the environment wins.
+cuts mid-entry. For agy both recall hooks get 10,000, about 40,000 characters, which
+is also where the hooks cut their text on this host. A `RECALL_TOKEN_BUDGET` already
+in the environment wins.
 
 `AGENTM_HOST=antigravity` is what tells the hook it is not on Claude Code, so it
 leaves out the parts that are Claude's alone (see memory-recall-session-start).
@@ -78,10 +77,7 @@ _AGENTM_SKILLS = frozenset(
 
 # Estimated tokens (the engine counts characters / 4) one agy injection may carry:
 # about 40 KB, under the 49,309-character cut agy makes. See the module docstring.
-# SessionStart keeps 10,000; the always-load text is held to 9,000 characters regardless.
-# PreInvocation (per-message prompt recall) defaults to 5,000 to conserve context on prompt turns.
-AGY_SESSION_START_TOKEN_BUDGET = 10_000
-AGY_PROMPT_SUBMIT_TOKEN_BUDGET = 5_000
+AGY_TOKEN_BUDGET = 10_000
 
 # Claude event -> (agy event, True when agy wants matcher groups).
 EVENT_MAP = {
@@ -152,18 +148,13 @@ def handler_command(event: str, run: str, agentmd: str) -> str:
     `agentmd` is the binary, as that line names it."""
     if event in ("PreToolUse", "PostToolUse"):
         return f"AGENTM_HOST={HOST} {run}"
-    budget = (
-        AGY_PROMPT_SUBMIT_TOKEN_BUDGET
-        if event == "UserPromptSubmit"
-        else AGY_SESSION_START_TOKEN_BUDGET
-    )
     # With recall off, SessionStart records the conversation as a script's
     # (`agentmd hook scripted-run` answers {} itself, whatever happens).
     off = ("{ " + agentmd + " hook scripted-run 2>/dev/null || echo '{}'; }"
            if event == "SessionStart" else "echo '{}'")
     return (
         '[ "${AGENTM_AGY_RECALL:-}" = off ] && ' + off + ' || '
-        f'RECALL_TOKEN_BUDGET="${{RECALL_TOKEN_BUDGET:-{budget}}}" AGENTM_HOST={HOST} '
+        f'RECALL_TOKEN_BUDGET="${{RECALL_TOKEN_BUDGET:-{AGY_TOKEN_BUDGET}}}" AGENTM_HOST={HOST} '
         f"{run}"
     )
 

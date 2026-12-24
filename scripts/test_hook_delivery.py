@@ -52,12 +52,20 @@ class TheCounter(unittest.TestCase):
         self.assertEqual((row["hook"], row["chars"], row["injected"], row["cut"], row["over"]),
                          ("session-start", 9_100, 4, True, False))
         self.assertEqual(len(row["session"]), 12)
+        self.assertEqual(row["host"], "claude-code")
 
     def test_a_row_over_the_hosts_limit_is_flagged_even_when_the_clamp_did_not_cut_it(self):
         hook_delivery.record("prompt-submit", None, chars=10_001, injected=1, cut=False, now=NOW, file=self.file)
         (row,) = hook_delivery.read(now=NOW, file=self.file)
         self.assertTrue(row["over"])
         self.assertEqual(row["session"], "")
+
+    def test_a_row_is_held_to_the_limit_of_the_host_it_names(self):
+        for chars in (39_000, 49_310):
+            hook_delivery.record("prompt-submit", "a", chars=chars, injected=1, cut=False, host="antigravity",
+                                 now=NOW, file=self.file)
+        self.assertEqual([(r["host"], r["over"]) for r in hook_delivery.read(now=NOW, file=self.file)],
+                         [("antigravity", False), ("antigravity", True)])
 
     def test_was_cut_recognises_the_clamps_note(self):
         cut = hook_output_cap.clamp("\n".join("x" * 100 for _ in range(200)))
@@ -143,6 +151,45 @@ class TheGrade(unittest.TestCase):
         self.assertEqual(hook_delivery.grade(rows)[0], "OK")
 
 
+class EachHostIsGradedApart(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.file = Path(self._td.name) / "hook-delivery.jsonl"
+
+    def graded(self, *rows):
+        self.file.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return {host: (status, detail) for host, status, detail in hook_delivery.grade_hosts(now=NOW, file=self.file)}
+
+    def test_a_long_message_is_fine_on_antigravity_and_too_long_on_claude_code(self):
+        rows = [hook_delivery_row(host, 39_000) for host in ("claude-code", "antigravity")]
+        got = self.graded(*rows)
+        self.assertEqual({h: s for h, (s, _d) in got.items()}, {"claude-code": "WARN", "antigravity": "OK"})
+        self.assertIn("passed 10,000 characters", got["claude-code"][1])
+        self.assertIn("40,000-character clamp; 0 over the host's 49,309-character limit", got["antigravity"][1])
+
+    def test_one_hosts_trouble_does_not_show_on_the_other(self):
+        got = self.graded(dict(_row(session="a"), host="claude-code"), dict(_row(cut=True), host="antigravity"))
+        self.assertEqual((got["claude-code"][0], got["antigravity"][0]), ("OK", "WARN"))
+
+    def test_a_row_that_names_no_host_we_know_is_unknown_and_never_antigravity(self):
+        for odd in ({}, {"host": None}, {"host": ["antigravity"]}, {"host": "gemini"}):
+            self.assertEqual(list(self.graded({**_row(), **odd})), ["unknown"])
+
+    def test_a_host_gone_quiet_is_said_and_old_unknown_rows_are_not(self):
+        got = self.graded(dict(_row(ago=3 * 86400), host="antigravity"), _row(ago=3 * 86400),
+                          dict(_row(), host="claude-code"))
+        self.assertEqual({h: s for h, (s, _d) in got.items()}, {"claude-code": "OK", "antigravity": "UNVERIFIED"})
+
+    def test_nothing_to_go_by_is_one_unverified_entry(self):
+        self.assertEqual([(h, s) for h, s, _d in hook_delivery.grade_hosts(now=NOW, file=self.file)], [("", "UNVERIFIED")])
+        self.assertIn("no recall hook ran", self.graded(_row(ago=3 * 86400))[""][1])
+
+
+def hook_delivery_row(host, chars):
+    return dict(_row(chars=chars), host=host, over=chars > hook_output_cap.BY_HOST[host][1])
+
+
 def _vault(root: Path, prefs: int = 800) -> Path:
     std = root / "standards"
     std.mkdir(parents=True)
@@ -173,7 +220,7 @@ class TheHooksWriteARow(unittest.TestCase):
     def test_session_start_records_what_it_printed(self):
         out = self.start()
         (row,) = self.rows()
-        self.assertEqual(row["hook"], "session-start")
+        self.assertEqual((row["hook"], row["host"]), ("session-start", "claude-code"))
         self.assertEqual(row["chars"], len(out))
         self.assertGreaterEqual(row["injected"], 1)
         self.assertFalse(row["cut"])

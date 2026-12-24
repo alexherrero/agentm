@@ -23,6 +23,7 @@ import (
 // date on every note it found, the ones it did not send among them. The Go hook
 // leaves neither, on purpose.
 func withoutTheCommandsMarks(t *testing.T, rel, recorded string) string {
+	recorded = hookgolden.NamesItsHost(t, rel, recorded)
 	switch rel {
 	case "home/.cache/agentm/telemetry/recall-history.jsonl":
 		var kept strings.Builder

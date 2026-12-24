@@ -114,9 +114,9 @@ const (
 	deliveryMaxBytes  = 128 * 1024
 )
 
-// recordDelivery adds one row on what a recall hook printed: how many
-// characters, how many entries were in them, and whether they were cut.
-func recordDelivery(env hookrt.Env, hook, session string, chars, injected int, cut bool, at time.Time) {
+// recordDelivery adds one row on what a recall hook printed: for which host, how
+// many characters, how many entries were in them, and whether they were cut.
+func recordDelivery(env hookrt.Env, l limits, hook, session string, chars, injected int, cut bool, at time.Time) {
 	dir := hookrt.StateDir(env)
 	if dir == "" || os.MkdirAll(dir, 0o755) != nil {
 		return
@@ -124,11 +124,12 @@ func recordDelivery(env hookrt.Env, hook, session string, chars, injected int, c
 	row := pytext.Dumps(map[string]any{
 		"ts":       math.Round(float64(at.UnixNano())/1e6) / 1e3,
 		"hook":     hook,
+		"host":     l.host,
 		"session":  sessionKey(session, 12),
 		"chars":    chars,
 		"injected": injected,
 		"cut":      cut,
-		"over":     chars > hostLimit,
+		"over":     chars > l.shown,
 	}, 0)
 	path := filepath.Join(dir, deliveryFile)
 	if note.AppendRow(path, row) != nil {
