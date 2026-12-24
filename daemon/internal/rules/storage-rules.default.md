@@ -23,9 +23,9 @@ vault instance exists, it wins.
 Everything a program checks lives in the fenced `storage-rules` block at the
 bottom. Of the prose, a program reads only the Importance section, which the
 nightly enrichment proposes importance from. The rest is for you and for every
-session, which loads this file whole except the block. When the prose and the
-block disagree, the block is what runs, and the disagreement is a bug in this
-file.
+session, which starts with a pointer to this file and opens it when it needs the
+rules. When the prose and the block disagree, the block is what runs, and the
+disagreement is a bug in this file.
 
 **A block that will not parse halts filing.** Notes wait as `unfiled`, the
 nightly digest names the parse failure, and nothing files anywhere until the
