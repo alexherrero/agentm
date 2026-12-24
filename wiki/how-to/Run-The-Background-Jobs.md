@@ -75,6 +75,23 @@ After the first scheduled run, `~/.agentm/runner/state/last-cycle.json` holds th
 bash ~/.local/share/agentm/current/scripts/agentm-runner.sh health
 ```
 
+### 5. See whether it all works
+
+Turn on the page that checks the rest, and the weekly drills that check the page:
+
+```bash
+cd ~/.local/share/agentm/current
+cp templates/jobs/proof-page.yaml templates/jobs/proof-drills.yaml ~/.agentm/runner/jobs/
+```
+
+The page is rebuilt every hour. Once it has been built, open it:
+
+```bash
+python3 ~/.local/share/agentm/current/scripts/health/proof_page.py open
+```
+
+Each row reads PROVEN, FAILED or STALE, with the date of its evidence. STALE means there is nothing recent enough to say. A row whose job you haven't turned on reads STALE too.
+
 ## Troubleshooting
 
 See [A background job fails](Troubleshooting#a-background-job-fails) in Troubleshooting.

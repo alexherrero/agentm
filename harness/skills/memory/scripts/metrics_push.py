@@ -69,6 +69,25 @@ QUEUE_NAME = "metrics-queue.jsonl"
 REJECTED_NAME = "metrics-queue.rejected.jsonl"
 LOCK_NAME = "metrics-queue.lock"
 
+# The jobs AgentM ships, by name. A job outside this list is counted and never
+# named: a job a person wrote for themselves may be called anything.
+# `scripts/test_metrics_push.py` holds it to `templates/jobs/`.
+JOBS = frozenset({
+    "canary", "capture-ingest-sweep", "card-grades", "corpus-scorecard", "crystallize-weekly", "docs-drift",
+    "dream", "dreaming", "dreaming-check", "dreaming-check-before", "dreaming-lessons", "enrich-nightly",
+    "field-brief-weekly", "health-pass", "judge-ideas-nightly", "machinery-doctor", "metrics-push",
+    "model-release-watch", "morning-note", "observability-aggregator", "observability-digest-3day",
+    "observability-digest-monthly", "observability-digest-weekly", "observability-email-daily",
+    "observability-notify-daily", "online-recall-nightly", "proof-drills", "proof-page", "restated-nightly",
+    "retrieval-gate-nightly", "urgent-lane", "vault-lint", "weekly-email", "weekly-report",
+})
+
+
+def missed_name(job: str) -> str:
+    """The number that says when a job's newest missed run was due."""
+    return "missed_at_" + job.replace("-", "_")
+
+
 # The only names that may leave this machine. The door files each as
 # `agentm_<name>` with the door's own `source` tag. Times are epoch seconds.
 NAMES = frozenset({
@@ -115,6 +134,24 @@ NAMES = frozenset({
     "doctor_fail",
     "doctor_unverified",
     "doctor_at",
+    # the proof page (scripts/health/proof_page.py), hourly. A state is 0 PROVEN,
+    # 1 UNCHECKED, 2 STALE or 3 FAILED; `_at` is when its evidence is from and
+    # `_until` when that stops counting, past which it reads STALE
+    *(f"proof_{row}_{part}" for part in ("state", "at", "until")
+      for row in ("jobs", "capture", "card_shape", "card_quality", "dreaming", "search", "recall", "crickets")),
+    "cards_new_good",         # last night's grades, left out when there are none
+    "cards_new_graded",
+    "cards_older_true",
+    "cards_older_graded",
+    "dreaming_lost",          # cards dreaming lost last night
+    *(missed_name(job) for job in JOBS),  # when it was due, for 7 days
+    "missed_other",           # missed runs of jobs not on the list above
+    "checks_stopped",         # nightly checks the spending cap stopped
+    "checks_spent_usd",
+    "checks_cap_usd",
+    *(f"drill_{key}_state" for key in ("dead_daemon", "lapsed_login", "missed_night", "lost_card",
+                                       "stale_index", "refused_hook")),
+    "drills_at",
     # the pusher itself
     "push_queued",            # numbers waiting when this run started
 })
@@ -127,7 +164,7 @@ MAX_TS = int(datetime(2100, 1, 1, tzinfo=timezone.utc).timestamp())
 # The door refuses a body over 1 MiB or more than 5,000 numbers; a batch stays
 # well under both. A queue past MAX_QUEUE drops its oldest numbers first.
 BATCH = 1000
-MAX_QUEUE = 20000
+MAX_QUEUE = 100_000  # about three months of the proof page's hourly numbers
 _TIMEOUT = 20
 _LINE = re.compile(r"^agentm ([a-z0-9_]+)=(-?[0-9.]+(?:e[+-]?[0-9]+)?) ([0-9]+)$")
 
@@ -491,6 +528,49 @@ def _why(status: Optional[int]) -> str:
 
 # ── the run ──────────────────────────────────────────────────────────────────
 
+def _deliver(queue: Path, cfg: dict, token: Callable, post: Callable) -> int:
+    """Send what is queued and say how it went. The exit code of a run."""
+    tok = token(cfg)
+    if not tok:
+        print("metrics push: no token in the configured keychain item; the queue is kept")
+        return 1
+    sent, kept, rejected, status = send(queue, write_url(cfg), tok, post)
+    del tok
+    if rejected:
+        print(f"metrics push: the door refused {rejected} as malformed ({status}); "
+              f"set aside in {REJECTED_NAME}")
+    if not kept:
+        print(f"metrics push: sent {sent}; the queue is empty")
+        return 1 if rejected else 0
+    print(f"metrics push: sent {sent}, kept {kept}: {_why(status)}")
+    if rejected:
+        return 1
+    return 0 if status is None or status == 429 or status >= 500 else 1
+
+
+def push(numbers: dict, *, now: float, state: Optional[Path] = None, cfg: Optional[dict] = None,
+         token: Callable[[dict], Optional[str]] = keychain_token, post: Callable = http_post) -> int:
+    """Queue and send numbers another script read, on this script's terms: the
+    same list, the same queue, the same door. With nothing configured it does
+    nothing."""
+    cfg = load_config() if cfg is None else cfg
+    if not configured(cfg):
+        return 0
+    state = state or default_runner_state()
+    held = hold_queue(state)
+    if held is None:
+        print("metrics push: another run holds the queue; these numbers are left out")
+        return 0
+    try:
+        _, dropped = enqueue(state / QUEUE_NAME, _gated(numbers, now), int(now))
+        if dropped:
+            print(f"metrics push: the queue is full; the oldest {dropped} dropped")
+        return _deliver(state / QUEUE_NAME, cfg, token, post)
+    finally:
+        if hasattr(held, "close"):
+            held.close()
+
+
 def main(argv: Optional[Iterable[str]] = None, *, now: Optional[float] = None,
          cfg: Optional[dict] = None, ask: Callable[[], dict] = _agentmd_status,
          state: Optional[Path] = None, token: Callable[[dict], Optional[str]] = keychain_token,
@@ -530,22 +610,7 @@ def main(argv: Optional[Iterable[str]] = None, *, now: Optional[float] = None,
             print(f"metrics push: {len(waiting)} queued; dry run, nothing sent")
             return 0
 
-        tok = token(cfg)
-        if not tok:
-            print("metrics push: no token in the configured keychain item; the queue is kept")
-            return 1
-        sent, kept, rejected, status = send(queue, write_url(cfg), tok, post)
-        del tok
-        if rejected:
-            print(f"metrics push: the door refused {rejected} as malformed ({status}); "
-                  f"set aside in {REJECTED_NAME}")
-        if not kept:
-            print(f"metrics push: sent {sent}; the queue is empty")
-            return 1 if rejected else 0
-        print(f"metrics push: sent {sent}, kept {kept}: {_why(status)}")
-        if rejected:
-            return 1
-        return 0 if status is None or status == 429 or status >= 500 else 1
+        return _deliver(queue, cfg, token, post)
     finally:
         if hasattr(held, "close"):
             held.close()

@@ -124,6 +124,8 @@ BUILDERS = {(SKILL + "lesson_compile.py", "claude_argv"), (SKILL + "field_brief.
 EXCEPTIONS = {
     ("scripts/health/week1_retrieval_experiment.py", "run_driver_claude"): "an experiment whose runs need hooks",
     ("scripts/health/week3_daemon_retest.py", "run_driver"): "an experiment whose runs need hooks",
+    ("scripts/health/proof_drills.py", "refused_hook"): "a drill of a hook that can't run, with no login",
+    ("scripts/health/proof_drills.py", "session_then_row"): "the same drill's session",
     (SKILL + "lesson_compile.py", "digest_agy"): "agy's -p",
     ("scripts/health/sufficient_context.py", "_call_agy"): "agy's -p",
     ("scripts/dev_session.py", "_pid_is"): "ps's -p",

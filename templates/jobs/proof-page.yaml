@@ -1,0 +1,30 @@
+# proof-page.yaml — build the proof page every hour (agentm task 212).
+#
+# One row per link (jobs run, capture, card shape, card quality, dreaming,
+# search, recall in sessions, crickets), each PROVEN, FAILED or STALE with its
+# evidence's date, the weekly drills' results, and a line when the spending cap
+# stopped the night's checks. It reads what other jobs kept, runs the
+# frontmatter check over the notes, and calls no model.
+#
+# The page is ~/.agentm/runner/state/proof-page/index.html; open it with
+# `python3 scripts/health/proof_page.py open`. Its states and dates also go to
+# the metrics door as numbers, on metrics-push's terms: with no door configured,
+# nothing is sent. The page goes out of date by itself, so a runner that stops
+# leaves STALE rows, never green ones.
+#
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying it to
+# ~/.agentm/runner/jobs/proof-page.yaml on the machine that runs the runner.
+schedule: hourly
+
+# A laptop asleep all night is not a missed run of a page nobody was reading.
+lookback: 36h
+
+# Last in its cycle, so it reads what the same cycle just did.
+order: 10
+
+command: python3 health/proof_page.py run
+
+tier: T2
+
+dry_run: false

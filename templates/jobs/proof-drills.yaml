@@ -1,0 +1,26 @@
+# proof-drills.yaml — plant six faults a week and check the page sees them
+# (agentm task 212).
+#
+# A dead daemon, a lapsed login, a missed night, a lost card, a stale index and
+# a hook that can't run, one at a time, each in a scratch copy with its own home,
+# notes, index and state. The proof page's row must turn FAILED or STALE; a drill
+# whose fault goes unseen is itself FAILED on the page. It calls no model, sends
+# no mail, and never touches the live notes, daemon or login. It takes under a
+# minute.
+#
+# An unseen fault is a finding, not a broken job: it exits 0.
+#
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying it to
+# ~/.agentm/runner/jobs/proof-drills.yaml on the machine that runs the runner.
+schedule: weekly
+lookback: 7d
+
+# Before the page in the same cycle, so its results show at once.
+order: 9
+
+command: python3 health/proof_drills.py run
+
+tier: T2
+
+dry_run: false
