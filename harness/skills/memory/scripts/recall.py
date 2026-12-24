@@ -460,6 +460,15 @@ def _vault_rel(path: Path, vault: Path) -> str:
         return os.path.relpath(path, vault).replace(os.sep, "/")
 
 
+def _vault_root_of(vault) -> Path:
+    import vault_layout  # noqa: E402 — lazy, mirrors this module's other cross-file imports
+
+    try:
+        return vault_layout.vault_root_candidates(Path(vault))[0]
+    except Exception:
+        return Path(vault)
+
+
 def _vault_root_rel(key: str, vault) -> str:
     """A recall key rendered as a path from the **vault root**.
 
@@ -472,13 +481,8 @@ def _vault_root_rel(key: str, vault) -> str:
 
     A flat vault is both roots at once, and the two spellings then agree.
     """
-    import vault_layout  # noqa: E402 — lazy, mirrors this module's other cross-file imports
-
     vault = Path(vault)
-    try:
-        root = vault_layout.vault_root_candidates(vault)[0]
-    except Exception:
-        root = vault
+    root = _vault_root_of(vault)
     try:
         return (vault / key).resolve().relative_to(Path(root).resolve()).as_posix()
     except (ValueError, OSError):
@@ -508,8 +512,10 @@ def _always_load_areas() -> list:
         return list(storage_rules._FALLBACK_ALWAYS_LOAD_AREAS)
 
 
-def _in_always_load_area(key: str, vault, areas) -> bool:
-    """Whether a recall key names a path the loader already read whole.
+def _sent_whole(key: str, vault, areas) -> bool:
+    """Whether a recall key names a file every session is already sent whole:
+    one inside `areas` that the loader, asked, says goes whole on every host.
+    The cheap check runs first, so only the few files in an area are asked about.
 
     Keys arrive memory-root-relative (`../standards/x.md` for a vault-root
     file), so they are resolved against the vault root the same way the dampen
@@ -521,7 +527,8 @@ def _in_always_load_area(key: str, vault, areas) -> bool:
         return False
     import storage_rules  # noqa: E402
 
-    return storage_rules.in_always_load_set(_vault_root_rel(key, vault), areas)
+    rel = _vault_root_rel(key, vault)
+    return storage_rules.in_always_load_set(rel, areas) and storage_rules.sent_whole(rel, _vault_root_of(vault))
 
 
 # `/memory search` is a person at a terminal reading their memory, so it is a
@@ -919,6 +926,13 @@ def _iter_entry_paths(
     if root_space is not None and root_space.parent != Path(vault):
         sib_backend = DeviceLocalBackend(root=vault.parent)
         _walk(sib_backend, vault.parent, sib_backend.resolve(_ROOT_PROJECTS_DIRNAME))
+    # So are the always-load areas, which sit beside the memory root too: the
+    # daemon indexes them, and `query` drops what a session was sent whole.
+    root = _vault_root_of(vault)
+    if root != Path(vault):
+        root_backend = DeviceLocalBackend(root=root)
+        for area in _always_load_areas():
+            _walk(root_backend, root, root_backend.resolve(*area.split("/")))
     return out
 
 
@@ -1430,14 +1444,13 @@ def query(
     for path in all_paths:
         if path in dedup_paths:
             continue
-        # The contract's `always_load_areas`, dropped before ranking. The
-        # session read every file under `standards/` whole at start, so a hit
-        # there is a second copy — and the filing contract is fifteen kilobytes
-        # of it. Exclusion rather than a dedupe in the caller, because a dedupe
-        # has to be repeated in every reader and one of them forgets: the
-        # prompt hook's own set covered `memory/_always-load/` and not
-        # `standards/`, which is how the double injection got in.
-        if _in_always_load_area(path, vault, always_load):
+        # A file the session was already sent whole, dropped before ranking: a
+        # hit on it is a second copy. Exclusion rather than a dedupe in the
+        # caller, because a dedupe has to be repeated in every reader and one
+        # of them forgets: the prompt hook's own set covered
+        # `memory/_always-load/` and not `standards/`, which is how the double
+        # injection got in.
+        if _sent_whole(path, vault, always_load):
             continue
         # No embedding stands behind any hit now that the vector stack is
         # gone, so zero is the true value rather than a failed match — the
@@ -2259,7 +2272,7 @@ def _daemon_search(
         if rel in sent_paths:
             _drop("already_sent")
             continue
-        if _in_always_load_area(rel, vault, always_load):
+        if _sent_whole(rel, vault, always_load):
             _drop("always_load_area")
             continue
         # The trace rule, before the k are chosen rather than after, so a

@@ -1165,7 +1165,9 @@ func cmdClassify(args []string) error {
 
 	// One path, no walk. The classes this prints are the ones a path earns from
 	// where it sits — the dampened areas, the archive family, the wall — which
-	// is what the Python recall arm has to agree with. Two implementations of a
+	// is what the Python recall arm has to agree with. `always_load` is the one
+	// answer that opens the vault's file: the Python arm asks here whether the
+	// loader sends it whole, and keeps no copy of that rule. Two implementations of a
 	// path rule is a drift surface, and the only honest way to check two
 	// implementations is to run both; this is the door the parity test knocks on.
 	if strings.TrimSpace(*one) != "" {
@@ -1180,11 +1182,7 @@ func cmdClassify(args []string) error {
 			"flags":         flags,
 			"weight":        note.Multiplier(n.Flags),
 			"recall_walled": note.InRecallExemptArea(rel),
-			// The fourth list, reported beside the wall so the two arms can be
-			// compared on one table rather than reasoned about separately —
-			// which is how they came to disagree about whether the rule was
-			// recursive.
-			"always_load": note.InAlwaysLoadArea(rel),
+			"always_load":   index.SentWhole(cfg.VaultPath, rel),
 		}
 		if *asJSON {
 			return enc.Encode(row)

@@ -574,15 +574,11 @@ func defaultEmbedScope(memoryRoot string) []string {
 	// indexed from the start; the dense arm reaches them too now (filing-v2
 	// remainders task 3).
 	out = append(out, "calendar")
-	// The voice library (agentm-vault plan 05, the memory-root trims) moved
-	// from `projects/_global/wiki-style/` to the vault-root `standards/voice/`.
-	// Its nine rules are on-demand notes recall surfaces by keyword, and they
-	// were dense-retrievable under projects/; the first gate after the move
-	// read five gold questions flipping to a miss because the sibling was
-	// outside this scope. The rest of `standards/` stays out on purpose: the
-	// rule files are read whole by the loader every session, and plan 12
-	// drops them from recall altogether.
-	out = append(out, "standards/voice")
+	// `standards/`: the voice library under it, which recall serves on demand,
+	// and the rule files at its top. A session gets most of those as a pointer or
+	// a digest, so a search has to be able to return them (task 243). Without a
+	// vector they rank below the first five even for a question only they answer.
+	out = append(out, "standards")
 	// The idea cards (agentm-vault part 13) moved out of `memory/semantic/`, which
 	// was in scope, to the vault-root `personal/ideas/`. Named alone, as the
 	// voice library is: the rest of `personal/` is the operator's and stays out.

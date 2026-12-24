@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexherrero/agentm/daemon/internal/alwaysload"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 	"github.com/alexherrero/agentm/daemon/internal/pytext"
 )
@@ -97,19 +98,19 @@ func TestAMissingVaultIsSaidAndSkipped(t *testing.T) {
 func TestTheTierStaysUnderItsCap(t *testing.T) {
 	var entries []entry
 	for i := range 30 {
-		size := []int{200, smallChars, 9_000}[i%3]
+		size := []int{200, alwaysload.SmallChars, 9_000}[i%3]
 		entries = append(entries, entry{slug: fmt.Sprintf("note-%02d", i), path: "/v/" + strings.Repeat("d", 300),
 			fm: map[string]string{"summary": strings.Repeat("gist ", 60)}, body: strings.Repeat("é", size)})
 	}
 	entries = append(entries,
-		entry{slug: wholeSlug, path: "/v/p.md", body: strings.Repeat("whole ", 5_000)},
-		entry{slug: digestSlug, path: "/v/s.md", body: "## Where\n" + strings.Repeat("- a place. more\n", 90)})
+		entry{slug: alwaysload.WholeSlug, path: "/v/p.md", body: strings.Repeat("whole ", 5_000)},
+		entry{slug: alwaysload.DigestSlug, path: "/v/s.md", body: "## Where\n" + strings.Repeat("- a place. more\n", 90)})
 	host := limitsOf(hookrt.Claude)
 	text, sent := buildAlwaysLoad(entries, host, 0)
 	if n := pytext.Len(text); n > host.alwaysLoad {
 		t.Errorf("%d characters, over the cap of %d", n, host.alwaysLoad)
 	}
-	if len(sent) == 0 || !strings.Contains(text, "- **"+wholeSlug+"** — `/v/p.md` — whole ") {
+	if len(sent) == 0 || !strings.Contains(text, "- **"+alwaysload.WholeSlug+"** — `/v/p.md` — whole ") {
 		t.Errorf("the note that should go whole is not named:\n%s", text)
 	}
 	if !strings.Contains(text, digestRule) {
@@ -143,22 +144,6 @@ func TestTheSecurityNoteGoesWholeOnAntigravityOnly(t *testing.T) {
 	hasNot(t, "Claude Code", out, append(whole, "The contract ends.", "ghp_")...)
 	if pytext.Len(out) > 8_001 {
 		t.Errorf("Claude Code is sent %d characters", pytext.Len(out))
-	}
-}
-
-func TestAWholeNoteKeepsItsPathsAndLosesItsKeys(t *testing.T) {
-	for _, path := range []string{"/srv/a-long-folder-name/with-another-inside/deploy-key",
-		"/srv/Library/LaunchAgents/com-example-v2-service-files", "2026-12-23-a-dated-note-with-a-long-name"} {
-		if got := redactKeys("in " + path + " here"); got != "in "+path+" here" {
-			t.Errorf("a path was taken for a key: %s", got)
-		}
-	}
-	// Made up, one of each shape: a prefix, hex, base64 with "/", URL-safe with "-".
-	for _, key := range []string{"ghp_" + strings.Repeat("a", 20), strings.Repeat("0a1b", 8),
-		"aB3" + strings.Repeat("xY7/zQ2+", 5), "aB3" + strings.Repeat("xY7-zQ2_", 5)} {
-		if got := redactKeys("is " + key + " here"); got != "is [redacted] here" {
-			t.Errorf("%s came out as %s", key, got)
-		}
 	}
 }
 
@@ -224,28 +209,6 @@ func TestTheSecretsDigest(t *testing.T) {
 	long := secretsDigest("## H\n" + strings.Repeat("- one\n", digestMaxBullets+3))
 	if !strings.Contains(long, "- … and 3 more in the full note") {
 		t.Errorf("the bullets left out are not counted:\n%s", long)
-	}
-}
-
-func TestParseFrontmatter(t *testing.T) {
-	fm, body := parseFrontmatter("---\r\nkind: \"a b\"\r\ntitle: x: y\r\nno colon here\r\nbad: [unclosed\r\n---\r\nBody\r\n")
-	if fm["kind"] != "a b" || fm["title"] != "x: y" || fm["bad"] != "[unclosed" || len(fm) != 3 || body != "Body\n" {
-		t.Errorf("%v, %q", fm, body)
-	}
-	for _, text := range []string{"no fields\n", "---\nnever: closed\n", ""} {
-		if fm, body := parseFrontmatter(text); len(fm) != 0 || body != text {
-			t.Errorf("%q: %v, %q", text, fm, body)
-		}
-	}
-}
-
-func TestMachineBlocksAreNotSent(t *testing.T) {
-	got := stripMachineBlocks("a\n```storage-rules\nsecret: table\n```\nb\n```go\ncode\n```\n")
-	if strings.Contains(got, "secret: table") || !strings.Contains(got, "```go\ncode\n```") || !strings.HasPrefix(got, "a\n_The ") {
-		t.Errorf("got %q", got)
-	}
-	if open := "a\n```storage-rules\nnever closed\n"; stripMachineBlocks(open) != open {
-		t.Error("an open fence was cut")
 	}
 }
 

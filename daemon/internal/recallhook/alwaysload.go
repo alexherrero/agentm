@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/alexherrero/agentm/daemon/internal/alwaysload"
 	"github.com/alexherrero/agentm/daemon/internal/pytext"
 )
 
@@ -13,7 +14,7 @@ import (
 // Code replaces a hook's output past 10,000 characters with a short preview, so
 // sending every `standards/` file whole meant the model read almost none of it.
 // What is sent fits the host (limits.go):
-//   - user-preferences whole, and any entry of at most smallChars characters;
+//   - user-preferences whole, and any entry of at most alwaysload.SmallChars characters;
 //   - the security note whole on Antigravity, where it fits. On Claude Code, and
 //     wherever it does not fit, a digest of it: where each secret lives, and that
 //     a value is never printed;
@@ -22,11 +23,6 @@ import (
 // An entry that should go whole and would pass the cap is sent as a pointer
 // that says so, so the cap holds however the operator's notes grow.
 const (
-	wholeSlug   = "user-preferences"
-	digestSlug  = "security-and-secret-governance"
-	pointerSlug = "storage-rules" // always a pointer: the daemon reads its routing table, a session doesn't
-
-	smallChars        = 1_500
 	digestBulletChars = 150
 	digestIntroChars  = 240
 	digestMaxBullets  = 16
@@ -148,8 +144,8 @@ func wholeBlock(e entry) string {
 		header += " (" + strings.Join(facts, ", ") + ")"
 	}
 	body := pytext.Strip(e.body)
-	if e.slug == digestSlug {
-		body = redactKeys(body) // it names where secrets are kept, so a stray one is likeliest here
+	if alwaysload.IsSecurityNote(e.slug) {
+		body = alwaysload.RedactKeys(body)
 	}
 	return header + "\n\n" + body
 }
@@ -165,7 +161,7 @@ func buildAlwaysLoad(entries []entry, host limits, tokenBudget int) (string, []s
 	for _, e := range entries {
 		// A security note that did not go whole goes as its digest: the rule on
 		// secrets is never left out, however long the notes grow.
-		if host.wholeSecurity && e.slug == digestSlug && !strings.Contains(text, wholeBlock(e)) {
+		if host.wholeSecurity && e.slug == alwaysload.DigestSlug && !strings.Contains(text, wholeBlock(e)) {
 			host.wholeSecurity = false
 			return layOut(entries, host, tokenBudget)
 		}
@@ -179,12 +175,12 @@ func layOut(entries []entry, host limits, tokenBudget int) (string, []string) {
 	var pointers, partial, named []string
 	for _, e := range entries {
 		switch {
-		case e.slug == digestSlug && !host.wholeSecurity:
+		case e.slug == alwaysload.DigestSlug && !host.wholeSecurity:
 			digests = append(digests, e)
 			partial = append(partial, e.slug)
 			named = append(named, e.slug)
 			pointers = append(pointers, pointer(e, "the full note, read it for the rest"))
-		case e.slug != pointerSlug && (e.slug == wholeSlug || e.slug == digestSlug || pytext.Len(pytext.Strip(e.body)) <= smallChars):
+		case e.slug == alwaysload.DigestSlug || alwaysload.WholeEverywhere(e.slug, e.body):
 			wholes = append(wholes, e)
 		default:
 			pointers = append(pointers, pointer(e, ""))

@@ -50,12 +50,17 @@ def _can_answer(binary: str) -> bool:
         return False
     if not (Path(binary).exists() or shutil.which(binary)):
         return False
+    # An installed release from before task 243 has the verb and the old rule:
+    # it calls every file in `standards/` sent whole, one that is not there too.
     try:
-        proc = subprocess.run([binary, "classify", "--path", "a/b.md", "--json"],
-                              capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
+        with tempfile.TemporaryDirectory() as empty:
+            proc = subprocess.run([binary, "classify", "--path", "standards/storage-rules.md", "--json",
+                                   "--vault", empty],
+                                  capture_output=True, text=True, timeout=60,
+                                  env=dict(os.environ, AGENTM_STORAGE_RULES=str(SHIPPED)))
+        return proc.returncode == 0 and json.loads(proc.stdout).get("always_load") is False
+    except (OSError, subprocess.SubprocessError, ValueError):
         return False
-    return proc.returncode == 0
 
 
 def setUpModule() -> None:
@@ -285,14 +290,33 @@ class Parity(_Base):
 
 
 class TheAlwaysLoadExclusion(_Base):
-    """`always_load_areas`: the tier the session already read, kept out of the
-    ranked answer without being kept out of the corpus.
+    """`always_load_areas`: the files the loader reads. The ones it sends every
+    session whole are kept out of the ranked answer, and the ones it sends as a
+    digest or a pointer are not (task 243).
 
     The distinction from the wall above is the whole design. A walled area is
-    never indexed; this one is indexed, embedded and findable by name on
-    purpose, because Drive-side surfaces search by title and `agentmd search`
-    for a rule should answer. Only the ranked arms drop it.
+    never indexed; this one always is. Only the ranked arms drop a file from it.
     """
+
+    LONG = "One more sentence of the rule. " * 60
+    STANDARDS = {  # file: (its text, whether every session is sent it whole)
+        "user-preferences.md": ("Marmalade, how I like it. " + LONG, True),
+        "short.md": ("Marmalade.", True),
+        "long.md": ("Marmalade. " + LONG, False),
+        "storage-rules.md": ("Where the marmalade is filed.", False),
+        "security-and-secret-governance.md": ("The marmalade key is in the made-up keychain.", False),
+    }
+
+    def nested(self) -> "tuple[Path, Path]":
+        """The shipped layout: the memory root one folder down in the vault."""
+        root = Path(self._tmp.name) / "nested"
+        memory_root = root / "agent"
+        (memory_root / "memory" / "semantic").mkdir(parents=True)
+        (root / "standards" / "voice").mkdir(parents=True)
+        for name, (body, _) in self.STANDARDS.items():
+            (root / "standards" / name).write_text(f"---\ntitle: {name}\n---\n{body}\n", encoding="utf-8")
+        (root / "standards" / "voice" / "prose.md").write_text("Marmalade prose.\n", encoding="utf-8")
+        return root, memory_root
 
     def test_a_loaded_standards_file_is_in_the_set_and_a_memory_note_is_not(self):
         self.assertTrue(storage_rules.is_always_load_area("standards/storage-rules.md"))
@@ -360,6 +384,31 @@ class TheAlwaysLoadExclusion(_Base):
                          f"trusting it anyway: {old}")
         self.assertIn("rules", old[1])
 
+    def test_both_arms_return_the_files_a_session_has_only_a_part_of(self):
+        """One made-up vault, one question, both searches run for real."""
+        root, memory_root = self.nested()
+        want = {"standards/" + n for n, (_, whole) in self.STANDARDS.items() if not whole} | {"standards/voice/prose.md"}
+
+        hits = recall.query(vault=memory_root, query_text="marmalade", k=20)
+        self.assertEqual({h["path"] for h in hits}, {"../" + w for w in want})
+
+        index = Path(self._tmp.name) / "index.db"
+        common = ["--vault", str(root), "--index", str(index)]
+        for argv in (["reindex", *common], ["search", *common, "--json", "-k", "20", "marmalade"]):
+            proc = subprocess.run([os.environ["AGENTMD"], *argv], capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual({r["path"] for r in json.loads(proc.stdout)["results"]}, want)
+
+    def test_with_no_agentmd_nothing_was_sent_so_nothing_is_dropped(self):
+        """The loader is `agentmd` itself. A machine without it sent no session
+        anything, so a file left out here would be left out of everything."""
+        from unittest import mock
+
+        _, memory_root = self.nested()
+        with mock.patch.object(storage_rules, "DAEMON_BIN", str(Path(self._tmp.name) / "no-such-agentmd")):
+            self.assertFalse(recall._sent_whole("../standards/user-preferences.md", memory_root, ["standards"]))
+        self.assertTrue(recall._sent_whole("../standards/user-preferences.md", memory_root, ["standards"]))
+
     def go_always_load(self, rel: str) -> bool:
         binary = os.environ["AGENTMD"]
         env = dict(os.environ, AGENTM_STORAGE_RULES=str(SHIPPED))
@@ -373,8 +422,11 @@ class TheAlwaysLoadExclusion(_Base):
         """Two implementations of one path rule, run rather than reasoned about.
         The Python half is what runs with no daemon; the Go half is what runs
         with one, and a session cannot tell which answered it."""
+        for name in self.STANDARDS:
+            self.write(f"standards/{name}", "x")
         rows = [
-            ("standards/storage-rules.md", True),
+            ("standards/storage-rules.md", False),
+            ("standards/security-and-secret-governance.md", False),
             ("standards/user-preferences.md", True),
             ("standards/voice/design-doc-prose.md", False),
             ("standards/moc-standards.md", False),
@@ -386,7 +438,7 @@ class TheAlwaysLoadExclusion(_Base):
         for rel, want in rows:
             with self.subTest(path=rel):
                 self.assertEqual(
-                    storage_rules.in_always_load_set(rel, areas), want,
+                    recall._sent_whole(rel, self.vault, areas), want,
                     "the Python arm disagrees")
                 self.assertEqual(self.go_always_load(rel), want,
                                  "the Go arm disagrees")
@@ -403,10 +455,11 @@ class TheAlwaysLoadExclusion(_Base):
         self.assertTrue(areas, "the contract names no always-load area")
         # This fixture is flat, so the memory root and the vault root are one
         # directory and a standards file keys without a `../`.
+        self.write("standards/user-preferences.md", "x")
         self.assertTrue(
-            recall._in_always_load_area("standards/storage-rules.md", self.vault, areas))
+            recall._sent_whole("standards/user-preferences.md", self.vault, areas))
         self.assertFalse(
-            recall._in_always_load_area("memory/semantic/a-fact.md", self.vault, areas))
+            recall._sent_whole("memory/semantic/a-fact.md", self.vault, areas))
 
     def test_the_prompt_arm_drops_it_on_a_nested_vault_too(self):
         """The two-bases case, which is the shipped layout and the one that has
@@ -419,22 +472,19 @@ class TheAlwaysLoadExclusion(_Base):
         back in recall again, which is the bug this list was added to fix.
         """
         areas = recall._always_load_areas()
-        root = Path(self._tmp.name) / "nested"
-        (root / "standards").mkdir(parents=True)
-        (root / "standards" / "storage-rules.md").write_text("x", encoding="utf-8")
-        memory_root = root / "agent"
-        (memory_root / "memory" / "semantic").mkdir(parents=True)
+        _, memory_root = self.nested()
         self.assertTrue(
-            recall._in_always_load_area("../standards/storage-rules.md", memory_root, areas),
+            recall._sent_whole("../standards/user-preferences.md", memory_root, areas),
             "a memory-root-relative key for a vault-root file did not resolve")
         self.assertFalse(
-            recall._in_always_load_area("memory/semantic/a-fact.md", memory_root, areas))
+            recall._sent_whole("memory/semantic/a-fact.md", memory_root, areas))
 
     def test_an_empty_area_list_drops_nothing(self):
         """Fails open, deliberately, and this is the pin on that direction: an
         empty list must not read as `match everything` and blank the answer."""
+        self.write("standards/user-preferences.md", "x")
         self.assertFalse(
-            recall._in_always_load_area("standards/storage-rules.md", self.vault, []))
+            recall._sent_whole("standards/user-preferences.md", self.vault, []))
 
     def test_the_go_arm_declares_the_same_rule(self):
         """Two implementations of one path rule is a drift surface. The Python
@@ -444,7 +494,7 @@ class TheAlwaysLoadExclusion(_Base):
         self.assertIn("func InAlwaysLoadArea(", space)
         self.assertIn("func SetAlwaysLoadAreas(", space)
         search = (_REPO / "daemon" / "internal" / "index" / "search.go").read_text()
-        self.assertIn("note.InAlwaysLoadArea(r.Path)", search)
+        self.assertIn("SentWhole(x.vault, r.Path)", search)
         cfg = (_REPO / "daemon" / "internal" / "config" / "config.go").read_text()
         self.assertIn("note.SetAlwaysLoadAreas(loaded.AlwaysLoadAreas)", cfg)
 

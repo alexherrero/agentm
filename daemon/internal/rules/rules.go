@@ -107,11 +107,11 @@ type block struct {
 	// contentHash marshals this struct, and a contract that names none of these
 	// must hash exactly as it did before the field existed.
 	RecallExemptAreas []string `yaml:"recall_exempt_areas" json:"recall_exempt_areas,omitempty"`
-	// AlwaysLoadAreas are read whole by the loader at session start, so the
-	// ranked arms drop them before ranking rather than serve a second copy.
-	// Indexed, embedded and findable by name — only never ranked. The weakest
-	// of the four lists: not a wall, not a privacy line, just the absence of a
-	// duplicate.
+	// AlwaysLoadAreas are read by the loader at session start. The files in them
+	// that it sends whole to every session are dropped by the ranked arms, which
+	// would otherwise serve a second copy; the rest rank like any note. The
+	// weakest of the four lists: not a wall, not a privacy line, just the absence
+	// of a duplicate.
 	//
 	// `omitempty` for the same reason as the field above it: contentHash
 	// marshals this struct, and a contract naming none of these must hash as it

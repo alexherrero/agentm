@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexherrero/agentm/daemon/internal/alwaysload"
 	"github.com/alexherrero/agentm/daemon/internal/config"
 	"github.com/alexherrero/agentm/daemon/internal/dreaming"
 	"github.com/alexherrero/agentm/daemon/internal/enrich"
@@ -834,6 +835,9 @@ func enrichNeighbours(cfg *config.Config, idx *index.Index,
 			}
 			if !privacy.Clean(n.Title + "\n" + n.Summary) {
 				continue
+			}
+			if alwaysload.IsSecurityNote(n.Rel) {
+				n.Title, n.Summary = alwaysload.RedactKeys(n.Title), alwaysload.RedactKeys(n.Summary)
 			}
 			ns = append(ns, n)
 		}

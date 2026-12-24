@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/alexherrero/agentm/daemon/internal/alwaysload"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 )
 
@@ -58,8 +59,8 @@ func AlwaysLoadTokens(memoryRoot string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		_, body := parseFrontmatter(text)
-		total += estimateTokens(stripMachineBlocks(body))
+		_, body := alwaysload.ParseFrontmatter(text)
+		total += estimateTokens(alwaysload.StripMachineBlocks(body))
 	}
 	return total, nil
 }

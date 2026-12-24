@@ -172,7 +172,7 @@ Memory is injected by two hooks. At **session start**, the **always-load set** (
 2. **embed** it (a local embedder, degrading to a deterministic stub — the API embedder mode was removed) and search the local sqlite-vec index for the top-K by cosine similarity;
 3. **keyword-grep** (filtering `status: superseded`);
 4. **merge** (semantic-weighted: ~0.85 similarity + ~0.05 keyword);
-5. **dedup** against always-load, and return the top few.
+5. **drop** the always-load files every session was sent whole, and return the top few.
 
 **A stream runs whole or not at all.** That engine keeps its time budget by **admission**, not by truncation: each half of the search is started only if it can finish, and a half that gets cut short has its results discarded. Cheap checks precede expensive ones — the vector index is opened before the query is embedded, because opening costs about a millisecond and embedding costs about four seconds from cold, and a host that cannot open the index would otherwise pay the whole load to produce a vector with nowhere to go. A cold embedder is declined outright under an interactive budget and attempted only where the budget can absorb it, such as the 10 s `query` CLI.
 
@@ -227,6 +227,8 @@ That is the trajectory toward a true knowledge base: a typed, densely-linked, in
 - V5-14 — storage-convergence (memory-entry seam adoption + MCP re-platform); ROADMAP-MASTER ⑤
 
 ## Amendment log
+
+**2026-12-23 — a search returns the standards files a session has only a part of (task 243).** Recall left out all of `standards/`, although the loader sends the filing contract as a pointer and the security note, on Claude Code, as a digest. It now leaves out only what every session is sent whole. The `daemon/internal/alwaysload` package holds that rule for the loader and the search, and `recall.py query` asks `agentmd classify`, so there is no second list. The [vault design](agentm-vault.md) has the rule and the measurements. *Why the Python arm hides nothing on a machine with no `agentmd`:* the loader is `agentmd`, so no session there was sent anything. *Re-audit trigger:* a change to what the loader sends.
 
 **2026-12-23 — recall fits the host it runs on (task 235).** The recall hooks were held to Claude Code's 10,000-character limit on Antigravity too, where one message may be 49,309. They now cut at 40,000 there; Claude Code's numbers stay (9,000 for a message's recall, 8,000 for the session-start text). The space goes to one thing: a session on Antigravity starts with the whole security note, where Claude Code gets a digest. Recall still sends five pointers at most, with the same score floor and the same once-per-session rule. Each delivery row names its host, so the doctor can say that one host stopped getting memory while the other still does; before, a day with sessions on Claude Code hid it. The worktree guard's own time limit is in the [foundations design](agentm-foundations-hld.md). *Why not send more pointers with the room:* the sixth match is a weaker match, and nothing measured says it helps. *Why not guess the host of an old row:* a guess would count Claude Code's sessions as Antigravity's. *Re-audit trigger:* a new `agy` version that changes the 49,309 cut or the 15-second limit, or an Antigravity row that says WARN for output cut.
 
