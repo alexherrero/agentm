@@ -50,12 +50,17 @@ def _can_answer(binary: str) -> bool:
         return False
     if not (Path(binary).exists() or shutil.which(binary)):
         return False
+    # An installed release from before task 243 has the verb and the old rule:
+    # it calls every file in `standards/` sent whole, one that is not there too.
     try:
-        proc = subprocess.run([binary, "classify", "--path", "a/b.md", "--json"],
-                              capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
+        with tempfile.TemporaryDirectory() as empty:
+            proc = subprocess.run([binary, "classify", "--path", "standards/storage-rules.md", "--json",
+                                   "--vault", empty],
+                                  capture_output=True, text=True, timeout=60,
+                                  env=dict(os.environ, AGENTM_STORAGE_RULES=str(SHIPPED)))
+        return proc.returncode == 0 and json.loads(proc.stdout).get("always_load") is False
+    except (OSError, subprocess.SubprocessError, ValueError):
         return False
-    return proc.returncode == 0
 
 
 def setUpModule() -> None:
