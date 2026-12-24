@@ -16,6 +16,7 @@ import io
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 
 _REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -700,23 +701,125 @@ class TheCallShape(unittest.TestCase):
 
 
 class TheAgyJudge(unittest.TestCase):
-    def test_the_call_silences_the_agentm_recall_plugin(self):
-        # Without this the judge's own prompt is recalled against, and the vault's
-        # always-load set is put in front of the model that is grading the context.
+    def _call(self, returncode=0, stdout="{}", stderr=""):
         seen = {}
 
         def fake_run(cmd, **kw):
-            seen["env"] = kw.get("env")
-            return type("P", (), {"returncode": 0, "stdout": "{}"})()
+            seen["cmd"], seen["env"] = cmd, kw.get("env")
+            return type("P", (), {"returncode": returncode, "stdout": stdout, "stderr": stderr})()
 
         real = sc.subprocess.run
         sc.subprocess.run = fake_run
+        err = io.StringIO()
         try:
-            sc._call_agy("grade this", system=sc.SYSTEM)
+            with contextlib.redirect_stderr(err):
+                envelope = sc._call_agy("grade this", model="Gemini Test (Medium)", system=sc.SYSTEM)
         finally:
             sc.subprocess.run = real
+        return envelope, seen, err.getvalue()
+
+    def test_the_call_silences_the_agentm_recall_plugin(self):
+        # Without this the judge's own prompt is recalled against, and the vault's
+        # always-load set is put in front of the model that is grading the context.
+        _, seen, _ = self._call()
         self.assertEqual((seen["env"] or {}).get("AGENTM_AGY_RECALL"), "off")
         self.assertEqual((seen["env"] or {}).get("CRICKETS_HOOKS"), "off")  # task 225, U31
+
+    def test_the_call_names_its_model(self):
+        envelope, seen, said = self._call(stdout='{"verdict": "n/a"}')
+        self.assertEqual(seen["cmd"][seen["cmd"].index("--model") + 1], "Gemini Test (Medium)")
+        self.assertEqual(envelope, {"result": '{"verdict": "n/a"}'})
+        self.assertEqual(said, "")
+
+    def test_a_refused_call_says_what_agy_said(self):
+        envelope, _, said = self._call(returncode=1, stdout="", stderr="invalid model selection: nope")
+        self.assertEqual(envelope, {})
+        self.assertIn("Gemini Test (Medium)", said)
+        self.assertIn("invalid model selection: nope", said)
+
+    def test_an_error_agy_writes_to_stdout_is_said_too(self):
+        _, _, said = self._call(returncode=1, stdout="quota exceeded")
+        self.assertIn("quota exceeded", said)
+
+    def test_a_call_that_never_returns_is_said(self):
+        def hang(cmd, **kw):
+            raise sc.subprocess.TimeoutExpired(cmd, 1)
+
+        real = sc.subprocess.run
+        sc.subprocess.run = hang
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                envelope = sc._call_agy("grade this", model="Gemini Test (Medium)")
+        finally:
+            sc.subprocess.run = real
+        self.assertEqual(envelope, {})
+        self.assertIn("TimeoutExpired", err.getvalue())
+
+    def test_an_empty_answer_is_a_failure_that_is_said(self):
+        envelope, _, said = self._call(stdout="  \n")
+        self.assertEqual(envelope, {})
+        self.assertIn("no answer", said)
+
+
+class TheAgyRun(unittest.TestCase):
+    def _run(self, chosen, *argv):
+        import recall_traffic
+        real_iter, real_pick, real_call = recall_traffic.iter_injections, sc.agy_judge_model, sc.JUDGES["gemini"]
+        asked, self.wanted = [], []
+
+        def judge(_prompt, *, model, **_kw):
+            asked.append(model)
+            return {"result": '{"verdict": "sufficient"}'}
+
+        recall_traffic.iter_injections = lambda **_kw: iter(
+            [{"session": "s", "ts": "t", "prompt_hash": "h", "_prompt": "q", "_injected": "c"}])
+        sc.agy_judge_model = lambda model=None: self.wanted.append(model) or chosen
+        sc.JUDGES["gemini"] = judge
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = sc.main(["--judge", "gemini", "--sample-every", "1", "--replicates", "1", *argv])
+        finally:
+            recall_traffic.iter_injections, sc.agy_judge_model = real_iter, real_pick
+            sc.JUDGES["gemini"] = real_call
+        return code, asked, out.getvalue(), err.getvalue()
+
+    def test_the_run_uses_and_records_the_model_agy_serves(self):
+        code, asked, out, _ = self._run(("Gemini Test (Medium)", ""), "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, ["Gemini Test (Medium)"])
+        summary = json.loads(out)
+        self.assertEqual((summary["judge"], summary["model"]), ("gemini", "Gemini Test (Medium)"))
+
+    def test_a_model_asked_for_is_the_one_looked_up_and_each_row_records_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            written = pathlib.Path(tmp) / "rows.json"
+            code, _, _, _ = self._run(("Gemini Test (Medium)", ""), "--model", "gemini-test",
+                                      "--out", str(written))
+            rows = json.loads(written.read_text(encoding="utf-8"))["rows"]
+        self.assertEqual((code, self.wanted), (0, ["gemini-test"]))
+        self.assertEqual([r["model"] for r in rows], ["Gemini Test (Medium)"])
+
+    def test_the_default_model_comes_from_the_live_list(self):
+        sys.path.insert(0, str(_REPO / "harness" / "skills" / "memory" / "scripts"))
+        import lesson_compile as lc
+        listing = "gemini-helium-medium\tGemini Helium (Medium)\n"
+        real = lc.subprocess_runner
+        lc.subprocess_runner = lambda argv, **_kw: (0, listing, "")
+        try:
+            self.assertEqual(sc.agy_judge_model(None), ("Gemini Helium (Medium)", ""))
+            self.assertEqual(sc.agy_judge_model("gemini-helium-medium"), ("gemini-helium-medium", ""))
+            model, why = sc.agy_judge_model("nope")
+            self.assertEqual(model, "")
+            self.assertIn("'nope'", why)
+        finally:
+            lc.subprocess_runner = real
+
+    def test_with_no_model_nothing_is_judged_and_the_reason_is_said(self):
+        code, asked, _, err = self._run(("", "agy serves no Helium"))
+        self.assertEqual((code, asked), (2, []))
+        self.assertIn("agy serves no Helium", err)
 
 
 if __name__ == "__main__":

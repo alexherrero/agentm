@@ -1390,6 +1390,83 @@ class TestAntigravity(_Base):
         lc.digest_agy("x", model="m", runner=runner)
         self.assertEqual(seen["env"]["AGENTM_AGY_RECALL"], "off")
 
+    # ── an answer agy cuts short (task 235, G22) ──
+
+    CUT = "The run failed on the lock. The fix is a truncation bug on literal `"
+    WHOLE = "The run failed on the lock. Clearing it fixed the run."
+
+    def test_an_answer_that_stops_short_is_told_from_a_finished_one(self) -> None:
+        finished = [self.WHOLE, "It asked for `--force`.", 'It said "stop."', "Run it (see the log).",
+                    "The rule: **never guess.**", "It wrote a `<thought>` tag into the note.",
+                    "Run:\n\n```sh\npytest -q\n```", "NOTHING DURABLE", "**NOTHING DURABLE**",
+                    "A probe only.\n\nNOTHING DURABLE",
+                    "A banned list (`< > \\``) was checked.\n\nAll passed.", "The test asserted `a<b` and passed.",
+                    '```python\nsep = "`"\n```\nThis fixed the parser.', "```python\nassert a<b\n```\nThe check passed.",
+                    "The parser stripped ` ``` ` fences.", "A stray ``` marker.\n\nThe fix ignored it.",
+                    "The guard checks a<b.", "A banned list (`< > \\``) was checked.", "It escaped `` ` `` in the prompt.",
+                    "The path ends with `C:\\`.", "The regex matched `\\`."]
+        short = [self.CUT, "The run failed on the", "Always run it first. **", "It stopped at a.b. <thought",
+                 "Done. `", "```\nfirst.\n\nsecond.", "As follows:", "It printed `a.\nb",
+                 "The note said NOTHING DURABLE", "```sh\necho hi\nNOTHING DURABLE", "Run:\n\n```sh\necho hi\n``` and then <thought",
+                 "```sh\necho a\n```python\nx = 1."]
+        for text in finished:
+            self.assertFalse(lc.agy_answer_cut(text), repr(text))
+        for text in short:
+            self.assertTrue(lc.agy_answer_cut(text), repr(text))
+
+    def answers(self, *answers):
+        """A runner that gives `answers` in turn: a string is agy's output, an
+        exception is raised, and a tuple is the whole result."""
+        left, calls = list(answers), []
+
+        def runner(argv, input_text=None, cwd=None, timeout=60, env=None):
+            calls.append(argv)
+            a = left.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a if isinstance(a, tuple) else (0, a, "")
+        return runner, calls
+
+    def test_a_cut_digest_is_asked_for_once_more(self) -> None:
+        for first, second, want, cut, asked in (
+                (self.WHOLE, None, self.WHOLE, False, 1),
+                (self.CUT, self.WHOLE, self.WHOLE, False, 2),
+                (self.CUT, self.CUT + "more and `", self.CUT + "more and `", True, 2),
+                (self.CUT, "Short and", self.CUT, True, 2),
+                (self.CUT, (1, "", "error: quota"), self.CUT, True, 2),
+                (self.CUT, (0, " ", ""), self.CUT, True, 2),
+                (self.CUT, TimeoutError(), self.CUT, True, 2)):
+            with self.subTest(second=second, first=first):
+                runner, calls = self.answers(*[a for a in (first, second) if a is not None])
+                d = lc.digest_agy("x", model="m", runner=runner)
+                self.assertEqual((d.text, d.cut, d.error, len(calls)), (want.strip(), cut, "", asked))
+
+    def test_a_first_call_that_fails_is_not_asked_again(self) -> None:
+        runner, calls = self.answers((1, "", "error: quota"))
+        d = lc.digest_agy("x", model="m", runner=runner)
+        self.assertEqual((d.error, d.cut, len(calls)), ("error: quota", False, 1))
+
+    def test_a_digest_still_cut_is_used_and_recorded(self) -> None:
+        self.stage("alpha", "t1", _NOW)
+        cut = self.CUT
+
+        class CutShort(FakeRunner):
+            def __call__(self, argv, input_text=None, cwd=None, timeout=60, env=None):
+                if argv[:2] == ["agy", "-p"]:
+                    self.calls.append((list(argv), input_text))
+                    return 0, cut, ""
+                return super().__call__(argv, input_text, cwd, timeout, env)
+
+        runner = CutShort(candidates=[])
+        out = self.compile(runner, settings=lc.Settings(agy_enabled=True))
+        self.assertEqual(len([a for a, _ in runner.calls if a[:2] == ["agy", "-p"]]), 2)
+        self.assertEqual((out["agy_digests"], out["agy_cut"], out["agy_error"]), (1, 1, ""))
+        self.assertIn(cut, runner.prompts("Draft the durable lessons")[0])
+        self.assertEqual(self.pending("alpha"), [], "a cut digest does not leave the slice waiting")
+        self.assertEqual(lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]["agy_cut"], 1)
+        (dry,) = lc._read_jsonl(next((lc.state_dir() / "agy-dry").glob("*.jsonl")))
+        self.assertTrue(dry["cut"])
+
     # ── a dropped slice can be queued again (task 219) ──
 
     def drop_run(self, at, *sessions) -> None:

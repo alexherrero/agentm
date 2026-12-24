@@ -17,7 +17,6 @@ LIVE_SURFACES = (
     "scripts/test_check_multi_plan_naming.py",
     "scripts/smoke-install-bash.sh",
     "scripts/smoke-install-pwsh.ps1",
-    "adapters/antigravity/rules/harness.md",
     "harness/skills/doctor.md",
     "adapters/claude-code/skills/doctor/SKILL.md",
     "harness/skills/memory/SKILL.md",

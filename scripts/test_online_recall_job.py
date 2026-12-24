@@ -320,6 +320,26 @@ class StopsWhenTheLedgerSays(TheAccumulation):
         self.assertEqual((got["cost_usd"], got["ledger_usd"]),
                          (0.0, job.HOLD_PER_CALL_USD))
 
+    def test_a_gemini_judge_is_asked_for_a_gemini_model(self):
+        asked = []
+
+        def judge(_prompt, *, model, **_kw):
+            asked.append(model)
+            return {"result": '{"verdict": "sufficient"}', "total_cost_usd": 0.0}
+
+        self._serve(turns(2))
+        with mock.patch.dict(sc.JUDGES, {"gemini": judge}), \
+                mock.patch.object(sc, "agy_judge_model", lambda model=None: ("Gemini Test (Medium)", "")):
+            job.run(self.vault, cap=10.0, judge="gemini", ledger=self.ledger(10.0))
+        self.assertEqual(set(asked), {"Gemini Test (Medium)"})
+
+    def test_with_no_gemini_model_the_job_asks_nothing_and_says_why(self):
+        self._serve(turns(2))
+        with mock.patch.object(sc, "agy_judge_model", lambda model=None: ("", "agy serves no Helium")):
+            got = job.run(self.vault, cap=10.0, judge="gemini", ledger=self.ledger(10.0))
+        self.assertEqual((got["judged_tonight"], got["failed_tonight"]), (0, 0))
+        self.assertIn("agy serves no Helium", got["stopped_by_ledger"]["said"])
+
     def test_a_ledger_that_fails_mid_run_keeps_the_verdicts_paid_for(self):
         self._serve(turns(6))
         ledger = self.ledger(10.0)

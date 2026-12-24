@@ -92,9 +92,9 @@ fi
 assert_set "claude-code/skills"   adapters/claude-code/skills   ""  "${CANON_SKILLS[@]}"
 
 echo "== antigravity =="
-# The always-on rules files: operating contract + AgentMemory vault context
-# (V4 #22). The workflows/ + skills/ dirs were removed in the V5 dev-loop slim.
-assert_set "antigravity/rules"              adapters/antigravity/rules       md  harness agentmemory-context
+# One always-on rules file: the AgentMemory vault context (V4 #22). The
+# workflows/ + skills/ dirs were removed in the V5 dev-loop slim.
+assert_set "antigravity/rules"              adapters/antigravity/rules       md  agentmemory-context
 
 echo "== gemini =="
 # Gemini has no skills/ dir: the shared skill (doctor) is delivered to

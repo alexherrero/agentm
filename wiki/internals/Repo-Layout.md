@@ -43,7 +43,7 @@ agentm/
 │   └── verification.md        # deterministic-gate definitions
 ├── adapters/                  # per-host shims that point at harness/ specs
 │   ├── claude-code/           # commands + agents + skills  (→ .claude/)
-│   ├── antigravity/           # workflows + skills + rules   (→ .agents/)
+│   ├── antigravity/           # what an install puts on Antigravity
 │   └── gemini/                # dropped host (v2.4.0) — vestigial dir, see Compatibility
 ├── lib/                       # shared install plumbing (byte-identical to crickets/lib/)
 │   └── install/               # cp_managed, cp_user, ensure_boundary_src, sync_managed_parents
@@ -76,7 +76,7 @@ Each adapter ships only agentm's *own* surfaces. This changed in the V5 unbundli
 | Adapter | Ships (agentm's own surfaces) |
 |---|---|
 | `adapters/claude-code/` | the `doctor` skill (`.claude/skills/doctor/`). No commands — the last one, `recent-wiki-changes`, retired to crickets' `wiki` plugin on 2026-08-12 |
-| `adapters/antigravity/` | the always-on rules — operating contract + vault context (`.agents/rules/{harness,agentmemory-context}.md`); the `workflows/` + `skills/` dirs were removed in the slim |
+| `adapters/antigravity/` | a page on what an install puts on Antigravity, and `rules/agentmemory-context.md`, the tracked copy of the `GEMINI.md` section; the `workflows/` + `skills/` dirs were removed in the slim |
 
 A third directory, `adapters/gemini/`, remains in the tree. This is **not a supported host**. Agentm dropped the Gemini CLI in v2.4.0. You can read about this in [Compatibility](Compatibility). The project keeps this directory pending reconciliation.
 
