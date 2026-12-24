@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+One page says whether AgentM works, link by link, and weekly drills check that the page would notice if it didn't.
+
+### Added
+
+- **A page that says whether AgentM works** (task 212). One row for each link: jobs run, capture, card shape, card quality, dreaming, search, recall in sessions, and crickets. Each reads PROVEN, FAILED or STALE, with the date of its evidence, and goes STALE by itself once that evidence is too old. The page names a job that missed its run, says when the spending cap stopped the night's checks, and shows the card score only with its date and sample. Recall reads UNCHECKED until you accept its counts. It calls no model. To turn it on, copy `templates/jobs/proof-page.yaml` into `~/.agentm/runner/jobs/`; `python3 scripts/health/proof_page.py open` opens it.
+- **Six weekly drills that test the page.** `proof_drills.py` plants a dead daemon, a lapsed login, a missed night, a lost card, a stale index and a hook that can't run, one at a time, in a scratch copy with its own home and state. The right row must turn FAILED or STALE; a drill whose fault goes unseen is itself FAILED on the page. They call no model, send no mail and never touch your notes, daemon or login. To turn them on, copy `templates/jobs/proof-drills.yaml` the same way.
+- **The page's states and dates go to the metrics door as numbers.** With `plugins.autonomy.metrics` configured, the `proof-page` job sends them, and names a missed job only if it is one AgentM ships.
+
 ## [10.32.0] - 2026-12-23
 
 Another machine can now send AgentM's mail, so a laptop that sleeps doesn't have to. A daily row can say whether crickets worked yesterday.

@@ -143,6 +143,15 @@ class OnlyNumbersLeave(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(mp.Refused):
                 mp.line(name, 1, NIGHT1)
 
+    def test_the_job_names_are_the_shipped_jobs_and_no_others(self):
+        """A missed run is named only for a job AgentM ships. A template added
+        or removed has to be added to or taken off the list by hand."""
+        shipped = {p.stem for p in (_HERE.parent / "templates" / "jobs").glob("*.yaml")}
+        self.assertEqual(set(mp.JOBS), shipped)
+        self.assertEqual({n for n in mp.NAMES if n.startswith("missed_at_")}, {mp.missed_name(j) for j in shipped})
+        for name in mp.NAMES:
+            self.assertRegex(name, r"^[a-z0-9_]+$")
+
     def test_any_text_value_is_refused(self):
         for value in ("1", "ok", "", b"1", None, [1], {"v": 1}, float("nan"), float("inf"), -float("inf")):
             with self.subTest(value=value), self.assertRaises(mp.Refused):

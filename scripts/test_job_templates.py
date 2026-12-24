@@ -158,6 +158,10 @@ class JobTemplatesLoad(unittest.TestCase):
         for name in ("metrics-push", "urgent-lane", "weekly-email"):
             self.assertLess((loaded[name].order, name), (loaded["weekly-report"].order, "weekly-report"))
         self.assertLess(loaded["machinery-doctor"].order, loaded["metrics-push"].order)
+        # The proof page is the last thing in a cycle, so it reads what the
+        # cycle did, and the drills before it, so it shows their results.
+        self.assertEqual([j.name for j in sorted(loaded.values(), key=lambda j: (j.order, j.name))][-2:],
+                         ["proof-drills", "proof-page"])
         # Nothing else is windowed: the hourly sweep and the shepherds are not
         # night work, and a window on them would stall them all day.
         others = [n for n, j in loaded.items() if j.window and n not in night and n not in evening and n not in morning]
