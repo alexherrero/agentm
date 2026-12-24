@@ -420,7 +420,8 @@ func TestTheVaultIsNamedInEveryWayAPathIsWritten(t *testing.T) {
 		"cd '" + root + "'": true, "cd " + strings.ReplaceAll(root, " ", `\ `) + "/x": true, "cd " + strings.ToUpper(root): true,
 		`cd ~/"My Vault"`: true, `cd "$HOME/My Vault"/x`: true, `cd "${HOME}/My Vault"`: true, "see " + root + ".": true,
 		"cd '" + root + "-copy' '" + root + "'": true,
-		"cd '" + root + "-copy'":                false, "cd '" + root + "2'": false, "cd '" + root + ".old'": false, "cd ~/Vault": false, "": false,
+		"bash -c \"cd '" + strings.ReplaceAll(v.root, string(filepath.Separator), strings.Repeat(string(filepath.Separator), 2)) + "'\"": true,
+		"cd '" + root + "-copy'": false, "cd '" + root + "2'": false, "cd '" + root + ".old'": false, "cd ~/Vault": false, "": false,
 	} {
 		if v.namedIn(text, env) != want {
 			t.Errorf("%q: %v", text, !want)

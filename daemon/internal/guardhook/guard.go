@@ -216,7 +216,9 @@ func (r *reader) guardCommand(ctx context.Context, command, cwd string) hookrt.R
 // in any of the ways a path is written: from `~` or $HOME, quoted, or in another
 // case, which macOS and Windows ignore. `<vault>-copy` is another folder.
 func (v vault) namedIn(command string, env hookrt.Env) bool {
-	plain := func(s string) string { return strings.ToLower(filepath.ToSlash(s)) }
+	plain := func(s string) string { // `C:\\a`, as another shell's text has it, is `C:\a`
+		return strings.ToLower(slashes.ReplaceAllString(filepath.ToSlash(s), "/"))
+	}
 	texts := []string{plain(command), strings.ToLower(unquote.Replace(command))}
 	for _, folder := range []string{v.root, hookrt.VaultRoot(env), v.commonDir} {
 		if folder == "" {
@@ -236,6 +238,8 @@ func (v vault) namedIn(command string, env hookrt.Env) bool {
 	}
 	return false
 }
+
+var slashes = regexp.MustCompile(`//+`)
 
 var unquote = strings.NewReplacer(`"`, "", `'`, "", `\`, "")
 
