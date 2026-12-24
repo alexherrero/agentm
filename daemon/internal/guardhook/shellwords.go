@@ -264,7 +264,8 @@ var errQuoting = errors.New("quoting the hook cannot follow")
 func shellWords(text string) ([]string, error) { return splitWords(text, punctuation, false) }
 
 // splitWords is shellWords with other operators, or none, and for env its own
-// two escapes: `\_` is a blank outside quotes, and `\'` stays inside single ones.
+// escapes: `\n`, `\t` and the like, `\_` for a space, which outside quotes parts two
+// words, and `\'` inside single quotes.
 func splitWords(text, operators string, env bool) ([]string, error) {
 	const none, word, operator = ' ', 'a', 'c' // the other states are a quote and a backslash
 	var words []string
@@ -280,12 +281,17 @@ func splitWords(text, operators string, env bool) ([]string, error) {
 	for i := 0; i < len(text); i++ {
 		c := text[i]
 		if env && c == '\\' && i+1 < len(text) {
-			next := text[i+1]
-			if next == '_' && (state == none || state == word) {
+			next, bare := text[i+1], state == none || state == word
+			switch at := strings.IndexByte("_fnrtv", next); {
+			case next == '_' && bare:
 				i, c = i+1, ' '
-			} else if state == '\'' && (next == '\'' || next == '\\') {
-				i++
-				token = append(token, next)
+			case state != '\'' || next == '\'' || next == '\\':
+				if i++; at >= 0 {
+					next = " \f\n\r\t\v"[at]
+				}
+				if token = append(token, next); bare {
+					state = word
+				}
 				continue
 			}
 		}
