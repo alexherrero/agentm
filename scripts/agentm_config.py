@@ -70,6 +70,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -155,23 +156,27 @@ def _write_config(prefix: Path, config: dict) -> Path:
     Sets owner-only permissions (0600) on every write — this file has
     carried non-secret settings for most of its life, but `--email-smtp-url`
     can now embed a live credential (an SMTP/relay password or API key), so
-    the file is tightened unconditionally rather than only when a secret
-    happens to be present. `os.chmod` is a no-op for the POSIX mode bits on
-    Windows (it only toggles the read-only attribute there); harmless, not
-    a correctness dependency on that platform.
+    the file is private unconditionally rather than only when a secret
+    happens to be present. It is so from the first byte: `mkstemp` makes the
+    temporary file 0600, under a name nobody can guess, and refuses one that is
+    there already, so no other user can read it, or plant a link in its place,
+    while it is being written. Windows has no such mode bits; the file has its
+    folder's permissions there.
     """
     prefix.mkdir(parents=True, exist_ok=True)
     config = dict(config)
     config["schema_version"] = _SCHEMA_VERSION
     # Through a link, so a config kept in a dotfiles repo keeps being one.
     path = Path(os.path.realpath(_config_path(prefix)))
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    body = json.dumps(config, indent=2) + "\n"
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(path)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
     return path
 
 
