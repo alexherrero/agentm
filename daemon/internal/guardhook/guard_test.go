@@ -388,8 +388,9 @@ func TestACommandTooLongOrTooDeepToRead(t *testing.T) {
 	v := sh(w.vault)
 	long := "echo " + strings.Repeat("x", maxCommand) + "; "
 	for name, make := range map[string]func(string) string{
-		"long": func(command string) string { return long + command },
-		"deep": func(command string) string { return nested(command, maxDepth+1) },
+		"long":  func(command string) string { return long + command },
+		"deep":  func(command string) string { return nested(command, maxDepth+1) },
+		"split": func(command string) string { return "env " + strings.Repeat("-S", 1_000) + " " + command },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w.t = t

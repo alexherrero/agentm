@@ -72,7 +72,7 @@ var (
 
 	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	heredoc    = regexp.MustCompile(`^<<(-)?[ \t]*`)
-	bareWord   = regexp.MustCompile(`^[A-Za-z0-9_.-]+`)
+	bareWord   = regexp.MustCompile(`^[A-Za-z0-9_.-]`)
 	docMarkRE  = regexp.MustCompile(`^` + docMark + `(\d+)$`)
 	ansiEscape = regexp.MustCompile("[\\\\\"$`]")
 	variable   = regexp.MustCompile(`\$(?:[A-Za-z0-9_]+|\{[^}]*\})`)
@@ -205,10 +205,10 @@ func shellText(command string) (string, []string) {
 }
 
 // endWord is the word that ends a here-document, its quotes taken off as bash
-// does (`E'O'F` is EOF), and how much of the text it takes. 0 is no here-document.
-// With nothing quoted only a plain name counts, and a word with a `$` that bash
-// might expand elsewhere is none: `$((1<<"$n"))` shifts a number, and reading on
-// to a line that says `$n` would skip the commands between.
+// does (`E'O'F` is EOF), and how much of the text it takes. 0 is no here-document:
+// with nothing quoted the word has to start as a name does, and one with a `$`
+// that bash might expand elsewhere is none. `$((1<<"$n"))` shifts a number, and
+// reading on to a line that says `$n` would skip the commands between.
 func endWord(text string) (string, int) {
 	var word []byte
 	quoted := false
@@ -226,10 +226,7 @@ scan:
 		case quote != 0 && c == '\n':
 			return "", 0
 		case (c == '$' || c == '`') && quote != '\'':
-			if quoted {
-				return "", 0
-			}
-			break scan
+			return "", 0
 		case c == quote:
 			quote = 0
 		case quote != 0:
@@ -242,12 +239,8 @@ scan:
 			word = append(word, c)
 		}
 	}
-	switch {
-	case quote != 0:
+	if quote != 0 || !quoted && !bareWord.Match(word) {
 		return "", 0
-	case !quoted:
-		name := bareWord.FindString(text)
-		return name, len(name)
 	}
 	return string(word), i
 }
@@ -265,7 +258,7 @@ func shellWords(text string) ([]string, error) { return splitWords(text, punctua
 
 // splitWords is shellWords with other operators, or none, and for env its own
 // escapes: `\n`, `\t` and the like, `\_` for a space, which outside quotes parts two
-// words, and `\'` inside single quotes.
+// words, `\'` inside single quotes, and `\c` or a `#` to end the text.
 func splitWords(text, operators string, env bool) ([]string, error) {
 	const none, word, operator = ' ', 'a', 'c' // the other states are a quote and a backslash
 	var words []string
@@ -280,6 +273,9 @@ func splitWords(text, operators string, env bool) ([]string, error) {
 	}
 	for i := 0; i < len(text); i++ {
 		c := text[i]
+		if env && (c == '#' && state == none || c == '\\' && state != '\'' && strings.HasPrefix(text[i+1:], "c")) {
+			break // a comment, or `\c`: env reads no further
+		}
 		if env && c == '\\' && i+1 < len(text) {
 			next, bare := text[i+1], state == none || state == word
 			switch at := strings.IndexByte("_fnrtv", next); {
