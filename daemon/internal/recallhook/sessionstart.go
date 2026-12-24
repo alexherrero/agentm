@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexherrero/agentm/daemon/internal/alwaysload"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 	"github.com/alexherrero/agentm/daemon/internal/pytext"
@@ -101,13 +102,13 @@ func sendAlwaysLoad(ctx *hookrt.Context, root string) (res hookrt.Result) {
 			say("warning: unreadable entry %s: %v", name, err)
 			continue
 		}
-		fm, body := parseFrontmatter(text)
+		fm, body := alwaysload.ParseFrontmatter(text)
 		if unserved(fm, ctx.Env.Get(canaryAskEnv)) ||
 			projectbind.NoteExcluded(path, fm["project"], excluded) ||
 			(ruleErr != nil && unquoteLower(fm["project"]) != "") {
 			continue
 		}
-		entries = append(entries, entry{slug: stem(name), path: path, fm: fm, body: stripMachineBlocks(body)})
+		entries = append(entries, entry{slug: stem(name), path: path, fm: fm, body: alwaysload.StripMachineBlocks(body)})
 	}
 	// Priority comes before the token budget, so a long note that sorts early
 	// cannot crowd out a short one that matters more.

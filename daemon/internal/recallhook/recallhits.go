@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/alexherrero/agentm/daemon/internal/alwaysload"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 	"github.com/alexherrero/agentm/daemon/internal/pytext"
@@ -190,7 +191,7 @@ func hitPointer(env hookrt.Env, h *recalled, mode string, excluded []string) (bl
 	if !ok {
 		return "", false
 	}
-	fm, body := parseFrontmatter(text)
+	fm, body := alwaysload.ParseFrontmatter(text)
 	h.fm = fm
 	if unserved(fm, env.Get(canaryAskEnv)) || projectbind.NoteExcluded(h.path, fm["project"], excluded) {
 		return "", false

@@ -82,15 +82,14 @@ func InRecallExemptArea(rel string) bool {
 	return inSpaceSet(recallExempt.Load(), rel)
 }
 
-// The areas the loader already read whole at session start. Set from the
-// contract's `always_load_areas`.
+// The areas the loader reads at session start. Set from the contract's
+// `always_load_areas`.
 //
 // The fourth list, and deliberately the weakest. `recallExempt` keeps a file
-// out of the corpus; this one keeps an indexed, embedded, findable file out of
-// the *ranked* answer, because every session already has it in the window. A
-// hit under it is a second copy, and the filing contract is the largest file in
-// the vault — so the cost of not having this list is that any prompt mentioning
-// filing re-reads what the session opened with.
+// out of the corpus; this one names where the files are that a session may
+// already have. The ranked arms drop the ones it was sent whole
+// (index.SentWhole): each stays indexed and embedded, and a hit on it would be a
+// second copy of something in the window.
 var alwaysLoad atomic.Pointer[[]string]
 
 // SetAlwaysLoadAreas replaces the set, normalized to lower case.
@@ -107,16 +106,15 @@ func AlwaysLoadAreas() []string {
 }
 
 // InAlwaysLoadArea reports whether a vault-relative path is one the loader
-// already injected. Asked by the ranked arms, never by the walk: these files
-// stay indexed on purpose, so a search by name still answers.
+// reads. Asked by the ranked arms, never by the walk: these files stay indexed
+// on purpose.
 //
 // **Not a subtree rule, unlike every other list in this file, and that is not
 // an oversight.** The others answer questions about a *place* — what may rank,
 // what a model may read, what the corpus may hold — and a place includes what
-// is under it. This one answers a question about a *file*: did the session
-// already get this one? Only the loader can say, so this mirrors the loader
-// exactly — `<area>/*.md`, non-recursive, minus the generated `moc-` maps it
-// skips.
+// is under it. This one answers a question about a *file*: does the loader
+// read this one? So this mirrors the loader exactly — `<area>/*.md`,
+// non-recursive, minus the generated `moc-` maps it skips.
 //
 // The cost of getting this wrong is not theoretical. `standards/voice/` is the
 // operator's voice library; the loader's glob has never read it, and a subtree

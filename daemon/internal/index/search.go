@@ -2,11 +2,13 @@ package index
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/alexherrero/agentm/daemon/internal/alwaysload"
 	"github.com/alexherrero/agentm/daemon/internal/note"
 	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 )
@@ -183,9 +185,9 @@ type SearchOutcome struct {
 	// never served to anything, and this count exists so the wall firing is
 	// visible in a diagnostic rather than silent.
 	RecallWalled int `json:"recall_walled,omitempty"`
-	// AlwaysLoadHidden is how many rows the contract's `always_load_areas`
-	// removed — files the loader already read whole into the session, so a hit
-	// on one would be a second copy. Counted for the same reason: the fix for
+	// AlwaysLoadHidden is how many rows were removed because the loader sends the
+	// file whole to every session (SentWhole), so a hit on one would be a second
+	// copy. Counted for the same reason: the fix for
 	// the contract being injected twice should be visible as a number, not
 	// inferred from a hit list that got shorter.
 	//
@@ -286,6 +288,7 @@ func (x *Index) Search(q Query) (SearchOutcome, error) {
 	// the archive wall removed was not, and filling or counting it would be
 	// describing a note nobody saw.
 	x.fillHeads(out.Results)
+	redactRows(out.Results)
 	x.recordAccess(q.Surface, out.Results)
 	x.recordLedger(q.Surface, text, out.Results)
 	return out, nil
@@ -371,7 +374,7 @@ func (x *Index) andRanked(text string, k int, after, before string, includeArchi
 	out.Note = note1
 	out.Matched = len(rows)
 	var w walled
-	rows, w = wallUnserved(rows, includeArchived, exclude)
+	rows, w = x.wallUnserved(rows, includeArchived, exclude)
 	out.ArchivedHidden, out.SupersededHidden, out.StagedHidden = w.archived, w.superseded, w.staged
 	out.RecallWalled = w.recallExempt
 	out.AlwaysLoadHidden = w.alwaysLoad
@@ -660,7 +663,7 @@ func (x *Index) fusionRanked(text string, k int, after, before string, lex3, inc
 		wonBy[path] = c.expr
 	}
 	var w walled
-	rows, w = wallUnserved(rows, includeArchived, exclude)
+	rows, w = x.wallUnserved(rows, includeArchived, exclude)
 	out.ArchivedHidden, out.SupersededHidden, out.StagedHidden = w.archived, w.superseded, w.staged
 	out.RecallWalled = w.recallExempt
 	out.AlwaysLoadHidden = w.alwaysLoad
@@ -734,7 +737,7 @@ func (x *Index) searchHybrid(text string, k int, after, before string, q Query) 
 	// have no effect at all — the penalized note would already have contributed
 	// its rank-1 reciprocal.
 	var denseWalls walled
-	dense, denseWalls = wallUnserved(dense, q.IncludeArchived, q.ExcludeProjects)
+	dense, denseWalls = x.wallUnserved(dense, q.IncludeArchived, q.ExcludeProjects)
 	decayLog, decayNow := x.decayClock()
 	dense = penalizeRankAndDecay(dense, rrfDepth, decayLog, decayNow,
 		note.QueryWantsArtifact(text), project, x.lessonsOf)
@@ -1019,6 +1022,17 @@ func (x *Index) fillSnippets(match string, rows []Result) error {
 	return nil
 }
 
+// redactRows takes a stray key out of the security note's row, as the loader does
+// before it sends the note. That row has no snippet: a snippet can cut a key in
+// two, and half a key no longer looks like one.
+func redactRows(rows []Result) {
+	for i := range rows {
+		if r := &rows[i]; alwaysload.IsSecurityNote(r.Path) {
+			r.Title, r.Summary, r.Snippet = alwaysload.RedactKeys(r.Title), alwaysload.RedactKeys(r.Summary), ""
+		}
+	}
+}
+
 func splitFlags(s string) []string {
 	if s == "" {
 		return nil
@@ -1085,7 +1099,7 @@ func normalizeBound(s string) (string, error) {
 // comes back to any query that sets IncludeArchived (the contract's "explicit
 // archive query"). The counts of what was walled ride on the outcome so the
 // absence is visible in the call log.
-func wallUnserved(rows []Result, include bool, exclude []string) ([]Result, walled) {
+func (x *Index) wallUnserved(rows []Result, include bool, exclude []string) ([]Result, walled) {
 	var w walled
 	// The contract's `recall_exempt_areas`, first and unconditionally. Every
 	// other wall here is a state a caller may lift by asking; this one is a
@@ -1096,12 +1110,10 @@ func wallUnserved(rows []Result, include bool, exclude []string) ([]Result, wall
 	// between the contract naming an area and the next reconcile removing what
 	// it already indexed: on the night the wall lands, the rows are still there.
 	//
-	// The contract's `always_load_areas` is dropped in the same pass and for a
+	// A file the loader sends whole is dropped in the same pass and for a
 	// different reason: not that the corpus may not hold it, but that the
-	// session already has it. The loader read every file under `standards/`
-	// whole before the first prompt, so a hit there is a second copy of
-	// something in the window — and the filing contract is the largest file in
-	// the vault. `include` does not reach this one either: an explicit archive
+	// session already has it, so a hit on it is a second copy of something in
+	// the window. `include` does not reach this one either: an explicit archive
 	// query is a request for cold notes, not a request to be told twice.
 	// Unlike the wall above, the rows are *in* the index on purpose, so this is
 	// the only reader that removes them.
@@ -1118,7 +1130,7 @@ func wallUnserved(rows []Result, include bool, exclude []string) ([]Result, wall
 			w.recallExempt++
 			continue
 		}
-		if note.InAlwaysLoadArea(r.Path) {
+		if SentWhole(x.vault, r.Path) {
 			w.alwaysLoad++
 			continue
 		}
@@ -1146,6 +1158,15 @@ func wallUnserved(rows []Result, include bool, exclude []string) ([]Result, wall
 		kept = append(kept, r)
 	}
 	return kept, w
+}
+
+// SentWhole is whether every session is already sent this file whole: it sits in
+// one of the contract's `always_load_areas`, and the loader's own rule says it
+// goes whole on every host. A search does not know its host, so a note that one
+// host is sent only a part of stays findable on all of them.
+func SentWhole(vault, rel string) bool {
+	return note.InAlwaysLoadArea(rel) &&
+		alwaysload.FileWholeEverywhere(filepath.Join(vault, filepath.FromSlash(rel)))
 }
 
 // walled counts what each wall removed from one over-fetch window, so an

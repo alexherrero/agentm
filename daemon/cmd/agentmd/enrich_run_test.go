@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +144,8 @@ func TestTheNeighboursNeverOfferWhatAModelMayNotRead(t *testing.T) {
 		"---\ntitle: Drive churns git index files\nsummary: Drive rewrites .git/index.\n---\n\ngit drive\n")
 	put("agent/memory/mocs/moc-git.md", "---\ntitle: Git drive map\n---\n\ngit drive\n")
 	put("personal/Home/git-drive-passwords.md", "---\ntitle: Git drive secrets\n---\n\ngit drive\n")
+	key := strings.Repeat("0a1b", 8) // made up, and a shape the privacy gate does not know
+	put("standards/security-and-secret-governance.md", "---\ntitle: Git drive git drive "+key+"\n---\n\nThe git drive key is "+key+".\n")
 	put("agent/memory/semantic/leaky.md",
 		"---\ntitle: Git drive token\nsummary: token ghp_"+strings.Repeat("a", 36)+"\n---\n\ngit drive\n")
 	for i := 0; i < 8; i++ {
@@ -161,8 +164,13 @@ func TestTheNeighboursNeverOfferWhatAModelMayNotRead(t *testing.T) {
 	if len(got) == 0 || len(got) > enrich.MaxRelated {
 		t.Fatalf("offered %d neighbours, want between 1 and %d", len(got), enrich.MaxRelated)
 	}
+	if !slices.ContainsFunc(got, func(n enrich.Neighbour) bool { return strings.HasPrefix(n.Rel, "standards/") }) {
+		t.Errorf("the security note was not offered, so nothing below checks it: %+v", got)
+	}
 	for _, n := range got {
 		switch {
+		case strings.Contains(n.Title+n.Summary, key):
+			t.Errorf("a key in the security note was offered: %+v", n)
 		case n.Rel == "agent/memory/semantic/keep-git-out-of-drive.md":
 			t.Error("the card was offered as its own neighbour")
 		case strings.Contains(n.Rel, "/mocs/"):

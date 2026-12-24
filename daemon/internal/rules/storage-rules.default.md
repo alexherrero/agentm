@@ -484,19 +484,17 @@ recall_exempt_areas:
 # lists. A session whose folder is unknown is outside, and a rule that cannot be
 # read walls its project. Neither is read from a note's frontmatter.
 
-# Areas every session has already read in full, so recall never serves them
-# again. The fourth list, and the weakest of the four: it is not a wall and not
-# a privacy line, it is the absence of a second copy.
+# The files the loader reads at session start. The ones it sends every session
+# whole are left out of recall, because a hit on one would be a second copy of
+# something already in the window. The fourth list, and the weakest of the four:
+# it is not a wall and not a privacy line.
 #
-# `standards/` is the always-load tier. The loader reads every file in it whole
-# at session start, before the first prompt. A recall hit under it is therefore
-# always a duplicate of something already in the window — and the filing
-# contract is the largest file in the vault, so a prompt that merely mentions
-# filing could spend fifteen kilobytes re-reading what the session opened with.
-#
-# The files stay indexed. Drive-side surfaces search by name and have to find
-# them, and `agentmd search` for a rule by title should answer. What changes is
-# only that the ranked arms drop these rows before ranking.
+# `standards/` is the always-load tier. `user-preferences.md` goes whole, and so
+# does any other file of at most 1,500 characters. `storage-rules.md` goes as a
+# pointer. `security-and-secret-governance.md` goes whole on Antigravity and as a
+# digest on Claude Code. Every longer file goes as a pointer. Recall returns the
+# ones a session may have only a part of. `agentmd` tells them apart with the
+# loader's own rule; this list only names the folder.
 #
 # Why exclusion here and not a dedupe in the hook: a dedupe has to be repeated
 # in every reader, and one of them forgets. The prompt hook's own dedupe set
@@ -505,7 +503,7 @@ recall_exempt_areas:
 #
 # **Matched non-recursively, unlike every other list here, and deliberately.**
 # The others name a place, and a place includes what is under it. This one
-# names the files the loader actually injected — `<area>/*.md`, minus the
+# names the files the loader reads — `<area>/*.md`, minus the
 # generated `moc-` maps the loader skips. A subtree rule would swallow
 # `standards/voice/`, which the loader's glob has never read, and the voice
 # library would leave every memory surface at once. Four gold questions went to

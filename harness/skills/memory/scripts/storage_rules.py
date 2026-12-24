@@ -589,8 +589,8 @@ def in_always_load_set(rel, areas) -> bool:
     **Not `in_area`, and not a subtree rule.** Every other path rule in this
     contract answers a question about a *place* — what may rank, what a model
     may read, what the corpus may hold — and a place includes what is under it.
-    This one answers a question about a *file*: did the session already get it?
-    Only the loader can say, so this mirrors the loader exactly —
+    This one answers a question about a *file*: does the loader read it? So
+    this mirrors the loader exactly —
     `<area>/*.md`, non-recursive, minus the `moc-` maps it skips
     (`agentmd hook session-start`).
 
@@ -609,16 +609,31 @@ def in_always_load_set(rel, areas) -> bool:
 
 
 def is_always_load_area(rel) -> bool:
-    """Whether a path is one the loader already injected.
-
-    Indexed, embedded and findable by name — only never ranked. Asked by the
-    ranked arms, never by the walk.
-    """
+    """Whether a path is one the loader reads. Whether it was sent whole, and so
+    is left out of recall, is `sent_whole`."""
     try:
         areas = rules().always_load_areas()
     except Exception:
         areas = list(_FALLBACK_ALWAYS_LOAD_AREAS)
     return in_always_load_set(rel, areas)
+
+
+def sent_whole(rel, vault_root) -> bool:
+    """Whether every session is already sent this file whole, so a recall hit on
+    it would be a second copy.
+
+    Asked of `agentmd`, which is the loader: the rule is its own, and a copy of
+    it here would drift. No answer reads as no, because a machine without
+    `agentmd` has no loader and no session on it was sent anything.
+    """
+    binary = shutil.which(DAEMON_BIN) or DAEMON_BIN
+    try:
+        proc = subprocess.run([binary, "classify", "--json", "--vault", str(vault_root), "--path", str(rel)],
+                              capture_output=True, text=True, timeout=_TIMEOUT_SECONDS)
+        answer = json.loads(proc.stdout) if proc.returncode == 0 else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+    return isinstance(answer, dict) and answer.get("always_load") is True
 
 
 def may_read_with_model(rel) -> bool:

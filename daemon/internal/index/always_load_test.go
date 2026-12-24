@@ -1,23 +1,21 @@
 package index
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/alexherrero/agentm/daemon/internal/note"
 )
 
-// The contract's `always_load_areas`: read whole by the loader at session start,
-// so the ranked arms never serve a second copy (agentm-vault § Surfaces).
+// The contract's `always_load_areas`: the files the loader reads at session
+// start. The ones it sends whole on every host are never ranked, because a hit
+// would be a second copy (agentm-vault § Surfaces). The ones it sends as a
+// digest or a pointer are, because the session does not have them (task 243).
 //
 // The fourth list, and the one most easily mistaken for the wall beside it. The
 // difference is the point: a walled area is refused at the walk and never enters
-// the corpus; an always-load area is indexed, embedded and findable by name on
-// purpose, because Drive-side surfaces search by title and `agentmd search` for
-// a rule should answer. Only the *ranked* answer drops it.
-//
-// What it is for: the filing contract is the largest file in the vault and every
-// session opens with it, so before this a prompt that merely mentioned filing
-// could spend fifteen kilobytes re-reading what was already in the window.
+// the corpus; an always-load file is always indexed and embedded.
 
 func withAlwaysLoad(t *testing.T, areas []string) {
 	t.Helper()
@@ -30,8 +28,8 @@ func TestAnAlwaysLoadAreaIsIndexedButNeverRanked(t *testing.T) {
 	x := newTestIndex(t)
 	withAlwaysLoad(t, []string{"standards"})
 
-	writeNote(t, x.vault, "standards/storage-rules.md",
-		"---\ntitle: The filing contract\n---\n\nThe routing table for a capture.\n")
+	writeNote(t, x.vault, "standards/user-preferences.md",
+		"---\ntitle: How I like things\n---\n\nThe routing table for a capture.\n")
 	writeNote(t, x.vault, "agent/memory/semantic/routing.md",
 		"---\ntitle: Routing\n---\n\nHow a capture takes its routing.\n")
 
@@ -43,7 +41,7 @@ func TestAnAlwaysLoadAreaIsIndexedButNeverRanked(t *testing.T) {
 		t.Fatalf("search: %v", err)
 	}
 	for _, r := range out.Results {
-		if r.Path == "standards/storage-rules.md" {
+		if r.Path == "standards/user-preferences.md" {
 			t.Fatal("an always-load file was ranked into the answer")
 		}
 	}
@@ -64,8 +62,8 @@ func TestAnAlwaysLoadAreaIsIndexedButNeverRanked(t *testing.T) {
 // `agentmd search` both need.
 func TestAnAlwaysLoadFileStaysInTheIndex(t *testing.T) {
 	x := newTestIndex(t)
-	writeNote(t, x.vault, "standards/storage-rules.md",
-		"---\ntitle: The filing contract\n---\n\nThe routing table for a capture.\n")
+	writeNote(t, x.vault, "standards/user-preferences.md",
+		"---\ntitle: How I like things\n---\n\nThe routing table for a capture.\n")
 
 	if _, err := x.Reconcile(); err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -104,7 +102,7 @@ func TestASubdirectoryTheLoaderNeverReadsStaysInRecall(t *testing.T) {
 	x := newTestIndex(t)
 	withAlwaysLoad(t, []string{"standards"})
 
-	writeNote(t, x.vault, "standards/storage-rules.md",
+	writeNote(t, x.vault, "standards/user-preferences.md",
 		"---\ntitle: Contract\n---\n\nThe prose style of a routing rule.\n")
 	writeNote(t, x.vault, "standards/voice/design-doc-prose.md",
 		"---\ntitle: Voice\n---\n\nThe prose style for a design document.\n")
@@ -122,7 +120,7 @@ func TestASubdirectoryTheLoaderNeverReadsStaysInRecall(t *testing.T) {
 	for _, r := range out.Results {
 		got[r.Path] = true
 	}
-	if got["standards/storage-rules.md"] {
+	if got["standards/user-preferences.md"] {
 		t.Error("a loaded file was ranked; the session already has it")
 	}
 	if !got["standards/voice/design-doc-prose.md"] {
@@ -143,7 +141,7 @@ func TestAWordInsideANameIsNotTheArea(t *testing.T) {
 
 	writeNote(t, x.vault, "standards-draft/proposal.md",
 		"---\ntitle: Draft\n---\n\nA proposal about routing.\n")
-	writeNote(t, x.vault, "standards/storage-rules.md",
+	writeNote(t, x.vault, "standards/user-preferences.md",
 		"---\ntitle: Contract\n---\n\nThe routing table.\n")
 
 	if _, err := x.Reconcile(); err != nil {
@@ -166,7 +164,7 @@ func TestNoAreaDropsNothing(t *testing.T) {
 	x := newTestIndex(t)
 	withAlwaysLoad(t, nil)
 
-	writeNote(t, x.vault, "standards/storage-rules.md",
+	writeNote(t, x.vault, "standards/user-preferences.md",
 		"---\ntitle: Contract\n---\n\nThe routing table.\n")
 	if _, err := x.Reconcile(); err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -189,7 +187,7 @@ func TestIncludeArchivedDoesNotLiftIt(t *testing.T) {
 	x := newTestIndex(t)
 	withAlwaysLoad(t, []string{"standards"})
 
-	writeNote(t, x.vault, "standards/storage-rules.md",
+	writeNote(t, x.vault, "standards/user-preferences.md",
 		"---\ntitle: Contract\n---\n\nThe routing table.\n")
 	if _, err := x.Reconcile(); err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -200,5 +198,65 @@ func TestIncludeArchivedDoesNotLiftIt(t *testing.T) {
 	}
 	if len(out.Results) != 0 {
 		t.Errorf("served under IncludeArchived: %v", resultPaths(out.Results))
+	}
+}
+
+// What task 243 changed: a file the session was sent only a part of comes back.
+// The two named notes are never whole on every host, so they do however short
+// they are; any other note goes by its length.
+func TestAFileTheSessionHasOnlyAPartOfIsRanked(t *testing.T) {
+	x := newTestIndex(t)
+	withAlwaysLoad(t, []string{"standards"})
+
+	long := strings.Repeat("One more sentence of the rule. ", 60)
+	writeNote(t, x.vault, "standards/storage-rules.md", "---\ntitle: Contract\n---\n\nWhere the marmalade is filed.\n")
+	writeNote(t, x.vault, "standards/security-and-secret-governance.md", "---\ntitle: Security\n---\n\nThe marmalade key is in the made-up keychain.\n")
+	writeNote(t, x.vault, "standards/long.md", "---\ntitle: Long\n---\n\nMarmalade. "+long+"\n")
+	writeNote(t, x.vault, "standards/short.md", "---\ntitle: Short\n---\n\nMarmalade.\n")
+	writeNote(t, x.vault, "standards/user-preferences.md", "---\ntitle: Preferences\n---\n\nMarmalade. "+long+"\n")
+
+	if _, err := x.Reconcile(); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	out, err := x.Search(Query{Text: "marmalade", K: 10})
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	got := resultPaths(out.Results)
+	slices.Sort(got)
+	want := []string{"standards/long.md", "standards/security-and-secret-governance.md", "standards/storage-rules.md"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if out.AlwaysLoadHidden != 2 {
+		t.Errorf("AlwaysLoadHidden = %d, want 2", out.AlwaysLoadHidden)
+	}
+}
+
+// The security note is findable now, so a key pasted into it against its own
+// rule must not come back in a result, as the loader never sends one. The key is
+// made up and longer than a snippet, which would show a part of it.
+func TestAKeyInTheSecurityNoteIsNotServed(t *testing.T) {
+	x := newTestIndex(t)
+	withAlwaysLoad(t, []string{"standards"})
+
+	key := "aB3" + strings.Repeat("xY7-zQ2_", 5) + "-marmalade"
+	text := "---\ntitle: Security " + key + "\nsummary: It is " + key + "\n---\n\nThe marmalade key is " + key + " for now.\n"
+	writeNote(t, x.vault, "standards/security-and-secret-governance.md", text)
+	writeNote(t, x.vault, "agent/memory/semantic/other.md", text)
+	if _, err := x.Reconcile(); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	out, err := x.Search(Query{Text: "marmalade", K: 10})
+	if err != nil || len(out.Results) != 2 {
+		t.Fatalf("got %v, %v", resultPaths(out.Results), err)
+	}
+	for _, r := range out.Results {
+		security := strings.HasPrefix(r.Path, "standards/")
+		for field, text := range map[string]string{"title": r.Title, "summary": r.Summary, "snippet": r.Snippet} {
+			if strings.Contains(text, "xY7") == security {
+				t.Errorf("%s: %s is %q", r.Path, field, text)
+			}
+		}
 	}
 }

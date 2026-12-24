@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,7 @@ import (
 // notes and a vector arm with no vectors looks exactly like one that is cold.
 func TestDefaultEmbedScopeFollowsMemoryRoot(t *testing.T) {
 	got := defaultEmbedScope("agent")
-	want := []string{"agent/memory", "agent/desk", "agent/external", "agent/diagnostics", "agent/inbox", "projects", "calendar", "standards/voice", "personal/ideas", "resources", "systems"}
+	want := []string{"agent/memory", "agent/desk", "agent/external", "agent/diagnostics", "agent/inbox", "projects", "calendar", "standards", "personal/ideas", "resources", "systems"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -25,7 +26,7 @@ func TestDefaultEmbedScopeFollowsMemoryRoot(t *testing.T) {
 func TestDefaultEmbedScopeWithoutMemoryRoot(t *testing.T) {
 	for _, root := range []string{"", "  ", "/"} {
 		got := defaultEmbedScope(root)
-		want := "memory,desk,external,diagnostics,inbox,projects,calendar,standards/voice,personal/ideas,resources,systems"
+		want := "memory,desk,external,diagnostics,inbox,projects,calendar,standards,personal/ideas,resources,systems"
 		if strings.Join(got, ",") != want {
 			t.Errorf("memory_root %q gave %v, want %s", root, got, want)
 		}
@@ -103,23 +104,14 @@ func TestDefaultEmbedScopeIncludesDiagnostics(t *testing.T) {
 	t.Fatalf("diagnostics missing from default embed scope: %v", defaultEmbedScope("agent"))
 }
 
-// The voice library is IN the default scope (agentm-vault plan 05): its rules
-// were dense-retrievable under projects/ and moved to the vault-root
-// `standards/voice/`; the first retrieval gate after the move flipped the
-// questions that expect them to misses. The rest of `standards/` stays out.
-func TestDefaultEmbedScopeIncludesTheVoiceLibraryOnly(t *testing.T) {
-	scope := defaultEmbedScope("agent")
-	voice := false
-	for _, s := range scope {
-		if s == "standards/voice" {
-			voice = true
+// All of `standards/` is IN the default scope: the voice library (agentm-vault
+// plan 05), and since task 243 the rule files, which a search now returns when a
+// session was sent only a part of them. Without vectors they rank too low to be.
+func TestDefaultEmbedScopeIncludesTheStandards(t *testing.T) {
+	for _, root := range []string{"agent", ""} {
+		if scope := defaultEmbedScope(root); !slices.Contains(scope, "standards") {
+			t.Errorf("memory_root %q: standards missing from default embed scope: %v", root, scope)
 		}
-		if s == "standards" {
-			t.Fatalf("the rule files must not be in the vector scope: %v", scope)
-		}
-	}
-	if !voice {
-		t.Fatalf("standards/voice missing from default embed scope: %v", scope)
 	}
 }
 
