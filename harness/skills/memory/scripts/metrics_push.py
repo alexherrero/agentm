@@ -99,6 +99,22 @@ NAMES = frozenset({
     "recall_missed_7d",       # left out, never 0, when a night is bad
     "recall_given_unused_7d",
     "recall_unknown_7d",
+    # crickets on the last full day (crickets_row.py). A count is left out,
+    # never 0, when its records can't be read or crickets wasn't used
+    "crickets_used_1d",       # 1 or 0
+    "crickets_unreadable_1d",  # records that couldn't be read
+    "hook_runs_1d",           # every hook a session recorded, not crickets' alone
+    "hook_failed_1d",
+    "hook_refused_1d",
+    "done_check_passed_1d",
+    "done_check_needs_work_1d",
+    "review_findings_1d",
+    "review_findings_real_1d",
+    "doctor_ok",              # the machinery doctor's last daily result
+    "doctor_warn",
+    "doctor_fail",
+    "doctor_unverified",
+    "doctor_at",
     # the pusher itself
     "push_queued",            # numbers waiting when this run started
 })
@@ -281,14 +297,8 @@ def runner_numbers(state: Path, now: float) -> dict:
     return {k: v for k, v in out.items() if v is not None}
 
 
-def recall_numbers(now: float) -> dict:
-    """The recall row's numbers. The row only reads files; anything it can't
-    do leaves the recall numbers out and the rest of the push goes on."""
-    try:
-        import recall_row
-        got = recall_row.numbers(recall_row.row(now=now))
-    except Exception:
-        return {}
+def _gated(got: dict, now: float) -> dict:
+    """A row's numbers, without any the gate refuses."""
     out = {}
     for name, value in got.items():
         try:
@@ -299,12 +309,33 @@ def recall_numbers(now: float) -> dict:
     return out
 
 
+def recall_numbers(now: float) -> dict:
+    """The recall row's numbers. The row only reads files; anything it can't
+    do leaves the recall numbers out and the rest of the push goes on."""
+    try:
+        import recall_row
+        return _gated(recall_row.numbers(recall_row.row(now=now)), now)
+    except Exception:
+        return {}
+
+
+def crickets_numbers(now: float) -> dict:
+    """The crickets row's numbers, on the same terms as recall's."""
+    try:
+        import crickets_row
+        return _gated(crickets_row.numbers(crickets_row.row(now=now)), now)
+    except Exception:
+        return {}
+
+
 def collect(now: float, *, ask: Callable[[], dict] = _agentmd_status,
             state: Optional[Path] = None,
-            recall: Callable[[float], dict] = recall_numbers) -> dict:
+            recall: Callable[[float], dict] = recall_numbers,
+            crickets: Callable[[float], dict] = crickets_numbers) -> dict:
     out = daemon_numbers(ask)
     out.update(runner_numbers(state or default_runner_state(), now))
     out.update(recall(now))
+    out.update(crickets(now))
     return out
 
 

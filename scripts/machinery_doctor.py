@@ -53,7 +53,8 @@ axis rather than a design-vs-built one:
                crickets sibling checkout reachable) — named plainly with
                an owner, never silently omitted.
 
-Read-only. Never installs, never mutates `.git/hooks/`, `.claude/
+Read-only, but for `--record`, which keeps the result's counts in the runner's
+state folder. Never installs, never mutates `.git/hooks/`, `.claude/
 settings.json`, or `.harness/jobs/`. Stdlib-only (PyYAML already a
 repo-wide dependency via `runner.manifest`).
 """
@@ -1805,12 +1806,35 @@ def render_text(checks: list) -> str:
     return "\n".join(lines) + "\n"
 
 
+def record_path(state_root: Optional[Path] = None) -> Path:
+    """Where `--record` keeps the last result, for the proof page's crickets
+    row (`crickets_row.py`, task 212). In a folder of its own, because
+    `machinery-doctor.json` beside it is the job's marker."""
+    return (state_root or state_mod.default_state_root()) / "machinery-doctor" / "latest.json"
+
+
+def write_record(checks: list, *, state_root: Optional[Path] = None, now: Optional[float] = None) -> Path:
+    """Keep when the doctor ran, its four counts, and the names of the rows that
+    failed. No row's detail: those hold paths. The whole file or none of it."""
+    p = record_path(state_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps({
+        "at": time.time() if now is None else now, "summary": summarize(checks),
+        "failing": [c.name for c in checks if c.status == "FAIL"],
+    }, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+    return p
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="machinery_doctor", description="Per-machine liveness check over agentm's operational machinery.",
     )
     p.add_argument("--format", choices=("text", "json"), default="text")
     p.add_argument("--repo", default=None, help="repo root override (default: this script's own repo)")
+    p.add_argument("--record", action="store_true",
+                   help="also keep the counts in the runner's state folder (the daily job does)")
     return p
 
 
@@ -1818,6 +1842,8 @@ def main(argv: Optional[list] = None) -> int:
     args = _build_parser().parse_args(argv if argv is not None else sys.argv[1:])
     repo = Path(args.repo).resolve() if args.repo else repo_root()
     checks = run_inventory(repo)
+    if args.record:
+        write_record(checks)
     if args.format == "json":
         print(json.dumps({"checks": [c.to_dict() for c in checks], "summary": summarize(checks)}, indent=2))
     else:

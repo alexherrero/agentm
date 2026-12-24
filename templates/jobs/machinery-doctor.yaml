@@ -1,0 +1,26 @@
+# machinery-doctor.yaml — run the machinery doctor each morning and keep its
+# result (agentm task 212).
+#
+# The doctor prints its rows and keeps nothing, so no record said what it found
+# on a given day. `--record` keeps when it ran, its four counts and the names of
+# the rows that failed, in `machinery-doctor/latest.json` in the runner's state
+# folder. The proof page's crickets row reads that file. The doctor calls no
+# model and repairs nothing. A failing row is a finding, not a fault: the job
+# still exits 0.
+#
+# ~/.agentm/runner/jobs/ is per-machine data, so this templates/ copy is the
+# tracked, shipped source. Register it by copying it to
+# ~/.agentm/runner/jobs/machinery-doctor.yaml on the machine that runs the runner.
+schedule: daily
+lookback: 36h
+
+# After the night's batch, and ahead of metrics-push in the same window, so the
+# numbers that go out are this morning's.
+window: "06:00-09:00"
+order: -1
+
+command: python3 machinery_doctor.py --record
+
+tier: T3
+
+dry_run: false

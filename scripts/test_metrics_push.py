@@ -30,14 +30,18 @@ _ISOLATE = None
 
 
 def setUpModule():
-    # The recall numbers read the engine state and the install's config; keep
-    # every test here off this machine's own.
+    # The recall and crickets numbers read the engine state, the install's
+    # config, the transcripts, the vault and the runner's records; keep every
+    # test here off this machine's own.
     global _ISOLATE
     import os
     from unittest import mock
     td = tempfile.mkdtemp()
     _ISOLATE = mock.patch.dict(os.environ, {"AGENTM_STATE_DIR": str(Path(td) / "state"),
-                                            "AGENTM_INSTALL_PREFIX": str(Path(td) / "prefix")})
+                                            "AGENTM_INSTALL_PREFIX": str(Path(td) / "prefix"),
+                                            "AGENTM_CLAUDE_PROJECTS": str(Path(td) / "transcripts"),
+                                            "AGENTM_RUNNER_HOME": str(Path(td) / "runner"),
+                                            "MEMORY_ROOT": str(Path(td) / "memory")})
     _ISOLATE.start()
 
 
@@ -226,6 +230,26 @@ class OnlyNumbersLeave(unittest.TestCase):
             got = mp.collect(NIGHT1, ask=lambda: STATUS, state=_state(Path(td)))
         self.assertFalse([k for k in got if k.startswith("recall_")])
         self.assertEqual(got["unfiled"], 4)
+
+    def test_the_crickets_numbers_go_out_through_the_same_gate(self):
+        crickets = lambda now: {"crickets_used_1d": 1, "hook_runs_1d": 3268, "doctor_at": NIGHT1}
+        with tempfile.TemporaryDirectory() as td:
+            got = mp.collect(NIGHT1, ask=lambda: STATUS, state=_state(Path(td)), crickets=crickets)
+        self.assertEqual((got["hook_runs_1d"], got["daemon_up"]), (3268, 1))
+
+    def test_a_crickets_row_that_breaks_or_says_too_much_leaves_the_rest_of_the_push(self):
+        import crickets_row
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            state = _state(Path(td))
+            with mock.patch.object(crickets_row, "row", side_effect=RuntimeError("boom")):
+                got = mp.collect(NIGHT1, ask=lambda: STATUS, state=state)
+            self.assertFalse([k for k in got if k.startswith(("crickets_", "hook_", "doctor_"))])
+            self.assertEqual(got["daemon_up"], 1)
+            said = {"hook_runs_1d": 4, "hook_failed_1d": "command hook 1", "hook_name": 1}
+            with mock.patch.object(crickets_row, "row", return_value={}), \
+                    mock.patch.object(crickets_row, "numbers", return_value=said):
+                self.assertEqual(mp.crickets_numbers(NIGHT1), {"hook_runs_1d": 4})
 
     def test_a_recall_number_the_gate_refuses_is_dropped_and_the_push_goes_on(self):
         import recall_row
