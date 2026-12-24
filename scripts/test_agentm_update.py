@@ -684,7 +684,7 @@ class TestHosts(_Case):
         # The old install's link to the agent that retired with skill discovery
         # (GH #840); the file it pointed at is gone from the release.
         (self.prefix / "agents" / "adapt-evaluator.md").symlink_to(self.clone / "harness/agents/adapt-evaluator.md")
-        (self.prefix / "scripts" / "telemetry.sh").symlink_to(_REPO / "templates" / "scripts" / "telemetry.sh")
+        (self.prefix / "scripts" / "telemetry.sh").symlink_to(self.clone / "templates/scripts/telemetry.sh")
         (self.prefix / "hooks" / "mine").mkdir()
         (self.prefix / "skills" / "mine").mkdir()
         (self.prefix / "settings.json").write_text(json.dumps({"model": "opus", "hooks": self.settings_hooks()}))

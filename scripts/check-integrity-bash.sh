@@ -110,10 +110,6 @@ while IFS= read -r -d '' f; do
     fail=1
   fi
 done < <(find "$SOURCE" -type f -name '*.sh' -print0)
-if [[ ! -f "$PREFIX/scripts/telemetry.sh" ]]; then
-  echo "FAIL: scripts/telemetry.sh is not installed" >&2
-  fail=1
-fi
 echo "    $sh_count installed .sh files parse"
 
 # ── 4. Required agent / skill files non-empty ────────────────────────────

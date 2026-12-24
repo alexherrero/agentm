@@ -578,13 +578,6 @@ if [[ -d "$HARNESS_ROOT/adapters/claude-code" ]]; then
   python3 "$HARNESS_ROOT/lib/install/python/install_copy.py" \
     "$HARNESS_ROOT/adapters/claude-code" "$USER_INSTALL_PREFIX" >/dev/null 2>&1 || true
 fi
-# User-scope helper scripts. telemetry.sh roots across multiple projects, so
-# it belongs at <prefix>/scripts/, not per-project.
-if [[ -f "$HARNESS_ROOT/templates/scripts/telemetry.sh" ]]; then
-  mkdir -p "$USER_INSTALL_PREFIX/scripts"
-  cp "$HARNESS_ROOT/templates/scripts/telemetry.sh" "$USER_INSTALL_PREFIX/scripts/telemetry.sh"
-  chmod +x "$USER_INSTALL_PREFIX/scripts/telemetry.sh"
-fi
 echo "    customizations: copied"
 
 # V4 #39: merge installed hooks' settings fragments into <prefix>/settings.json

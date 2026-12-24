@@ -62,7 +62,6 @@ expected=(
   skills/doctor/SKILL.md
   skills/memory/SKILL.md
   skills/console/SKILL.md
-  scripts/telemetry.sh
   hooks/harness-context-session-start/hook.md
   hooks/memory-recall-prompt-submit/hook.md
   bin/agentmd

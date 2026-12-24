@@ -4,8 +4,7 @@
 Checks:
   - Markdown YAML frontmatter (antigravity/rules) parses; has the required keys.
   - SKILL.md files (claude-code/skills) have name + description frontmatter.
-  - JSON (adapters/gemini/settings.json,
-    templates/hooks/settings-fragment-*.json) parses.
+  - JSON (adapters/gemini/settings.json) parses.
   - Every remaining skill maps to a canonical spec under harness/skills/.
 
 The phase-gated dev loop + the review sub-agents were slimmed out of agentm in
@@ -147,8 +146,6 @@ def main() -> int:
 
     # JSON
     check_json("adapters/gemini/settings.json")
-    check_json("templates/hooks/settings-fragment-bash.json", required_keys=["hooks"])
-    check_json("templates/hooks/settings-fragment-pwsh.json", required_keys=["hooks"])
 
     # Canonical-spec backing
     check_canonical_backing()
