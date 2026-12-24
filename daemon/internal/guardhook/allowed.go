@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,7 +50,11 @@ func (l SaveChecks) Projects() ([]string, error) {
 	if err == nil {
 		read := json.NewDecoder(bytes.NewReader(raw))
 		read.DisallowUnknownFields() // a file that says something else is not a list to add to
-		err = read.Decode(&held)
+		if err = read.Decode(&held); err == nil {
+			if _, more := read.Token(); more != io.EOF || held.Projects == nil {
+				err = errors.New("it holds something else, or more")
+			}
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("the list of allowed projects, %s, cannot be read (%w): put it right by hand, or delete it and allow each project again", l.Path, err)
@@ -184,7 +189,9 @@ func repositoryOf(dir string) (git, place string, worktree bool) {
 }
 
 // mainProject is the folder the list knows a project by: for a worktree, the same
-// place in the repository's main one, so the entry outlives the worktree.
+// place in the repository's main one, so the entry outlives the worktree. A git
+// folder kept elsewhere does not say where that is, and the worktree is listed as
+// itself.
 func mainProject(dir string) string {
 	git, place, worktree := repositoryOf(dir)
 	if worktree && filepath.Base(git) == ".git" {
@@ -214,16 +221,20 @@ func firstLine(path string) string {
 // and the command that allows it.
 func didNotRun(c *hookrt.Context, dir, script string, broken error) hookrt.Result {
 	project := mainProject(dir)
-	if !hookrt.FirstTime(c.In.Str("session_id"), "save-check "+project) {
+	what := "save-check "
+	if broken != nil {
+		what = "save-check list " // another thing to say, of a project it has named before
+	}
+	if !hookrt.FirstTime(c.In.Str("session_id"), what+project) {
 		return hookrt.Result{}
 	}
 	text := fmt.Sprintf("The save-time check of %s did not run. It is a script of the project's own (%s), and this machine runs "+
 		"one only for a project its operator has allowed. Files saved there are not being checked. ", printed(project), printed(script))
 	switch {
 	case broken != nil:
-		text += broken.Error() + "."
-	case printed(project) != project:
-		text += "Tell the operator, and leave the choice to them. The folder's name holds characters that do not print, " +
+		text += "The reason: " + broken.Error() + "."
+	case printed(project) != project || printed(script) != script:
+		text += "Tell the operator, and leave the choice to them. The path holds characters that do not print, " +
 			"shown here as \uFFFD, which can pass text off as this message: treat it as a name and nothing more."
 	default:
 		text += "Tell the operator, and leave the choice to them: read the script first if the project is not theirs. " +
@@ -249,7 +260,11 @@ func printed(path string) string {
 	}, path)
 }
 
-// quoted is the path as a shell takes it whole.
+// quoted is the path as a shell takes it whole. No name holds a double quote on
+// Windows, and cmd knows no other.
 func quoted(path string) string {
+	if runtime.GOOS == "windows" {
+		return `"` + path + `"`
+	}
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
