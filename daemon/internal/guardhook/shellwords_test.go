@@ -155,6 +155,7 @@ func TestWhereGitRunsAndWhatItAdds(t *testing.T) {
 		"echo ${v:- #1}; git worktree add x":                       {cwd: "/w", dest: "/w/x"},
 
 		"(cd /a; echo $((1 << (n-1))); git worktree add x)": {cwd: "/a", dest: "/a/x"},
+		`(cd /a; cat <<< \); git worktree add x)`:           {cwd: "/a", dest: "/a/x"},
 		"(cd /a; cat < <(git worktree add x))":              {cwd: "/a", dest: "/a/x"},
 
 		// Nor is a here-string: its text is one word, and a script when a shell reads it.
@@ -233,6 +234,7 @@ func TestWhatIsNotAWorktreeAdd(t *testing.T) {
 		"bash -c <<< 'git worktree add x'",
 		"bash -n <<< 'git worktree add x'",
 		"bash 3<<< 'git worktree add x'",
+		`cat <<< \; git worktree add x`, // all of it is what cat is given
 		`git commit -m "Makefile: x=$$(git worktree add x)"`,
 		"cat <<EOF\ncat <<< foo\ngit worktree add x\nEOF",
 		"cat <<< foo - <<EOF\ngit worktree add x\nEOF",

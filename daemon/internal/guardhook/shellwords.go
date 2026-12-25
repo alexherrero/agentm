@@ -78,6 +78,7 @@ var (
 
 	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	heredoc    = regexp.MustCompile(`^<<(-)?[ \t]*`)
+	bracket    = regexp.MustCompile(`^[<>]?\(`)
 	bareWord   = regexp.MustCompile(`^[A-Za-z0-9_.-]`)
 	docMarkRE  = regexp.MustCompile(`^` + docMark + `(\d+)$`)
 	subMarkRE  = regexp.MustCompile(`\$\(` + subMark + `(\d+)\)`)
@@ -572,7 +573,7 @@ func steps(words []string) []step {
 				input = cur.words[n-1] == "0"
 				cur.words = cur.words[:n-1]
 			}
-			if i+1 == len(words) || isPunctuation(words[i+1]) {
+			if i+1 == len(words) || bracket.MatchString(words[i+1]) {
 				break // `< <(…)`, or a shift by `(…)`: what is in the brackets is read
 			}
 			i++

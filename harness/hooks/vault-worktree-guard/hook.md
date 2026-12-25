@@ -45,7 +45,7 @@ The vault is found as every hook finds it, from the install's config, so the hoo
 - **A new desktop session opened on a vault folder with the worktree option on.** The app creates the worktree before the session exists, and no hook fires.
 - **`claude --worktree`, background sessions, a subagent whose definition sets `isolation: worktree`, and a scheduled task with its worktree toggle on.** None of these is a tool call the hook sees.
 - **A Bash command that builds the path from a variable the hook can't expand, or a script that runs git itself.**
-- **A Bash command in backticks, or in the `$(…)` of a here-document's body.** The hook doesn't read these.
+- **A Bash command in backticks, or in the `$(…)` of a here-document's body.** The hook doesn't read these as the shell does, and can miss one.
 
 The `WorktreeCreate` hook event would catch some of these, but it replaces worktree creation for every repository and has no matcher, so it isn't used. For everything above, detection is the protection: the doctor's `vault-worktrees` row names a worktree in the vault, or the config key it leaves, the same day.
 
