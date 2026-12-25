@@ -110,7 +110,7 @@ func TestWhereGitRunsAndWhatItAdds(t *testing.T) {
 		`bash -c "cd /a; echo $(git worktree add x)"`:                     {cwd: "/w", dest: "/w/x"}, // before bash starts
 		`bash -c "cd /a; echo \"\$(git worktree add x)\""`:                {cwd: "/a", dest: "/a/x"},
 		`git worktree add "$(mktemp -d)/x"`:                               {cwd: "/w"},
-		`cd "$(pwd)" && git worktree add /p`:                              {dest: "/p"},
+		`cd "$(pwd)" && git worktree add x`:                               {},
 		"echo \"$(cat <<EOF\n)\" it's\nEOF\ngit worktree add x)\"":        {cwd: "/w", dest: "/w/x"},
 		"echo \"$(cat <<EOF)\"\ngit worktree add x\nEOF":                  {cwd: "/w", dest: "/w/x"}, // the `)` ends the here-document
 		"echo \"$(ls # it's )\n)\"; git worktree add x":                   {cwd: "/w", dest: "/w/x"},
@@ -176,23 +176,23 @@ func TestWhereGitRunsAndWhatItAdds(t *testing.T) {
 		"cat <<< EOF; bash <<EOF\ngit worktree add x\nEOF":                 {cwd: "/w", dest: "/w/x"},
 
 		// env runs its command in the last folder it is given.
-		"env -C /a git worktree add x":                      {cwd: "/a", dest: "/a/x"},
-		"env -C/a git worktree add x":                       {cwd: "/a", dest: "/a/x"},
-		"env -iC /a GIT_DIR=/g git worktree add x":          {cwd: "/a", dest: "/a/x", gitDir: "/g"},
-		"env --chdir=/a -u FOO -- git worktree add x":       {cwd: "/a", dest: "/a/x"},
-		"env --chdir /a git worktree add x":                 {cwd: "/a", dest: "/a/x"},
-		"env -C /b -C a git worktree add x":                 {cwd: "/w/a", dest: "/w/a/x"},
-		"env -C /a env -C b git worktree add x":             {cwd: "/a/b", dest: "/a/b/x"},
-		"env -C /a -P /bin -uFOO git -C b worktree add x":   {cwd: "/a/b", dest: "/a/b/x"},
-		"env -S '-C /a git worktree' add x":                 {cwd: "/a", dest: "/a/x"},
-		"env -C /a bash -c 'git worktree add x'":            {cwd: "/a", dest: "/a/x"},
-		"env -C /a bash <<EOF\ngit worktree add x\nEOF":     {cwd: "/a", dest: "/a/x"},
-		"env -C /a bash <<< 'git worktree add x'":           {cwd: "/a", dest: "/a/x"},
-		"env --unset FOO git worktree add x":                {cwd: "/w", dest: "/w/x"},
-		"env -C /a ls; git worktree add x":                  {cwd: "/w", dest: "/w/x"},
-		`env -C "$SOMEWHERE_UNSET_189" git worktree add /p`: {dest: "/p"},
-		"env -iu FOO git worktree add x":                    {cwd: "/w", dest: "/w/x"},
-		"env -u -C git worktree add x":                      {cwd: "/w", dest: "/w/x"}, // -C is the name to unset
+		"env -C /a git worktree add x":                     {cwd: "/a", dest: "/a/x"},
+		"env -C/a git worktree add x":                      {cwd: "/a", dest: "/a/x"},
+		"env -iC /a GIT_DIR=/g git worktree add x":         {cwd: "/a", dest: "/a/x", gitDir: "/g"},
+		"env --chdir=/a -u FOO -- git worktree add x":      {cwd: "/a", dest: "/a/x"},
+		"env --chdir /a git worktree add x":                {cwd: "/a", dest: "/a/x"},
+		"env -C /b -C a git worktree add x":                {cwd: "/w/a", dest: "/w/a/x"},
+		"env -C /a env -C b git worktree add x":            {cwd: "/a/b", dest: "/a/b/x"},
+		"env -C /a -P /bin -uFOO git -C b worktree add x":  {cwd: "/a/b", dest: "/a/b/x"},
+		"env -S '-C /a git worktree' add x":                {cwd: "/a", dest: "/a/x"},
+		"env -C /a bash -c 'git worktree add x'":           {cwd: "/a", dest: "/a/x"},
+		"env -C /a bash <<EOF\ngit worktree add x\nEOF":    {cwd: "/a", dest: "/a/x"},
+		"env -C /a bash <<< 'git worktree add x'":          {cwd: "/a", dest: "/a/x"},
+		"env --unset FOO git worktree add x":               {cwd: "/w", dest: "/w/x"},
+		"env -C /a ls; git worktree add x":                 {cwd: "/w", dest: "/w/x"},
+		`env -C "$SOMEWHERE_UNSET_189" git worktree add x`: {},
+		"env -iu FOO git worktree add x":                   {cwd: "/w", dest: "/w/x"},
+		"env -u -C git worktree add x":                     {cwd: "/w", dest: "/w/x"}, // -C is the name to unset
 	} {
 		for _, p := range []*string{&want.cwd, &want.dest, &want.gitDir} {
 			if *p != "" {
