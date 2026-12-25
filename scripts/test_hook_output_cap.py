@@ -189,6 +189,10 @@ class HooksRunEndToEnd(unittest.TestCase):
         env.update(env_over)
         return go_hook.run(IN_AGENTMD[hook], payload, env, cwd=self.proj)
 
+    def _allow_the_check(self) -> None:
+        self.state.mkdir(exist_ok=True)
+        (self.state / "save-checks.json").write_text(json.dumps({"projects": [str(self.proj.resolve())]}))
+
     def test_the_session_start_hook_with_a_huge_tier_stays_under_the_cap(self):
         vault = SessionStartOutput()._vault(self.root / "v", prefs=80_000, others=40)
         r = self._run("memory-recall-session-start",
@@ -236,6 +240,7 @@ class HooksRunEndToEnd(unittest.TestCase):
         verify.chmod(0o755)
         target = self.proj / "a.txt"
         target.write_text("x")
+        self._allow_the_check()
         r = self._run("verify-dispatch", {"tool_input": {"file_path": str(target)}})
         self.assertEqual(r.returncode, 1)
         self.assertLess(len(r.stdout) + len(r.stderr), CAP)
@@ -248,6 +253,7 @@ class HooksRunEndToEnd(unittest.TestCase):
         verify.chmod(0o755)
         target = self.proj / "a.txt"
         target.write_text("x")
+        self._allow_the_check()
         r = self._run("verify-dispatch", {"tool_input": {"file_path": str(target)}})
         self.assertEqual((r.returncode, r.stdout), (0, "ok\n"))
 

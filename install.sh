@@ -606,7 +606,8 @@ fi
 
 # Task 195 — the vault's verify script. verify-dispatch runs the nearest
 # `.harness/verify.sh` above a saved file, so one at the vault root checks
-# every note a Claude Code session saves there against the three vault gates.
+# every note a Claude Code session saves there against the three vault gates,
+# once the operator has put the vault on the list (`agentmd save-check allow`).
 # Installed from templates/vault-verify.{sh,ps1}; a script there that isn't
 # AgentM's is left alone. No vault, nothing installed.
 if [[ $LOCAL_STATE -eq 0 ]]; then

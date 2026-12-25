@@ -165,6 +165,12 @@ func TestTheVaultRefuses(t *testing.T) {
 		"a_script_handed_to_a_shell":                              `bash -lc "cd ` + v + ` && git worktree add ../w"`,
 		"a_here_document_fed_to_a_shell":                          "bash <<'EOF'\ncd " + v + "\ngit worktree add ../w\nEOF",
 		"the_second_worktree_of_two":                              "git worktree add ../fine; git worktree add " + v + "/x",
+		"bash_dash_c_dash_dash":                                   "bash -c -- 'git worktree add " + v + "/x'",
+		"bash_dash_co_errexit":                                    "bash -co errexit 'git worktree add " + v + "/x'",
+		"env_dash_S":                                              "env -S 'git worktree add " + v + "/x'",
+		"after_an_escaped_blank_and_a_hash":                       `echo foo\ #1 && git worktree add ` + v + "/x",
+		"in_a_here_document_with_a_half_quoted_end":               "bash <<E'O'F\ngit worktree add " + v + "/x\nEOF",
+		"after_a_here_document_with_a_half_quoted_end":            "cat <<E'O'F\nx\nEOF\ngit worktree add " + v + "/x",
 	} {
 		t.Run(name, func(t *testing.T) {
 			w.t = t
@@ -365,6 +371,65 @@ func TestAPaddedCommandIsRefusedWhenTimeRunsOut(t *testing.T) {
 	}
 }
 
+// nested is a command inside that many shells.
+func nested(command string, shells int) string {
+	for range shells {
+		command = "bash -c '" + strings.ReplaceAll(command, "'", `'\''`) + "'"
+	}
+	return command
+}
+
+const unreadable = "cannot read it to its end"
+
+// A command the guard cannot read to its end is refused where it may be about the
+// vault, and only when it could make a worktree at all.
+func TestACommandTooLongOrTooDeepToRead(t *testing.T) {
+	w := newWorld(t)
+	v := sh(w.vault)
+	long := "echo " + strings.Repeat("x", maxCommand) + "; "
+	for name, make := range map[string]func(string) string{
+		"long":  func(command string) string { return long + command },
+		"deep":  func(command string) string { return nested(command, maxDepth+1) },
+		"split": func(command string) string { return "env " + strings.Repeat("-S", 1_000) + " " + command },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w.t = t
+			add := make("git worktree add ../w")
+			w.refused("Bash", bash(add), w.vault, unreadable, "Split it", w.vault)
+			w.refused("Bash", bash(add), filepath.Join(w.vault, "projects", "pixelton"), unreadable)
+			for _, named := range []string{v, `"` + v + `/x"`, v[:len(v)-1] + `\t`, sh(w.vaultGit)} {
+				w.refused("Bash", bash(make("git -C "+named+" worktree add ../w")), w.code, unreadable)
+			}
+			w.allowed("Bash", bash(add), w.code)
+			w.allowed("Bash", bash(make("git -C "+sh(w.alike)+" worktree add ../w")), w.code) // `<vault>-copy`
+			w.allowed("Bash", bash(make("git status; ls "+v)), w.vault)                       // no worktree
+			w.allowed("Bash", bash(make("ls worktree "+v)), w.vault)                          // no git
+		})
+	}
+	// As much as it reads is judged as ever, the vault named or not.
+	w.allowed("Bash", bash(nested("git worktree list; ls "+v, maxDepth)), w.vault)
+	w.refused("Bash", bash(nested("git worktree add "+v+"/x", maxDepth)), w.code, "adds a git worktree")
+}
+
+func TestTheVaultIsNamedInEveryWayAPathIsWritten(t *testing.T) {
+	home := filepath.Join(realPath(t.TempDir()), "home")
+	v := vault{root: filepath.Join(home, "My Vault")}
+	env := hookrt.Env{Getenv: func(k string) string { return map[string]string{"HOME": home, "USERPROFILE": home}[k] }}
+	root := sh(v.root)
+	for text, want := range map[string]bool{
+		"cd '" + root + "'": true, "cd " + strings.ReplaceAll(root, " ", `\ `) + "/x": true, "cd " + strings.ToUpper(root): true,
+		`cd "$HOME//My Vault"`: true, "cd " + strings.Replace(v.root, "My", `"My`, 1) + `"`: true,
+		`cd ~/"My Vault"`: true, `cd "$HOME/My Vault"/x`: true, `cd "${HOME}/My Vault"`: true, "see " + root + ".": true,
+		"cd '" + root + "-copy' '" + root + "'": true,
+		"bash -c \"cd '" + strings.ReplaceAll(v.root, string(filepath.Separator), strings.Repeat(string(filepath.Separator), 2)) + "'\"": true,
+		"cd '" + root + "-copy'": false, "cd '" + root + "2'": false, "cd '" + root + ".old'": false, "cd ~/Vault": false, "": false,
+	} {
+		if v.namedIn(text, env) != want {
+			t.Errorf("%q: %v", text, !want)
+		}
+	}
+}
+
 const oldMark = "__vault_worktree_guard_heredoc_0__"
 
 // A command that names the guard's own marker cannot have a here-document read
@@ -390,16 +455,20 @@ func TestReadingTheLongestCommandIsQuick(t *testing.T) {
 	for name, padding := range map[string]string{
 		"documents_again":        forged(strings.Repeat("a;", 24_000), 1_000),
 		"documents_again_inside": forged(strings.ReplaceAll(forged(strings.Repeat("a;", 10_000), 400), "X", "Y"), 400),
+		"split_strings":          "env " + strings.Repeat("-S -i ", 10_000) + "ls;",
+		"split_in_split":         "env " + strings.Repeat("-S", 45_000) + " ls;",
 		"exports":                names + ";", "folders": "", "subshells": strings.Repeat("(", 50_000), "documents": strings.Repeat("<<a ", 10_000) + "\n",
 	} {
 		command := padding + strings.Repeat("cd a;", (maxCommand-len(padding)-100)/5) + "git worktree add x"
 		began := time.Now()
-		found := reader{blind: true}.spawns(command, "")
+		r := &reader{blind: true}
+		found := r.spawns(command, "")
 		if took := time.Since(began); took > 2*time.Second {
 			t.Errorf("%s: took %v", name, took)
 		}
-		if name != "documents" && len(found) != 1 {
-			t.Errorf("%s: found %d worktrees", name, len(found))
+		// Documents that never end hold all that follows, one inside another.
+		if deep := strings.HasPrefix(name, "documents") || name == "split_in_split"; name != "documents" && (r.unread != deep || !deep && len(found) != 1) {
+			t.Errorf("%s: found %d worktrees, unread %v", name, len(found), r.unread)
 		}
 	}
 }

@@ -92,8 +92,9 @@ launchctl bootout gui/$(id -u)/com.agentm.daemon && rm ~/Library/LaunchAgents/co
 | `slop` | Score notes for template residue and novelty. `--threshold`, `--json`. |
 | `completeness` | Sample enriched notes and split them into claims for grading. `--sample`, `--replicates`, `--json`. |
 | `retire` | Stop and archive the orphaned pre-daemon memory server. |
+| `save-check` | `allow <folder>` lets a project run its own `.harness/verify.sh` when a file in it is saved, `remove <folder>` stops it, `list` prints the allowed projects. A project that isn't on the list doesn't run its check, and the session is told once. |
 
-Every subcommand accepts `--config`, `--vault`, `--index`, `--port`.
+Every subcommand but `save-check` accepts `--config`, `--vault`, `--index`, `--port`.
 
 ## The index
 

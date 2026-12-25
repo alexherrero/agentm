@@ -29,6 +29,7 @@ import unittest
 import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
@@ -452,6 +453,36 @@ class TestAgentmConfig(unittest.TestCase):
         self.assertEqual(rc, 0)
         mode = (self.prefix / ".agentm-config.json").stat().st_mode & 0o777
         self.assertEqual(mode, 0o600)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits only")
+    def test_the_temporary_file_is_private_before_anything_is_written(self) -> None:
+        seen = []
+
+        def opened(fd, *args, **kwargs):
+            st = os.fstat(fd)
+            names = [p for p in self.prefix.iterdir() if p.stat().st_ino == st.st_ino]
+            seen.append((st.st_mode & 0o777, st.st_size, names[0].name))
+            return real(fd, *args, **kwargs)
+
+        real, was = os.fdopen, os.umask(0)  # the loosest umask there is
+        try:
+            with mock.patch.object(ac.os, "fdopen", opened):
+                for i in range(2):
+                    ac._write_config(self.prefix, {"i": i})
+        finally:
+            os.umask(was)
+        self.assertEqual([(mode, size) for mode, size, _ in seen], [(0o600, 0)] * 2)
+        self.assertNotEqual(seen[0][2], seen[1][2], "the name can be guessed")
+        self.assertEqual([p.name for p in self.prefix.iterdir()], [".agentm-config.json"])
+
+    def test_a_write_that_fails_leaves_the_settings_and_no_other_file(self) -> None:
+        path = ac._write_config(self.prefix, {"kept": 1})
+        before = path.read_bytes()
+        with mock.patch.object(ac.os, "replace", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                ac._write_config(self.prefix, {"kept": 2})
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual([p.name for p in self.prefix.iterdir()], [path.name])
 
 
 class TestStateMode(unittest.TestCase):

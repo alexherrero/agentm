@@ -7,7 +7,8 @@
 #
 # The machine-wide verify-dispatch PostToolUse hook walks up from every file a
 # Claude Code session writes or edits to the nearest `.harness/verify.sh`, and
-# for a note in the vault that is this script. It hands the note to
+# for a note in the vault that is this script. It runs only once the vault is on
+# this machine's list: `agentmd save-check allow <vault>`. It hands the note to
 # `scripts/vault_note_check.py` in the AgentM tree, which asks it the three
 # vault gates' questions: does the header parse, is its type registered, and
 # does a tracker hold.

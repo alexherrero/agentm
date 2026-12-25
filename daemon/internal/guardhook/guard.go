@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/alexherrero/agentm/daemon/internal/config"
@@ -23,11 +25,13 @@ import (
 // file (6,276 upload events on 2026-10-02), and the config key the desktop app
 // leaves stops the daemon committing after its next restart (issue #859).
 //
-// It fails open, but for one case. A payload it cannot read, a vault that does
+// It fails open, but for two cases. A payload it cannot read, a vault that does
 // not resolve and git missing from PATH all mean "allow": it runs on every Bash
 // call, and one that blocked them on its own error would cost more than the
 // worktree it stops. A call that makes a worktree and cannot be judged within
-// judgeTime is refused: nobody can say it is not the vault's.
+// judgeTime is refused: nobody can say it is not the vault's. So is a command too
+// long or too nested to read to its end, when it holds `git` and `worktree` and
+// points at the vault.
 // harness/hooks/vault-worktree-guard/hook.md has what it covers and what it
 // cannot reach.
 var GuardHook = hookrt.Hook{Name: "vault-worktree-guard", Event: hookrt.PreToolUse, Run: guard}
@@ -113,7 +117,11 @@ func makesWorktree(c *hookrt.Context) bool {
 	switch c.In.Str("tool_name") {
 	case "Bash":
 		command, _ := input["command"].(string)
-		return strings.Contains(command, "worktree") && len(reader{env: c.Env, blind: true}.spawns(command, "")) > 0
+		if !strings.Contains(command, "worktree") {
+			return false
+		}
+		r := &reader{env: c.Env, blind: true}
+		return len(r.spawns(command, "")) > 0 || r.unread && strings.Contains(command, "git")
 	case "mcp__ccd_session__spawn_task", "EnterWorktree":
 		return true
 	case "Agent", "Task": // root-casing: Claude Code's subagent tool names, not a vault path
@@ -123,7 +131,7 @@ func makesWorktree(c *hookrt.Context) bool {
 }
 
 func judge(ctx context.Context, c *hookrt.Context) hookrt.Result {
-	r := reader{env: c.Env}
+	r := &reader{env: c.Env}
 	input := c.In.ToolInput()
 	text := func(k string) string { s, _ := input[k].(string); return s }
 	cwd := c.In.Str("cwd")
@@ -173,7 +181,7 @@ func judge(ctx context.Context, c *hookrt.Context) hookrt.Result {
 	return hookrt.Result{}
 }
 
-func (r reader) guardCommand(ctx context.Context, command, cwd string) hookrt.Result {
+func (r *reader) guardCommand(ctx context.Context, command, cwd string) hookrt.Result {
 	found := r.spawns(command, cwd)
 	v, said, ok := findVault(ctx, r.env)
 	if !ok {
@@ -192,5 +200,64 @@ func (r reader) guardCommand(ctx context.Context, command, cwd string) hookrt.Re
 			return v.refuses("this command adds a git worktree to the repository at", where, inPlace)
 		}
 	}
+	if r.unread && strings.Contains(command, "git") && strings.Contains(command, "worktree") &&
+		(cwd != "" && under(cwd, v.root) || v.namedIn(command, r.env) || v.owns(ctx, cwd, "")) {
+		return hookrt.Result{Code: 2, Stderr: fmt.Sprintf(
+			"Refused by vault-worktree-guard: this command holds the words git and worktree and points at the vault (%s), "+
+				"and the guard cannot read it to its end: it is over %d characters, or runs more than %d shells, or a long "+
+				"`env -S`, inside one another. So nobody can say it adds no git worktree there. %s Nothing was run. Split it into shorter commands "+
+				"with fewer shells inside one another, and put long text in a file with the Write tool.\n",
+			v.root, maxCommand, maxDepth, why)}
+	}
 	return hookrt.Result{}
 }
+
+// namedIn is true when the command names the vault's folder or its repository's,
+// in any of the ways a path is written: from `~` or $HOME, quoted, or in another
+// case, which macOS and Windows ignore. `<vault>-copy` is another folder.
+func (v vault) namedIn(command string, env hookrt.Env) bool {
+	plain := func(s string) string { // `C:\\a`, as another shell's text has it, is `C:\a`
+		return strings.ToLower(slashes.ReplaceAllString(filepath.ToSlash(s), "/"))
+	}
+	// A backslash is part of a path on Windows, and a quote elsewhere.
+	bare := unquote.Replace(command)
+	texts := []string{plain(command), plain(bare), plain(strings.ReplaceAll(bare, `\`, ""))}
+	for _, folder := range []string{v.root, hookrt.VaultRoot(env), v.commonDir} {
+		if folder == "" {
+			continue
+		}
+		names := []string{plain(folder)}
+		if below, ok := strings.CutPrefix(names[0], plain(env.Home())+"/"); ok && env.Home() != "" {
+			names = append(names, "~/"+below, "$home/"+below, "${home}/"+below)
+		}
+		for _, text := range texts {
+			for _, name := range names {
+				if holdsPath(text, name) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+var slashes = regexp.MustCompile(`//+`)
+
+var unquote = strings.NewReplacer(`"`, "", `'`, "")
+
+// holdsPath is true when the text names the path itself, or something in it.
+func holdsPath(text, path string) bool {
+	for {
+		at := strings.Index(text, path)
+		if at < 0 {
+			return false
+		}
+		text = text[at+len(path):]
+		if text == "" || !inName.MatchString(text) {
+			return true
+		}
+	}
+}
+
+// inName is what a longer file name goes on with.
+var inName = regexp.MustCompile(`^[\pL\pN_-]|^\.[\pL\pN_-]`)

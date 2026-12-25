@@ -282,7 +282,8 @@ if ($LocalState) {
 
 # Task 195 — the vault's verify script, as install.sh installs it: the nearest
 # `.harness/verify.ps1` above a saved file is what verify-dispatch runs, so
-# one at the vault root checks every note saved there. A script there that
+# one at the vault root checks every note saved there, once the vault is on the
+# list (`agentmd save-check allow`). A script there that
 # isn't AgentM's is left alone. No vault, nothing installed.
 if (-not $LocalState) {
     $env:AGENTM_INSTALL_PREFIX = $UserInstallPrefix
