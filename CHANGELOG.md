@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.35.1] - 2026-12-25
+
+The vault worktree guard reads four more ways of writing a command, and no longer refuses one that is harmless.
+
+**Updating from 10.34.0 or earlier: allow each project that has a `.harness/verify.sh`.** Since 10.35.0, a project's check doesn't run until you do. On each machine, run `agentmd save-check allow <folder>` for the vault and for every project whose check you want.
+
+**Updating from 10.30.0 or earlier: run `agentm-update --version 10.30.1` first, then `agentm-update`.** The older updater doesn't recognize the hooks since 10.31.0. It stops with an error and changes nothing. Running the install one-liner again works too. From 10.30.1 or later, `agentm-update` is all you need.
+
+**Updating from 10.30.x or earlier: close your Claude Code sessions first, or restart them right after.** A session left open keeps calling the old hook scripts, which 10.31.0 removed, so its hooks, the vault worktree guard included, can fail until it restarts.
+
 ### Fixed
 
 - **The worktree guard reads four more ways of writing a command** (task 245). A `git worktree add` aimed at the vault got through:
