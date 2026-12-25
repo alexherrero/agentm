@@ -45,7 +45,7 @@ fail() { RESULTS+=("  FAIL  $1"$'\n'"          ↳ $2"); FAIL=$((FAIL+1)); emit_
 skip() { RESULTS+=("  SKIP  $1"$'\n'"          ↳ $2"); SKIP=$((SKIP+1)); emit_jsonl_check "$1" null; }
 
 assert_contains() {
-  if printf '%s' "$2" | grep -qF -- "$3"; then pass "$1"
+  if grep -qF -- "$3" <<< "$2"; then pass "$1"
   else fail "$1" "expected substring: '$3'  |  got: $(printf '%s' "$2" | tr '\n' '~' | cut -c1-160)"; fi
 }
 assert_equals() {
@@ -111,7 +111,7 @@ assert_contains "recall: saved entry surfaced by content" "$RECALL" "deploy-runb
 SECOND_BODY="This recipe also mentions the deployment runbook staging gate procedure, but it is not the reference entry."
 printf '%s\n' "$SECOND_BODY" | mem save.py workflow rotate-api-keys --tags "security" --body-file - >/dev/null 2>&1
 KIND_FILTERED="$(mem recall.py query "deployment runbook staging gate" -k 5 --filter "kind=reference" 2>/dev/null)"
-if printf '%s' "$KIND_FILTERED" | grep -qF -- "deploy-runbook" && ! printf '%s' "$KIND_FILTERED" | grep -qF -- "rotate-api-keys"; then
+if grep -qF -- "deploy-runbook" <<< "$KIND_FILTERED" && ! grep -qF -- "rotate-api-keys" <<< "$KIND_FILTERED"; then
   pass "recall: --filter kind=reference includes the matching kind and excludes the other kind"
 else
   fail "recall: --filter kind=reference includes the matching kind and excludes the other kind" \

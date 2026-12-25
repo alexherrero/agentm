@@ -44,12 +44,12 @@ fail() { RESULTS+=("  FAIL  $1"$'\n'"          ↳ $2"); FAIL=$((FAIL+1)); emit_
 
 # assert_contains <desc> <haystack> <needle>
 assert_contains() {
-  if printf '%s' "$2" | grep -qF -- "$3"; then pass "$1"
+  if grep -qF -- "$3" <<< "$2"; then pass "$1"
   else fail "$1" "expected substring: '$3'  |  got: $(printf '%s' "$2" | tr '\n' '~' | cut -c1-140)"; fi
 }
 # assert_not_contains <desc> <haystack> <needle>
 assert_not_contains() {
-  if printf '%s' "$2" | grep -qF -- "$3"; then fail "$1" "unexpected substring: '$3'"
+  if grep -qF -- "$3" <<< "$2"; then fail "$1" "unexpected substring: '$3'"
   else pass "$1"; fi
 }
 # assert_equals <desc> <actual> <expected>

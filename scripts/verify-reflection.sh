@@ -70,7 +70,7 @@ assert_equals() {
   if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want '[$3]'  got '[$2]'"; fi
 }
 assert_contains() {
-  if printf '%s' "$2" | grep -qF -- "$3"; then pass "$1"
+  if grep -qF -- "$3" <<< "$2"; then pass "$1"
   else fail "$1" "expected substring: '$3'  |  got: $(printf '%s' "$2" | tr '\n' '~' | cut -c1-160)"; fi
 }
 assert_absent_in_tree() {  # assert_absent_in_tree <desc> <root> <needle>
