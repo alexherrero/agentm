@@ -56,7 +56,7 @@ fail() { RESULTS+=("  FAIL  $1"$'\n'"          ↳ $2"); FAIL=$((FAIL+1)); emit_
 
 # assert_contains <desc> <haystack> <needle>
 assert_contains() {
-  if printf '%s' "$2" | grep -qF -- "$3"; then pass "$1"
+  if grep -qF -- "$3" <<< "$2"; then pass "$1"
   else fail "$1" "expected substring: '$3'  |  got: $(printf '%s' "$2" | tr '\n' '~' | cut -c1-140)"; fi
 }
 # assert_equals <desc> <actual> <expected>
@@ -171,7 +171,7 @@ run_lifecycle() {
   assert_equals  "$label release: post-release dispatch non-blocking (exit 0)" "$rc" "0"
   if [ "$vault_mode" = "1" ]; then
     assert_contains "$label work: post-work renders a dry-run plan"  "$pw" '"status"'
-    if printf '%s' "$pr" | grep -qE 'index_skills\.py|discover_skills\.py'; then
+    if grep -qE 'index_skills\.py|discover_skills\.py' <<< "$pr"; then
       fail "$label release: post-release runs no skill script" "the dry-run plan still names one"
     else
       pass "$label release: post-release runs no skill script"
@@ -251,14 +251,14 @@ mkdir -p "$SM_FOLDER"; printf '{}\n' > "$SM_FOLDER/s.jsonl"
 PW_SM1="$(sm_hm phase-dispatch post-work --project-root "$SM_PROJ" --dry-run 2>/dev/null)"
 assert_contains "bridge: post-work transcript → dry-run plan"       "$PW_SM1" '"status": "dry-run"'
 assert_contains "bridge: post-work stages through lesson_compile"   "$PW_SM1" 'lesson_compile.py'
-if printf '%s' "$PW_SM1" | grep -qF -- '--route'; then
+if grep -qF -- '--route' <<< "$PW_SM1"; then
   fail "bridge: post-work never routes" "got: $(printf '%s' "$PW_SM1" | tr '\n' '~' | cut -c1-140)"
 else
   pass "bridge: post-work never routes"
 fi
 PR_SM="$(sm_hm phase-dispatch post-release --project-root "$SM_PROJ" --dry-run 2>/dev/null)"
 assert_contains "bridge: post-release renders a dry-run plan"       "$PR_SM"  '"status"'
-if printf '%s' "$PR_SM" | grep -qF 'discover_skills.py'; then
+if grep -qF 'discover_skills.py' <<< "$PR_SM"; then
   fail "bridge: post-release runs no skill discovery" "the dry-run plan names discover_skills.py"
 else
   pass "bridge: post-release runs no skill discovery"
@@ -283,7 +283,7 @@ CZ_R2="$(cz_hm phase-dispatch post-release --project-root "$CZ_PROJ" 2>/dev/null
 assert_contains "crystallize: post-work dispatch ran" "$CZ_R1" '"status"'
 assert_contains "crystallize: post-release dispatch ran" "$CZ_R2" '"status"'
 for CZ_R in "$CZ_R1" "$CZ_R2"; do
-  if printf '%s' "$CZ_R" | grep -qF '"crystallization"'; then
+  if grep -qF '"crystallization"' <<< "$CZ_R"; then
     fail "crystallize: dispatch reports no crystallization key" "got: $(printf '%s' "$CZ_R" | tr '\n' '~' | cut -c1-140)"
   else
     pass "crystallize: dispatch reports no crystallization key"

@@ -70,7 +70,7 @@ assert_absent() {
   if [ -e "$2" ]; then fail "$1" "did not expect path: $2"; else pass "$1"; fi
 }
 assert_contains() {
-  if printf '%s' "$2" | grep -qF -- "$3"; then pass "$1"
+  if grep -qF -- "$3" <<< "$2"; then pass "$1"
   else fail "$1" "expected substring: '$3'  |  got: $(printf '%s' "$2" | tr '\n' '~' | cut -c1-160)"; fi
 }
 

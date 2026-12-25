@@ -110,5 +110,43 @@ class TheScriptThatCarriedIt(unittest.TestCase):
                       "line was removed and this test needs retargeting")
 
 
+# Text piped into `grep -q`. `||` is not a pipe, so `… || grep -q x file` is fine.
+_PIPED_INTO_QUIET_GREP = re.compile(r"(?<!\|)\|&?\s*grep\s+(?:(?!--\s)-\S+\s+)*(?:-[A-Za-z]*q|--quiet|--silent)")
+
+
+class NoTextPipedIntoAQuietGrep(unittest.TestCase):
+    """`printf '%s' "$text" | grep -q word` can miss a word that is there.
+
+    `grep -q` stops reading at the first match. If `printf` is still writing,
+    it dies of the closed pipe, and `pipefail` turns the match into a failure.
+    `verify-phases.sh` failed a pull request that way, printing the word it said
+    was missing. A here-string has no writer to kill: `grep -q word <<< "$text"`.
+    """
+
+    def test_no_check_script_does_it(self):
+        findings = []
+        for p in _shell_sources():
+            rel = p.relative_to(_REPO).as_posix()
+            if not rel.startswith("scripts/"):
+                continue
+            text = p.read_text(encoding="utf-8", errors="replace")
+            findings += [f"{rel}:{n}: {line.strip()}"
+                         for n, line in enumerate(text.splitlines(), start=1)
+                         if not line.lstrip().startswith("#")
+                         and _PIPED_INTO_QUIET_GREP.search(line)]
+        self.assertEqual(
+            findings, [],
+            'text piped into `grep -q` can read as a miss under `pipefail`. '
+            'Use a here-string: grep -q word <<< "$text"\n  ' + "\n  ".join(findings))
+
+    def test_the_pattern_finds_the_shape_it_is_looking_for(self):
+        for bad in ("printf '%s' \"$2\" | grep -qF -- \"$3\"", 'echo "$x"|grep -q y',
+                    'cmd | grep -i -q y', 'cmd | grep -Eq y', 'cmd | grep --quiet y'):
+            self.assertIsNotNone(_PIPED_INTO_QUIET_GREP.search(bad), bad)
+        for good in ('grep -qF -- "$3" <<< "$2"', '[ -e "$f" ] || grep -q y "$f"',
+                     'cmd | grep -E y', 'cmd | grep -F -- --quiet-ish'):
+            self.assertIsNone(_PIPED_INTO_QUIET_GREP.search(good), good)
+
+
 if __name__ == "__main__":
     unittest.main()

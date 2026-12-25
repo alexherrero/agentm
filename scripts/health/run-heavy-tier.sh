@@ -83,7 +83,7 @@ if "$PY" -c "import sentence_transformers" >/dev/null 2>&1; then
     > "$RE_VAULT/memory/reference/deploy-runbook.md"
   RE_OUT="$(MEMORY_ROOT="$RE_VAULT" "$PY" "$S/recall.py" query "deployment runbook staging gate" -k 5 2>&1)"; RE_RC=$?
   rm -rf "$RE_VAULT"
-  if [ "$RE_RC" -eq 0 ] && printf '%s' "$RE_OUT" | grep -q "deploy-runbook"; then
+  if [ "$RE_RC" -eq 0 ] && grep -q "deploy-runbook" <<< "$RE_OUT"; then
     emit "run-heavy-tier" "memory persist+recall" "real-embedding recall surfaces a seeded entry (no stub mode)" 1
   else
     emit "run-heavy-tier" "memory persist+recall" "real-embedding recall surfaces a seeded entry (no stub mode)" 0
@@ -174,16 +174,16 @@ PYEOF
 BARE_RESULT="$(PYTHONPATH="$SCRIPTS_DIR" "$PY" "$BARE_CHECK_SCRIPT")"
 rm -f "$BARE_CHECK_SCRIPT"
 echo "run-heavy-tier: bare-install dashboard result: $BARE_RESULT" >&2
-if echo "$BARE_RESULT" | grep -q "console:PASS"; then
+if grep -q "console:PASS" <<< "$BARE_RESULT"; then
   emit "run-heavy-tier" "capability function" "bare-install dashboard: observability console renders \$0.0000/no-data-yet, never a crash or a fabricated number" 1
-elif echo "$BARE_RESULT" | grep -q "console:SKIP"; then
+elif grep -q "console:SKIP" <<< "$BARE_RESULT"; then
   emit "run-heavy-tier" "capability function" "bare-install dashboard: observability console renders \$0.0000/no-data-yet, never a crash or a fabricated number" null
 else
   emit "run-heavy-tier" "capability function" "bare-install dashboard: observability console renders \$0.0000/no-data-yet, never a crash or a fabricated number" 0
 fi
-if echo "$BARE_RESULT" | grep -q "scorecard:PASS"; then
+if grep -q "scorecard:PASS" <<< "$BARE_RESULT"; then
   emit "run-heavy-tier" "verification honesty" "bare-install dashboard: Health-Scorecard with zero live records never renders a fabricated 0.00/100 Health Index" 1
-elif echo "$BARE_RESULT" | grep -q "scorecard:SKIP"; then
+elif grep -q "scorecard:SKIP" <<< "$BARE_RESULT"; then
   emit "run-heavy-tier" "verification honesty" "bare-install dashboard: Health-Scorecard with zero live records never renders a fabricated 0.00/100 Health Index" null
 else
   emit "run-heavy-tier" "verification honesty" "bare-install dashboard: Health-Scorecard with zero live records never renders a fabricated 0.00/100 Health Index" 0
@@ -235,9 +235,9 @@ PYEOF
 GATE_RESULT="$(PYTHONPATH="$SCRIPTS_DIR" "$PY" "$GATE_CHECK_SCRIPT")"
 rm -f "$GATE_CHECK_SCRIPT"
 echo "run-heavy-tier: fail-closed gate result: $GATE_RESULT" >&2
-if echo "$GATE_RESULT" | grep -q "gate:PASS"; then
+if grep -q "gate:PASS" <<< "$GATE_RESULT"; then
   emit "run-heavy-tier" "safety/recoverability" "no-config gate: runner fleet-budget ceiling fails CLOSED (safe default) with no .harness/budget.yaml, not open" 1
-elif echo "$GATE_RESULT" | grep -q "gate:SKIP"; then
+elif grep -q "gate:SKIP" <<< "$GATE_RESULT"; then
   emit "run-heavy-tier" "safety/recoverability" "no-config gate: runner fleet-budget ceiling fails CLOSED (safe default) with no .harness/budget.yaml, not open" null
 else
   emit "run-heavy-tier" "safety/recoverability" "no-config gate: runner fleet-budget ceiling fails CLOSED (safe default) with no .harness/budget.yaml, not open" 0
@@ -299,9 +299,9 @@ PYEOF
 TELEMETRY_RESULT="$(PYTHONPATH="$SCRIPTS_DIR" "$PY" "$TELEMETRY_CHECK_SCRIPT")"
 rm -f "$TELEMETRY_CHECK_SCRIPT"
 echo "run-heavy-tier: real-telemetry result: $TELEMETRY_RESULT" >&2
-if echo "$TELEMETRY_RESULT" | grep -q "telemetry:PASS"; then
+if grep -q "telemetry:PASS" <<< "$TELEMETRY_RESULT"; then
   emit "run-heavy-tier" "efficiency" "real-telemetry rollup: rebuild-idempotency holds against this machine's actual event log" 1
-elif echo "$TELEMETRY_RESULT" | grep -q "telemetry:DARK\|telemetry:IMPORT_SKIP"; then
+elif grep -q "telemetry:DARK\|telemetry:IMPORT_SKIP" <<< "$TELEMETRY_RESULT"; then
   emit "run-heavy-tier" "efficiency" "real-telemetry rollup: rebuild-idempotency holds against this machine's actual event log" null
 else
   emit "run-heavy-tier" "efficiency" "real-telemetry rollup: rebuild-idempotency holds against this machine's actual event log" 0

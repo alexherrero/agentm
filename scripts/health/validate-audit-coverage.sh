@@ -122,7 +122,7 @@ fi
 
 # ── agentmEngine#1: never-demote — the unconditional case-D guard exists ──
 SR_OUT="$(bash "$SCRIPTS_DIR/verify-state-routing.sh" 2>&1)"; SR_RC=$?
-if [ "$SR_RC" -eq 0 ] && printf '%s' "$SR_OUT" | grep -q "never-demote: resolve-active-plan exits non-zero"; then
+if [ "$SR_RC" -eq 0 ] && grep -q "never-demote: resolve-active-plan exits non-zero" <<< "$SR_OUT"; then
   pass "agentmEngine#1: verify-state-routing.sh's unconditional never-demote check (case D) is live and green"
 else
   fail "agentmEngine#1: verify-state-routing.sh's unconditional never-demote check (case D) is live and green" "rc=$SR_RC; got: $(printf '%s' "$SR_OUT" | tail -3)"
@@ -156,7 +156,7 @@ EOF
 touch "$GOVERNS_FIXTURE/scripts/shared_module.py"
 GOVERNS_OUT="$("$PY" "$SCRIPTS_DIR/check-governs-index.py" --root "$GOVERNS_FIXTURE" 2>&1)"; GOVERNS_RC=$?
 rm -rf "$GOVERNS_FIXTURE"
-if [ "$GOVERNS_RC" -ne 0 ] && printf '%s' "$GOVERNS_OUT" | grep -q "OVERLAP"; then
+if [ "$GOVERNS_RC" -ne 0 ] && grep -q "OVERLAP" <<< "$GOVERNS_OUT"; then
   pass "agTrack#0: a duplicate-governs-stamp fixture is detected as OVERLAP (exit $GOVERNS_RC)"
 else
   fail "agTrack#0: a duplicate-governs-stamp fixture is detected as OVERLAP" "rc=$GOVERNS_RC; got: $GOVERNS_OUT"

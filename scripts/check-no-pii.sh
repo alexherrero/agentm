@@ -159,7 +159,7 @@ is_self_skip() {
 is_allowed() {
     local match="$1"
     for allow in "${ALLOWLIST_PATTERNS[@]}"; do
-        if echo "$match" | grep -qE "$allow"; then
+        if grep -qE "$allow" <<< "$match"; then
             return 0
         fi
     done
@@ -169,7 +169,7 @@ is_allowed() {
 is_line_allowed() {
     local line="$1"
     for allow in "${LINE_ALLOWLIST_PATTERNS[@]}"; do
-        if echo "$line" | grep -qE "$allow"; then
+        if grep -qE "$allow" <<< "$line"; then
             return 0
         fi
     done
