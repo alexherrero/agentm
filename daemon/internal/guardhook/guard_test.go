@@ -171,6 +171,14 @@ func TestTheVaultRefuses(t *testing.T) {
 		"after_an_escaped_blank_and_a_hash":                       `echo foo\ #1 && git worktree add ` + v + "/x",
 		"in_a_here_document_with_a_half_quoted_end":               "bash <<E'O'F\ngit worktree add " + v + "/x\nEOF",
 		"after_a_here_document_with_a_half_quoted_end":            "cat <<E'O'F\nx\nEOF\ngit worktree add " + v + "/x",
+		"in_a_quoted_command_substitution":                        `echo "$(git worktree add ` + v + `/x)"`,
+		"in_a_quoted_command_substitution_after_a_cd":             "cd " + v + ` && echo "$(git worktree add ../w)"`,
+		"after_a_shift":                                           "echo $((1 << n))\ngit worktree add " + v + "/x",
+		"after_a_shift_without_blanks":                            "echo $((1<<2))\ngit worktree add " + v + "/x",
+		"after_a_here_string":                                     "cat <<< foo\ngit worktree add " + v + "/x",
+		"in_a_here_string_fed_to_a_shell":                         "bash <<< 'git worktree add " + v + "/x'",
+		"after_a_here_string_and_a_here_document":                 "cat <<< foo - <<EOF\nx\nEOF\ngit worktree add " + v + "/x",
+		"env_dash_C_into_the_vault":                               "env -C " + v + " git worktree add ../w",
 	} {
 		t.Run(name, func(t *testing.T) {
 			w.t = t
@@ -233,11 +241,25 @@ func TestElsewherePasses(t *testing.T) {
 	} {
 		w.allowed("Bash", bash(command), w.vault)
 	}
+	// The forms the guard once missed, aimed at another repository.
+	for _, command := range []string{
+		`echo "$(git worktree add ../w)"`,
+		"echo $((1 << n))\ngit worktree add ../w",
+		"echo $((1<<2))\ngit worktree add ../w",
+		"cat <<< foo\ngit worktree add ../w",
+		"bash <<< 'git worktree add ../w'",
+	} {
+		w.allowed("Bash", bash(command), w.code)
+	}
+	w.allowed("Bash", bash("env -C "+sh(w.code)+" git worktree add ../w"), w.vault)
+	w.allowed("Bash", bash("cat <<< 'git worktree add ../w'"), w.vault)
 	// A `cd` into the vault that a subshell undoes does not count.
 	for _, command := range []string{
 		"(cd " + v + " && ls) && git worktree add ../w",
 		"x=$(cd " + v + " && pwd); git worktree add ../w",
 		"pushd " + v + "; ls; popd; git worktree add ../w",
+		"env -C " + v + " ls; git worktree add ../w",
+		`echo "$(cd ` + v + ` && ls)"; git worktree add ../w`,
 	} {
 		w.allowed("Bash", bash(command), w.code)
 	}
@@ -457,7 +479,9 @@ func TestReadingTheLongestCommandIsQuick(t *testing.T) {
 		"documents_again_inside": forged(strings.ReplaceAll(forged(strings.Repeat("a;", 10_000), 400), "X", "Y"), 400),
 		"split_strings":          "env " + strings.Repeat("-S -i ", 10_000) + "ls;",
 		"split_in_split":         "env " + strings.Repeat("-S", 45_000) + " ls;",
-		"exports":                names + ";", "folders": "", "subshells": strings.Repeat("(", 50_000), "documents": strings.Repeat("<<a ", 10_000) + "\n",
+		"exports":                names + ";", "folders": "", "subshells": strings.Repeat("(", 50_000), "shifts": strings.Repeat("((1<<2", 8_000) + ";", "shifts_closed": strings.Repeat("$((1<<", 5_000) + strings.Repeat("))", 5_000) + ";",
+		"substitutions": `echo ` + strings.Repeat(`"$(`, 10_000) + strings.Repeat(`)"`, 10_000) + ";", "substitutions_open": strings.Repeat(`"$(`, 10_000),
+		"substitutions_in_shells": "true " + strings.Repeat(`bash -c "$(ls)";`, 3_000), "cases": strings.Repeat("case ", 10_000) + ";", "documents": strings.Repeat("<<a ", 10_000) + "\n",
 	} {
 		command := padding + strings.Repeat("cd a;", (maxCommand-len(padding)-100)/5) + "git worktree add x"
 		began := time.Now()
@@ -466,8 +490,9 @@ func TestReadingTheLongestCommandIsQuick(t *testing.T) {
 		if took := time.Since(began); took > 2*time.Second {
 			t.Errorf("%s: took %v", name, took)
 		}
-		// Documents that never end hold all that follows, one inside another.
-		if deep := strings.HasPrefix(name, "documents") || name == "split_in_split"; name != "documents" && (r.unread != deep || !deep && len(found) != 1) {
+		// Documents that never end hold all that follows, one inside another, and so
+		// do quotes that never close.
+		if deep := strings.HasPrefix(name, "documents") || name == "split_in_split"; name != "documents" && name != "substitutions_open" && (r.unread != deep || !deep && len(found) != 1) {
 			t.Errorf("%s: found %d worktrees, unread %v", name, len(found), r.unread)
 		}
 	}

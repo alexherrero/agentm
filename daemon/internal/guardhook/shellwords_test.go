@@ -95,6 +95,104 @@ func TestWhereGitRunsAndWhatItAdds(t *testing.T) {
 		"cat <<-\"E O\"\\F\n\ty\n\tE OF\ngit worktree add x":        {cwd: "/w", dest: "/w/x"},
 		"cat <<''\ngit worktree add y\n\ngit worktree add x":        {cwd: "/w", dest: "/w/x"},
 		"echo $((1<<\"$n\"))\ngit worktree add x":                   {cwd: "/w", dest: "/w/x"}, // a shift, not a here-document
+
+		// A command substitution in double quotes runs, where the shell is by then.
+		`echo "$(git worktree add x)"`:                                    {cwd: "/w", dest: "/w/x"},
+		`cd /a; y="a $(cd b && git worktree add "x y") z"`:                {cwd: "/a/b", dest: "/a/b/x y"},
+		`echo "$(cd /a)"; git worktree add x`:                             {cwd: "/w", dest: "/w/x"},
+		`echo "$(echo "$(git -C /a worktree add x)")"`:                    {cwd: "/a", dest: "/a/x"},
+		`(cd /a; echo "$(git worktree add x)"); ls`:                       {cwd: "/a", dest: "/a/x"},
+		`ls > "$(git worktree add x)"`:                                    {cwd: "/w", dest: "/w/x"},
+		`> "$(git worktree add x)"`:                                       {cwd: "/w", dest: "/w/x"},
+		`GIT_DIR=/g echo "$(git worktree add x)"`:                         {cwd: "/w", dest: "/w/x"}, // the command's alone
+		`export GIT_DIR=/g; echo "$(git worktree add x)"`:                 {cwd: "/w", dest: "/w/x", gitDir: "/g"},
+		`env -C /a echo "$(git worktree add x)"`:                          {cwd: "/w", dest: "/w/x"}, // the shell runs it, not env
+		`bash -c "cd /a; echo $(git worktree add x)"`:                     {cwd: "/w", dest: "/w/x"}, // before bash starts
+		`bash -c "cd /a; echo \"\$(git worktree add x)\""`:                {cwd: "/a", dest: "/a/x"},
+		`git worktree add "$(mktemp -d)/x"`:                               {cwd: "/w"},
+		`cd "$(pwd)" && git worktree add x`:                               {},
+		"echo \"$(cat <<EOF\n)\" it's\nEOF\ngit worktree add x)\"":        {cwd: "/w", dest: "/w/x"},
+		"echo \"$(cat <<EOF)\"\ngit worktree add x\nEOF":                  {cwd: "/w", dest: "/w/x"}, // the `)` ends the here-document
+		"echo \"$(ls # it's )\n)\"; git worktree add x":                   {cwd: "/w", dest: "/w/x"},
+		`echo "$(echo ${v%)}; git worktree add x)"`:                       {cwd: "/w", dest: "/w/x"},
+		`echo "$(case $v in a) ls;; (b) git worktree add x;; esac)"`:      {cwd: "/w", dest: "/w/x"},
+		`echo "$(case $v in esac; f() { ls; }; git worktree add x)"`:      {cwd: "/w", dest: "/w/x"},
+		`echo "$(ls; docase x; do_esac; git worktree add x)"; ls`:         {cwd: "/w", dest: "/w/x"},
+		`echo "$( (ls); echo case; git worktree add x)"`:                  {cwd: "/w", dest: "/w/x"},
+		"bash <<EOF\necho \"$(git worktree add x)\"\nEOF":                 {cwd: "/w", dest: "/w/x"},
+		`echo "$((1 + $(git worktree add x)))"`:                           {cwd: "/w", dest: "/w/x"},
+		"echo \"$(echo $((1<<2))\ngit worktree add x)\"":                  {cwd: "/w", dest: "/w/x"},
+		"echo \"$(echo ${v:-(} | sed 's/case (//')\"; git worktree add x": {cwd: "/w", dest: "/w/x"},
+
+		"echo \"$((1<<n\n+$(git worktree add x)))\"":        {cwd: "/w", dest: "/w/x"},
+		`echo "$(echo ${v:-(}; git worktree add x)"`:        {cwd: "/w", dest: "/w/x"},
+		"echo \"$(cat <<EOF\na\nEOF)\"\ngit worktree add x": {cwd: "/w", dest: "/w/x"}, // no end found: read as plain quotes
+		`bash -c "echo '$(git worktree add x)'"`:            {cwd: "/w", dest: "/w/x"}, // once
+
+		`echo "$$$(git worktree add x)"`:                                                                  {cwd: "/w", dest: "/w/x"},
+		`echo "$(echo $(date) case; git worktree add x)"`:                                                 {cwd: "/w", dest: "/w/x"},
+		`echo "$(echo do case; git worktree add x)"`:                                                      {cwd: "/w", dest: "/w/x"},
+		`echo "$(if true; then case a in (b) ls;; a) case c in c) git worktree add x;; esac;; esac; fi)"`: {cwd: "/w", dest: "/w/x"},
+		`echo "$(if (ls) then case a in a) git worktree add x;; esac; fi)"`:                               {cwd: "/w", dest: "/w/x"},
+
+		// A shift in arithmetic is not a here-document.
+		"echo $((1 << n))\ngit worktree add x":                                    {cwd: "/w", dest: "/w/x"},
+		"echo $((1<<2))\ngit worktree add x":                                      {cwd: "/w", dest: "/w/x"},
+		"((y = 1 << n))\ngit worktree add x":                                      {cwd: "/w", dest: "/w/x"},
+		"((y <<= n)); echo $(( (1<<n) + 1 ))\ngit worktree add x":                 {cwd: "/w", dest: "/w/x"},
+		"echo $(((1<<n) + (2<<m)))\ngit worktree add x":                           {cwd: "/w", dest: "/w/x"},
+		"echo $((1 <<\nn))\ngit worktree add x":                                   {cwd: "/w", dest: "/w/x"},
+		"echo ${v:1<<n}\ngit worktree add x":                                      {cwd: "/w", dest: "/w/x"},
+		"echo $((1 << $(git worktree add x)))":                                    {cwd: "/w", dest: "/w/x"},
+		"echo $((1 + $(wc -l <<n\ngit worktree add y\nn\n)))\ngit worktree add x": {cwd: "/w", dest: "/w/x"},
+		"((echo a; bash <<n) )\ngit worktree add x\nn":                            {cwd: "/w", dest: "/w/x"}, // two subshells
+		"((cat <<n\ngit worktree add y\nn\n) )\ngit worktree add x":               {cwd: "/w", dest: "/w/x"},
+
+		"bash -c 'cd '\\''/a'\\''\n'\\''git'\\'' worktree add x'": {cwd: "/a", dest: "/a/x"},
+
+		"echo $((1 + \"$(echo \")\")\" << n))\ngit worktree add x": {cwd: "/w", dest: "/w/x"},
+		"echo $(($(echo ')') << n))\ngit worktree add x":           {cwd: "/w", dest: "/w/x"},
+		"echo ${v:- #1}; git worktree add x":                       {cwd: "/w", dest: "/w/x"},
+
+		"(cd /a; echo $((1 << (n-1))); git worktree add x)": {cwd: "/a", dest: "/a/x"},
+		`(cd /a; cat <<< \); git worktree add x)`:           {cwd: "/a", dest: "/a/x"},
+		"(cd /a; cat < <(git worktree add x))":              {cwd: "/a", dest: "/a/x"},
+
+		// Nor is a here-string: its text is one word, and a script when a shell reads it.
+		"cat <<< foo\ngit worktree add x":                                  {cwd: "/w", dest: "/w/x"},
+		"cat <<<foo\ngit worktree add x":                                   {cwd: "/w", dest: "/w/x"},
+		"cat 0<<< \"$v\" | tr a b\ngit worktree add x":                     {cwd: "/w", dest: "/w/x"},
+		"cat <<< 'two\nlines'\ngit worktree add x":                         {cwd: "/w", dest: "/w/x"},
+		"git worktree add <<<y x":                                          {cwd: "/w", dest: "/w/x"},
+		"git worktree add<<<y x":                                           {cwd: "/w", dest: "/w/x"},
+		"cat <<< $(git worktree add x)":                                    {cwd: "/w", dest: "/w/x"},
+		"cat <<< \"$(git worktree add x)\"":                                {cwd: "/w", dest: "/w/x"},
+		"cd /a; bash <<< 'git worktree add x'":                             {cwd: "/a", dest: "/a/x"},
+		"bash -s y 0<<<'git worktree add x'":                               {cwd: "/w", dest: "/w/x"},
+		"bash -o errexit <<< \"cd /a; git worktree add x\"":                {cwd: "/a", dest: "/a/x"},
+		"bash /dev/stdin <<< 'git worktree add x'":                         {cwd: "/w", dest: "/w/x"},
+		"cat <<< foo - <<EOF\ngit worktree add y\nEOF\ngit worktree add x": {cwd: "/w", dest: "/w/x"},
+		"cat - <<EOF <<< foo\ngit worktree add y\nEOF\ngit worktree add x": {cwd: "/w", dest: "/w/x"},
+		"cat <<< EOF; bash <<EOF\ngit worktree add x\nEOF":                 {cwd: "/w", dest: "/w/x"},
+
+		// env runs its command in the last folder it is given.
+		"env -C /a git worktree add x":                     {cwd: "/a", dest: "/a/x"},
+		"env -C/a git worktree add x":                      {cwd: "/a", dest: "/a/x"},
+		"env -iC /a GIT_DIR=/g git worktree add x":         {cwd: "/a", dest: "/a/x", gitDir: "/g"},
+		"env --chdir=/a -u FOO -- git worktree add x":      {cwd: "/a", dest: "/a/x"},
+		"env --chdir /a git worktree add x":                {cwd: "/a", dest: "/a/x"},
+		"env -C /b -C a git worktree add x":                {cwd: "/w/a", dest: "/w/a/x"},
+		"env -C /a env -C b git worktree add x":            {cwd: "/a/b", dest: "/a/b/x"},
+		"env -C /a -P /bin -uFOO git -C b worktree add x":  {cwd: "/a/b", dest: "/a/b/x"},
+		"env -S '-C /a git worktree' add x":                {cwd: "/a", dest: "/a/x"},
+		"env -C /a bash -c 'git worktree add x'":           {cwd: "/a", dest: "/a/x"},
+		"env -C /a bash <<EOF\ngit worktree add x\nEOF":    {cwd: "/a", dest: "/a/x"},
+		"env -C /a bash <<< 'git worktree add x'":          {cwd: "/a", dest: "/a/x"},
+		"env --unset FOO git worktree add x":               {cwd: "/w", dest: "/w/x"},
+		"env -C /a ls; git worktree add x":                 {cwd: "/w", dest: "/w/x"},
+		`env -C "$SOMEWHERE_UNSET_189" git worktree add x`: {},
+		"env -iu FOO git worktree add x":                   {cwd: "/w", dest: "/w/x"},
+		"env -u -C git worktree add x":                     {cwd: "/w", dest: "/w/x"}, // -C is the name to unset
 	} {
 		for _, p := range []*string{&want.cwd, &want.dest, &want.gitDir} {
 			if *p != "" {
@@ -120,6 +218,27 @@ func TestWhatIsNotAWorktreeAdd(t *testing.T) {
 		"env -S 'ls && git worktree add x'", // `ls` is given the rest: no shell reads it
 		"bash -o c script.sh 'git worktree add x'",
 		"cat <<E'O'F\ngit worktree add x\nEOF",
+		`echo '$(git worktree add x)'`,
+		`echo "\$(git worktree add x)"`,
+		"git commit -m \"$(cat <<'EOF'\nit's \"half\" a (\ngit worktree add x\nEOF\n)\"",
+		"echo \"$(cat <<EOF\ngit worktree add x\nEOF\n)\"",
+		"echo \"$(ls # git worktree add x\n)\"",
+		`echo "$(echo git worktree add x)"`,
+		`echo "$(ls" git worktree add x`, // it never closes
+		"echo $((1 + $(wc -l <<n\ngit worktree add x\nn\n)))",
+		"((cat <<n\ngit worktree add x\nn\n) )",
+		"cat <<< 'git worktree add x'",
+		"cat <<< \"\ngit worktree add x\n\"",
+		"bash script.sh <<< 'git worktree add x'", // the script's input
+		"bash -c ls <<< 'git worktree add x'",
+		"bash -c <<< 'git worktree add x'",
+		"bash -n <<< 'git worktree add x'",
+		"bash 3<<< 'git worktree add x'",
+		`cat <<< \; git worktree add x`, // all of it is what cat is given
+		`git commit -m "Makefile: x=$$(git worktree add x)"`,
+		"cat <<EOF\ncat <<< foo\ngit worktree add x\nEOF",
+		"cat <<< foo - <<EOF\ngit worktree add x\nEOF",
+		"env -C git worktree add x", // the folder is git
 	} {
 		if got := read(t, command); len(got) != 0 {
 			t.Errorf("%.60q: %+v, want nothing", command, got)
@@ -150,12 +269,13 @@ func TestWhatIsNotReadIsSaid(t *testing.T) {
 }
 
 func TestCommentsAndHereDocumentsAreStripped(t *testing.T) {
-	text, bodies := shellText("a # c\nb 'x#y' \"#z\" $# <<-E\n\tbody\n\tE\nd")
+	r := &reader{}
+	text := r.shellText("a # c\nb 'x#y' \"#z\" $# <<-E\n\tbody\n\tE\nd")
 	if want := "a \nb 'x#y' \"#z\" $# << " + docMark + "0" + "\nd"; text != want {
 		t.Errorf("got  %q\nwant %q", text, want)
 	}
-	if !reflect.DeepEqual(bodies, []string{"\tbody"}) {
-		t.Errorf("bodies %q", bodies)
+	if !reflect.DeepEqual(r.bodies, []string{"\tbody"}) {
+		t.Errorf("bodies %q", r.bodies)
 	}
 }
 
