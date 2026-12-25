@@ -28,7 +28,7 @@ Task 189's `routes.md` lists every route by which a worktree can reach the vault
 | `mcp__ccd_session__spawn_task`, a background-task chip | The chip's cwd (its `cwd` argument, or the session's) is in the vault. Clicking a chip starts a session in a fresh worktree under that cwd. The app makes the worktree itself, where no hook sees it, so the spawn is the last point a hook can reach. This was the 2026-10-02 route. |
 | `EnterWorktree` | The cwd, or the `path` being switched into, is in the vault. This was the 2026-08-16 route, from an agentm session whose cwd had moved into the vault. |
 | `Agent` (or `Task`) with `isolation: "worktree"` | The cwd is in the vault. |
-| `Bash` | The command adds a worktree whose path is under the vault root, or adds one to the vault's repository. The command line is read through `cd`, `-C`, `--git-dir`, `GIT_DIR=`, `bash -c` (its other options before or after the `c`) and `env -S`. Comments and here-document bodies are skipped, because they are text, not commands. |
+| `Bash` | The command adds a worktree whose path is under the vault root, or adds one to the vault's repository. The command line is read through `cd`, `-C`, `--git-dir`, `GIT_DIR=`, `bash -c` (its other options before or after the `c`), `env -S` and `env -C`, and through `$(…)`, in double quotes too. Comments, here-document bodies and here-strings are skipped, because they are text, not commands. One given to a shell (`bash <<EOF`, `bash <<< '…'`) is that shell's script, and is read. The `<<` of a shift, as in `$((1 << n))`, starts no here-document. |
 
 "In the vault" means one of two things. Either the path is under the vault root, or the git repository there is the vault's own. The second test catches a worktree of the vault repository wherever it would sit. A worktree of any other repository placed under the vault root is refused too, because Drive would upload it either way.
 
@@ -45,6 +45,7 @@ The vault is found as every hook finds it, from the install's config, so the hoo
 - **A new desktop session opened on a vault folder with the worktree option on.** The app creates the worktree before the session exists, and no hook fires.
 - **`claude --worktree`, background sessions, a subagent whose definition sets `isolation: worktree`, and a scheduled task with its worktree toggle on.** None of these is a tool call the hook sees.
 - **A Bash command that builds the path from a variable the hook can't expand, or a script that runs git itself.**
+- **A Bash command in backticks, or in the `$(…)` of a here-document's body.** The hook doesn't read these.
 
 The `WorktreeCreate` hook event would catch some of these, but it replaces worktree creation for every repository and has no matcher, so it isn't used. For everything above, detection is the protection: the doctor's `vault-worktrees` row names a worktree in the vault, or the config key it leaves, the same day.
 

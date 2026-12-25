@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The worktree guard reads four more ways of writing a command** (task 245). A `git worktree add` aimed at the vault got through:
+  - in a `$(…)` inside double quotes;
+  - on the lines after a shift such as `$((1 << n))`;
+  - on the lines after a here-string such as `cat <<< foo`, or in one given to a shell (`bash <<< '…'`);
+  - behind `env -C <folder>`.
+- **The worktree guard no longer refuses `env -C <folder> git worktree add` when the folder is outside the vault.** It ignored the folder, so from a vault session it refused such a command.
+
 ## [10.35.0] - 2026-12-24
 
 A project's save-time check now runs only where you allowed it, and the vault worktree guard reads the ways of writing a command that it used to miss.

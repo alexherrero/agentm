@@ -146,6 +146,7 @@ func (l *lexer) text(start int, open []byte) (string, int) {
 	var pending []doc
 	var quote byte
 	opened := 0 // where the open quote's text starts in out
+	arm := 0    // where the last pattern of a `case` ends in out
 	prev := byte('\n')
 	closeQuote := func() {
 		quote = 0
@@ -174,6 +175,9 @@ func (l *lexer) text(start int, open []byte) (string, int) {
 			}
 			out = append(out, command[i:i+2]...)
 			prev, i = '\\', i+2 // whatever is escaped, a word goes on after it
+		case quote == '"' && strings.HasPrefix(rest, "$$"): // the shell's number, whatever follows
+			out = append(out, "$$"...)
+			prev, i = '$', i+2
 		case quote == '"' && l.inQuotes && strings.HasPrefix(rest, "$("):
 			kind := byte(commands)
 			if l.arithmetic(i + 1) {
@@ -265,14 +269,16 @@ func (l *lexer) text(start int, open []byte) (string, int) {
 				open = append(open, arithmetic)
 			case ch == '(' && (prev == '$' || !in(expansion)):
 				open = append(open, commands)
+			case ch == ')' && in(caseArms):
+				arm = len(out) + 1
 			case ch == ')' && (in(commands) || in(arithmetic)):
 				open = open[:len(open)-1]
 				if inside && len(open) == 0 {
 					return string(out), i + 1
 				}
-			case ch == 'c' && parted(prev) && !in(arithmetic) && !in(expansion) && startsWord(rest, "case") && startsCommand(out):
+			case ch == 'c' && parted(prev) && !in(arithmetic) && !in(expansion) && startsWord(rest, "case") && startsCommand(out, arm):
 				open = append(open, caseArms)
-			case ch == 'e' && parted(prev) && in(caseArms) && startsWord(rest, "esac") && (startsCommand(out) || lastWord(out) == "in"):
+			case ch == 'e' && parted(prev) && in(caseArms) && startsWord(rest, "esac") && (startsCommand(out, arm) || lastWord(out) == "in"):
 				open = open[:len(open)-1]
 			}
 			out = append(out, ch)
@@ -343,10 +349,24 @@ func startsWord(text, word string) bool {
 	return ok && (after == "" || strings.IndexByte(" \t\r\\"+punctuation, after[0]) >= 0)
 }
 
-// startsCommand is true when the word after this text is a command's first.
-func startsCommand(before []byte) bool {
-	before = bytes.TrimRight(before, " \t")
-	return len(before) == 0 || strings.IndexByte(";&|()\n", before[len(before)-1]) >= 0 || keywords[lastWord(before)]
+// startsCommand is true when the word after this text is a command's first. One
+// after a `)` is not, unless that ends the pattern of a `case`, at arm.
+func startsCommand(before []byte, arm int) bool {
+	for keyword := false; ; keyword = true {
+		before = bytes.TrimRight(before, " \t")
+		n := len(before)
+		if n == 0 || strings.IndexByte(";&|(\n", before[n-1]) >= 0 {
+			return true
+		}
+		if before[n-1] == ')' {
+			return keyword || n == arm
+		}
+		word := lastWord(before)
+		if !keywords[word] {
+			return false
+		}
+		before = before[:n-len(word)]
+	}
 }
 
 func lastWord(text []byte) string {
@@ -547,14 +567,17 @@ func steps(words []string) []step {
 		case strings.ContainsAny(w, "<>"):
 			// A redirection: its target goes, and a file descriptor number
 			// written just before it (`2>&1`).
+			input := true
 			if n := len(cur.words); n > 0 && isNumber(cur.words[n-1]) {
+				input = cur.words[n-1] == "0"
 				cur.words = cur.words[:n-1]
 			}
-			if i++; i == len(words) {
-				break
+			if i+1 == len(words) || isPunctuation(words[i+1]) {
+				break // `< <(…)`, or a shift by `(…)`: what is in the brackets is read
 			}
+			i++
 			findSubs(words[i])
-			if strings.HasSuffix(w, "<<<") {
+			if strings.HasSuffix(w, "<<<") && input {
 				cur.texts = append(cur.texts, words[i])
 			} else if strings.HasPrefix(w, "<<") {
 				if m := docMarkRE.FindStringSubmatch(words[i]); m != nil {
@@ -777,7 +800,7 @@ func (r *reader) cd(cwd string, args []string) string {
 // `-c`, stdin is true when the shell reads its script there.
 func dashC(words []string) (script string, ok, stdin bool) {
 	glued := gluedNames[baseName(words[0])]
-	given, dashS := false, false
+	given, dashS, dashN := false, false, false
 	i := 1
 options:
 	for ; i < len(words); i++ {
@@ -801,6 +824,9 @@ options:
 			if letter == 's' {
 				dashS = true
 			}
+			if letter == 'n' { // it checks the script and runs nothing
+				dashN = true
+			}
 			if letter == 'o' || letter == 'O' { // the option's name is a word of its own
 				if glued && at+2 < len(w) {
 					break
@@ -813,7 +839,7 @@ options:
 		return words[i], true, false
 	}
 	// Any other word is a script file, which the hook does not read.
-	return "", false, !given && (dashS || i >= len(words) || words[i] == "/dev/stdin")
+	return "", false, !given && !dashN && (dashS || i >= len(words) || words[i] == "/dev/stdin")
 }
 
 // gitSpawn reads one git command, and answers when it is a `worktree add`.
