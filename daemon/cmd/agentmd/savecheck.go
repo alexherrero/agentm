@@ -45,7 +45,7 @@ func cmdSaveCheck(args []string, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "%s was allowed already\n", project)
 			return nil
 		}
-		fmt.Fprintf(stdout, "allowed: %s runs its check when a file in it is saved, and so do its worktrees\n", project)
+		fmt.Fprintf(stdout, "allowed: %s runs its check when a file in it is saved, and so do its worktrees, except any made with --relative-paths\n", project)
 	case verb == "remove" && rest == 1:
 		gone, err := list.Remove(env, fs.Arg(1))
 		if err != nil {
