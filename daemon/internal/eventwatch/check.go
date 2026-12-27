@@ -155,6 +155,11 @@ func (c *check) run(ctx context.Context) (err error) {
 		}
 	}
 	c.first(jobs)
+	for _, g := range jobs { // all of them, before any is handed over: the lists can have changed
+		for _, f := range g.items {
+			c.event(f.event, c.Now).Waiting[f.key].Group = g.key
+		}
+	}
 	for _, g := range jobs {
 		if ctx.Err() != nil {
 			if c.report.CannotRead != "" { // it ran out of time asking, and that is what to say
@@ -224,11 +229,7 @@ func gather(groups []*group, news []found) []*group {
 		case f.pr != nil:
 			// Two events that would say the same to a new session about the same pull
 			// request are one job: someone opened it and asked for a review at once.
-			wake := ""
-			if e.Wake != nil {
-				wake = e.Wake.Prompt
-			}
-			of = fmt.Sprintf("prompt %q %t %q\n%s", e.Start.Prompt, *e.Start.ReadOnly, wake, f.link)
+			of = says(e) + "\n" + f.link
 		}
 		key := e.list.Name + "\n" + of
 		i := slices.IndexFunc(groups, func(g *group) bool { return g.key == key })
@@ -239,6 +240,15 @@ func gather(groups []*group, news []found) []*group {
 		groups[i].items = append(groups[i].items, f)
 	}
 	return groups
+}
+
+// says is what an event says about a pull request, and how.
+func says(e *Event) string {
+	wake := ""
+	if e.Wake != nil {
+		wake = e.Wake.Prompt
+	}
+	return fmt.Sprintf("prompt %q %t %q", e.Start.Prompt, *e.Start.ReadOnly, wake)
 }
 
 // first puts what has waited longest first, and the rest in the lists' own order,
@@ -423,8 +433,13 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 // or that event would start a second session later.
 func (c *check) items(g *group) map[string]int64 {
 	items := map[string]int64{}
-	if first := g.items[0]; first.pr != nil && first.event.Group == "" {
-		for event, m := range c.Events {
+	if first := g.items[0].event; g.items[0].pr != nil && first.Group == "" {
+		for _, e := range first.list.Events {
+			event := first.list.Name + "/" + e.Name
+			m := c.Events[event]
+			if m == nil || e.Group != "" || says(e) != says(first) {
+				continue // by the list as it is now, that is another job
+			}
 			for key, w := range m.Waiting {
 				if w.Group == g.key {
 					items[event+"\n"+key] = 0
@@ -440,9 +455,6 @@ func (c *check) items(g *group) map[string]int64 {
 
 func (c *check) waits(g *group, job Job, why string) {
 	c.report.Waiting = append(c.report.Waiting, Waiting{Name: job.Name, Why: why, Since: c.since(g)})
-	for _, f := range g.items {
-		c.event(f.event, c.Now).Waiting[f.key].Group = g.key
-	}
 	for _, m := range c.Events { // what an event that was not read this time left of it, too
 		for _, w := range m.Waiting {
 			if w.Group == g.key {
@@ -463,7 +475,7 @@ func (c *check) waiting() (all []Waiting) {
 				continue
 			}
 			for _, w := range m.Waiting {
-				if held, ok := jobs[w.Group]; w.Group != "" && (!ok || w.First.Before(held.Since)) {
+				if held, ok := jobs[w.Group]; w.Name != "" && (!ok || w.First.Before(held.Since)) {
 					jobs[w.Group] = Waiting{Name: w.Name, Why: w.Why, Since: w.First}
 				}
 			}

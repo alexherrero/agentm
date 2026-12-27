@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -921,6 +923,152 @@ func TestAJobOfTwoEventsWaitsOnceWhenOnlyOneCanBeRead(t *testing.T) {
 	w.later(soon)
 	if len(w.started) != 1 {
 		t.Errorf("started %q", w.names())
+	}
+}
+
+// The list can change while a job waits, and make two of it.
+func TestAJobThatAChangedListMakesTwoOf(t *testing.T) {
+	list := readFile(t, "testdata/watch.yaml")
+	w := newWatcher(t, list)
+	w.o.Now = noon.Add(-soon)
+	w.check()
+	w.answers["pulls "+gadget] = pulls(with(pull(41, human("bo-example"), checkRun("t", "")), m{"createdAt": ago(10 * time.Minute)}))
+	pr := elsewhere(41, human("bo-example"))
+	pr["url"], pr["repository"] = "https://github.com/"+gadget+"/pull/41", m{"nameWithOwner": gadget}
+	pr["timelineItems"] = m{"nodes": []any{m{"id": "r", "createdAt": ago(9 * time.Minute), "actor": human("bo-example"), "requestedReviewer": human(me)}}}
+	w.answers["search is:pr is:open review-requested:"+me] = results(pr)
+	w.startErr = errors.New("Claude is closed")
+	w.later(soon)
+	changed := readList(t, list)
+	last := changed.Events[slices.IndexFunc(changed.Events, func(e *Event) bool { return e.Find == requestsForMe })]
+	other := !*last.Start.ReadOnly
+	last.Start.ReadOnly = &other
+	one := 1
+	changed.Limits.NewSessionsADay = &one
+	w.o.Lists, w.startErr = []*List{changed}, nil
+	w.later(soon)
+	w.wantStarted("gadget: bo-example opened a pull request")
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 {
+		t.Errorf("waiting %+v", s.Waiting)
+	}
+	w.later(24 * time.Hour)
+	w.wantStarted("gadget: bo-example opened a pull request", "gadget: bo-example asked for my review on a pull request")
+}
+
+// Whatever goes wrong and in whatever order, each pull request here is told of once
+// by each job it is part of, nothing is lost, and no day has more than three starts.
+func TestNothingIsLostOrSentTwiceInAnyOrder(t *testing.T) {
+	list := readFile(t, "testdata/watch.yaml")
+	const asked = "search is:pr is:open review-requested:" + me
+	for seed := range uint64(200) {
+		dice := rand.New(rand.NewPCG(seed, 1))
+		one, two := readList(t, list), readList(t, list) // the same two events, as one job and as two
+		last := two.Events[slices.IndexFunc(two.Events, func(e *Event) bool { return e.Find == requestsForMe })]
+		other := !*last.Start.ReadOnly
+		last.Start.ReadOnly = &other
+		least, most := 1, 1
+		w := newWatcher(t, list)
+		w.o.Lists = []*List{one}
+		switch seed % 4 {
+		case 1:
+			w.o.Lists, least, most = []*List{two}, 2, 2
+		case 2:
+			most = 2 // it changes on the way
+		}
+		w.o.Now = noon.Add(-soon)
+		w.check()
+
+		var opened, requested []any
+		for n := 41; n < 45; n++ {
+			opened = append(opened, with(pull(n, human("bo-example"), checkRun("t", "")), m{"createdAt": ago(10 * time.Minute)}))
+			pr := elsewhere(n, human("bo-example"))
+			pr["url"], pr["repository"] = fmt.Sprintf("https://github.com/%s/pull/%d", gadget, n), m{"nameWithOwner": gadget}
+			pr["timelineItems"] = m{"nodes": []any{m{"id": fmt.Sprint("r", n), "createdAt": ago(9 * time.Minute), "actor": human("bo-example"), "requestedReviewer": human(me)}}}
+			requested = append(requested, pr)
+		}
+		w.answers["pulls "+gadget], w.answers[asked] = pulls(opened...), results(requested...)
+		w.startErr = errors.New("Claude is closed") // so that all of it is found at once, and waits
+		w.later(soon)
+		if seed%4 == 3 { // one job that waits becomes two
+			w.o.Lists, least, most = []*List{two}, 2, 2
+		}
+
+		days := map[string]int{}
+		var history []string
+		step := func(by time.Duration, trouble bool) {
+			w.fail, w.startErr, w.tookErr, w.during = map[string]error{}, nil, nil, nil
+			w.o.Now = w.o.Now.Add(by)
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			what := "well"
+			if trouble {
+				for _, q := range []string{"pulls " + gadget, asked} {
+					if n := dice.IntN(4); n < 2 {
+						w.fail[q] = []error{noAnswer, errors.New("GitHub refused a question")}[n]
+						what += ", no " + q
+					}
+				}
+				if seed%4 == 2 && dice.IntN(3) == 0 {
+					w.o.Lists = [][]*List{{one}, {two}}[dice.IntN(2)]
+					what += ", the list changed"
+				}
+				switch dice.IntN(5) {
+				case 0:
+					w.startErr = errors.New("Claude is closed")
+					what += ", closed"
+				case 1:
+					w.during = func(Job) { panic("killed") }
+					what += ", killed before"
+				case 2:
+					w.during = func(j Job) { w.started = append(w.started, j); panic("killed") }
+					what += ", killed after"
+				case 3:
+					w.during = func(Job) { stop() }
+					what += ", stopped"
+				}
+			}
+			history = append(history, what)
+			had := len(w.started)
+			defer func() {
+				if p := recover(); p != nil && p != "killed" {
+					t.Fatalf("seed %d: %v after %q", seed, p, history)
+				}
+				if days[w.o.Now.Local().Format(time.DateOnly)] += len(w.started) - had; days[w.o.Now.Local().Format(time.DateOnly)] > 3 {
+					t.Fatalf("seed %d: %d started in a day after %q", seed, days[w.o.Now.Local().Format(time.DateOnly)], history)
+				}
+			}()
+			if _, err := Check(ctx, w.o); err != nil && !errors.Is(err, ErrStopped) {
+				t.Fatalf("seed %d: %v after %q", seed, err, history)
+			}
+		}
+		for range 12 {
+			step(time.Duration(1+dice.IntN(20))*time.Hour, true)
+		}
+		for range 5 {
+			step(24*time.Hour, false)
+		}
+
+		told := map[string]int{}
+		for _, j := range w.started {
+			told[j.PR.Link]++
+		}
+		s, err := readState(w.o.Home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting, done := len(s.Status.Waiting), 0
+		for _, m := range s.Events {
+			waiting += len(m.Waiting)
+			done += len(m.Handled)
+		}
+		if waiting != 0 || done != 8 || len(told) != 4 {
+			t.Fatalf("seed %d: %d waiting, %d handled, %d told of after %q", seed, waiting, done, len(told), history)
+		}
+		for link, n := range told {
+			if n < least || n > most {
+				t.Fatalf("seed %d: %s was told of %d times after %q", seed, link, n, history)
+			}
+		}
 	}
 }
 
