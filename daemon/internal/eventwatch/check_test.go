@@ -886,15 +886,16 @@ func TestGitHubThatCantBeRead(t *testing.T) {
 
 func TestTheStatusOfACheckThatReadOnlyPartOfGitHub(t *testing.T) {
 	w := newWatcher(t, oneEvent("one", failingWorkflows+saidOnMine))
-	w.answers[workflowsPath], w.answers[runsPath] = workflows("One", "Two"), runs(workflowRun(1, 1, "failure"), workflowRun(2, 1, "failure"))
-	w.startErr = errors.New("Claude is closed")
 	w.check()
+	w.answers[workflowsPath], w.answers[runsPath] = workflows("One"), runs(workflowRun(1, 1, "failure"))
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))))
+	w.startErr = errors.New("Claude is closed")
+	w.later(soon)
 	w.startErr = nil
-	w.answers[runsPath] = runs(workflowRun(1, 1, "failure"))
 	w.fail[mineSearch] = noAnswer
 	w.later(soon)
 	s, _ := ReadStatus(w.o.Home)
-	if s.CannotRead == nil || s.CannotStart != nil || len(s.Waiting) != 1 || s.Waiting[0].Name != "Two in gadget" {
+	if s.CannotRead == nil || s.CannotStart != nil || len(s.Waiting) != 1 || s.Waiting[0].Name != "bo-example on 1" || s.Waiting[0].Why != "Claude is closed" {
 		t.Errorf("the status is %+v", s)
 	}
 }
@@ -927,6 +928,56 @@ func TestWhatIsSettledIsNoLongerWaiting(t *testing.T) {
 			t.Errorf("%s: the status is %+v", c.name, s)
 		}
 	}
+}
+
+// The rest of the status is right however the check before this one ended.
+func TestTheStatusAfterACheckThatWasCutShort(t *testing.T) {
+	both := failingWorkflows + strings.ReplaceAll(openedPulls, "one", "last")
+	start := func() *watcher {
+		w := newWatcher(t, oneEvent("one", both))
+		w.check()
+		w.answers[workflowsPath], w.answers[runsPath] = workflows("One", "Two"), runs(workflowRun(1, 1, "failure"), workflowRun(2, 1, "failure"))
+		w.startErr = errors.New("Claude is closed")
+		w.later(soon)
+		if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 2 {
+			t.Fatalf("%d waiting, want 2", len(s.Waiting))
+		}
+		w.o.Now = w.o.Now.Add(soon)
+		return w
+	}
+	want := func(w *watcher, names ...string) {
+		t.Helper()
+		w.fail["pulls "+gadget] = noAnswer
+		w.later(soon)
+		s, _ := ReadStatus(w.o.Home)
+		var got []string
+		for _, one := range s.Waiting {
+			got = append(got, one.Name)
+		}
+		if s.CannotRead == nil || !slices.Equal(got, names) {
+			t.Errorf("waiting %q, want %q", got, names)
+		}
+	}
+
+	w := start() // killed after the app had the first
+	w.startErr = nil
+	w.cutOff(func(j Job) { w.started = append(w.started, j); panic("killed") })
+	w.startErr = errors.New("Claude is closed")
+	want(w, "Two in gadget")
+
+	w = start() // stopped after the first
+	w.startErr = nil
+	ctx, stop := context.WithCancel(context.Background())
+	w.during = func(Job) { stop() }
+	if _, err := Check(ctx, w.o); !errors.Is(err, ErrStopped) {
+		t.Fatalf("error %v", err)
+	}
+	w.during, w.startErr = nil, errors.New("Claude is closed")
+	want(w, "Two in gadget")
+
+	w = start() // one passed meanwhile, which GitHub did say
+	w.answers[runsPath] = runs(workflowRun(1, 1, "failure"), workflowRun(2, 2, "success"))
+	want(w, "One in gadget")
 }
 
 func TestOneRepositoryThatCantBeReadHidesNoOther(t *testing.T) {

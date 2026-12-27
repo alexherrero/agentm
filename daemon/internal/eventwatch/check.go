@@ -68,8 +68,7 @@ type check struct {
 	Options
 	*state
 	report Report
-	failed string   // why an app could not take a job
-	done   []string // the names of the jobs that need nothing more
+	failed string // why an app could not take a job
 }
 
 // problem is told once a check, however many questions met it.
@@ -340,7 +339,7 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 		if s != nil {
 			if s.Follows {
 				c.report.Followed++
-				c.handled(g, start.Name)
+				c.handled(g)
 				return c.write(c.Home)
 			}
 			job := c.message(g)
@@ -349,7 +348,7 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 		}
 	}
 	if full != "" {
-		c.waits(g, start.Name, full)
+		c.waits(g, start, full)
 		return nil
 	}
 	return c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
@@ -401,7 +400,7 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 	c.Handing = nil
 	switch {
 	case err == nil, errors.As(err, &unsure):
-		c.handled(g, job.Name)
+		c.handled(g)
 		if err != nil {
 			c.problem(job.Name + " may not have been handed over: " + oneLine(err.Error(), 200))
 		} else if isNew {
@@ -414,13 +413,12 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 			c.Started--
 		}
 		c.failed = oneLine(err.Error(), 200)
-		c.waits(g, job.Name, c.failed)
+		c.waits(g, job, c.failed)
 	}
 	return c.write(c.Home)
 }
 
-func (c *check) handled(g *group, name string) {
-	c.done = append(c.done, name)
+func (c *check) handled(g *group) {
 	for _, f := range g.items {
 		m := c.event(f.event, c.Now)
 		m.Handled[f.key] = &handled{Run: f.run, Seen: c.Now}
@@ -428,8 +426,34 @@ func (c *check) handled(g *group, name string) {
 	}
 }
 
-func (c *check) waits(g *group, name, why string) {
-	c.report.Waiting = append(c.report.Waiting, Waiting{Name: name, Why: why, Since: c.since(g)})
+func (c *check) waits(g *group, job Job, why string) {
+	c.report.Waiting = append(c.report.Waiting, Waiting{Name: job.Name, Why: why, Since: c.since(g)})
+	for _, f := range g.items {
+		w := c.event(f.event, c.Now).Waiting[f.key]
+		w.Job, w.Name, w.Why = job.ID, job.Name, why
+	}
+}
+
+// waiting is every job of these lists that could not be handed over yet, the
+// longest-waiting first. One whose event was not read this time is there still.
+func (c *check) waiting() (all []Waiting) {
+	jobs := map[string]Waiting{}
+	for _, l := range c.Lists {
+		for _, e := range l.Events {
+			m := c.Events[l.Name+"/"+e.Name]
+			if m == nil {
+				continue
+			}
+			for _, w := range m.Waiting {
+				if held, ok := jobs[w.Job]; w.Job != "" && (!ok || w.First.Before(held.Since)) {
+					jobs[w.Job] = Waiting{Name: w.Name, Why: w.Why, Since: w.First}
+				}
+			}
+		}
+	}
+	return slices.SortedFunc(maps.Values(jobs), func(a, b Waiting) int {
+		return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(a.Name, b.Name))
+	})
 }
 
 // settle ends a hand-over that an earlier check was cut off in: the app says
@@ -475,23 +499,14 @@ func (c *check) settle(ctx context.Context) error {
 // finish leaves the status for other programs, and saves what is remembered.
 func (c *check) finish(line string) error {
 	was := c.Status
-	c.Status = Status{LastCheck: c.Now, LastLine: line, Lists: []string{}, Refused: c.report.Refused, Waiting: c.report.Waiting, StartedToday: c.Started}
+	c.Status = Status{LastCheck: c.Now, LastLine: line, Lists: []string{}, Refused: c.report.Refused, Waiting: c.waiting(), StartedToday: c.Started}
 	for _, l := range c.Lists {
 		c.Status.Lists = append(c.Status.Lists, l.Name)
 	}
 	if c.report.CannotRead != "" {
 		c.Status.CannotRead = still(was.CannotRead, c.Now, c.report.CannotRead)
-		// What was not asked about is as it was.
 		if len(c.report.Started)+len(c.report.Woke) == 0 {
 			c.Status.CannotStart = was.CannotStart
-		}
-		for _, w := range c.report.Waiting {
-			c.done = append(c.done, w.Name) // it is in the new list already
-		}
-		for _, w := range was.Waiting {
-			if !slices.Contains(c.done, w.Name) {
-				c.Status.Waiting = append(c.Status.Waiting, w)
-			}
 		}
 	}
 	if c.failed != "" {

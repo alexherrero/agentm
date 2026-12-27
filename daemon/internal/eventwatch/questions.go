@@ -345,9 +345,6 @@ func (pr pullRequest) checks() (t tally) {
 	latest := map[string]aCheck{}
 	for _, c := range pr.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes {
 		if c.Conclusion == "SKIPPED" || c.Conclusion == "CANCELLED" {
-			if c.CompletedAt != nil && c.CompletedAt.After(t.last) {
-				t.last = *c.CompletedAt
-			}
 			continue
 		}
 		key := "status " + c.Context

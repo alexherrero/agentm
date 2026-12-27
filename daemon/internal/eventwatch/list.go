@@ -213,8 +213,8 @@ func (e *Event) check() error {
 	if strings.TrimSpace(e.Start.Name) == "" {
 		return errors.New("needs a name for its session")
 	}
-	if e.Start.NameOne != "" && e.Group == "" {
-		return errors.New("has a name_for_one, which only a grouped event uses")
+	if e.Start.NameOne != "" && (e.Group == "" || strings.TrimSpace(e.Start.NameOne) == "") {
+		return errors.New("has a name_for_one that is blank, or that only a grouped event uses")
 	}
 	if e.Wake != nil && e.Find != commentsOnMine {
 		return errors.New("can't wake a session: only a comment on your own pull request has one to wake")

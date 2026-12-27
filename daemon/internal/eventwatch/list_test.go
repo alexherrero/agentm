@@ -43,6 +43,7 @@ func TestAListThatAsksForWhatIsntKnownIsRefusedWhole(t *testing.T) {
 		{swap("start: {", "group: repository, start: {"), "{name}"},
 		{swap("read_only", "name_for_one: x, read_only"), "name_for_one"},
 		{swap(`name: "{name} in {repository}"`, `name: " "`), "needs a name"},
+		{swap("start: {", `group: repository, start: {name_for_one: " ", `), "name_for_one"},
 		{good + failingWorkflows, "name of its own"},
 		{good[:strings.Index(good, "events:")], "no events"},
 		{pulls(strings.Replace(redPulls, "checks: failed", "checks: odd", 1)), "odd"},

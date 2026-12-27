@@ -142,7 +142,7 @@ func check(args []string, env hookrt.Env, out, errs io.Writer) int {
 	}
 	switch {
 	case errors.Is(err, eventwatch.ErrStopped):
-		return askAgain
+		return fail(askAgain, err)
 	case err != nil:
 		return fail(1, err)
 	case report.CannotRead != "":
