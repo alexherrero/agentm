@@ -36,7 +36,7 @@ const usage = `agentmwatch — the agentm event watcher (one check, then exit)
   agentmwatch status    what the last check found and what is waiting; -json for a program to read
   agentmwatch version
 
-A check that can't read GitHub exits 75, which asks the runner to try again at its next cycle.
+A check that can't read GitHub, or was stopped, exits 75, which asks the runner to try again at its next cycle.
 `
 
 // askAgain is the runner's "not ready, still due" (NOT_READY_EXIT, scripts/runner/cycle.py).
@@ -141,6 +141,8 @@ func check(args []string, env hookrt.Env, out, errs io.Writer) int {
 		fmt.Fprintln(out, report.Line())
 	}
 	switch {
+	case errors.Is(err, eventwatch.ErrStopped):
+		return askAgain
 	case err != nil:
 		return fail(1, err)
 	case report.CannotRead != "":

@@ -143,6 +143,16 @@ func TestWorkflowRunsThatCount(t *testing.T) {
 	}
 }
 
+func TestAPassThatOtherRunsPushedOffThePageStillCounts(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", failingWorkflows))
+	w.answers[workflowsPath], w.answers[runsPath] = workflows("Tests"), runs(workflowRun(1, 1, "failure"))
+	w.check()
+	w.answers[runsPath] = runs(workflowRun(1, 3, "failure"))
+	w.answers["repos/"+gadget+"/actions/workflows/1/runs?status=completed&per_page=100&branch=main"] = runs(workflowRun(1, 3, "failure"), workflowRun(1, 2, "success"), workflowRun(1, 1, "failure"))
+	w.later(soon)
+	w.wantStarted("Tests in gadget", "Tests in gadget")
+}
+
 func TestAWorkflowThatLastRanLongAgo(t *testing.T) {
 	w := newWatcher(t, oneEvent("one", failingWorkflows))
 	w.answers[workflowsPath], w.answers[runsPath] = workflows("Busy", "Monthly"), runs(workflowRun(1, 500, "success"))
@@ -169,6 +179,9 @@ func TestPullRequestsThatCount(t *testing.T) {
 		{"a failed check", pull(1, bo, checkRun("test", "FAILURE"), checkRun("lint", "SUCCESS")), true, false},
 		{"a failed check, and one still running", pull(1, bo, checkRun("test", "FAILURE"), checkRun("lint", "")), false, false},
 		{"a failed check that was run again and passed", pull(1, bo, checkRun("test", "FAILURE"), rerun), false, true},
+		{"a skipped run with no start, before one that failed", pull(1, bo, with(checkRun("test", "SKIPPED"), m{"startedAt": nil, "completedAt": ago(48 * time.Hour)}), checkRun("test", "FAILURE")), true, false},
+		{"a failed check that is queued again", pull(1, bo, with(checkRun("test", ""), m{"status": "QUEUED", "startedAt": nil}), checkRun("test", "FAILURE")), false, false},
+		{"a failed status that was set again", pull(1, bo, with(status("SUCCESS"), m{"createdAt": ago(40 * time.Hour)}), status("FAILURE")), false, true},
 		{"a failed status", pull(1, bo, status("FAILURE")), true, false},
 		{"a status that is waiting", pull(1, bo, status("PENDING")), false, false},
 		{"all passed", pull(1, bo, checkRun("test", "SUCCESS"), status("SUCCESS")), false, true},
@@ -193,7 +206,7 @@ func TestPullRequestsThatCount(t *testing.T) {
 }
 
 func TestABotIsKnownByItsOwnName(t *testing.T) {
-	w := newWatcher(t, strings.ReplaceAll(oneEvent("one", redPulls), "author: people", "author: app/tidy"))
+	w := newWatcher(t, strings.ReplaceAll(oneEvent("one", redPulls), "author: people", "author: app/Tidy"))
 	w.answers["pulls "+gadget] = pulls(pull(1, bot("tidy"), checkRun("test", "FAILURE")), pull(2, bot("messy"), checkRun("test", "FAILURE")),
 		pull(3, human("tidy"), checkRun("test", "FAILURE")), pull(4, nil, checkRun("test", "FAILURE")))
 	w.check()
@@ -266,7 +279,7 @@ func TestWhatHappensWhileTheMacSleepsIsFoundWhenItWakes(t *testing.T) {
 func TestATagInCodeOrAQuoteIsNotATag(t *testing.T) {
 	for text, want := range map[string]bool{
 		"@ana-example please": true, "cc (@Ana-Example).": true, "x\n@ana-example": true,
-		"> @ana-example said": false, "`@ana-example`": false, "```\n@ana-example\n```": false,
+		"> @ana-example said": false, "use ``@ana-example`` here": false, "~~~\n@ana-example\n~~~": false, "> ```\n> code\n\n@ana-example please": true, "`@ana-example`": false, "```\n@ana-example\n```": false,
 		"@ana-example-two": false, "me@ana-example": false, "@ana-example/team": false, "ana-example": false,
 	} {
 		if mentions(text, me) != want {
@@ -289,6 +302,9 @@ func TestPullRequestsFoundTogetherShareASession(t *testing.T) {
 	w.answers["pulls ana-example/second"] = pulls(other)
 	w.check()
 	w.wantStarted("gadget: 2 red", "second: 1 red")
+	if w.started[0].PR != nil || w.started[1].PR == nil {
+		t.Errorf("a job about two pull requests names one as its own: %+v", w.started)
+	}
 
 	// One more, later, is a job of its own: the other two are in hand.
 	w.answers["pulls "+gadget] = pulls(pull(1, bo, checkRun("t", "FAILURE")), pull(2, bo, checkRun("t", "FAILURE")), pull(4, bo, checkRun("t", "FAILURE")))
@@ -519,7 +535,7 @@ func TestACheckCutOffInAHandOver(t *testing.T) {
 }
 
 func TestARecordThatCantBeReadStartsNothing(t *testing.T) {
-	for _, text := range []string{"{", `{"format": 2}`, ""} {
+	for _, text := range []string{"{", `{"format": 2}`, "", "{}", "null"} {
 		w := redWatcher(t)
 		if err := os.MkdirAll(w.o.Home, 0o700); err != nil {
 			t.Fatal(err)
@@ -536,6 +552,39 @@ func TestARecordThatCantBeReadStartsNothing(t *testing.T) {
 		}
 		if readFile(t, statePath(w.o.Home)) != text {
 			t.Errorf("%q: the record was written over", text)
+		}
+	}
+}
+
+// The Mac is shutting down, say: what was being handed over is asked about at the
+// next check, and nothing after it goes.
+func TestACheckThatIsStoppedHandsOverNoMore(t *testing.T) {
+	for _, took := range []bool{false, true} {
+		w := redWatcher(t)
+		w.answers[workflowsPath] = workflows("One", "Two")
+		w.answers[runsPath] = runs(workflowRun(1, 1, "failure"), workflowRun(2, 1, "failure"))
+		ctx, stop := context.WithCancel(context.Background())
+		w.during = func(j Job) {
+			stop()
+			if took {
+				w.started = append(w.started, j)
+			}
+		}
+		w.startErr = context.Canceled
+		if _, err := Check(ctx, w.o); !errors.Is(err, ErrStopped) {
+			t.Errorf("error %v", err)
+		}
+		if n := len(w.started); n > 1 || took != (n == 1) {
+			t.Errorf("started %q after it was stopped", w.names())
+		}
+		w.during, w.startErr = nil, nil
+		w.later(soon)
+		w.later(soon)
+		if got := slices.Sorted(slices.Values(w.names())); !slices.Equal(got, []string{"One in gadget", "Two in gadget"}) {
+			t.Errorf("took it %v: started %q in all", took, got)
+		}
+		if s, _ := ReadStatus(w.o.Home); s.CannotStart != nil || s.StartedToday != 2 {
+			t.Errorf("the status is %+v", s)
 		}
 	}
 }
@@ -629,7 +678,7 @@ func TestAJobWaitsForItsApp(t *testing.T) {
 	w := newWatcher(t, oneEvent("one", openedPulls))
 	w.check()
 	w.answers["pulls "+gadget] = pulls(with(pull(7, human("bo-example")), m{"createdAt": ago(-time.Minute)}))
-	w.startErr = Later("Claude is closed")
+	w.startErr = errors.New("Claude is closed")
 	r := w.later(soon)
 	if !strings.Contains(r.Line(), "1 job is waiting, because Claude is closed: opened 7.") {
 		t.Errorf("said %q", r.Line())
@@ -670,7 +719,7 @@ func TestAMessageWaitsForItsAppToo(t *testing.T) {
 	w.check()
 	w.sessions["https://github.com/some-team/engine/pull/1"] = &Session{ID: "s1", LastUsed: noon}
 	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))))
-	w.wakeErr = Later("Claude is closed")
+	w.wakeErr = errors.New("Claude is closed")
 	if r := w.later(soon); !strings.Contains(r.Line(), "1 job is waiting, because Claude is closed: bo-example on 1.") {
 		t.Errorf("said %q", r.Line())
 	}
@@ -713,6 +762,18 @@ func TestTwoEventsThatSayTheSameShareASession(t *testing.T) {
 	}
 }
 
+func TestTwoEventsThatWakeWithOtherWordsAreTwoJobs(t *testing.T) {
+	other := strings.NewReplacer("name: said", "name: said-too", "wake: {prompt: hey}", "wake: {prompt: go}").Replace(saidOnMine)
+	w := newWatcher(t, oneEvent("one", saidOnMine+other))
+	w.check()
+	w.sessions["https://github.com/some-team/engine/pull/1"] = &Session{ID: "s1", LastUsed: noon}
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))))
+	w.later(soon)
+	if len(w.woke) != 2 || w.woke[0].Prompt == w.woke[1].Prompt {
+		t.Errorf("sent %+v", w.woke)
+	}
+}
+
 // ── trouble reading GitHub ───────────────────────────────────────────────────
 
 func TestGitHubThatCantBeRead(t *testing.T) {
@@ -734,6 +795,21 @@ func TestGitHubThatCantBeRead(t *testing.T) {
 	w.wantStarted("Tests in gadget")
 	if s, _ := ReadStatus(w.o.Home); s.CannotRead != nil {
 		t.Errorf("the status is still %+v", s.CannotRead)
+	}
+}
+
+func TestTheStatusOfACheckThatReadOnlyPartOfGitHub(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", failingWorkflows+saidOnMine))
+	w.answers[workflowsPath], w.answers[runsPath] = workflows("One", "Two"), runs(workflowRun(1, 1, "failure"), workflowRun(2, 1, "failure"))
+	w.startErr = errors.New("Claude is closed")
+	w.check()
+	w.startErr = nil
+	w.answers[runsPath] = runs(workflowRun(1, 1, "failure"))
+	w.fail[mineSearch] = noAnswer
+	w.later(soon)
+	s, _ := ReadStatus(w.o.Home)
+	if s.CannotRead == nil || s.CannotStart != nil || len(s.Waiting) != 1 || s.Waiting[0].Name != "Two in gadget" {
+		t.Errorf("the status is %+v", s)
 	}
 }
 
@@ -779,6 +855,26 @@ func TestADryRunTouchesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(w.o.Home); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the watcher's folder is there: %v", err)
+	}
+}
+
+func TestADryRunCountsWhatWasHandledSinceThen(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))))
+	w.later(soon)
+	w.o.DryRun, w.o.Since = true, noon.Add(-300*24*time.Hour)
+	if r := w.check(); r.New != 1 || len(r.Planned) != 2 {
+		t.Errorf("found %d, planned %+v", r.New, r.Planned)
+	}
+	if last := w.searchs[len(w.searchs)-1]; !strings.Contains(last, "updated:>="+stamp(w.o.Since)) {
+		t.Errorf("asked %q", last)
+	}
+	if err := os.WriteFile(statePath(w.o.Home), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Check(context.Background(), w.o); err == nil || !strings.HasPrefix(r.Line(), "Nothing was checked. The record") {
+		t.Errorf("said %q, %v", r.Line(), err)
 	}
 }
 

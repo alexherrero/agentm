@@ -48,10 +48,9 @@ type Session struct {
 // Start and Wake say how it went with an error:
 //
 //   - nil: the session has the job.
-//   - Later: the app can't take it now, because it is closed, say. The job waits,
-//     and is offered again at every check.
 //   - Unsure: the session may have it. It is not offered again.
-//   - anything else: nothing was started or sent. It is tried again at the next check.
+//   - anything else: nothing was started or sent, because the app is closed, say.
+//     The job waits, and is offered again at every check.
 type App interface {
 	// Start opens a new session with the job. A read-only one must be held to
 	// reading for as long as the session exists; an app that can't do that refuses.
@@ -65,11 +64,6 @@ type App interface {
 	// was cut off in the middle of handing it over. An error is "can't tell".
 	Took(ctx context.Context, id string) (bool, error)
 }
-
-// Later is why an app can't take a job yet.
-type Later string
-
-func (l Later) Error() string { return string(l) }
 
 // Unsure is a hand-over that may have worked.
 type Unsure string

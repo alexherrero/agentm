@@ -2,6 +2,7 @@ package eventwatch
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,6 +77,8 @@ func graphQLAnswer(out []byte, failed error) (json.RawMessage, error) {
 		case "RATE_LIMITED", "RATE_LIMIT":
 			return nil, tooMany
 		case "FORBIDDEN", "NOT_FOUND":
+		case "": // not about the question: a limit, or a sign-in, which gh's own error tells
+			return nil, cmp.Or(failed, errors.New("GitHub refused a question"))
 		default:
 			return nil, errors.New("GitHub refused a question")
 		}

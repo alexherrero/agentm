@@ -91,17 +91,14 @@ func counted(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
-var code = regexp.MustCompile("(?s)```.*?(```|$)|`[^`\n]*`")
+var (
+	quoted = regexp.MustCompile(`(?m)^[ \t]*>.*$`)
+	code   = regexp.MustCompile("(?s)```.*?(```|$)|~~~.*?(~~~|$)|``.*?``|`[^`\n]*`")
+)
 
 // mentions says whether a text tags a user, outside code and quoted lines, which
 // GitHub sends no word of either.
 func mentions(text, login string) bool {
-	text = code.ReplaceAllString(text, " ")
-	at := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_/.-])@` + regexp.QuoteMeta(login) + `($|[^A-Za-z0-9_/-])`)
-	for line := range strings.Lines(text) {
-		if !strings.HasPrefix(strings.TrimSpace(line), ">") && at.MatchString(line) {
-			return true
-		}
-	}
-	return false
+	text = code.ReplaceAllString(quoted.ReplaceAllString(text, " "), " ")
+	return regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_/.-])@` + regexp.QuoteMeta(login) + `($|[^A-Za-z0-9_/-])`).MatchString(text)
 }

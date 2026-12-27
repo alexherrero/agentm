@@ -18,6 +18,10 @@ import (
 // ErrBusy is another check still running: this one asks and starts nothing.
 var ErrBusy = errors.New("another check is running")
 
+// ErrStopped is a check told to stop, or out of time, with work left to hand over.
+// Nothing is lost: the next one finds it again.
+var ErrStopped = errors.New("this check was stopped before it finished; the next one carries on")
+
 // Options is one check.
 type Options struct {
 	Home    string // the watcher's folder
@@ -91,11 +95,11 @@ func Check(ctx context.Context, o Options) (Report, error) {
 		defer lock.Release()
 	}
 	err := c.run(ctx)
-	if o.DryRun {
-		return c.report, err
-	}
 	if err != nil {
 		c.problem(err.Error())
+	}
+	if o.DryRun {
+		return c.report, err
 	}
 	line := c.report.Line()
 	if c.state != nil && err == nil {
@@ -146,6 +150,12 @@ func (c *check) run(ctx context.Context) (err error) {
 	}
 	c.first(jobs)
 	for _, g := range jobs {
+		if ctx.Err() != nil {
+			if c.report.CannotRead != "" { // it ran out of time asking, and that is what to say
+				return nil
+			}
+			return ErrStopped
+		}
 		if err := c.handOver(ctx, g); err != nil {
 			return err
 		}
@@ -156,10 +166,11 @@ func (c *check) run(ctx context.Context) (err error) {
 // news is what an event's question found that has not been handled.
 func (c *check) news(ctx context.Context, r *reader, e *Event) ([]found, error) {
 	m := c.event(e, c.Now)
-	if c.DryRun && !c.Since.IsZero() {
-		m.Since, m.Through = c.Since, time.Time{}
+	from := m.from(c.Now)
+	if c.DryRun && !c.Since.IsZero() { // as if nothing had been handled
+		m.Handled, m.Waiting, from = map[string]*handled{}, map[string]*waitedItem{}, c.Since
 	}
-	a, err := r.answer(ctx, e, m.from(c.Now))
+	a, err := r.answer(ctx, e, from)
 	for _, o := range a.over {
 		if h := m.Handled[o.key]; h != nil && (o.run == 0 || o.run >= h.Run) {
 			delete(m.Handled, o.key)
@@ -207,7 +218,11 @@ func gather(groups []*group, news []found) []*group {
 		case f.pr != nil:
 			// Two events that would say the same to a new session about the same pull
 			// request are one job: someone opened it and asked for a review at once.
-			of = fmt.Sprintf("prompt %s %t %t\n%s", e.Start.Prompt, *e.Start.ReadOnly, e.Wake != nil, f.link)
+			wake := ""
+			if e.Wake != nil {
+				wake = e.Wake.Prompt
+			}
+			of = fmt.Sprintf("prompt %q %t %q\n%s", e.Start.Prompt, *e.Start.ReadOnly, wake, f.link)
 		}
 		key := e.list.Name + "\n" + of
 		i := slices.IndexFunc(groups, func(g *group) bool { return g.key == key })
@@ -272,13 +287,17 @@ func (c *check) job(g *group, prompt string) Job {
 	if len(links) == 1 && e.Start.NameOne != "" {
 		name = e.Start.NameOne
 	}
+	pr := f.pr
+	if len(links) > 1 {
+		pr = nil // it has none of its own
+	}
 	text := strings.TrimSpace(e.list.Prompts[prompt])
 	if ending := strings.TrimSpace(e.list.Ending); ending != "" {
 		text += "\n\n" + ending
 	}
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%d", g.key, c.Writes)) // Writes is never the same twice
 	return Job{ID: fmt.Sprintf("%x", sum[:8]), List: e.list.Name, Event: e.Name, App: e.list.Apps[e.Kind],
-		Name: oneLine(fill(name, parts), 100), Prompt: fill(text, parts), ReadOnly: *e.Start.ReadOnly, Repository: f.repo, PR: f.pr}
+		Name: oneLine(fill(name, parts), 100), Prompt: fill(text, parts), ReadOnly: *e.Start.ReadOnly, Repository: f.repo, PR: pr}
 }
 
 // handOver gives a group's job to the session that has it, or to a new one. An
@@ -311,14 +330,14 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 			}
 			job := c.job(g, e.Wake.Prompt)
 			job.App, job.ReadOnly = s.App, false // it stays as it is
-			return c.send(g, job, false, func(a App) error { return a.Wake(ctx, *s, job) })
+			return c.send(ctx, g, job, false, func(a App) error { return a.Wake(ctx, *s, job) })
 		}
 	}
 	if full != "" {
 		c.waits(g, start.Name, full)
 		return nil
 	}
-	return c.send(g, start, true, func(a App) error { return a.Start(ctx, start) })
+	return c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
 }
 
 // session is the one that has a pull request, the last used if several do. One
@@ -341,7 +360,7 @@ func (c *check) session(ctx context.Context, pr PullRequest) (last *Session) {
 
 // send writes down that a job is on its way, hands it over, and writes down how
 // that went.
-func (c *check) send(g *group, job Job, isNew bool, give func(App) error) error {
+func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give func(App) error) error {
 	items := map[string]int64{}
 	for _, f := range g.items {
 		items[f.event.list.Name+"/"+f.event.Name+"\n"+f.key] = f.run
@@ -357,8 +376,11 @@ func (c *check) send(g *group, job Job, isNew bool, give func(App) error) error 
 	if app := c.Apps[job.App]; app != nil {
 		err = give(app)
 	}
-	c.Handing = nil
 	var unsure Unsure
+	if err != nil && !errors.As(err, &unsure) && ctx.Err() != nil {
+		return ErrStopped // it stays written down as on its way, and the next check asks the app about it
+	}
+	c.Handing = nil
 	switch {
 	case err == nil, errors.As(err, &unsure):
 		c.handled(g)
@@ -437,9 +459,15 @@ func (c *check) finish(line string) error {
 	}
 	if c.report.CannotRead != "" {
 		c.Status.CannotRead = still(was.CannotRead, c.Now, c.report.CannotRead)
-		c.Status.CannotStart = was.CannotStart
-		if c.report.Waiting == nil {
-			c.Status.Waiting = was.Waiting
+		// What was not asked about is as it was.
+		if len(c.report.Started)+len(c.report.Woke) == 0 {
+			c.Status.CannotStart = was.CannotStart
+		}
+		known := append(slices.Concat(c.report.Started, c.report.Woke), names(c.report.Waiting)...)
+		for _, w := range was.Waiting {
+			if !slices.Contains(known, w.Name) {
+				c.Status.Waiting = append(c.Status.Waiting, w)
+			}
 		}
 	}
 	if c.failed != "" {
@@ -447,4 +475,11 @@ func (c *check) finish(line string) error {
 	}
 	c.forget(c.Now)
 	return c.write(c.Home)
+}
+
+func names(all []Waiting) (names []string) {
+	for _, w := range all {
+		names = append(names, w.Name)
+	}
+	return names
 }

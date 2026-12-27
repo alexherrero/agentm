@@ -113,11 +113,11 @@ func still(t *Trouble, now time.Time, why string) *Trouble {
 // readState is what is remembered. One that can't be read is an error: taken for
 // an empty one, everything handled would be handled again.
 func readState(home string) (*state, error) {
-	s := &state{Format: stateFormat, Events: map[string]*memory{}}
 	raw, err := os.ReadFile(statePath(home))
 	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
+		return &state{Format: stateFormat, Events: map[string]*memory{}}, nil
 	}
+	s := &state{}
 	if err == nil {
 		err = json.Unmarshal(raw, s)
 	}

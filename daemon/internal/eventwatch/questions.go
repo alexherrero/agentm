@@ -146,7 +146,7 @@ func (r *reader) isAuthor(want string, u *user) bool {
 	case "not-me":
 		return u == nil || !strings.EqualFold(u.Login, r.login)
 	}
-	return u != nil && u.Type == "Bot" && "app/"+u.Login == want
+	return u != nil && u.Type == "Bot" && strings.EqualFold("app/"+u.Login, want)
 }
 
 // answer asks an event's question. from is how far back something that happened
@@ -155,7 +155,7 @@ func (r *reader) isAuthor(want string, u *user) bool {
 func (r *reader) answer(ctx context.Context, e *Event, from time.Time) (answers, error) {
 	switch e.Find {
 	case newPullRequests, pullRequestChecks:
-		return r.each(ctx, e, func(repo repository, a *answers) error {
+		return r.each(func(repo repository, a *answers) error {
 			prs, err := r.pullRequests(ctx, repo.Name)
 			for _, pr := range prs {
 				r.judge(e, pr, from, a)
@@ -163,7 +163,7 @@ func (r *reader) answer(ctx context.Context, e *Event, from time.Time) (answers,
 			return err
 		})
 	case failedWorkflows:
-		return r.each(ctx, e, func(repo repository, a *answers) error { return r.workflows(ctx, e, repo, a) })
+		return r.each(func(repo repository, a *answers) error { return r.workflows(ctx, e, repo, a) })
 	case requestsForMe:
 		return r.requests(ctx, e, from)
 	case commentsOnMine:
@@ -173,7 +173,7 @@ func (r *reader) answer(ctx context.Context, e *Event, from time.Time) (answers,
 }
 
 // each asks about every repository, and carries on past one that can't be read.
-func (r *reader) each(ctx context.Context, e *Event, ask func(repository, *answers) error) (a answers, err error) {
+func (r *reader) each(ask func(repository, *answers) error) (a answers, err error) {
 	var names, whys []string
 	for _, repo := range r.repos {
 		err := ask(repo, &a)
@@ -318,6 +318,17 @@ func (r *reader) moreChecks(ctx context.Context, pr *pullRequest) error {
 	return errors.New("GitHub had more to say than one check reads")
 }
 
+// began is when a check started. A run that was skipped may give only its end, and
+// a status only when it was set. One that has not started is the newest there is.
+func (c aCheck) began() time.Time {
+	for _, at := range []*time.Time{c.StartedAt, c.CompletedAt, c.CreatedAt} {
+		if at != nil {
+			return *at
+		}
+	}
+	return time.Unix(1<<40, 0)
+}
+
 // tally is how a pull request's checks stand.
 type tally struct {
 	failed, running, passed int
@@ -342,8 +353,7 @@ func (pr pullRequest) checks() (t tally) {
 				key += "\x00" + c.Suite.WorkflowRun.Workflow.Name + "\x00" + c.Suite.WorkflowRun.Event
 			}
 		}
-		// One that has not started is the newest there is.
-		if held, ok := latest[key]; !ok || c.StartedAt == nil || held.StartedAt != nil && !c.StartedAt.Before(*held.StartedAt) {
+		if held, ok := latest[key]; !ok || !c.began().Before(held.began()) {
 			latest[key] = c
 		}
 	}
@@ -462,10 +472,12 @@ func (r *reader) workflows(ctx context.Context, e *Event, repo repository, a *an
 			continue
 		}
 		its := slices.DeleteFunc(slices.Clone(recent), func(x run) bool { return x.Workflow != w.ID })
-		if len(its) == 0 { // it last ran before the newest hundred
-			if its, err = r.runs(ctx, fmt.Sprintf("%sworkflows/%d/%s", base, w.ID, finished), repo.Name); err != nil {
+		if !slices.ContainsFunc(its, func(x run) bool { return !failed(x) }) { // its last pass, or all it did, is older than the newest hundred
+			more, err := r.runs(ctx, fmt.Sprintf("%sworkflows/%d/%s", base, w.ID, finished), repo.Name)
+			if err != nil {
 				return err
 			}
+			its = append(its, more...)
 		}
 		if len(its) == 0 {
 			continue
@@ -524,7 +536,6 @@ type post struct {
 	CreatedAt   time.Time
 	EditedAt    *time.Time `json:"lastEditedAt"`
 	SubmittedAt *time.Time // a review's
-	State       string     // a review's
 	Author      *user
 	Body        string
 	Comments    struct{ Nodes []post } // a review's
@@ -618,7 +629,7 @@ func (r *reader) requests(ctx context.Context, e *Event, from time.Time) (a answ
 	}
 	const text = `id createdAt lastEditedAt author{__typename login} body`
 	return a, r.search(ctx, "is:open mentions:"+r.login+" updated:>="+stamp(from),
-		`lastEditedAt body comments(last:100){nodes{`+text+`}} reviews(last:50){nodes{`+text+` submittedAt state comments(first:50){nodes{`+text+`}}}}`,
+		`lastEditedAt body comments(last:100){nodes{`+text+`}} reviews(last:50){nodes{`+text+` submittedAt comments(first:50){nodes{`+text+`}}}}`,
 		func(pr *talkedAbout) {
 			tagged := func(p post, at time.Time) {
 				if mentions(p.Body, r.login) {
@@ -650,7 +661,7 @@ func (r *reader) requests(ctx context.Context, e *Event, from time.Time) (a answ
 // not. A reply under a review is a review of its own here.
 func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answers, err error) {
 	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from),
-		`comments(last:100){nodes{id createdAt author{__typename login}}} reviews(last:100){nodes{id submittedAt state author{__typename login}}}`,
+		`comments(last:100){nodes{id createdAt author{__typename login}}} reviews(last:100){nodes{id submittedAt author{__typename login}}}`,
 		func(pr *talkedAbout) {
 			for _, c := range pr.Comments.Nodes {
 				if f, ok := r.about(e, pr, c.ID, c.when(), c.Author, saidComment); ok && !f.at.Before(from) {

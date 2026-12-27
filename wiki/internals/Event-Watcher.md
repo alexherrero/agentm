@@ -23,7 +23,7 @@ agentmwatch status    # what the last check found, and what is waiting; -json fo
 agentmwatch version
 ```
 
-`check` exits `0` when it did its work, which includes having no list to read. It exits `75` when GitHub couldn't be read, which asks the runner to try again at its next cycle. It exits `1` when its own folder can't be read or written, and then starts nothing.
+`check` exits `0` when it did its work, which includes having no list to read. It exits `75` when GitHub couldn't be read or the check was stopped, which asks the runner to try again at its next cycle. It exits `1` when its own folder can't be read or written, and then starts nothing.
 
 ## Turning the job on
 

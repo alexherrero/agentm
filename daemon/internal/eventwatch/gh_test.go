@@ -75,6 +75,8 @@ func TestGhIsAskedAndItsTroubleSaidInOurWords(t *testing.T) {
 		{"a broken GitHub", "", "gh: HTTP 502 (HTTP 502)", 1, "GitHub didn't answer", false, true},
 		{"too many", "", "gh: API rate limit exceeded (HTTP 403)", 1, "too many questions", false, true},
 		{"too many, in the answer", `{"errors": [{"type": "RATE_LIMITED"}]}`, "gh: slow down", 1, "too many questions", false, true},
+		{"a second limit, in the answer", `{"errors": [{"message": "slow down"}]}`, "gh: You have exceeded a secondary rate limit (HTTP 403)", 1, "too many questions", false, true},
+		{"a bad token, in the answer", `{"errors": [{"message": "Bad credentials"}]}`, "gh: Bad credentials (HTTP 401)", 1, "gh isn't signed in", false, true},
 		{"not allowed", "", "gh: Resource not accessible (HTTP 403) " + secret, 1, "refused a question (code 403)", false, false},
 		{"a question it doesn't take", `{"errors": [{"type": "undefinedField"}]}`, "gh: no " + secret, 1, "refused a question", false, false},
 		{"nonsense", "<html>", "", 0, "can't be read", false, false},
