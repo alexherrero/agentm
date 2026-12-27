@@ -176,6 +176,7 @@ type desk struct {
 	wakeErr  error
 	findErr  error
 	tookErr  error
+	finding  func()    // while a session is being looked for
 	during   func(Job) // while a session is being started or woken
 	looked   int
 }
@@ -195,6 +196,9 @@ func (d *desk) Start(_ context.Context, j Job) error {
 
 func (d *desk) SessionFor(_ context.Context, pr PullRequest) (*Session, error) {
 	d.looked++
+	if d.finding != nil {
+		d.finding()
+	}
 	return d.sessions[pr.Link], d.findErr
 }
 

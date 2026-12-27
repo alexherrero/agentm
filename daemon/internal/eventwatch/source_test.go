@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestTheCodeNamesNoListsOwnProject(t *testing.T) {
 	for path, text := range sources(t) {
 		for n, line := range strings.Split(text, "\n") {
 			for _, w := range words {
-				if w = strings.ReplaceAll(w, "\x00", " "); strings.Contains(strings.ToLower(line), w) {
+				if w = strings.ToLower(strings.Trim(strings.ReplaceAll(w, "\x00", " "), " ")); strings.Contains(strings.ToLower(line), w) {
 					t.Errorf("%s:%d says %q", path, n+1, w)
 				}
 			}
@@ -30,10 +31,17 @@ func TestTheCodeNamesNoListsOwnProject(t *testing.T) {
 	}
 }
 
+// all that the watcher's code may import. Of these only os/exec, os and syscall can
+// start a program, and none can reach a network.
+var imports = strings.Fields(`bytes cmp context crypto/sha256 encoding/json errors flag fmt io io/fs maps net/url os os/exec os/signal
+	path/filepath regexp slices strconv strings syscall time unicode unicode/utf8 gopkg.in/yaml.v3
+	github.com/alexherrero/agentm/daemon/internal/buildinfo github.com/alexherrero/agentm/daemon/internal/eventwatch
+	github.com/alexherrero/agentm/daemon/internal/hookrt github.com/alexherrero/agentm/daemon/internal/vaultlock`)
+
 // The only program it runs is gh, and nothing else here can reach a network, so no
 // check can call a model.
 func TestTheOnlyWayOutIsGh(t *testing.T) {
-	runs := 0
+	named, runs := 0, 0
 	for path, text := range sources(t) {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
@@ -44,8 +52,7 @@ func TestTheOnlyWayOutIsGh(t *testing.T) {
 		}
 		for _, i := range file.Imports {
 			name, _ := strconv.Unquote(i.Path.Value)
-			if name == "net" || strings.HasPrefix(name, "net/") && name != "net/url" || strings.Contains(name, "llm") ||
-				strings.HasPrefix(name, "golang.org/x/") || name == "os/exec" && i.Name != nil {
+			if i.Name != nil || !slices.Contains(imports, name) {
 				t.Errorf("%s imports %s", path, name)
 			}
 		}
@@ -56,7 +63,7 @@ func TestTheOnlyWayOutIsGh(t *testing.T) {
 					t.Errorf("%s starts a program with %s.%s", path, from.Name, f.Sel.Name)
 				}
 				if from != nil && from.Name == "exec" && f.Sel.Name == "CommandContext" {
-					runs++
+					named++
 				}
 			}
 			if call, ok := n.(*ast.CallExpr); ok {
@@ -64,6 +71,7 @@ func TestTheOnlyWayOutIsGh(t *testing.T) {
 				if f == nil || f.Sel.Name != "CommandContext" {
 					return true
 				}
+				runs++
 				if lit, ok := call.Args[1].(*ast.BasicLit); !ok || lit.Value != `"gh"` {
 					t.Errorf("%s runs something other than gh", path)
 				}
@@ -71,8 +79,8 @@ func TestTheOnlyWayOutIsGh(t *testing.T) {
 			return true
 		})
 	}
-	if runs != 1 {
-		t.Errorf("found %d places that run a program, want 1", runs)
+	if runs != 1 || named != 1 {
+		t.Errorf("found %d places that run a program, and %d that name the way to, want 1", runs, named)
 	}
 }
 

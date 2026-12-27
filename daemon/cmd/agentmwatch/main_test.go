@@ -202,6 +202,15 @@ func TestCheckOfflineAsksTheRunnerToTryAgain(t *testing.T) {
 	}
 }
 
+func TestTheStatusNamesWhatWaits(t *testing.T) {
+	m := newMachine(t, "")
+	m.put(filepath.Join(m.home, ".agentm", "watch", "state.json"), `{"format":1,"status":{"last_check":"2026-03-10T17:30:00Z","last_line":"GitHub couldn't be checked.",
+		"waiting":[{"name":"gadget: Tests failed","why":"Claude is closed","since":"2026-03-10T17:00:00Z"}]}}`, 0o600)
+	if code, out, _ := m.run("status"); code != 0 || !strings.Contains(out, "Waiting: gadget: Tests failed, because Claude is closed.\n") {
+		t.Errorf("exit %d, said %q", code, out)
+	}
+}
+
 func TestADryRunOfAListThatIsntInstalled(t *testing.T) {
 	m := newMachine(t, "")
 	file := filepath.Join(m.home, "mine.yaml")

@@ -3,6 +3,7 @@ package eventwatch
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -100,12 +101,13 @@ func TestOnlyAListTheUserInstalledIsRead(t *testing.T) {
 		"off@shop": [{"scope": "user", "installPath": "HOME/off"}],
 		"from-a-repository@shop": [{"scope": "project", "projectPath": "HOME/repo", "installPath": "HOME/repo-plugin"}],
 		"just-here@shop": [{"scope": "local", "projectPath": "HOME/repo", "installPath": "HOME/local-plugin"}],
+		"never-asked@shop": [{"scope": "user", "installPath": "HOME/never-asked"}],
 		"no-list@shop": [{"scope": "user", "installPath": "HOME/no-list"}],
 		"odd@shop": [{"scope": "user", "installPath": "HOME/odd"}],
 		"twin@shop": [{"scope": "user", "installPath": "HOME/twin"}]}}`
 	const settings = `{"enabledPlugins": {"mine@shop": true, "off@shop": false, "from-a-repository@shop": true, "just-here@shop": true, "no-list@shop": true, "odd@shop": true, "twin@shop": true}}`
 	env := plugins(t, installed, settings, map[string]string{
-		"mine": oneEvent("mine", failingWorkflows), "off": oneEvent("off", failingWorkflows),
+		"mine": oneEvent("mine", failingWorkflows), "off": oneEvent("off", failingWorkflows), "never-asked": oneEvent("never-asked", failingWorkflows),
 		"repo-plugin": oneEvent("theirs", failingWorkflows), "local-plugin": oneEvent("local", failingWorkflows), "repo": oneEvent("in-the-repo", failingWorkflows),
 		"odd": "format: 9\n", "twin": oneEvent("mine", failingWorkflows)})
 	lists, refused := Installed(env, []string{"claude"})
@@ -135,8 +137,10 @@ func TestInstalledWithNothingToRead(t *testing.T) {
 	if lists, refused := Installed(homeAt(t.TempDir()), nil); lists != nil || refused != nil {
 		t.Errorf("with no Claude Code: %v, %v", lists, refused)
 	}
-	if lists, refused := Installed(plugins(t, "{", "{}", nil), nil); lists != nil || len(refused) != 1 || !strings.Contains(refused[0].Why, "can't be read") {
-		t.Errorf("with a broken file: %v, %v", lists, refused)
+	for _, broken := range [][2]string{{"{", "{}"}, {"{}", "{"}} {
+		if lists, refused := Installed(plugins(t, broken[0], broken[1], nil), nil); lists != nil || len(refused) != 1 || !strings.Contains(refused[0].Why, "can't be read") {
+			t.Errorf("with a broken file: %v, %v", lists, refused)
+		}
 	}
 }
 
@@ -157,7 +161,7 @@ func TestTheDocumentedListIsRead(t *testing.T) {
 			t.Errorf("the page doesn't describe %s", name)
 		}
 		for _, w := range append(append([]string{}, q.takes...), q.says...) {
-			if !strings.Contains(page, "`"+w) {
+			if !regexp.MustCompile("`" + w + "[`:]").MatchString(page) {
 				t.Errorf("the page doesn't name %s, which %s takes", w, name)
 			}
 		}

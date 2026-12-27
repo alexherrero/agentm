@@ -188,5 +188,8 @@ func status(args []string, env hookrt.Env, out, errs io.Writer) int {
 	if s.CannotStart != nil {
 		fmt.Fprintf(out, "No session could be reached since %s: %s.\n", day(s.CannotStart.Since), s.CannotStart.Why)
 	}
+	for _, w := range s.Waiting {
+		fmt.Fprintf(out, "Waiting: %s, because %s.\n", w.Name, w.Why)
+	}
 	return 0
 }

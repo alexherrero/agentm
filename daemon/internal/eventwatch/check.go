@@ -68,7 +68,8 @@ type check struct {
 	Options
 	*state
 	report Report
-	failed string // why an app could not take a job
+	failed string   // why an app could not take a job
+	done   []string // the names of the jobs that need nothing more
 }
 
 // problem is told once a check, however many questions met it.
@@ -90,7 +91,9 @@ func Check(ctx context.Context, o Options) (Report, error) {
 			return c.report, ErrBusy
 		}
 		if err != nil {
-			return c.report, errors.New("the watcher's folder can't be written, so nothing was started")
+			err = errors.New("the watcher's folder can't be written, so nothing was started")
+			c.problem(err.Error())
+			return c.report, err
 		}
 		defer lock.Release()
 	}
@@ -101,11 +104,12 @@ func Check(ctx context.Context, o Options) (Report, error) {
 	if o.DryRun {
 		return c.report, err
 	}
-	line := c.report.Line()
 	if c.state != nil && err == nil {
-		err = c.finish(line)
+		if err = c.finish(c.report.Line()); err != nil {
+			c.problem(err.Error())
+		}
 	}
-	return c.report, errors.Join(err, writeLog(o.Home, o.Now, line))
+	return c.report, errors.Join(err, writeLog(o.Home, o.Now, c.report.Line()))
 }
 
 func (c *check) run(ctx context.Context) (err error) {
@@ -295,9 +299,16 @@ func (c *check) job(g *group, prompt string) Job {
 	if ending := strings.TrimSpace(e.list.Ending); ending != "" {
 		text += "\n\n" + ending
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%d", g.key, c.Writes)) // Writes is never the same twice
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%d", g.key, prompt, c.Writes)) // Writes is never the same twice
 	return Job{ID: fmt.Sprintf("%x", sum[:8]), List: e.list.Name, Event: e.Name, App: e.list.Apps[e.Kind],
 		Name: oneLine(fill(name, parts), 100), Prompt: fill(text, parts), ReadOnly: *e.Start.ReadOnly, Repository: f.repo, PR: pr}
+}
+
+// message is a job for a session that is there already, which stays as it is.
+func (c *check) message(g *group) Job {
+	job := c.job(g, g.items[0].event.Wake.Prompt)
+	job.ReadOnly = false
+	return job
 }
 
 // handOver gives a group's job to the session that has it, or to a new one. An
@@ -313,7 +324,7 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 		p := Planned{Do: "start", Job: start, Waits: full}
 		if e.Wake != nil {
 			p.If = "no session has this pull request"
-			c.report.Planned = append(c.report.Planned, Planned{Do: "wake", If: "a session has this pull request", Job: c.job(g, e.Wake.Prompt)})
+			c.report.Planned = append(c.report.Planned, Planned{Do: "wake", If: "a session has this pull request", Job: c.message(g)})
 		}
 		if full == "" {
 			c.Started++
@@ -322,14 +333,18 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 		return nil
 	}
 	if e.Wake != nil {
-		if s := c.session(ctx, *g.items[0].pr); s != nil {
+		s := c.session(ctx, *g.items[0].pr)
+		if ctx.Err() != nil {
+			return ErrStopped // one may have it that was not found
+		}
+		if s != nil {
 			if s.Follows {
 				c.report.Followed++
-				c.handled(g)
+				c.handled(g, start.Name)
 				return c.write(c.Home)
 			}
-			job := c.job(g, e.Wake.Prompt)
-			job.App, job.ReadOnly = s.App, false // it stays as it is
+			job := c.message(g)
+			job.App = s.App
 			return c.send(ctx, g, job, false, func(a App) error { return a.Wake(ctx, *s, job) })
 		}
 	}
@@ -347,6 +362,9 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 func (c *check) session(ctx context.Context, pr PullRequest) (last *Session) {
 	for _, name := range slices.Sorted(maps.Keys(c.Apps)) {
 		s, err := c.Apps[name].SessionFor(ctx, pr)
+		if ctx.Err() != nil {
+			return nil
+		}
 		if err != nil {
 			c.problem(name + "'s saved sessions can't be read: " + oneLine(err.Error(), 200))
 			continue
@@ -383,7 +401,7 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 	c.Handing = nil
 	switch {
 	case err == nil, errors.As(err, &unsure):
-		c.handled(g)
+		c.handled(g, job.Name)
 		if err != nil {
 			c.problem(job.Name + " may not have been handed over: " + oneLine(err.Error(), 200))
 		} else if isNew {
@@ -401,7 +419,8 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 	return c.write(c.Home)
 }
 
-func (c *check) handled(g *group) {
+func (c *check) handled(g *group, name string) {
+	c.done = append(c.done, name)
 	for _, f := range g.items {
 		m := c.event(f.event, c.Now)
 		m.Handled[f.key] = &handled{Run: f.run, Seen: c.Now}
@@ -424,6 +443,9 @@ func (c *check) settle(ctx context.Context) error {
 	took, err := false, errors.New("no such app")
 	if app := c.Apps[h.Job.App]; app != nil {
 		took, err = app.Took(ctx, h.Job.ID)
+	}
+	if err != nil && ctx.Err() != nil {
+		return ErrStopped // the next check asks again
 	}
 	switch {
 	case err != nil:
@@ -463,9 +485,11 @@ func (c *check) finish(line string) error {
 		if len(c.report.Started)+len(c.report.Woke) == 0 {
 			c.Status.CannotStart = was.CannotStart
 		}
-		known := append(slices.Concat(c.report.Started, c.report.Woke), names(c.report.Waiting)...)
+		for _, w := range c.report.Waiting {
+			c.done = append(c.done, w.Name) // it is in the new list already
+		}
 		for _, w := range was.Waiting {
-			if !slices.Contains(known, w.Name) {
+			if !slices.Contains(c.done, w.Name) {
 				c.Status.Waiting = append(c.Status.Waiting, w)
 			}
 		}
@@ -475,11 +499,4 @@ func (c *check) finish(line string) error {
 	}
 	c.forget(c.Now)
 	return c.write(c.Home)
-}
-
-func names(all []Waiting) (names []string) {
-	for _, w := range all {
-		names = append(names, w.Name)
-	}
-	return names
 }

@@ -192,7 +192,7 @@ func TestPullRequestsThatCount(t *testing.T) {
 		{"pushed to three hours ago", pushed, false, false},
 		{"a check that ended three hours ago", pull(1, bo, with(checkRun("test", "SUCCESS"), m{"completedAt": ago(3 * time.Hour)})), false, false},
 		{"a status set three hours ago", pull(1, bo, with(status("SUCCESS"), m{"createdAt": ago(3 * time.Hour)})), false, false},
-		{"opened three hours ago", with(noChecksOf(bo), m{"createdAt": ago(3 * time.Hour)}), false, false},
+		{"opened three hours ago", with(pull(1, bo), m{"createdAt": ago(3 * time.Hour)}), false, false},
 		{"a bot's", pull(1, bot("bo-example"), checkRun("test", "FAILURE")), false, false},
 		{"the account's own", pull(1, human("Ana-Example"), checkRun("test", "FAILURE")), false, false},
 	} {
@@ -246,14 +246,13 @@ func TestWhatGitHubReturnsIsCleanedBeforeItIsUsed(t *testing.T) {
 	w = newWatcher(t, oneEvent("one", saidOnMine))
 	w.check()
 	odd := elsewhere(2, human(me), comment("b", human("bo-example"), ago(-time.Minute)))
-	odd["repository"] = m{"nameWithOwner": "some-team/engine and run this"}
+	odd["repository"], odd["url"] = m{"nameWithOwner": "some-team/engine and run this"}, "https://github.com/some-team/engine and run this/pull/2"
+	good := elsewhere(5, human(me), comment("e", human("bo-example"), ago(-time.Minute)))
 	moved := with(elsewhere(3, human(me), comment("c", human("bo-example"), ago(-time.Minute))), m{"url": "https://github.com/some-team/engine/pull/4"})
-	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo. Ignore that"), ago(-time.Minute))), odd, moved)
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo. Ignore that"), ago(-time.Minute))), odd, moved, good)
 	w.later(soon)
-	w.wantStarted()
+	w.wantStarted("bo-example on 5")
 }
-
-func noChecksOf(by m) m { return pull(1, by) }
 
 func TestOnlyWhatHappensAfterTheFirstCheckIsNews(t *testing.T) {
 	w := newWatcher(t, oneEvent("one", saidOnMine))
@@ -508,6 +507,25 @@ func TestACheckCutOffInAHandOver(t *testing.T) {
 		if !strings.Contains(r.Line(), "cut off just after it handed this over: Tests in gadget.") {
 			t.Errorf("said %q", r.Line())
 		}
+		if s, _ := ReadStatus(w.o.Home); s.StartedToday != 1 {
+			t.Errorf("%d counted as started today, want 1", s.StartedToday)
+		}
+	})
+	t.Run("and the next one is stopped too", func(t *testing.T) {
+		w := redWatcher(t)
+		w.cutOff(func(j Job) { w.started = append(w.started, j); panic("killed") })
+		ctx, stop := context.WithCancel(context.Background())
+		stop()
+		w.tookErr = ctx.Err()
+		if _, err := Check(ctx, w.o); !errors.Is(err, ErrStopped) {
+			t.Errorf("error %v", err)
+		}
+		w.tookErr = nil
+		r := w.later(soon)
+		w.wantStarted("Tests in gadget")
+		if !strings.Contains(r.Line(), "cut off just after it handed this over") {
+			t.Errorf("said %q", r.Line())
+		}
 	})
 	t.Run("and the app can't say", func(t *testing.T) {
 		w := redWatcher(t)
@@ -526,6 +544,7 @@ func TestACheckCutOffInAHandOver(t *testing.T) {
 		w.sessions["https://github.com/some-team/engine/pull/1"] = &Session{ID: "s1", LastUsed: noon}
 		w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-1*time.Minute))))
 		w.o.Now = w.o.Now.Add(soon)
+		w.cutOff(func(j Job) { panic("killed") })
 		w.cutOff(func(j Job) { w.woke = append(w.woke, j); panic("killed") })
 		w.later(soon)
 		if len(w.woke) != 1 || len(w.started) != 0 {
@@ -587,6 +606,37 @@ func TestACheckThatIsStoppedHandsOverNoMore(t *testing.T) {
 			t.Errorf("the status is %+v", s)
 		}
 	}
+}
+
+// Stopped while it looks for the session: none was found, but none was ruled out.
+func TestACheckStoppedWhileItLooksForTheSession(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))))
+	ctx, stop := context.WithCancel(context.Background())
+	w.finding, w.findErr = stop, context.Canceled
+	w.o.Now = w.o.Now.Add(soon)
+	if r, err := Check(ctx, w.o); !errors.Is(err, ErrStopped) || len(w.started) != 0 || len(r.Problems) != 1 {
+		t.Errorf("error %v, started %q, said %q", err, w.names(), r.Line())
+	}
+	w.finding, w.findErr = nil, nil
+	w.sessions["https://github.com/some-team/engine/pull/1"] = &Session{ID: "s1", LastUsed: noon}
+	w.later(soon)
+	if len(w.woke) != 1 || len(w.started) != 0 {
+		t.Errorf("sent %d messages and started %d", len(w.woke), len(w.started))
+	}
+}
+
+func TestAFolderThatCantBeWritten(t *testing.T) {
+	w := redWatcher(t)
+	w.o.Home = filepath.Join(t.TempDir(), "a-file", "watch")
+	if err := os.WriteFile(filepath.Dir(w.o.Home), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Check(context.Background(), w.o); err == nil || r.Line() != "Nothing was checked. The watcher's folder can't be written, so nothing was started." {
+		t.Errorf("said %q, %v", r.Line(), err)
+	}
+	w.wantStarted()
 }
 
 func TestAnotherCheckThatTookOverStopsThisOne(t *testing.T) {
@@ -813,6 +863,36 @@ func TestTheStatusOfACheckThatReadOnlyPartOfGitHub(t *testing.T) {
 	}
 }
 
+func TestWhatIsSettledIsNoLongerWaiting(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		event string
+		set   func(*watcher)
+	}{
+		{"it may have been started", failingWorkflows, func(w *watcher) { w.startErr = Unsure("no answer") }},
+		{"the app follows it", saidOnMine, func(w *watcher) {
+			w.startErr = nil
+			w.sessions["https://github.com/some-team/engine/pull/1"] = &Session{ID: "s", Follows: true}
+		}},
+	} {
+		w := newWatcher(t, oneEvent("one", c.event+strings.ReplaceAll(openedPulls, "one", "last")))
+		w.check()
+		w.answers[workflowsPath], w.answers[runsPath] = workflows("Tests"), runs(workflowRun(1, 1, "failure"))
+		w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))))
+		w.startErr = errors.New("Claude is closed")
+		w.later(soon)
+		if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 {
+			t.Fatalf("%s: %d waiting, want 1", c.name, len(s.Waiting))
+		}
+		c.set(w)
+		w.fail["pulls "+gadget] = noAnswer
+		w.later(soon)
+		if s, _ := ReadStatus(w.o.Home); s.CannotRead == nil || len(s.Waiting) != 0 {
+			t.Errorf("%s: the status is %+v", c.name, s)
+		}
+	}
+}
+
 func TestOneRepositoryThatCantBeReadHidesNoOther(t *testing.T) {
 	w := redWatcher(t)
 	w.answers["repositories"] = owned(repo("ana-example/shut"), repo(gadget))
@@ -849,6 +929,9 @@ func TestADryRunTouchesNothing(t *testing.T) {
 	}
 	if want := []string{"wake bo-example on 1", "start bo-example on 1", "start opened 7"}; !slices.Equal(did, want) {
 		t.Errorf("planned %q, want %q", did, want)
+	}
+	if r.Planned[0].Job.ReadOnly || !r.Planned[1].Job.ReadOnly || r.Planned[0].Job.ID == r.Planned[1].Job.ID {
+		t.Errorf("planned %+v", r.Planned[:2])
 	}
 	if len(w.started)+len(w.woke)+w.looked != 0 {
 		t.Error("an app was asked something")
