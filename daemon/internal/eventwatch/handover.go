@@ -1,0 +1,109 @@
+package eventwatch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Job is one thing for a session to do.
+type Job struct {
+	ID         string       `json:"id"` // its own, never used twice
+	List       string       `json:"list"`
+	Event      string       `json:"event"`
+	App        string       `json:"app"`  // where a new session opens
+	Name       string       `json:"name"` // what the session is called
+	Prompt     string       `json:"prompt"`
+	ReadOnly   bool         `json:"read_only"`
+	Repository string       `json:"repository"` // owner/name: the folder it opens in is that repository's
+	PR         *PullRequest `json:"pull_request,omitempty"`
+}
+
+// PullRequest is enough to know a session's own pull request by.
+type PullRequest struct {
+	Repository string `json:"repository"`
+	Number     int64  `json:"number"`
+	Link       string `json:"link"`
+	Branch     string `json:"branch"` // as GitHub gives it, to match a push: never for a prompt
+}
+
+// Session is one an app has saved.
+type Session struct {
+	App      string
+	ID       string
+	LastUsed time.Time
+	// Follows is true when the app itself already tells one of its sessions about the
+	// pull request's comments. No session is then told again.
+	Follows bool
+}
+
+// App is a desktop app a job can be handed to. Its methods are called one at a
+// time, by the one check that holds the lock.
+//
+// Start and Wake say how it went with an error:
+//
+//   - nil: the session has the job.
+//   - Later: the app can't take it now, because it is closed, say. The job waits,
+//     and is offered again at every check.
+//   - Unsure: the session may have it. It is not offered again.
+//   - anything else: nothing was started or sent. It is tried again at the next check.
+type App interface {
+	// Start opens a new session with the job. A read-only one must be held to
+	// reading for as long as the session exists; an app that can't do that refuses.
+	Start(ctx context.Context, job Job) error
+	// SessionFor is the session that opened a pull request or pushed to its branch,
+	// the one used last, or nil. One that only mentions it is not one.
+	SessionFor(ctx context.Context, pr PullRequest) (*Session, error)
+	// Wake sends the job's prompt to a session.
+	Wake(ctx context.Context, s Session, job Job) error
+	// Took says whether a job with this id was ever started or sent, after a check
+	// was cut off in the middle of handing it over. An error is "can't tell".
+	Took(ctx context.Context, id string) (bool, error)
+}
+
+// Later is why an app can't take a job yet.
+type Later string
+
+func (l Later) Error() string { return string(l) }
+
+// Unsure is a hand-over that may have worked.
+type Unsure string
+
+func (u Unsure) Error() string { return string(u) }
+
+// Recorder stands in for an app: it writes each job to a file, and starts nothing.
+type Recorder struct{ Path string }
+
+func (r Recorder) Start(_ context.Context, job Job) error {
+	line, err := json.Marshal(job)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(r.Path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(r.Path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(line, '\n'))
+	return errors.Join(err, f.Close())
+}
+
+// SessionFor finds none: no session is known to this one.
+func (r Recorder) SessionFor(context.Context, PullRequest) (*Session, error) { return nil, nil }
+
+func (r Recorder) Wake(ctx context.Context, _ Session, job Job) error { return r.Start(ctx, job) }
+
+func (r Recorder) Took(_ context.Context, id string) (bool, error) {
+	raw, err := os.ReadFile(r.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return strings.Contains(string(raw), `"id":"`+id+`"`), err
+}

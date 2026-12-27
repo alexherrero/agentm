@@ -47,7 +47,7 @@ import go_hook  # noqa: E402
 
 _TARGET = (("darwin" if sys.platform == "darwin" else "linux") + "-"
            + ("arm64" if platform.machine() in ("arm64", "aarch64") else "amd64"))
-_BINARIES = ("agentmd", "agentmdream")
+_BINARIES = ("agentmd", "agentmdream", "agentmwatch")
 _HOME, _PATH = os.environ.get("HOME", ""), os.environ.get("PATH", "")
 _V1, _V2, _V3, _V4 = "1.0.0", "1.1.0", "1.2.0", "1.3.0"
 _NAMES = {v: f"agentm-{v}.tar.gz" for v in (_V1, _V2, _V3, _V4)}
@@ -110,10 +110,10 @@ class _Case(unittest.TestCase):
             shutil.copytree(cls.master / "download" / f"v{_V4}", cls.master / "latest" / "download")
 
     @classmethod
-    def daemon_archive(cls, d: Path, v: str, said: str | None = None, hooks: str = "session-start prompt-submit harness-context compaction-marker compaction-reanchor project-brief vault-worktree-guard verify-dispatch reflect-stop automemory-note") -> None:
+    def daemon_archive(cls, d: Path, v: str, said: str | None = None, binaries: tuple = _BINARIES, hooks: str = "session-start prompt-submit harness-context compaction-marker compaction-reanchor project-brief vault-worktree-guard verify-dispatch reflect-stop automemory-note") -> None:
         name = f"agentm-{v}-{_TARGET}"
         with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
-            for b in _BINARIES:
+            for b in binaries:
                 # `agentmd hook` alone names the hooks it runs, as the real one does, and
                 # `agentmd update` is the real one.
                 data = (f"#!/bin/sh\n[ \"$1\" = update ] && exec '{cls.agentmd}' \"$@\"\n[ \"$1\" = hook ] && {{ echo 'usage: hook <name>, one of: {hooks}' >&2; exit 2; }}\n"
@@ -625,6 +625,65 @@ class TestWithoutPython(_Case):
         self.refused("--version", _V2, saying="its engine does not import: .*nothing_of_that_name")
         self.repack(_V3, broken)
         self.ok("--version", _V3)
+
+
+class TestTheWatcher(_Case):
+    """agentmwatch came after the updater did, so a release here may lack it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.live = self.home / ".local" / "bin" / "agentmwatch"
+
+    def before_the_watcher(self, v: str) -> None:
+        self.repack(v, lambda top: (top / "templates" / "jobs" / "agentmwatch.yaml").unlink())
+        self.daemon_archive(self.site / "download" / f"v{v}", v, binaries=("agentmd", "agentmdream"))
+
+    def test_it_comes_with_a_release_and_goes_with_a_rollback(self) -> None:
+        self.before_the_watcher(_V1)
+        self.ok("--version", _V1)
+        self.assertFalse(self.live.exists())
+        self.ok("--version", _V2)
+        self.assertIn(f"agentmwatch v{_V2}", self.live.read_text())
+        self.assertTrue(os.access(self.live, os.X_OK))
+        self.ok("--rollback")
+        self.assertEqual(self.state(), (_V1, _V2, f"agentmd v{_V1}"))
+        self.assertFalse(self.live.exists(), "the newer release's watcher stayed")
+        self.ok("--rollback")
+        self.assertIn(f"agentmwatch v{_V2}", self.live.read_text())
+        self.ok("--uninstall")
+        self.assertFalse(self.live.exists())
+
+    def test_the_run_after_an_older_updaters_brings_it(self) -> None:
+        """An updater from before the watcher unpacks the two binaries it knows. The
+        next run is the new one's, on a release that is already in use."""
+        for again in ((), ("--version", _V4)):
+            with self.subTest(again=again):
+                self.ok("--version", _V3)
+                self.ok("--version", _V4)
+                kept = self.share / "releases" / _V4 / "bin" / "agentmwatch"
+                kept.unlink()
+                self.live.unlink()
+                self.ok(*again)
+                self.assertEqual(self.state()[:2], (_V4, _V3))
+                self.assertTrue(kept.is_file())
+                self.assertIn(f"agentmwatch v{_V4}", self.live.read_text())
+                self.assertEqual(sorted(p.name for p in (self.share / "releases").iterdir()), [_V3, _V4])
+
+    def test_no_install_or_update_switches_its_job_on(self) -> None:
+        jobs = self.home / ".agentm" / "runner" / "jobs"
+        self.ok("--version", _V1)
+        self.ok("--version", _V2)
+        self.assertEqual(list(jobs.glob("*")) if jobs.exists() else [], [], "an install registered a job")
+        for folder in ("jobs", "state", "telemetry"):  # as Run-The-Background-Jobs.md says
+            (jobs.parent / folder).mkdir(parents=True, exist_ok=True)
+        mine = jobs / "agentmwatch.yaml"
+        shutil.copy(self.share / "current" / "templates" / "jobs" / "agentmwatch.yaml", mine)
+        self.assertIn("\nenabled: false\n", mine.read_text())
+        before = mine.read_bytes()
+        for argv in (("--version", _V3), ("--rollback",), ()):
+            self.ok(*argv)
+            self.assertEqual(mine.read_bytes(), before, argv)
+            self.assertEqual([p.name for p in jobs.iterdir()], [mine.name])
 
 
 class TestTheRealBinary(_Case):

@@ -111,3 +111,12 @@ jobs:
           cat err2.txt
           grep -q "no vault path" err2.txt || {
             echo "::error::expected agentmdream to name the missing vault path"; exit 1; }
+          # The event watcher needs no vault. With no list installed it asks GitHub
+          # nothing, says so and exits 0: PATH has no gh in it here.
+          go build -o agentmwatch-probe ./cmd/agentmwatch
+          ./agentmwatch-probe version
+          mkdir -p empty-home
+          PATH=/nowhere HOME="$PWD/empty-home" USERPROFILE="$PWD/empty-home" ./agentmwatch-probe check >out3.txt
+          read -r said <out3.txt; echo "$said"
+          [[ "$said" == "No list of events is installed, so there was nothing to check." ]] || {
+            echo "::error::expected agentmwatch to say that no list is installed"; exit 1; }

@@ -65,6 +65,12 @@ func (u *updater) activate(name, folder string) error {
 		step("that the memory daemon must restart was not noted", os.WriteFile(restart, nil, 0o644))
 	}
 	for _, f := range files {
+		if f.tmp == "" {
+			if there(f.final) {
+				step(f.final+" was not removed", os.Remove(f.final))
+			}
+			continue
+		}
 		step(f.final+" was not replaced", rename(f.tmp, f.final))
 		os.Remove(f.tmp)
 	}
@@ -120,18 +126,15 @@ func sameFile(a, b string) bool {
 	return errX == nil && errY == nil && x == y
 }
 
+// staged is a copy to put in place, or with no tmp, a binary to take away.
 type staged struct{ tmp, final string }
 
 // stageBinaries puts copies beside the live binaries, the daemon's first, so the
 // copy that can fail is made before `current` moves and the swap after it is a
 // rename. A release that ships its own updater has that one put in place: one from
-// before this command did the work keeps working after a rollback to it.
+// before this command did the work keeps working after a rollback to it. A binary the
+// release does not have goes, so that no newer release's stays behind.
 func (u *updater) stageBinaries(root string) (files []staged, err error) {
-	copies := []string{}
-	for _, name := range binaries {
-		copies = append(copies, filepath.Join(root, "bin", name))
-	}
-	copies = append(copies, filepath.Join(root, "scripts", "agentm_update.py"))
 	defer func() {
 		if err != nil {
 			for _, f := range files {
@@ -139,9 +142,16 @@ func (u *updater) stageBinaries(root string) (files []staged, err error) {
 			}
 		}
 	}()
-	for i, src := range copies {
-		name := append(slices.Clone(binaries), "agentm-update")[i]
+	for _, name := range slices.Concat(binaries, newer, []string{"agentm-update"}) {
+		src := filepath.Join(root, "bin", name)
+		if name == "agentm-update" {
+			src = filepath.Join(root, "scripts", "agentm_update.py")
+		}
 		f := staged{filepath.Join(u.bin(), fmt.Sprintf(".%s.new-%d", name, os.Getpid())), filepath.Join(u.bin(), name)}
+		if slices.Contains(newer, name) && !there(src) {
+			files = append(files, staged{final: f.final})
+			continue
+		}
 		files = append(files, f)
 		in, err := os.Open(src)
 		switch {

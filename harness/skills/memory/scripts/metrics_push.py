@@ -73,8 +73,8 @@ LOCK_NAME = "metrics-queue.lock"
 # named: a job a person wrote for themselves may be called anything.
 # `scripts/test_metrics_push.py` holds it to `templates/jobs/`.
 JOBS = frozenset({
-    "canary", "capture-ingest-sweep", "card-grades", "corpus-scorecard", "crystallize-weekly", "docs-drift",
-    "dream", "dreaming", "dreaming-check", "dreaming-check-before", "dreaming-lessons", "enrich-nightly",
+    "agentmwatch", "canary", "capture-ingest-sweep", "card-grades", "corpus-scorecard", "crystallize-weekly",
+    "docs-drift", "dream", "dreaming", "dreaming-check", "dreaming-check-before", "dreaming-lessons", "enrich-nightly",
     "field-brief-weekly", "health-pass", "judge-ideas-nightly", "machinery-doctor", "metrics-push",
     "model-release-watch", "morning-note", "observability-aggregator", "observability-digest-3day",
     "observability-digest-monthly", "observability-digest-weekly", "observability-email-daily",

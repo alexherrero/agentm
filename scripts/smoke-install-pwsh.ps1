@@ -37,6 +37,7 @@ if (Get-Command go -ErrorAction SilentlyContinue) {
     $env:GOCACHE = & go env GOCACHE
 }
 $exe = if ($IsWindows) { 'agentmd.exe' } else { 'agentmd' }
+$watchExe = if ($IsWindows) { 'agentmwatch.exe' } else { 'agentmwatch' }
 $server = $null
 
 function Invoke-Install {
@@ -60,12 +61,17 @@ function Assert-Agentmd {
     if (-not $recorded -or [IO.Path]::GetFullPath($recorded) -ne [IO.Path]::GetFullPath($bin)) {
         Write-Host "FAIL: .agentm-config.json records agentmd as '$recorded', not $bin"; exit 1
     }
-    $left = @(Get-ChildItem -LiteralPath (Join-Path $Into 'bin') | Where-Object { $_.Name -ne $exe })
+    $left = @(Get-ChildItem -LiteralPath (Join-Path $Into 'bin') | Where-Object { $_.Name -notin $exe, $watchExe })
     if ($left.Count) { Write-Host "FAIL: the install left $($left.Name -join ', ') in bin/"; exit 1 }
+    $watch = Join-Path $Into "bin/$watchExe"
+    if (-not (Test-Path -LiteralPath $watch)) { Write-Host "FAIL: no $watch"; exit 1 }
+    $watchSays = & $watch version
+    if ($LASTEXITCODE -ne 0 -or ($Version -and "$watchSays" -notlike "agentmwatch $Version *")) { Write-Host "FAIL: $watch version said: $watchSays"; exit 1 }
     Write-Host "    $says"
+    Write-Host "    $watchSays"
 }
 
-# A release folder holding one Windows archive, whose agentmd.exe says $Version.
+# A release folder holding one Windows archive, whose two binaries say $Version.
 function New-Release {
     param([string]$Folder, [string]$Version, [switch]$WrongChecksum)
     $top = "agentm-$Version-windows-amd64"
@@ -73,6 +79,8 @@ function New-Release {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     & go -C (Join-Path $HarnessRoot 'daemon') build -ldflags "-X main.version=v$Version" -o (Join-Path $stage $exe) ./cmd/agentmd
     if ($LASTEXITCODE -ne 0) { throw 'the release binary did not build' }
+    & go -C (Join-Path $HarnessRoot 'daemon') build -ldflags "-X main.version=v$Version" -o (Join-Path $stage $watchExe) ./cmd/agentmwatch
+    if ($LASTEXITCODE -ne 0) { throw 'the release watcher did not build' }
     $zip = Join-Path $scratch "$top.zip"
     Compress-Archive -Path $stage -DestinationPath $zip
     $sum = if ($WrongChecksum) { '0' * 64 } else { (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower() }

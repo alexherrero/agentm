@@ -82,6 +82,7 @@ The publish step drops `wiki/designs/` and `wiki/internals/` before it writes th
 | [GitHub Projects board sync (agentm side)](GitHub-Projects-Sync.md) | The board-sync surface agentm exposes — the config it reads, when phases emit updates, and the graceful-skip. |
 | [Kind-taxonomy registry + frontmatter validator reference](Kind-Taxonomy-Registry.md) | The registry of card kinds and the validator that checks a card's fields against it. |
 | [Memory daemon (agentmd) reference](Memory-Daemon.md) | The resident Go daemon: index, search, capture, commit. |
+| [Event watcher (agentmwatch) reference](Event-Watcher.md) | The program that finds events on GitHub from an installed list, and hands over a job for each. |
 | [MOC generator reference](MOC-Generator.md) | The generator behind the vault's map pages. |
 | [Note relatedness signals reference](Note-Relatedness-Signals.md) | The signals used to suggest links between notes. |
 | [Orchestration bridge reference](Orchestration-Bridge.md) | The read-only bridge that surfaces orchestration state to another process. |

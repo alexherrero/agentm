@@ -2,8 +2,8 @@
 # deploy-daemon.sh — rebuild the daemon binaries from this checkout, swap them
 # in over the live ones, and restart the resident daemon.
 #
-# Usage: scripts/deploy-daemon.sh [--no-restart] [agentmd] [agentmdream]
-#        (no names = both)
+# Usage: scripts/deploy-daemon.sh [--no-restart] [agentmd] [agentmdream] [agentmwatch]
+#        (no names = all three)
 #
 # This is the redeploy half of install.sh's refresh mode, without the rest of
 # the install. Each binary is built beside the live one as <name>.new and only
@@ -30,12 +30,12 @@ names=()
 for arg in "$@"; do
   case "$arg" in
     --no-restart) restart=0 ;;
-    agentmd|agentmdream) names+=("$arg") ;;
+    agentmd|agentmdream|agentmwatch) names+=("$arg") ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "deploy-daemon: unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
-[[ ${#names[@]} -gt 0 ]] || names=(agentmd agentmdream)
+[[ ${#names[@]} -gt 0 ]] || names=(agentmd agentmdream agentmwatch)
 
 command -v go >/dev/null 2>&1 || { echo "deploy-daemon: Go is not installed (brew install go)" >&2; exit 1; }
 

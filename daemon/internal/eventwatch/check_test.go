@@ -1,0 +1,764 @@
+package eventwatch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// ── which repositories ───────────────────────────────────────────────────────
+
+func TestANewRepositoryIsWatchedFromTheNextCheck(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", failingWorkflows))
+	w.check()
+	w.wantStarted()
+	const added = "ana-example/new-one"
+	w.answers["repositories"] = owned(repo(gadget), repo(added))
+	w.answers["repos/"+added+"/actions/workflows?per_page=100"] = workflows("Tests")
+	red := workflowRun(1, 1, "failure")
+	red["html_url"], red["head_repository"] = "https://github.com/"+added+"/actions/runs/1001", m{"full_name": added}
+	w.answers["repos/"+added+"/actions/runs?status=completed&per_page=100&branch=main"] = runs(red)
+	w.later(soon)
+	w.wantStarted("Tests in new-one")
+}
+
+func TestForksArchivedAndOtherOwnersAreLeftOut(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", failingWorkflows))
+	// GitHub is asked to leave them out, and is not relied on to.
+	w.answers["repositories"] = owned(with(repo("ana-example/a-fork"), m{"isFork": true}), with(repo("ana-example/old"), m{"isArchived": true}), repo("some-team/engine"), repo(gadget))
+	if r := w.check(); r.Repositories != 1 {
+		t.Errorf("watched %d repositories, want 1", r.Repositories)
+	}
+	for _, asked := range w.github.asked {
+		if strings.Contains(asked, "a-fork") || strings.Contains(asked, "old") || strings.Contains(asked, "some-team") {
+			t.Errorf("asked %q", asked)
+		}
+	}
+}
+
+func TestADefaultBranchOfAnyName(t *testing.T) {
+	for _, branch := range []string{"main", "master", "release/2 & more"} {
+		w := newWatcher(t, oneEvent("one", failingWorkflows))
+		w.answers["repositories"] = owned(with(repo(gadget), m{"defaultBranchRef": m{"name": branch}}))
+		w.answers[workflowsPath] = workflows("Tests")
+		escaped := strings.NewReplacer("/", "%2F", " ", "+", "&", "%26").Replace(branch)
+		w.answers[strings.TrimSuffix(runsPath, "main")+escaped] = runs(workflowRun(1, 1, "failure"))
+		w.check()
+		w.wantStarted("Tests in gadget")
+	}
+}
+
+func TestEveryPageIsRead(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", redPulls))
+	first := owned(repo("ana-example/first"))
+	first["viewer"].(m)["repositories"].(m)["pageInfo"] = m{"hasNextPage": true, "endCursor": "r2"}
+	w.answers["repositories"], w.answers["repositories after r2"] = first, owned(repo(gadget))
+
+	some := pulls(pull(1, human("bo-example"), checkRun("test", "SUCCESS")))
+	some["repository"].(m)["pullRequests"].(m)["pageInfo"] = m{"hasNextPage": true, "endCursor": "p2"}
+	// Its first hundred checks passed, and one after them failed.
+	long := pull(2, human("bo-example"), checkRun("test", "SUCCESS"))
+	long["commits"].(m)["nodes"].([]any)[0].(m)["commit"].(m)["statusCheckRollup"].(m)["contexts"].(m)["pageInfo"] = m{"hasNextPage": true, "endCursor": "c2"}
+	w.answers["pulls "+gadget], w.answers["pulls "+gadget+" after p2"] = some, pulls(long)
+	w.answers["checks PR_2 after c2"] = m{"node": pull(2, human("bo-example"), checkRun("more", "FAILURE"))}
+	w.check()
+	w.wantStarted("red 2")
+}
+
+// ── lists ────────────────────────────────────────────────────────────────────
+
+func TestWithNoListNothingIsAsked(t *testing.T) {
+	w := newWatcher(t)
+	r := w.check()
+	if len(w.github.asked) != 0 || len(w.started) != 0 {
+		t.Errorf("asked %q, started %q", w.github.asked, w.names())
+	}
+	if want := "No list of events is installed, so there was nothing to check."; r.Line() != want {
+		t.Errorf("said %q", r.Line())
+	}
+}
+
+func TestAListFromAnotherProjectStartsItsSession(t *testing.T) {
+	w := newWatcher(t, `
+format: 1
+name: harbour-lights
+apps: {github: other}
+prompts:
+  lamp: "The {name} lamp of {repository} is out, see {link}. Say which bulb to buy."
+events:
+  - name: lamp-out
+    kind: github
+    find: failed-workflows
+    start: {prompt: lamp, name: "{name} lamp out", read_only: true}
+`)
+	other := &desk{}
+	w.o.Apps["other"] = other
+	w.answers[workflowsPath], w.answers[runsPath] = workflows("North pier"), runs(workflowRun(1, 4, "failure"))
+	w.check()
+	w.wantStarted()
+	if len(other.started) != 1 {
+		t.Fatalf("started %d in the list's own app, want 1", len(other.started))
+	}
+	j := other.started[0]
+	if want := "The North pier lamp of gadget is out, see https://github.com/ana-example/gadget/actions/runs/1004. Say which bulb to buy."; j.Prompt != want || j.Name != "North pier lamp out" || !j.ReadOnly || j.List != "harbour-lights" {
+		t.Errorf("handed over %+v", j)
+	}
+}
+
+// ── what counts ──────────────────────────────────────────────────────────────
+
+func TestWorkflowRunsThatCount(t *testing.T) {
+	fork := with(workflowRun(1, 9, "failure"), m{"head_repository": m{"full_name": "stranger/gadget"}})
+	fromPR := with(workflowRun(1, 9, "failure"), m{"event": "pull_request"})
+	for _, c := range []struct {
+		name  string
+		runs  []any
+		fires bool
+	}{
+		{"failed", []any{workflowRun(1, 2, "failure")}, true},
+		{"timed out", []any{workflowRun(1, 2, "timed_out")}, true},
+		{"could not start", []any{workflowRun(1, 2, "startup_failure")}, true},
+		{"passed", []any{workflowRun(1, 2, "success"), workflowRun(1, 1, "failure")}, false},
+		{"skipped after a failure", []any{workflowRun(1, 3, "skipped"), workflowRun(1, 2, "failure")}, true},
+		{"cancelled after a failure", []any{workflowRun(1, 3, "cancelled"), workflowRun(1, 2, "failure")}, true},
+		{"cancelled after a pass", []any{workflowRun(1, 3, "cancelled"), workflowRun(1, 2, "success")}, false},
+		{"only skipped", []any{workflowRun(1, 3, "skipped")}, false},
+		{"a fork's, on a branch of the same name", []any{fork}, false},
+		{"a pull request's", []any{fromPR}, false},
+	} {
+		w := newWatcher(t, oneEvent("one", failingWorkflows))
+		w.answers[workflowsPath], w.answers[runsPath] = workflows("Tests"), runs(c.runs...)
+		w.check()
+		if (len(w.started) == 1) != c.fires {
+			t.Errorf("%s: started %q, want one: %v", c.name, w.names(), c.fires)
+		}
+	}
+}
+
+func TestAWorkflowThatLastRanLongAgo(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", failingWorkflows))
+	w.answers[workflowsPath], w.answers[runsPath] = workflows("Busy", "Monthly"), runs(workflowRun(1, 500, "success"))
+	w.answers["repos/"+gadget+"/actions/workflows/2/runs?status=completed&per_page=100&branch=main"] = runs(workflowRun(2, 3, "failure"))
+	w.check()
+	w.wantStarted("Monthly in gadget")
+}
+
+func TestPullRequestsThatCount(t *testing.T) {
+	bo := human("bo-example")
+	rerun := with(checkRun("test", "SUCCESS"), m{"startedAt": ago(40 * time.Hour), "completedAt": ago(39 * time.Hour)})
+	pushed := pull(1, bo, checkRun("test", "SUCCESS"))
+	pushed["commits"].(m)["nodes"].([]any)[0].(m)["commit"].(m)["committedDate"] = ago(3 * time.Hour)
+	noChecks := pull(1, bo)
+	noChecks["commits"].(m)["nodes"].([]any)[0].(m)["commit"].(m)["statusCheckRollup"] = nil
+	status := func(state string) m {
+		return m{"context": "deploy", "state": state, "createdAt": ago(47 * time.Hour)}
+	}
+	for _, c := range []struct {
+		name       string
+		pr         m
+		red, stale bool
+	}{
+		{"a failed check", pull(1, bo, checkRun("test", "FAILURE"), checkRun("lint", "SUCCESS")), true, false},
+		{"a failed check, and one still running", pull(1, bo, checkRun("test", "FAILURE"), checkRun("lint", "")), false, false},
+		{"a failed check that was run again and passed", pull(1, bo, checkRun("test", "FAILURE"), rerun), false, true},
+		{"a failed status", pull(1, bo, status("FAILURE")), true, false},
+		{"a status that is waiting", pull(1, bo, status("PENDING")), false, false},
+		{"all passed", pull(1, bo, checkRun("test", "SUCCESS"), status("SUCCESS")), false, true},
+		{"skipped and cancelled ones", pull(1, bo, checkRun("test", "SKIPPED"), checkRun("lint", "CANCELLED")), false, true},
+		{"no checks at all", noChecks, false, true},
+		{"one that merges itself", with(pull(1, bo, checkRun("test", "SUCCESS")), m{"autoMergeRequest": m{"enabledAt": ago(time.Hour)}}), false, false},
+		{"one in the merge queue", with(pull(1, bo, checkRun("test", "SUCCESS")), m{"isInMergeQueue": true}), false, false},
+		{"pushed to three hours ago", pushed, false, false},
+		{"opened three hours ago", with(noChecksOf(bo), m{"createdAt": ago(3 * time.Hour)}), false, false},
+		{"a bot's", pull(1, bot("bo-example"), checkRun("test", "FAILURE")), false, false},
+		{"the account's own", pull(1, human("Ana-Example"), checkRun("test", "FAILURE")), false, false},
+	} {
+		w := newWatcher(t, oneEvent("one", redPulls+stalePulls))
+		w.answers["pulls "+gadget] = pulls(c.pr)
+		w.check()
+		if got := w.names(); slices.Contains(got, "red 1") != c.red || slices.Contains(got, "stale 1") != c.stale {
+			t.Errorf("%s: started %q, want red %v, stale %v", c.name, got, c.red, c.stale)
+		}
+	}
+}
+
+func noChecksOf(by m) m { return pull(1, by) }
+
+func TestOnlyWhatHappensAfterTheFirstCheckIsNews(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("old", human("bo-example"), ago(time.Hour))))
+	w.check()
+	w.wantStarted()
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("old", human("bo-example"), ago(time.Hour)), comment("new", human("bo-example"), ago(-10*time.Minute))))
+	w.later(soon)
+	w.wantStarted("bo-example on 1")
+}
+
+func TestWhatHappensWhileTheMacSleepsIsFoundWhenItWakes(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("in the night", human("bo-example"), ago(-2*time.Hour))))
+	w.later(9 * 24 * time.Hour)
+	w.wantStarted("bo-example on 1")
+	if last := w.searchs[len(w.searchs)-1]; !strings.Contains(last, "updated:>=2026-03-10T18:00:00Z") {
+		t.Errorf("asked %q, which doesn't reach back to the last check", last)
+	}
+}
+
+func TestATagInCodeOrAQuoteIsNotATag(t *testing.T) {
+	for text, want := range map[string]bool{
+		"@ana-example please": true, "cc (@Ana-Example).": true, "x\n@ana-example": true,
+		"> @ana-example said": false, "`@ana-example`": false, "```\n@ana-example\n```": false,
+		"@ana-example-two": false, "me@ana-example": false, "@ana-example/team": false, "ana-example": false,
+	} {
+		if mentions(text, me) != want {
+			t.Errorf("%q: want %v", text, want)
+		}
+	}
+}
+
+// ── handled once ─────────────────────────────────────────────────────────────
+
+func TestPullRequestsFoundTogetherShareASession(t *testing.T) {
+	grouped := strings.Replace(redPulls, "start:", "group: repository, start:", 1)
+	grouped = strings.Replace(grouped, `"red {number}"`, `"{repository}: {count} red", name_for_one: "{repository}: 1 red"`, 1)
+	w := newWatcher(t, oneEvent("one", grouped))
+	bo := human("bo-example")
+	w.answers["repositories"] = owned(repo(gadget), repo("ana-example/second"))
+	w.answers["pulls "+gadget] = pulls(pull(1, bo, checkRun("t", "FAILURE")), pull(2, bo, checkRun("t", "FAILURE")))
+	other := pull(3, bo, checkRun("t", "FAILURE"))
+	other["url"] = "https://github.com/ana-example/second/pull/3"
+	w.answers["pulls ana-example/second"] = pulls(other)
+	w.check()
+	w.wantStarted("gadget: 2 red", "second: 1 red")
+
+	// One more, later, is a job of its own: the other two are in hand.
+	w.answers["pulls "+gadget] = pulls(pull(1, bo, checkRun("t", "FAILURE")), pull(2, bo, checkRun("t", "FAILURE")), pull(4, bo, checkRun("t", "FAILURE")))
+	w.later(soon)
+	w.wantStarted("gadget: 2 red", "second: 1 red", "gadget: 1 red")
+}
+
+func TestAFailingWorkflowGetsOneSessionUntilItPasses(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", failingWorkflows))
+	w.answers[workflowsPath] = workflows("Tests")
+	step := func(what string, sessions int, all ...any) {
+		t.Helper()
+		w.answers[runsPath] = runs(all...)
+		w.later(24 * time.Hour)
+		if len(w.started) != sessions {
+			t.Fatalf("%s: %d sessions so far, want %d", what, len(w.started), sessions)
+		}
+	}
+	red := func(n int) m { return workflowRun(1, n, "failure") }
+	green := func(n int) m { return workflowRun(1, n, "success") }
+	step("it fails", 1, red(2), green(1))
+	step("it fails again", 1, red(3), red(2), green(1))
+	step("it is cancelled", 1, workflowRun(1, 4, "cancelled"), red(3), red(2))
+	step("its failed run is running again, so only older ones are finished", 1, green(1))
+	step("it fails that time too", 1, red(3), red(2), green(1))
+	step("it passes", 1, green(5), red(3))
+	step("it fails anew", 2, red(6), green(5), red(3))
+	step("it passed and failed between two checks", 3, red(8), green(7), red(6))
+	step("nothing changed", 3, red(8), green(7), red(6))
+	step("the same run was run again and passed", 3, green(8), green(7))
+	step("and then failed", 4, red(9), green(8))
+}
+
+func TestAPullRequestIsHandledAgainOnlyOnceItsChecksPassed(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", redPulls))
+	step := func(what string, sessions int, checks ...any) {
+		t.Helper()
+		w.answers["pulls "+gadget] = pulls(pull(1, human("bo-example"), checks...))
+		w.later(24 * time.Hour)
+		if len(w.started) != sessions {
+			t.Fatalf("%s: %d sessions so far, want %d", what, len(w.started), sessions)
+		}
+	}
+	step("it fails", 1, checkRun("t", "FAILURE"))
+	step("it runs", 1, checkRun("t", ""))
+	step("it fails again", 1, checkRun("t", "FAILURE"))
+	step("it has no checks yet", 1)
+	step("it still fails", 1, checkRun("t", "FAILURE"))
+	step("it passes", 1, checkRun("t", "SUCCESS"))
+	step("it fails anew", 2, checkRun("t", "FAILURE"))
+}
+
+func TestOneMessageACheckHoweverManyComments(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	link := "https://github.com/some-team/engine/pull/1"
+	w.sessions[link] = &Session{ID: "s1", LastUsed: noon}
+	pr := elsewhere(1, human(me), comment("a", human("bo-example"), ago(-1*time.Minute)), comment("b", human("cy-example"), ago(-2*time.Minute)), comment("c", human("bo-example"), ago(-3*time.Minute)))
+	pr["reviews"] = m{"nodes": []any{m{"id": "d", "submittedAt": ago(-4 * time.Minute), "state": "APPROVED", "author": human("bo-example")}}}
+	w.answers[mineSearch] = results(pr)
+	r := w.later(soon)
+	if len(w.woke) != 1 || len(w.started) != 0 {
+		t.Fatalf("sent %d messages and started %d, want 1 and 0", len(w.woke), len(w.started))
+	}
+	if r.New != 4 {
+		t.Errorf("counted %d new things, want 4", r.New)
+	}
+	w.later(soon)
+	if len(w.woke) != 1 {
+		t.Errorf("sent %d messages after a check with nothing new", len(w.woke))
+	}
+	pr["comments"].(m)["nodes"] = append(pr["comments"].(m)["nodes"].([]any), comment("e", human("bo-example"), ago(-50*time.Minute)))
+	w.later(soon)
+	if len(w.woke) != 2 {
+		t.Errorf("sent %d messages, want a second one for the new comment", len(w.woke))
+	}
+}
+
+func TestNothingIsSentWhereTheAppFollowsThePullRequest(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	other := &desk{sessions: map[string]*Session{}}
+	w.o.Apps["other"] = other
+	link := "https://github.com/some-team/engine/pull/1"
+	w.sessions[link] = &Session{ID: "s1", LastUsed: noon.Add(-time.Hour), Follows: true}
+	other.sessions[link] = &Session{ID: "used last", LastUsed: noon}
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-1*time.Minute))))
+	r := w.later(soon)
+	if r.Followed != 1 {
+		t.Errorf("left %d to the app, want 1", r.Followed)
+	}
+	// Once the app stops following, the comments it dealt with are not news.
+	w.sessions[link].Follows = false
+	w.later(soon)
+	if n := len(w.woke) + len(w.started) + len(other.woke) + len(other.started); n != 0 {
+		t.Errorf("%d messages and sessions, want none", n)
+	}
+}
+
+func TestTheSessionUsedLastIsWoken(t *testing.T) {
+	link := "https://github.com/some-team/engine/pull/1"
+	for _, c := range []struct {
+		name      string
+		one, two  *Session
+		broken    bool
+		wantOne   int
+		wantTwo   int
+		wantStart int
+	}{
+		{"both, the second used last", &Session{ID: "a", LastUsed: noon.Add(-time.Hour)}, &Session{ID: "b", LastUsed: noon}, false, 0, 1, 0},
+		{"both, the first used last", &Session{ID: "a", LastUsed: noon}, &Session{ID: "b", LastUsed: noon.Add(-time.Hour)}, false, 1, 0, 0},
+		{"only the second", nil, &Session{ID: "b", LastUsed: noon}, false, 0, 1, 0},
+		{"neither", nil, nil, false, 0, 0, 1},
+		{"the first can't be read, the second has it", nil, &Session{ID: "b", LastUsed: noon}, true, 0, 1, 0},
+		{"the first can't be read, and none has it", nil, nil, true, 0, 0, 1},
+	} {
+		w := newWatcher(t, oneEvent("one", saidOnMine))
+		w.check()
+		two := &desk{sessions: map[string]*Session{link: c.two}}
+		w.o.Apps["other"], w.sessions[link] = two, c.one
+		if c.broken {
+			w.findErr = errors.New("the file is odd")
+		}
+		w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-1*time.Minute))))
+		r := w.later(soon)
+		if len(w.woke) != c.wantOne || len(two.woke) != c.wantTwo || len(w.started) != c.wantStart || len(two.started) != 0 {
+			t.Errorf("%s: woke %d and %d, started %d and %d", c.name, len(w.woke), len(two.woke), len(w.started), len(two.started))
+		}
+		if told := strings.Contains(r.Line(), "Claude's saved sessions can't be read: the file is odd."); told != c.broken {
+			t.Errorf("%s: said %q", c.name, r.Line())
+		}
+	}
+}
+
+// ── restarts, cut-off checks and two at once ─────────────────────────────────
+
+func redWatcher(t *testing.T) *watcher {
+	w := newWatcher(t, oneEvent("one", failingWorkflows))
+	w.answers[workflowsPath], w.answers[runsPath] = workflows("Tests"), runs(workflowRun(1, 1, "failure"))
+	return w
+}
+
+func TestTwoChecksAtOnceStartOneSession(t *testing.T) {
+	w := redWatcher(t)
+	w.during = func(Job) { time.Sleep(time.Second) }
+	var all sync.WaitGroup
+	var mu sync.Mutex
+	busy := 0
+	for range 8 {
+		all.Go(func() {
+			_, err := Check(context.Background(), w.o)
+			mu.Lock()
+			defer mu.Unlock()
+			if errors.Is(err, ErrBusy) {
+				busy++
+			} else if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	w.wantStarted("Tests in gadget")
+	if busy == 0 {
+		t.Error("no check met another one, so this proved nothing")
+	}
+}
+
+// cutOff runs a check that dies at a point of a hand-over.
+func (w *watcher) cutOff(during func(Job)) {
+	w.t.Helper()
+	w.during = during
+	defer func() {
+		if recover() == nil {
+			w.t.Fatal("the check was not cut off")
+		}
+		w.during = nil
+	}()
+	_, _ = Check(context.Background(), w.o)
+}
+
+func TestACheckCutOffInAHandOver(t *testing.T) {
+	t.Run("before the app had it", func(t *testing.T) {
+		w := redWatcher(t)
+		w.cutOff(func(Job) { panic("killed") })
+		w.later(soon)
+		w.later(soon)
+		w.wantStarted("Tests in gadget")
+		if s, _ := ReadStatus(w.o.Home); s.StartedToday != 1 {
+			t.Errorf("%d counted as started today, want 1", s.StartedToday)
+		}
+	})
+	t.Run("after the app had it", func(t *testing.T) {
+		w := redWatcher(t)
+		w.cutOff(func(j Job) { w.started = append(w.started, j); panic("killed") })
+		r := w.later(soon)
+		w.later(soon)
+		w.wantStarted("Tests in gadget")
+		if !strings.Contains(r.Line(), "cut off just after it handed this over: Tests in gadget.") {
+			t.Errorf("said %q", r.Line())
+		}
+	})
+	t.Run("and the app can't say", func(t *testing.T) {
+		w := redWatcher(t)
+		w.cutOff(func(Job) { panic("killed") })
+		w.tookErr = errors.New("no idea")
+		r := w.later(soon)
+		w.later(soon)
+		w.wantStarted()
+		if !strings.Contains(r.Line(), "this may not have been handed over: Tests in gadget.") {
+			t.Errorf("said %q", r.Line())
+		}
+	})
+	t.Run("waking", func(t *testing.T) {
+		w := newWatcher(t, oneEvent("one", saidOnMine))
+		w.check()
+		w.sessions["https://github.com/some-team/engine/pull/1"] = &Session{ID: "s1", LastUsed: noon}
+		w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-1*time.Minute))))
+		w.o.Now = w.o.Now.Add(soon)
+		w.cutOff(func(j Job) { w.woke = append(w.woke, j); panic("killed") })
+		w.later(soon)
+		if len(w.woke) != 1 || len(w.started) != 0 {
+			t.Errorf("sent %d messages and started %d, want 1 and 0", len(w.woke), len(w.started))
+		}
+	})
+}
+
+func TestARecordThatCantBeReadStartsNothing(t *testing.T) {
+	for _, text := range []string{"{", `{"format": 2}`, ""} {
+		w := redWatcher(t)
+		if err := os.MkdirAll(w.o.Home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(statePath(w.o.Home), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, err := Check(context.Background(), w.o)
+		if err == nil || len(w.started) != 0 || len(w.github.asked) != 0 {
+			t.Errorf("%q: error %v, started %q, asked %q", text, err, w.names(), w.github.asked)
+		}
+		if log := readFile(t, filepath.Join(w.o.Home, LogFile)); !strings.Contains(log, "Nothing was checked. The record of what was handled") {
+			t.Errorf("%q: the log says %q, the check %q", text, log, r.Line())
+		}
+		if readFile(t, statePath(w.o.Home)) != text {
+			t.Errorf("%q: the record was written over", text)
+		}
+	}
+}
+
+func TestAnotherCheckThatTookOverStopsThisOne(t *testing.T) {
+	w := redWatcher(t)
+	w.answers[workflowsPath] = workflows("Tests", "Lint")
+	w.answers[runsPath] = runs(workflowRun(1, 1, "failure"), workflowRun(2, 1, "failure"))
+	w.during = func(Job) { // as if this one had slept past the lock's age
+		s, err := readState(w.o.Home)
+		if err == nil {
+			err = s.write(w.o.Home)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := Check(context.Background(), w.o); err == nil || !strings.Contains(err.Error(), "another check took over") {
+		t.Errorf("error %v", err)
+	}
+	if len(w.started) != 1 {
+		t.Errorf("started %q after another check took over", w.names())
+	}
+}
+
+// ── the limit ────────────────────────────────────────────────────────────────
+
+func redPullsNumbered(n ...int) m {
+	var all []any
+	for _, i := range n {
+		all = append(all, with(pull(i, human("bo-example"), checkRun("t", "FAILURE")), m{"createdAt": ago(time.Duration(100-i) * time.Hour)}))
+	}
+	return pulls(all...)
+}
+
+func TestTheFourthWaitsUntilTheNextDay(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", redPulls+saidOnMine))
+	w.check()
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	r := w.later(soon)
+	w.wantStarted("red 1", "red 2", "red 3")
+	if len(r.Waiting) != 1 || r.Waiting[0].Name != "red 4" || !strings.Contains(r.Line(), "1 job is waiting, because 3 new sessions have started today, and no more may: red 4.") {
+		t.Errorf("said %q", r.Line())
+	}
+
+	// Waking one is free.
+	w.sessions["https://github.com/some-team/engine/pull/1"] = &Session{ID: "s1", LastUsed: noon}
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("cy-example"), ago(-40*time.Minute))))
+	w.later(soon)
+	if len(w.woke) != 1 {
+		t.Errorf("woke %d, want 1", len(w.woke))
+	}
+	w.wantStarted("red 1", "red 2", "red 3")
+
+	// The next day the one that waited goes before what is new, however old that is.
+	all := redPullsNumbered(1, 2, 3, 4)
+	in := all["repository"].(m)["pullRequests"].(m)
+	in["nodes"] = append([]any{with(pull(9, human("bo-example"), checkRun("t", "FAILURE")), m{"createdAt": ago(900 * time.Hour)})}, in["nodes"].([]any)...)
+	w.answers["pulls "+gadget] = all
+	w.later(24 * time.Hour)
+	w.wantStarted("red 1", "red 2", "red 3", "red 4", "red 9")
+}
+
+func TestTheLimitIsOneForTheMachine(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", redPulls), strings.Replace(oneEvent("two", redPulls), "apps:", "limits: {new_sessions_a_day: 2}\napps:", 1))
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2)
+	w.check()
+	// Two lists that want the same are two jobs each. The second stops at two for
+	// the day, whoever started them.
+	if w.wantStarted("red 1", "red 2"); w.started[0].List != "one" || w.started[1].List != "one" {
+		t.Errorf("started %+v", w.started)
+	}
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3)
+	w.later(soon)
+	w.wantStarted("red 1", "red 2", "red 3")
+}
+
+func TestWhatNoLongerIsStopsWaiting(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", redPulls))
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	w.check()
+	w.answers["pulls "+gadget] = pulls()
+	if r := w.later(24 * time.Hour); len(r.Waiting) != 0 || len(w.started) != 3 {
+		t.Errorf("waiting %+v, started %q", r.Waiting, w.names())
+	}
+}
+
+// ── an app that can't take a job ─────────────────────────────────────────────
+
+func TestAJobWaitsForItsApp(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", openedPulls))
+	w.check()
+	w.answers["pulls "+gadget] = pulls(with(pull(7, human("bo-example")), m{"createdAt": ago(-time.Minute)}))
+	w.startErr = Later("Claude is closed")
+	r := w.later(soon)
+	if !strings.Contains(r.Line(), "1 job is waiting, because Claude is closed: opened 7.") {
+		t.Errorf("said %q", r.Line())
+	}
+	for range 6 { // longer than the look-back, so what waits is what remembers it
+		r = w.later(9 * time.Hour)
+	}
+	if r.New != 0 {
+		t.Errorf("what waits was counted as new again")
+	}
+	s, err := ReadStatus(w.o.Home)
+	if err != nil || s.CannotStart == nil || !s.CannotStart.Since.Equal(noon.Add(soon)) || len(s.Waiting) != 1 || !s.Waiting[0].Since.Equal(noon.Add(soon)) || s.StartedToday != 0 {
+		t.Errorf("the status is %+v, %v", s, err)
+	}
+	w.startErr = nil
+	w.later(soon)
+	w.later(soon)
+	w.wantStarted("opened 7")
+	if s, _ := ReadStatus(w.o.Home); s.CannotStart != nil || len(s.Waiting) != 0 {
+		t.Errorf("the status is %+v", s)
+	}
+}
+
+func TestAHandOverThatMayHaveWorkedIsNotRepeated(t *testing.T) {
+	w := redWatcher(t)
+	w.startErr = Unsure("Claude didn't answer")
+	r := w.check()
+	if !strings.Contains(r.Line(), "Tests in gadget may not have been handed over: Claude didn't answer.") {
+		t.Errorf("said %q", r.Line())
+	}
+	w.startErr = nil
+	w.later(soon)
+	w.wantStarted()
+}
+
+// ── one job for two events ───────────────────────────────────────────────────
+
+func TestTwoEventsThatSayTheSameShareASession(t *testing.T) {
+	list := readFile(t, "testdata/watch.yaml")
+	w := newWatcher(t, list)
+	w.o.Now = noon.Add(-soon)
+	w.check()
+	w.answers["pulls "+gadget] = pulls(with(pull(41, human("bo-example"), checkRun("t", "")), m{"createdAt": ago(10 * time.Minute)}))
+	pr := elsewhere(41, human("bo-example"))
+	pr["url"], pr["repository"] = "https://github.com/"+gadget+"/pull/41", m{"nameWithOwner": gadget}
+	pr["timelineItems"] = m{"nodes": []any{m{"id": "r", "createdAt": ago(9 * time.Minute), "actor": human("bo-example"), "requestedReviewer": human(me)}}}
+	w.answers["search is:pr is:open review-requested:"+me] = results(pr)
+	w.later(soon)
+	if len(w.started) != 1 || !strings.HasPrefix(w.started[0].Prompt, "bo-example opened and asked for my review on https://github.com/ana-example/gadget/pull/41. ") {
+		t.Errorf("started %+v", w.started)
+	}
+	w.later(soon)
+	if len(w.started) != 1 {
+		t.Errorf("started %q", w.names())
+	}
+}
+
+// ── trouble reading GitHub ───────────────────────────────────────────────────
+
+func TestGitHubThatCantBeRead(t *testing.T) {
+	w := redWatcher(t)
+	w.fail["repositories"] = noAnswer
+	r := w.check()
+	if r.CannotRead == "" || r.Line() != "GitHub couldn't be checked: GitHub didn't answer." {
+		t.Errorf("said %q", r.Line())
+	}
+	w.fail["repositories"] = signedOut
+	w.later(26 * time.Hour)
+	s, err := ReadStatus(w.o.Home)
+	if err != nil || s.CannotRead == nil || !s.CannotRead.Since.Equal(noon) || s.CannotRead.Why != signedOut.Error() {
+		t.Errorf("the status is %+v, %v", s, err)
+	}
+	w.wantStarted()
+	delete(w.fail, "repositories")
+	w.later(soon)
+	w.wantStarted("Tests in gadget")
+	if s, _ := ReadStatus(w.o.Home); s.CannotRead != nil {
+		t.Errorf("the status is still %+v", s.CannotRead)
+	}
+}
+
+func TestOneRepositoryThatCantBeReadHidesNoOther(t *testing.T) {
+	w := redWatcher(t)
+	w.answers["repositories"] = owned(repo("ana-example/shut"), repo(gadget))
+	w.fail["repos/ana-example/shut/actions/workflows?per_page=100"] = errors.New("GitHub refused a question (code 404)")
+	r := w.check()
+	w.wantStarted("Tests in gadget")
+	if r.CannotRead != "" || !strings.Contains(r.Line(), "1 repository couldn't be read, ana-example/shut: GitHub refused a question (code 404).") {
+		t.Errorf("said %q", r.Line())
+	}
+}
+
+func TestAnAnswerCutShortDoesNotLoseWhatWasAsked(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))))
+	w.fail[mineSearch] = noAnswer
+	w.later(5 * 24 * time.Hour)
+	delete(w.fail, mineSearch)
+	w.later(5 * 24 * time.Hour)
+	w.wantStarted("bo-example on 1")
+}
+
+// ── a dry run, and what is written down ──────────────────────────────────────
+
+func TestADryRunTouchesNothing(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine+openedPulls))
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(time.Hour))))
+	w.answers["pulls "+gadget] = pulls(with(pull(7, human("bo-example")), m{"createdAt": ago(time.Hour)}))
+	w.o.DryRun, w.o.Since = true, noon.Add(-2*time.Hour)
+	r := w.check()
+	var did []string
+	for _, p := range r.Planned {
+		did = append(did, p.Do+" "+p.Job.Name)
+	}
+	if want := []string{"wake bo-example on 1", "start bo-example on 1", "start opened 7"}; !slices.Equal(did, want) {
+		t.Errorf("planned %q, want %q", did, want)
+	}
+	if len(w.started)+len(w.woke)+w.looked != 0 {
+		t.Error("an app was asked something")
+	}
+	if _, err := os.Stat(w.o.Home); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the watcher's folder is there: %v", err)
+	}
+}
+
+func TestOneLogLineACheck(t *testing.T) {
+	w := redWatcher(t)
+	w.o.OnlyRecords = true
+	w.check()
+	w.later(soon)
+	lines := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(w.o.Home, LogFile))), "\n")
+	at := func(d time.Duration) string { return noon.Add(d).Local().Format("2006-01-02 15:04") + "  " }
+	want := []string{
+		at(0) + "Checked 1 repository and found 1 new thing. Wrote down 1 job and started nothing, because this version can't open sessions yet: Tests in gadget.",
+		at(soon) + "Checked 1 repository and found nothing new.",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the log is\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestTheLogStaysSmall(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, LogFile), []byte(strings.Repeat("an older line\n", longestLog/10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLog(home, noon, "The newest."); err != nil {
+		t.Fatal(err)
+	}
+	text := readFile(t, filepath.Join(home, LogFile))
+	if len(text) > longestLog || !strings.HasPrefix(text, "an older line\n") || !strings.HasSuffix(text, "  The newest.\n") {
+		t.Errorf("%d bytes, from %q to %q", len(text), text[:20], text[len(text)-20:])
+	}
+}
+
+func TestWhatWasHandledLongAgoIsForgotten(t *testing.T) {
+	s := &state{Events: map[string]*memory{"a/b": {Handled: map[string]*handled{"old": {Seen: noon.Add(-remembered - time.Hour)}, "new": {Seen: noon.Add(-farthestBack)}}}}}
+	s.forget(noon)
+	if got := s.Events["a/b"].Handled; len(got) != 1 || got["new"] == nil {
+		t.Errorf("kept %v", got)
+	}
+}
+
+func TestTheRecorderKnowsWhatItWrote(t *testing.T) {
+	r := Recorder{Path: filepath.Join(t.TempDir(), "in", "jobs.jsonl")}
+	ctx := context.Background()
+	if took, err := r.Took(ctx, "a1"); took || err != nil {
+		t.Errorf("took %v, %v before anything", took, err)
+	}
+	for _, id := range []string{"a1", "b2"} {
+		if err := r.Start(ctx, Job{ID: id, Name: "n"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]bool{"a1": true, "b2": true, "c3": false} {
+		if took, err := r.Took(ctx, id); took != want || err != nil {
+			t.Errorf("%s: took %v, %v", id, took, err)
+		}
+	}
+	for i, line := range strings.Split(strings.TrimSpace(readFile(t, r.Path)), "\n") {
+		if !json.Valid([]byte(line)) {
+			t.Errorf("line %d is %q", i+1, line)
+		}
+	}
+}

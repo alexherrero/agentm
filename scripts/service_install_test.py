@@ -245,7 +245,7 @@ class Test:
         self.check("~/.gemini/GEMINI.md keeps no agentm section",
                    not gemini.exists() or "AGENTMEMORY" not in gemini.read_text(encoding="utf-8"))
         for left in (self.current.parent, self.home / ".local" / "bin" / "agentmd",
-                     self.home / ".local" / "bin" / "agentmdream", self.home / ".local" / "bin" / "agentm-update",
+                     self.home / ".local" / "bin" / "agentmdream", self.home / ".local" / "bin" / "agentmwatch", self.home / ".local" / "bin" / "agentm-update",
                      self.home / ".claude" / ".agentm-config.json", self.home / ".agentm"):
             self.check(f"{left} is gone", not os.path.lexists(left))
         self.check("no service file is left", not self.service_file().exists(), str(self.service_file()))
