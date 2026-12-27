@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
@@ -132,6 +135,11 @@ func readState(home string) (*state, error) {
 	if s.Format != stateFormat {
 		return nil, fmt.Errorf("the record of what was handled is in format %d, which this version doesn't read, so nothing was started", s.Format)
 	}
+	for _, m := range s.Events {
+		if m == nil || slices.Contains(slices.Collect(maps.Values(m.Handled)), nil) || slices.Contains(slices.Collect(maps.Values(m.Waiting)), nil) {
+			return nil, errors.New("the record of what was handled is damaged, so nothing was started")
+		}
+	}
 	if s.Events == nil {
 		s.Events = map[string]*memory{}
 	}
@@ -158,6 +166,20 @@ func (s *state) write(home string) error {
 		return errors.New("the record of what was handled can't be written, so nothing more was started")
 	}
 	return nil
+}
+
+// handled marks what a job was about.
+func (s *state) handled(items map[string]int64, now time.Time) {
+	for at, run := range items {
+		event, key, _ := strings.Cut(at, "\n")
+		if m := s.Events[event]; m != nil {
+			if m.Handled == nil {
+				m.Handled = map[string]*handled{}
+			}
+			m.Handled[key] = &handled{Run: run, Seen: now}
+			delete(m.Waiting, key)
+		}
+	}
 }
 
 // event is what is remembered of one, which starts now if it is new.

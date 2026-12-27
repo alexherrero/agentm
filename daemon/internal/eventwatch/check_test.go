@@ -572,7 +572,8 @@ func TestACheckCutOffInAHandOver(t *testing.T) {
 }
 
 func TestARecordThatCantBeReadStartsNothing(t *testing.T) {
-	for _, text := range []string{"{", `{"format": 2}`, "", "{}", "null"} {
+	for _, text := range []string{"{", `{"format": 2}`, "", "{}", "null",
+		`{"format": 1, "events": {"one/red": null}}`, `{"format": 1, "events": {"one/red": {"handled": {"1": null}}}}`, `{"format": 1, "events": {"gone/red": {"waiting": {"1": null}}}}`} {
 		w := redWatcher(t)
 		if err := os.MkdirAll(w.o.Home, 0o700); err != nil {
 			t.Fatal(err)
@@ -907,6 +908,38 @@ func TestAJobOfTwoEventsWaitsOnceWhenOnlyOneCanBeRead(t *testing.T) {
 	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 || s.Waiting[0].Why != "Claude is asleep" || !s.Waiting[0].Since.Equal(noon) {
 		t.Errorf("waiting %+v", s.Waiting)
 	}
+
+	// It is one job still when it goes, even if the check is cut off just then.
+	w.startErr = nil
+	w.o.Now = w.o.Now.Add(soon)
+	w.cutOff(func(j Job) { w.started = append(w.started, j); panic("killed") })
+	w.later(soon)
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 0 {
+		t.Errorf("waiting %+v", s.Waiting)
+	}
+	delete(w.fail, asked)
+	w.later(soon)
+	if len(w.started) != 1 {
+		t.Errorf("started %q", w.names())
+	}
+}
+
+// Failing workflows found together are one job, which names only those it was told of.
+func TestAWorkflowNotReadWhenItsJobGoesStillWaits(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", strings.NewReplacer("start:", "group: repository, start:", "{name} in", "{count} in").Replace(failingWorkflows)))
+	w.check()
+	w.answers[workflowsPath], w.answers[runsPath] = workflows("One", "Two"), runs(workflowRun(1, 1, "failure"), workflowRun(2, 1, "failure"))
+	w.startErr = errors.New("Claude is closed")
+	w.later(soon)
+	w.startErr = nil
+	const own = "repos/" + gadget + "/actions/workflows/2/runs?status=completed&per_page=100&branch=main"
+	w.answers[runsPath] = runs(workflowRun(1, 1, "failure"))
+	w.fail[own] = errors.New("GitHub refused a question")
+	w.later(soon)
+	delete(w.fail, own)
+	w.answers[runsPath] = runs(workflowRun(1, 1, "failure"), workflowRun(2, 1, "failure"))
+	w.later(soon)
+	w.wantStarted("1 in gadget", "1 in gadget")
 }
 
 func TestTwoEventsThatWakeWithOtherWordsAreTwoJobs(t *testing.T) {

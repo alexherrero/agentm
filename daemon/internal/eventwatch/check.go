@@ -342,7 +342,7 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 		if s != nil {
 			if s.Follows {
 				c.report.Followed++
-				c.handled(g)
+				c.handled(c.items(g), c.Now)
 				return c.write(c.Home)
 			}
 			job := c.message(g)
@@ -381,10 +381,7 @@ func (c *check) session(ctx context.Context, pr PullRequest) (last *Session) {
 // send writes down that a job is on its way, hands it over, and writes down how
 // that went.
 func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give func(App) error) error {
-	items := map[string]int64{}
-	for _, f := range g.items {
-		items[f.event.list.Name+"/"+f.event.Name+"\n"+f.key] = f.run
-	}
+	items := c.items(g)
 	c.Handing = &handing{Job: job, Started: isNew, Items: items}
 	if isNew {
 		c.Started++
@@ -403,7 +400,7 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 	c.Handing = nil
 	switch {
 	case err == nil, errors.As(err, &unsure):
-		c.handled(g)
+		c.handled(items, c.Now)
 		if err != nil {
 			c.problem(job.Name + " may not have been handed over: " + oneLine(err.Error(), 200))
 		} else if isNew {
@@ -421,12 +418,24 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 	return c.write(c.Home)
 }
 
-func (c *check) handled(g *group) {
-	for _, f := range g.items {
-		m := c.event(f.event, c.Now)
-		m.Handled[f.key] = &handled{Run: f.run, Seen: c.Now}
-		delete(m.Waiting, f.key)
+// items is what a group's job is about, as the record names it. A job about one
+// pull request also settles what an event that can't be read now had found of it,
+// or that event would start a second session later.
+func (c *check) items(g *group) map[string]int64 {
+	items := map[string]int64{}
+	if first := g.items[0]; first.pr != nil && first.event.Group == "" {
+		for event, m := range c.Events {
+			for key, w := range m.Waiting {
+				if w.Group == g.key {
+					items[event+"\n"+key] = 0
+				}
+			}
+		}
 	}
+	for _, f := range g.items {
+		items[f.event.list.Name+"/"+f.event.Name+"\n"+f.key] = f.run
+	}
+	return items
 }
 
 func (c *check) waits(g *group, job Job, why string) {
@@ -488,16 +497,7 @@ func (c *check) settle(ctx context.Context) error {
 		c.problem("an earlier check was cut off just after it handed this over: " + h.Job.Name)
 	}
 	if took {
-		for at, run := range h.Items {
-			event, key, _ := strings.Cut(at, "\n")
-			if m := c.Events[event]; m != nil {
-				if m.Handled == nil {
-					m.Handled = map[string]*handled{}
-				}
-				m.Handled[key] = &handled{Run: run, Seen: c.Now}
-				delete(m.Waiting, key)
-			}
-		}
+		c.handled(h.Items, c.Now)
 	} else if h.Started && c.Started > 0 {
 		c.Started--
 	}
