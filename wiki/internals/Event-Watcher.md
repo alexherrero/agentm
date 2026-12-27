@@ -109,7 +109,7 @@ A list is used whole or not at all. An unknown key, question, app, filter or `{p
 |---|---|---|---|
 | `new-pull-requests` | Pull requests opened in your repositories | `author` (needed) | `{person}` `{did}` `{link}` `{number}` |
 | `pull-request-checks` | Open pull requests in your repositories, by how their checks stand | `author` and `checks` (needed), `waited`, `merges_itself` | `{link}` `{number}` |
-| `failed-workflows` | Workflows whose latest finished run on the default branch failed. Skipped and cancelled runs don't count | none | `{link}` `{name}` `{branch}` |
+| `failed-workflows` | Workflows whose latest finished run on the default branch failed. Skipped and cancelled runs don't count, nor do runs that a pull request, an issue, a comment or another workflow set off | none | `{link}` `{name}` `{branch}` |
 | `requests-for-me` | People who asked for your review or tagged you, on any open pull request on GitHub | `asked` (needed), `author` | `{person}` `{did}` `{link}` `{number}` |
 | `comments-on-my-pull-requests` | People who commented on or reviewed your pull requests, anywhere on GitHub | none | `{person}` `{did}` `{link}` `{number}` |
 

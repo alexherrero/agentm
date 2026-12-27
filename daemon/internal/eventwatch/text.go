@@ -14,8 +14,11 @@ import (
 // title, comment, commit message or label is ever passed on.
 
 var (
-	repoForm  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
-	loginForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$`)
+	repoForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+	// What an app or git names a branch. GitHub allows far more, a shell command too.
+	branchForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/+#@-]{0,199}$`)
+	slashes    = regexp.MustCompile(`//+`)
+	loginForm  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$`)
 )
 
 const longestName = 80
@@ -27,7 +30,8 @@ func link(given, repo, page string, number int64) (string, bool) {
 }
 
 // cleanName is a workflow's or a branch's name, on one line, short, and with
-// nothing in it that could end a sentence's quoting or start a fill-in part.
+// nothing in it that could end a sentence's quoting, start a fill-in part or be a
+// link.
 func cleanName(s string) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
@@ -36,7 +40,15 @@ func cleanName(s string) string {
 		}
 		return ' '
 	}, s)
-	return oneLine(s, longestName)
+	return oneLine(slashes.ReplaceAllString(s, " "), longestName)
+}
+
+// safeBranch is a pull request's branch as it is, or nothing if its name is odd.
+func safeBranch(s string) string {
+	if !branchForm.MatchString(s) {
+		return ""
+	}
+	return s
 }
 
 // oneLine is text on one line, cut to a length.

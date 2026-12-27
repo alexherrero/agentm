@@ -392,7 +392,7 @@ func (r *reader) judge(e *Event, pr pullRequest, from time.Time, a *answers) {
 		return
 	}
 	f := found{event: e, key: pr.ID, at: pr.CreatedAt, repo: pr.repository, number: pr.Number, link: at,
-		pr: &PullRequest{Repository: pr.repository, Number: pr.Number, Link: at, Branch: pr.Branch}}
+		pr: &PullRequest{Repository: pr.repository, Number: pr.Number, Link: at, Branch: safeBranch(pr.Branch)}}
 	if e.Find == newPullRequests {
 		if !pr.CreatedAt.Before(from) && pr.Author != nil && loginForm.MatchString(pr.Author.Login) {
 			f.person, f.said = pr.Author.Login, saidOpened
@@ -446,8 +446,8 @@ type run struct {
 
 // workflows finds each workflow whose latest finished run on the default branch
 // failed. A skipped or cancelled run says nothing either way, and is passed over.
-// A pull request's run is not the branch's own, though a fork's branch can have
-// the same name.
+// Only the branch's own runs count: see ownRuns. A fork's branch can have the same
+// name.
 func (r *reader) workflows(ctx context.Context, e *Event, repo repository, a *answers) error {
 	if repo.Default == nil { // nothing has been pushed to it
 		return nil
@@ -511,6 +511,11 @@ func failed(x run) bool {
 	return slices.Contains([]string{"failure", "timed_out", "startup_failure"}, x.Conclusion)
 }
 
+// ownRuns is what sets off a run that is the branch's own: a push, a schedule, or
+// somebody who may write to the repository ("dynamic" is GitHub itself). A comment,
+// an issue or a pull request can be anyone's, and so can a workflow_run after one.
+var ownRuns = []string{"push", "schedule", "workflow_dispatch", "repository_dispatch", "merge_group", "release", "dynamic"}
+
 // runs is the runs on one page that count: the branch's own, that passed or failed.
 func (r *reader) runs(ctx context.Context, path, repo string) ([]run, error) {
 	var a struct {
@@ -520,7 +525,7 @@ func (r *reader) runs(ctx context.Context, path, repo string) ([]run, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(a.Runs, func(x run) bool {
-		return strings.HasPrefix(x.Event, "pull_request") || x.Head == nil || !strings.EqualFold(x.Head.Name, repo) ||
+		return !slices.Contains(ownRuns, x.Event) || x.Head == nil || !strings.EqualFold(x.Head.Name, repo) ||
 			!failed(x) && x.Conclusion != "success" && x.Conclusion != "neutral"
 	}), nil
 }
@@ -606,7 +611,7 @@ func (r *reader) about(e *Event, pr *talkedAbout, id string, at time.Time, who *
 		return found{}, false
 	}
 	return found{event: e, key: id, at: at, repo: pr.Repository.Name, number: pr.Number, link: page, person: who.Login, said: said,
-		pr: &PullRequest{Repository: pr.Repository.Name, Number: pr.Number, Link: page, Branch: pr.Branch}}, true
+		pr: &PullRequest{Repository: pr.Repository.Name, Number: pr.Number, Link: page, Branch: safeBranch(pr.Branch)}}, true
 }
 
 // requests finds who asked for the account's review, or tagged it, on an open

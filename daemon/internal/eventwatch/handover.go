@@ -19,7 +19,7 @@ type Job struct {
 	App        string       `json:"app"`  // where a new session opens
 	Name       string       `json:"name"` // what the session is called
 	Prompt     string       `json:"prompt"`
-	ReadOnly   bool         `json:"read_only"`
+	ReadOnly   bool         `json:"read_only"`  // for Start. Wake never reads it
 	Repository string       `json:"repository"` // owner/name: the folder it opens in is that repository's
 	PR         *PullRequest `json:"pull_request,omitempty"`
 }
@@ -29,7 +29,7 @@ type PullRequest struct {
 	Repository string `json:"repository"`
 	Number     int64  `json:"number"`
 	Link       string `json:"link"`
-	Branch     string `json:"branch"` // as GitHub gives it, to match a push: never for a prompt
+	Branch     string `json:"branch"` // to match a push by, and never for a prompt; empty if its name is odd
 }
 
 // Session is one an app has saved.
@@ -58,10 +58,12 @@ type App interface {
 	// SessionFor is the session that opened a pull request or pushed to its branch,
 	// the one used last, or nil. One that only mentions it is not one.
 	SessionFor(ctx context.Context, pr PullRequest) (*Session, error)
-	// Wake sends the job's prompt to a session.
+	// Wake sends the job's prompt to a session, and changes nothing about what the
+	// session may do: a read-only one stays read-only.
 	Wake(ctx context.Context, s Session, job Job) error
 	// Took says whether a job with this id was ever started or sent, after a check
-	// was cut off in the middle of handing it over. An error is "can't tell".
+	// was cut off in the middle of handing it over. No means it never will be, for
+	// that check may only have slept. An error is "can't tell".
 	Took(ctx context.Context, id string) (bool, error)
 }
 

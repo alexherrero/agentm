@@ -115,7 +115,10 @@ func (c *check) run(ctx context.Context) (err error) {
 	if c.state, err = readState(c.Home); err != nil {
 		return err
 	}
-	if today := c.Now.Local().Format(time.DateOnly); c.Day != today {
+	// Yesterday comes back when the Mac flies west, and is no new day. A later one
+	// than tomorrow was a wrong clock.
+	today, tomorrow := c.Now.Local().Format(time.DateOnly), c.Now.Local().AddDate(0, 0, 1).Format(time.DateOnly)
+	if today > c.Day || c.Day > tomorrow {
 		c.Day, c.Started = today, 0
 	}
 	if !c.DryRun {

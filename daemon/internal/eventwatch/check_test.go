@@ -117,7 +117,10 @@ events:
 
 func TestWorkflowRunsThatCount(t *testing.T) {
 	fork := with(workflowRun(1, 9, "failure"), m{"head_repository": m{"full_name": "stranger/gadget"}})
-	fromPR := with(workflowRun(1, 9, "failure"), m{"event": "pull_request"})
+	by := func(event string, number int, how string) m {
+		return with(workflowRun(1, number, how), m{"event": event})
+	}
+	fromPR := by("pull_request", 9, "failure")
 	for _, c := range []struct {
 		name  string
 		runs  []any
@@ -133,6 +136,11 @@ func TestWorkflowRunsThatCount(t *testing.T) {
 		{"only skipped", []any{workflowRun(1, 3, "skipped")}, false},
 		{"a fork's, on a branch of the same name", []any{fork}, false},
 		{"a pull request's", []any{fromPR}, false},
+		{"one that a stranger's comment set off", []any{by("issue_comment", 9, "failure")}, false},
+		{"one that a pull request's checks set off", []any{by("workflow_run", 9, "failure")}, false},
+		{"a pass that a stranger set off, after a failure", []any{by("issues", 9, "success"), workflowRun(1, 2, "failure")}, true},
+		{"a nightly run", []any{by("schedule", 9, "failure")}, true},
+		{"a run by hand", []any{by("workflow_dispatch", 9, "failure")}, true},
 	} {
 		w := newWatcher(t, oneEvent("one", failingWorkflows))
 		w.answers[workflowsPath], w.answers[runsPath] = workflows("Tests"), runs(c.runs...)
@@ -732,6 +740,40 @@ func TestTheFourthWaitsUntilTheNextDay(t *testing.T) {
 	w.answers["pulls "+gadget] = all
 	w.later(24 * time.Hour)
 	w.wantStarted("red 1", "red 2", "red 3", "red 4", "red 9")
+}
+
+// Flying west can bring yesterday back. A clock that was far ahead is put right.
+func TestADayThatComesTwiceIsOneDay(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", redPulls))
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3)
+	w.check()
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	w.later(-24 * time.Hour)
+	w.wantStarted("red 1", "red 2", "red 3")
+	w.later(24 * time.Hour)
+	w.wantStarted("red 1", "red 2", "red 3")
+
+	w = newWatcher(t, oneEvent("one", redPulls))
+	w.o.Now = noon.Add(20 * 24 * time.Hour)
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3)
+	w.check()
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	w.later(-20 * 24 * time.Hour)
+	w.wantStarted("red 1", "red 2", "red 3", "red 4")
+}
+
+func TestABranchWithAnOddNameIsLeftOut(t *testing.T) {
+	for name, want := range map[string]string{
+		"claude/fix-tests_2.1": "claude/fix-tests_2.1", "main": "main", "x;touch$IFS/tmp/a": "", "$(id)": "", "`id`": "", "--upload-pack=x": "", "a b": "", "a\nb": "", "": "",
+	} {
+		w := newWatcher(t, oneEvent("one", saidOnMine))
+		w.check()
+		w.answers[mineSearch] = results(with(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))), m{"headRefName": name}))
+		w.later(soon)
+		if len(w.started) != 1 || w.started[0].PR.Branch != want {
+			t.Errorf("%q: started %+v", name, w.started)
+		}
+	}
 }
 
 func TestTheLimitIsOneForTheMachine(t *testing.T) {
