@@ -46,7 +46,7 @@ func Uninstall(purge bool, env hookrt.Env, out io.Writer) (problems []string, er
 		u.problem("the release and its binaries were kept, for the job that is still loaded; run agentm-update --uninstall again once it unloads")
 		return u.problems, nil
 	}
-	for _, name := range append(slices.Clone(binaries), "agentm-update") {
+	for _, name := range slices.Concat(binaries, newer, []string{"agentm-update"}) {
 		u.remove(filepath.Join(u.bin(), name), memory)
 	}
 	stale, _ := filepath.Glob(filepath.Join(u.bin(), ".*.new-*"))

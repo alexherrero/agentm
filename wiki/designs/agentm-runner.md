@@ -7,6 +7,9 @@ area: agentm/runner
 governs:
   - scripts/runner/**
   - scripts/agentm-runner.sh
+  - daemon/cmd/agentmwatch/**
+  - daemon/internal/eventwatch/**
+  - templates/jobs/agentmwatch.yaml
 parent: agentm-hld.md
 seeded: 2026-06-26
 approved: 2026-06-26
@@ -59,6 +62,7 @@ The runner reads every manifest each cycle, decides which jobs are due (`schedul
 | **Health check** (diagnostics) | an idempotent health snapshot; doubles as the fleet watchdog | daily / idle |
 | **Research learn-forward** (research) | `learn-forward` + `codebase-improvement` — the crickets caller of the experience pipeline | weekly |
 | **Persona loop / goal** (personas) | Maintainer / Researcher upkeep loops; Engineer / Researcher / Architect / Designer run-until-done goals (the [goal contract](agentm-goal-contract)) | per-persona |
+| **Event watcher** (`agentmwatch`) | one look at GitHub for the events an installed list names, and a job handed over for each new one | every cycle; ships off |
 
 `content-refresh` is **not** a consumer — model-currency rides a CI drift-detector on CI cron. The one remaining maintenance touchpoint is the V7-6 security-vuln-watch job.
 
@@ -113,6 +117,19 @@ Background jobs spend tokens unattended, so two rules govern the spend:
 - **The digest** — every cycle's work lands in **the digest** (the reporting capability): what ran, the T2 changes it made (each with a revert pointer), fleet health, and any archive/prune proposals to confirm. It reports autonomous changes after the fact and asks only for the destructive ones. (The digest is its own design in the reporting capability; the runner feeds it.)
 - **Boundary-crossing writes** route through deterministic checks first, then an adversarial-reviewer-agent gate (crickets), and only the residue reaches the human inbox.
 
+### The event watcher — a job that finds work for sessions
+
+`agentmwatch` is a Go program beside `agentmd`, and `agentmwatch.yaml` runs it at every cycle. Each check asks GitHub, through `gh`, the questions that installed lists name. It hands over a job for each answer it has not handled: a session to start or wake, and its prompt. No model decides anything until a session starts.
+
+- **The code is general and the list is not.** The program knows how to ask GitHub, what it has handled, and the limits. Which events matter, which app each kind opens in, which sessions are read-only and every word of a prompt come from the list. agentm depends on no plugin, so with no list a check asks nothing.
+- **A list comes only from an install.** It is `watch.yaml` in a Claude Code plugin that the user installed for themselves and switched on. A list can start sessions, and a repository can bring its own plugins, so those are ignored.
+- **Each event is handled once.** The job is written down before it is handed over, and an app is asked about a hand-over that was cut off. When it can't say, the job counts as sent: a second session is worse than a missed one that the log names.
+- **At most 3 new sessions start a day on a machine**, across all lists. The rest wait.
+- **Other people's text stays out of a prompt.** Only links, numbers, usernames, and repository, workflow and branch names go in, each checked.
+- **An app is an interface.** Starting, finding, waking and "did you get this job" are its four calls. A stand-in that writes jobs to a file is the only one today, so nothing starts.
+
+The list format, the questions and the files are in the [event watcher reference](Event-Watcher).
+
 ## Dependencies & composition
 
 - **Host built-in scheduled tasks** — Claude Code Desktop Scheduled Tasks and Antigravity Scheduled Tasks invoke the runner on a cadence; OS cron/launchd and an on-demand call are the other two triggers. agentm provides the runner they invoke.
@@ -150,6 +167,8 @@ Background jobs spend tokens unattended, so two rules govern the spend:
 - the wiki-watch cycle (crickets) — the single-cycle idiom the runner generalizes.
 
 ## Amendment log
+
+**2026-12-27 — the event watcher runs on the runner (crickets task 123, step 3).** A new section under Design describes `agentmwatch`, and the consumer table names it. It starts nothing yet, and its job ships off. *Why the runner and not a resident process or an Antigravity helper:* the runner already starts every 30 minutes with no app open. *Why a list lives in a plugin:* installing, updating and removing the plugin then does the same to the list, and nothing else has to copy it. *Why `schedule: 25m`:* a cycle starts a few seconds early or late, and a job due every 30 minutes would skip every other one. *Why a year's `lookback`:* the first cycle after a long sleep must check, and a job past its lookback waits another interval. *Why exit 75 when GitHub can't be read:* a weekend offline would otherwise reach the watchdog's stop rung. *Why the updater doesn't require the program:* a rollback to a release from before it must still work. *Re-audit triggers:* a second source beside GitHub, a list that must come from somewhere other than Claude Code, or a session started twice for one event.
 
 **2026-12-11 — the aggregator job gains a `by_day` table (agentm task 222).** `scripts/runner/aggregator.py` now also writes `by_day` (day, kind main or subagent) from events that carry their own per-day split, and its docstring says which tables are lifetime and which are period figures. The ledger's shape and the digests are in [agentm-autonomy](agentm-autonomy.md), whose amendment log carries the reasoning. No job manifest or schedule changed.
 

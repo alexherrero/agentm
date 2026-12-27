@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# build-daemon-release.sh — cross-compile static `agentmd` and `agentmdream`
-# release archives with build metadata stamped by scripts/daemon-ldflags.sh.
+# build-daemon-release.sh — cross-compile static `agentmd`, `agentmdream`
+# and `agentmwatch` release archives with build metadata stamped by scripts/daemon-ldflags.sh.
 #
 # Usage:
 #   scripts/build-daemon-release.sh --version X.Y.Z [--out DIR] [--targets "os/arch ..."]
@@ -65,10 +65,10 @@ for target in $TARGETS; do
   echo "==> building ${goos}/${goarch} (${VERSION})"
   (
     cd "$DAEMON_SRC"
-    GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-      go build -ldflags "$LDFLAGS" -o "$stage/agentmd${ext}" ./cmd/agentmd
-    GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-      go build -ldflags "$LDFLAGS" -o "$stage/agentmdream${ext}" ./cmd/agentmdream
+    for name in agentmd agentmdream agentmwatch; do
+      GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
+        go build -ldflags "$LDFLAGS" -o "$stage/$name$ext" "./cmd/$name"
+    done
   )
   if [[ "$goos" == "windows" ]]; then
     archive="$OUT_DIR/agentm-${VERSION}-${goos}-${goarch}.zip"

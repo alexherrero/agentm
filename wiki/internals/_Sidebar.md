@@ -55,6 +55,7 @@
 - [GitHub Projects board sync (agentm side)](GitHub-Projects-Sync)
 - [Kind-taxonomy registry + frontmatter validator reference](Kind-Taxonomy-Registry)
 - [Memory daemon (agentmd) reference](Memory-Daemon)
+- [Event watcher (agentmwatch) reference](Event-Watcher)
 - [MOC generator reference](MOC-Generator)
 - [Note relatedness signals reference](Note-Relatedness-Signals)
 - [Orchestration bridge reference](Orchestration-Bridge)

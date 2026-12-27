@@ -1,0 +1,28 @@
+# agentmwatch.yaml — the event watcher (wiki/internals/Event-Watcher.md).
+#
+# One check: it asks GitHub what the installed lists look for, hands over what is
+# new, and exits. With no list installed it asks nothing.
+#
+# It ships off, and no install or update turns it on or copies it. To use it, set up
+# the runner (wiki/how-to/Run-The-Background-Jobs.md), copy this file to
+# ~/.agentm/runner/jobs/agentmwatch.yaml and set `enabled: true` there.
+enabled: false
+
+# Every cycle: the runner starts one each 30 minutes. A job is due once its
+# interval has passed since its last run, and cycles start a little early or late,
+# so an interval of 30m would skip every other one.
+schedule: 25m
+
+# A Mac can sleep for weeks, and the first cycle after must still check. A job that
+# is later than its lookback waits for another interval instead. The watcher itself
+# decides how far back an event may be.
+lookback: 365d
+
+command: "$HOME/.local/bin/agentmwatch check"
+
+# It writes only its own folder, ~/.agentm/watch, and makes no model call, so it
+# has no `budget:`.
+tier: T3
+
+# The command does its work only when the runner lets it write.
+dry_run: false

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 )
 
 // digestFile says which files a kept release was made from.
@@ -41,7 +43,7 @@ func (u *updater) stage(got download) (string, error) {
 	if err := extract(got.pkg, root, "agentm-"+got.version, nil); err != nil {
 		return "", err
 	}
-	if err := extract(got.daemon, filepath.Join(root, "bin"), strings.TrimSuffix(filepath.Base(got.daemon), ".tar.gz"), binaries); err != nil {
+	if err := extract(got.daemon, filepath.Join(root, "bin"), strings.TrimSuffix(filepath.Base(got.daemon), ".tar.gz"), append(slices.Clone(binaries), newer...)); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(root, digestFile), []byte(got.digest), 0o644); err != nil {
@@ -63,7 +65,7 @@ func (u *updater) stage(got download) (string, error) {
 				continue // the same version from other files: another candidate
 			}
 			if u.health(target, got.version) == nil {
-				return name, nil
+				return name, complete(target, root)
 			}
 			if slices.Contains(inUse, name) {
 				continue
@@ -78,6 +80,21 @@ func (u *updater) stage(got download) (string, error) {
 		return name, nil
 	}
 	return "", fmt.Errorf("too many copies of %s in %s", got.version, u.releases())
+}
+
+// complete puts a binary in a kept release that the updater which unpacked it did not
+// know. Nothing that is there is changed.
+func complete(kept, fresh string) error {
+	for _, name := range newer {
+		from, to := filepath.Join(fresh, "bin", name), filepath.Join(kept, "bin", name)
+		if !hookrt.Exists(from) || there(to) {
+			continue
+		}
+		if err := rename(from, to); err != nil {
+			return fmt.Errorf("could not add %s to %s: %w", name, kept, err)
+		}
+	}
+	return nil
 }
 
 // extract unpacks top/ of the archive into dest: all of it, or the names in only.

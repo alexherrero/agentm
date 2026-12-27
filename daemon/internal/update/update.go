@@ -44,6 +44,12 @@ const keep = 3
 
 var binaries = []string{"agentmd", "agentmdream"}
 
+// newer are binaries that some release here may lack: it is older than they are, or
+// an updater that did not know them unpacked it. Neither is a release to refuse. Each
+// is what the job of its name runs (templates/jobs), which is how a release says it
+// has one.
+var newer = []string{"agentmwatch"}
+
 type updater struct {
 	env      hookrt.Env
 	home     string
@@ -127,6 +133,13 @@ func (u *updater) keptRelease(version string) string {
 	for _, f := range found {
 		path := filepath.Join(u.releases(), f.name)
 		err := u.health(path, version)
+		if err == nil {
+			for _, name := range newer {
+				if hookrt.Exists(filepath.Join(path, "templates", "jobs", name+".yaml")) && !hookrt.Exists(filepath.Join(path, "bin", name)) {
+					err = fmt.Errorf("an older updater left bin/%s out of it", name)
+				}
+			}
+		}
 		if err == nil {
 			return f.name
 		}

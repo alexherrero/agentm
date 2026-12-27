@@ -110,7 +110,8 @@ function Get-AgentmReleaseBase {
     return "$url/latest/download"
 }
 
-# Save the release's Windows agentmd as $To, after checking its archive's SHA-256.
+# Save the release's Windows agentmd as $To, after checking its archive's SHA-256,
+# and its agentmwatch beside it. A release from before the watcher has none.
 function Save-ReleasedAgentmd {
     param([string]$To, [string]$WorkDir)
     $ProgressPreference = 'SilentlyContinue'   # the bar makes a download many times slower
@@ -130,18 +131,24 @@ function Save-ReleasedAgentmd {
         $entry = $archive.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq $inside }
         if (-not $entry) { throw "$name holds no $inside" }
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $To)
+        $inside = $inside -replace 'agentmd\.exe$', 'agentmwatch.exe'
+        $entry = $archive.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq $inside }
+        if ($entry) { [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $WorkDir 'agentmwatch.exe')) }
     } finally { $archive.Dispose() }
 }
 
 # Put agentmd in <prefix>/bin and return its path: built from this tree when Go is
 # here, else the released one. The new file must answer `version` before it
 # replaces the old. Session hooks run from it and their scripts are gone, so a
-# failure stops the install, before anything else in the prefix has changed.
+# failure stops the install, before anything else in the prefix has changed. The
+# event watcher, agentmwatch, goes beside it; nothing runs from that one yet, so a
+# failure there is only said.
 function Install-Agentmd {
     param([string]$Prefix)
     $exe = if ($IsWindows) { 'agentmd.exe' } else { 'agentmd' }
     $binDir = Join-Path $Prefix 'bin'
     $dest = Join-Path $binDir $exe
+    $watchExe = if ($IsWindows) { 'agentmwatch.exe' } else { 'agentmwatch' }
     $old = "$dest.old"
     $work = Join-Path $binDir ('new-' + [System.Guid]::NewGuid().ToString('N'))
     $cgo = $env:CGO_ENABLED
@@ -153,6 +160,7 @@ function Install-Agentmd {
             $env:CGO_ENABLED = '0'
             & go -C (Join-Path $HarnessRoot 'daemon') build -ldflags "-X main.version=$HarnessVersion" -o $new ./cmd/agentmd 2>&1 | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'the build failed' }
+            & go -C (Join-Path $HarnessRoot 'daemon') build -ldflags "-X main.version=$HarnessVersion" -o (Join-Path $work $watchExe) ./cmd/agentmwatch 2>&1 | Out-Host
         } elseif ($IsWindows) {
             Save-ReleasedAgentmd -To $new -WorkDir $work
         } else {
@@ -164,6 +172,10 @@ function Install-Agentmd {
         if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination $old -Force }
         Move-Item -LiteralPath $new -Destination $dest
         Write-Host "    agentmd: $says -> $dest"
+        try {
+            Move-Item -LiteralPath (Join-Path $work $watchExe) -Destination (Join-Path $binDir $watchExe) -Force
+            Write-Host "    agentmwatch: $(Join-Path $binDir $watchExe)"
+        } catch { Write-Warning "agentmwatch was not placed: $_" }
         return $dest
     } catch {
         if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $dest)) { Move-Item -LiteralPath $old -Destination $dest }

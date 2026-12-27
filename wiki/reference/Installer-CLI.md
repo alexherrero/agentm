@@ -78,7 +78,7 @@ Every install, update and rollback then does the same things, and a second run c
 |---|---|
 | `~/.local/share/agentm/releases/<X>/` | One unpacked release. The last three are kept |
 | `~/.local/share/agentm/current` | Link to the release in use; `previous` links to the one before |
-| `~/.local/bin/` | `agentmd`, `agentmdream` and `agentm-update`, copied from the release |
+| `~/.local/bin/` | `agentmd`, `agentmdream`, `agentmwatch` and `agentm-update`, copied from the release |
 | `~/agentm-memory/` | The vault, unless `--memory-folder` or an existing setting names another folder |
 | `~/.claude/.agentm-config.json` | AgentM's settings |
 | `~/Library/LaunchAgents/com.agentm.daemon.plist` | The memory service's login service on macOS. Its log is `~/Library/Logs/agentm/daemon.log` |

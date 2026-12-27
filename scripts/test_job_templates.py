@@ -11,6 +11,8 @@ class of slip never passes again.
 """
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import sys
 import tempfile
@@ -21,7 +23,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from runner import manifest  # noqa: E402
+from runner import cycle, manifest  # noqa: E402
 
 TEMPLATES = _HERE.parent / "templates" / "jobs"
 
@@ -232,6 +234,54 @@ class JobTemplatesLoad(unittest.TestCase):
         # The script the command names exists where the command says.
         self.assertTrue((_HERE.parent / "harness" / "skills" / "memory" / "scripts"
                          / "model_release_watch.py").is_file())
+
+    def _watch(self, td: str, **changed) -> tuple:
+        """The event watcher's job as shipped, with a command that only counts."""
+        jobs, ran = Path(td) / "jobs", Path(td) / "ran"
+        jobs.mkdir()
+        text = (TEMPLATES / "agentmwatch.yaml").read_text(encoding="utf-8")
+        self.assertEqual(text.count('command: "$HOME/.local/bin/agentmwatch check"\n'), 1)
+        self.assertEqual(text.count("\nenabled: false\n"), 1)
+        text = text.replace('"$HOME/.local/bin/agentmwatch check"', json.dumps(f"echo ran >> {ran}{changed.get('then', '')}"))
+        if changed.get("enabled"):
+            text = text.replace("\nenabled: false\n", "\nenabled: true\n")
+        (jobs / "agentmwatch.yaml").write_text(text, encoding="utf-8")
+
+        def tick(now: float):
+            before = len(ran.read_text().splitlines()) if ran.exists() else 0
+            (outcome,) = cycle.run_cycle(jobs, now=now, state_root=Path(td) / "state").outcomes
+            return outcome, (len(ran.read_text().splitlines()) if ran.exists() else 0) - before
+        return tick, ran
+
+    def test_the_event_watcher_ships_off_and_off_runs_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            tick, ran = self._watch(td)
+            for n in range(4):
+                outcome, _ = tick(1_000_000 + n * 1800)
+                self.assertEqual((outcome.ran, outcome.skipped_reason), (False, "disabled"))
+            self.assertFalse(ran.exists(), "its command ran while it was off")
+
+    @unittest.skipUnless(os.name == "posix", "the runner's jobs run under a POSIX shell")
+    def test_the_event_watcher_runs_at_every_cycle_and_the_first_after_a_long_sleep(self):
+        with tempfile.TemporaryDirectory() as td:
+            tick, _ = self._watch(td, enabled=True)
+            at = 1_000_000.0
+            for late in (0, 40, -55, 30, -20, 0):  # a cycle never starts to the second
+                self.assertEqual(tick(at + late)[1], 1, f"no run at the cycle {late:+} s off its time")
+                at += 1800
+            for asleep in (9 * 3600, 3 * 86400, 60 * 86400):
+                at += asleep
+                self.assertEqual(tick(at)[1], 1, f"no run at the first cycle after {asleep} s")
+
+    @unittest.skipUnless(os.name == "posix", "the runner's jobs run under a POSIX shell")
+    def test_an_event_watcher_that_cannot_read_github_is_never_stopped_for_it(self):
+        """Exit 75 is the watcher's "ask again". A weekend offline is 96 of them,
+        and the watchdog, which stops a job that keeps failing, hears of none."""
+        with tempfile.TemporaryDirectory() as td:
+            tick, _ = self._watch(td, enabled=True, then="; exit 75")
+            for n in range(96):
+                outcome, ran = tick(1_000_000 + n * 1800)
+                self.assertEqual((ran, outcome.deferred), (1, True), n)
 
 
 if __name__ == "__main__":

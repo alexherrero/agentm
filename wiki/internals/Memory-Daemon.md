@@ -28,7 +28,7 @@ Needs Go on the machine (`brew install go`). There is no vendored binary — the
 cd daemon && CGO_ENABLED=0 go build -o ~/.local/bin/agentmd ./cmd/agentmd
 ```
 
-To redeploy after a change under `daemon/`, run `scripts/deploy-daemon.sh` from the checkout you want to deploy. It builds both binaries beside the live ones and swaps them in. It then restarts the launchd job and waits for `/health`. Don't swap the binary with a hand-typed `mv`: `mv` is on the global ask list, so a hand swap stops for a permission prompt.
+To redeploy after a change under `daemon/`, run `scripts/deploy-daemon.sh` from the checkout you want to deploy. It builds `agentmd`, `agentmdream` and [`agentmwatch`](Event-Watcher) beside the live ones and swaps them in. It then restarts the launchd job and waits for `/health`. Don't swap the binary with a hand-typed `mv`: `mv` is on the global ask list, so a hand swap stops for a permission prompt.
 
 Both `deploy-daemon.sh` and `install.sh` stamp each build with the checkout it came from, through `scripts/daemon-ldflags.sh`: the full commit, whether `daemon/` had uncommitted changes, and `git describe --tags` as the version. `agentmd version` and `agentmdream version` print it, and `/status` carries it as `build`. A plain `go build` falls back to Go's own `vcs.revision`. From a git worktree that names the enclosing clone's HEAD, not the worktree's, so the `stamp` field says which of the two you are reading (`build-script` or `go-vcs`).
 
