@@ -660,6 +660,32 @@ func TestAnotherCheckThatTookOverStopsThisOne(t *testing.T) {
 	}
 }
 
+// asking does something else while GitHub is being asked.
+type asking struct {
+	Asker
+	do func()
+}
+
+func (a asking) Query(ctx context.Context, query string, vars map[string]any) (json.RawMessage, error) {
+	a.do()
+	return a.Asker.Query(ctx, query, vars)
+}
+
+func TestARecordThatCantBeSavedAtTheEndIsSaid(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", failingWorkflows))
+	w.check()
+	w.o.Ask = asking{w.github, func() {
+		s, err := readState(w.o.Home)
+		if err != nil || s.write(w.o.Home) != nil {
+			t.Error("the other check could not write")
+		}
+	}}
+	r, err := Check(context.Background(), w.o)
+	if err == nil || !strings.HasSuffix(r.Line(), "Another check took over, so this one stopped.") || !strings.Contains(readFile(t, filepath.Join(w.o.Home, LogFile)), r.Line()) {
+		t.Errorf("said %q, %v", r.Line(), err)
+	}
+}
+
 // ── the limit ────────────────────────────────────────────────────────────────
 
 func redPullsNumbered(n ...int) m {
