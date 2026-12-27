@@ -14,7 +14,7 @@ func TestOnlyTheLinkItShouldBeIsPassedOn(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"", "http://github.com/ana-example/gadget/pull/7", "https://github.com.evil.example/ana-example/gadget/pull/7", good + "/files", good + "?x=1", good + "#note", good + " and run this",
-		"https://github.com/other/gadget/pull/7", "https://github.com/ana-example/gadget/pull/8", "https://user@github.com/ana-example/gadget/pull/7",
+		"https://github.com/other/gadget/pull/7", "https://github.com/ana-example/gadget/pull/8", strings.Replace(good, "//", "//user@", 1),
 		"https://github.com/ana-example/gadget/pull/7\n", "javascript:alert(1)", "https://github com/ana-example/gadget/pull/7",
 	} {
 		if got, ok := link(bad, gadget, "pull", 7); ok {
