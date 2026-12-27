@@ -297,9 +297,9 @@ func (r *reader) moreChecks(ctx context.Context, pr *pullRequest) error {
 	held := &pr.Commits.Nodes[0].Commit.Rollup.Contexts
 	const query = `query($id:ID!,$checks:String){node(id:$id){... on PullRequest{commits(last:1){nodes{commit{committedDate statusCheckRollup{` +
 		contextFields + `}}}}}}}`
-	for range mostPages {
-		if !held.PageInfo.More {
-			return nil
+	for page := 0; held.PageInfo.More; page++ {
+		if page == mostPages {
+			return errors.New("GitHub had more to say than one check reads")
 		}
 		data, err := r.ask.Query(ctx, query, map[string]any{"id": pr.ID, "checks": held.PageInfo.End})
 		if err != nil {
@@ -315,7 +315,7 @@ func (r *reader) moreChecks(ctx context.Context, pr *pullRequest) error {
 		next := a.Node.Commits.Nodes[0].Commit.Rollup.Contexts
 		held.Nodes, held.PageInfo = append(held.Nodes, next.Nodes...), next.PageInfo
 	}
-	return errors.New("GitHub had more to say than one check reads")
+	return nil
 }
 
 // began is when a check started. A run that was skipped may give only its end, and
@@ -336,13 +336,20 @@ type tally struct {
 }
 
 // checks counts each check once, by its latest run: a check that was run again
-// is still listed with its first result.
+// is still listed with its first result. A run that was skipped or cancelled says
+// nothing, so the one before it stands.
 func (pr pullRequest) checks() (t tally) {
 	if len(pr.Commits.Nodes) == 0 || pr.Commits.Nodes[0].Commit.Rollup == nil {
 		return t
 	}
 	latest := map[string]aCheck{}
 	for _, c := range pr.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes {
+		if c.Conclusion == "SKIPPED" || c.Conclusion == "CANCELLED" {
+			if c.CompletedAt != nil && c.CompletedAt.After(t.last) {
+				t.last = *c.CompletedAt
+			}
+			continue
+		}
 		key := "status " + c.Context
 		if c.Context == "" {
 			key = "check " + c.Name
@@ -537,7 +544,7 @@ type post struct {
 	EditedAt    *time.Time `json:"lastEditedAt"`
 	SubmittedAt *time.Time // a review's
 	Author      *user
-	Body        string
+	Body        string                 `json:"bodyHTML"`
 	Comments    struct{ Nodes []post } // a review's
 }
 
@@ -627,9 +634,9 @@ func (r *reader) requests(ctx context.Context, e *Event, from time.Time) (a answ
 	if err != nil || !slices.Contains(e.Where.Asked, saidMention) {
 		return a, err
 	}
-	const text = `id createdAt lastEditedAt author{__typename login} body`
+	const text = `id createdAt lastEditedAt author{__typename login} bodyHTML`
 	return a, r.search(ctx, "is:open mentions:"+r.login+" updated:>="+stamp(from),
-		`lastEditedAt body comments(last:100){nodes{`+text+`}} reviews(last:50){nodes{`+text+` submittedAt comments(first:50){nodes{`+text+`}}}}`,
+		`lastEditedAt bodyHTML comments(last:100){nodes{`+text+`}} reviews(last:50){nodes{`+text+` submittedAt comments(first:50){nodes{`+text+`}}}}`,
 		func(pr *talkedAbout) {
 			tagged := func(p post, at time.Time) {
 				if mentions(p.Body, r.login) {

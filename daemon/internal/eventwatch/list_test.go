@@ -42,6 +42,7 @@ func TestAListThatAsksForWhatIsntKnownIsRefusedWhole(t *testing.T) {
 		{swap("start: {", "group: person, start: {"), "grouped"},
 		{swap("start: {", "group: repository, start: {"), "{name}"},
 		{swap("read_only", "name_for_one: x, read_only"), "name_for_one"},
+		{swap(`name: "{name} in {repository}"`, `name: " "`), "needs a name"},
 		{good + failingWorkflows, "name of its own"},
 		{good[:strings.Index(good, "events:")], "no events"},
 		{pulls(strings.Replace(redPulls, "checks: failed", "checks: odd", 1)), "odd"},
@@ -51,6 +52,7 @@ func TestAListThatAsksForWhatIsntKnownIsRefusedWhole(t *testing.T) {
 		{pulls(strings.Replace(stalePulls, "24h", "2 days", 1)), "2 days"},
 		{pulls(strings.Replace(stalePulls, "merges_itself: false", "merges_itself: true", 1)), "merges_itself"},
 		{pulls(strings.Replace(openedPulls, "opened {number}", "{did} {number}", 1)), `no words for "opened"`},
+		{pulls(strings.NewReplacer("opened {number}", "{did} {number}", "start:", `words: {opened: " "}, start:`).Replace(openedPulls)), `no words for "opened"`},
 		{pulls(strings.Replace(openedPulls, "start:", "words: {closed: shut}, start:", 1)), `"closed"`},
 	} {
 		l, err := ReadList([]byte(c.list), []string{"claude"})

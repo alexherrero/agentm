@@ -91,14 +91,23 @@ func counted(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
-var (
-	quoted = regexp.MustCompile(`(?m)^[ \t]*>.*$`)
-	code   = regexp.MustCompile("(?s)```.*?(```|$)|~~~.*?(~~~|$)|``.*?``|`[^`\n]*`")
-)
+var quoteOrTag = regexp.MustCompile(`<(/?)blockquote\b|<a [^>]*\bclass="user-mention\b[^>]*>@([A-Za-z0-9_-]+)</a>`)
 
-// mentions says whether a text tags a user, outside code and quoted lines, which
-// GitHub sends no word of either.
+// mentions says whether a comment, as GitHub shows it, tags a user outside a quote.
+// GitHub marks what it took for a tag, so code and plain text need no reading here.
 func mentions(text, login string) bool {
-	text = code.ReplaceAllString(quoted.ReplaceAllString(text, " "), " ")
-	return regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_/.-])@` + regexp.QuoteMeta(login) + `($|[^A-Za-z0-9_/-])`).MatchString(text)
+	quotes := 0
+	for _, m := range quoteOrTag.FindAllStringSubmatch(text, -1) {
+		switch {
+		case m[2] != "":
+			if quotes == 0 && strings.EqualFold(m[2], login) {
+				return true
+			}
+		case m[1] == "":
+			quotes++
+		default:
+			quotes--
+		}
+	}
+	return false
 }

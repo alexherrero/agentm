@@ -185,6 +185,8 @@ func TestPullRequestsThatCount(t *testing.T) {
 		{"a failed status", pull(1, bo, status("FAILURE")), true, false},
 		{"a status that is waiting", pull(1, bo, status("PENDING")), false, false},
 		{"all passed", pull(1, bo, checkRun("test", "SUCCESS"), status("SUCCESS")), false, true},
+		{"a failed check whose next run was cancelled", pull(1, bo, checkRun("test", "FAILURE"), with(checkRun("test", "CANCELLED"), m{"startedAt": ago(40 * time.Hour)})), true, false},
+		{"a cancelled check whose next run passed", pull(1, bo, checkRun("test", "CANCELLED"), rerun), false, true},
 		{"skipped and cancelled ones", pull(1, bo, checkRun("test", "SKIPPED"), checkRun("lint", "CANCELLED")), false, true},
 		{"no checks at all", noChecks, false, true},
 		{"one that merges itself", with(pull(1, bo, checkRun("test", "SUCCESS")), m{"autoMergeRequest": m{"enabledAt": ago(time.Hour)}}), false, false},
@@ -275,11 +277,19 @@ func TestWhatHappensWhileTheMacSleepsIsFoundWhenItWakes(t *testing.T) {
 	}
 }
 
-func TestATagInCodeOrAQuoteIsNotATag(t *testing.T) {
+// tag is how GitHub shows a tag of somebody, in a comment it has rendered.
+func tag(login string) string {
+	return `<a class="user-mention notranslate" data-hovercard-type="user" data-hovercard-url="/users/` + login + `/hovercard" href="https://github.com/` + login + `">@` + login + `</a>`
+}
+
+func TestATagIsWhatGitHubSaysIsOneOutsideAQuote(t *testing.T) {
 	for text, want := range map[string]bool{
-		"@ana-example please": true, "cc (@Ana-Example).": true, "x\n@ana-example": true,
-		"> @ana-example said": false, "use ``@ana-example`` here": false, "~~~\n@ana-example\n~~~": false, "> ```\n> code\n\n@ana-example please": true, "`@ana-example`": false, "```\n@ana-example\n```": false,
-		"@ana-example-two": false, "me@ana-example": false, "@ana-example/team": false, "ana-example": false,
+		"<p>" + tag(me) + " please</p>": true, "<p>cc (" + tag("Ana-Example") + ").</p>": true, "<p>" + tag("bo-example") + " and " + tag(me) + "</p>": true,
+		"<p>@ana-example</p>": false, "<code>@ana-example</code>": false, "<p>" + tag("ana-example-two") + "</p>": false,
+		`<p><a href="https://example.com">@ana-example</a></p>`: false, "<p>&lt;a class=&quot;user-mention&quot;&gt;@ana-example&lt;/a&gt;</p>": false,
+		"<blockquote><p>" + tag(me) + "</p></blockquote><p>yes</p>":                 false,
+		"<blockquote><blockquote>x</blockquote>" + tag(me) + "</blockquote>":        false,
+		"<blockquote><blockquote>x</blockquote></blockquote><p>" + tag(me) + "</p>": true, "": false,
 	} {
 		if mentions(text, me) != want {
 			t.Errorf("%q: want %v", text, want)

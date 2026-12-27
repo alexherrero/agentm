@@ -210,7 +210,7 @@ func (e *Event) check() error {
 	if e.Start.ReadOnly == nil {
 		return errors.New("must say whether its session is read-only")
 	}
-	if e.Start.Name == "" {
+	if strings.TrimSpace(e.Start.Name) == "" {
 		return errors.New("needs a name for its session")
 	}
 	if e.Start.NameOne != "" && e.Group == "" {
@@ -219,7 +219,7 @@ func (e *Event) check() error {
 	if e.Wake != nil && e.Find != commentsOnMine {
 		return errors.New("can't wake a session: only a comment on your own pull request has one to wake")
 	}
-	texts := map[string]string{"session name": e.Start.Name + e.Start.NameOne}
+	texts := map[string]string{"session name": e.Start.Name, "name_for_one": e.Start.NameOne}
 	names := []string{e.Start.Prompt}
 	if e.Wake != nil {
 		names = append(names, e.Wake.Prompt)
@@ -244,7 +244,7 @@ func (e *Event) check() error {
 				continue
 			}
 			for _, said := range q.says {
-				if e.Words[said] == "" && (e.Find != requestsForMe || slices.Contains(e.Where.Asked, said)) {
+				if strings.TrimSpace(e.Words[said]) == "" && (e.Find != requestsForMe || slices.Contains(e.Where.Asked, said)) {
 					return fmt.Errorf("uses {did} and has no words for %q", said)
 				}
 			}

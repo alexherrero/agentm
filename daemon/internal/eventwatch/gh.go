@@ -72,6 +72,9 @@ func graphQLAnswer(out []byte, failed error) (json.RawMessage, error) {
 		}
 		return nil, errors.New(oddAnswer)
 	}
+	if len(answer.Errors) == 0 && failed != nil {
+		return nil, failed // it broke off: nothing says what is missing
+	}
 	for _, e := range answer.Errors {
 		switch e.Type {
 		case "RATE_LIMITED", "RATE_LIMIT":
@@ -110,7 +113,8 @@ func (g GH) run(ctx context.Context, in []byte, args ...string) ([]byte, error) 
 	cmd.Stdin = bytes.NewReader(in)
 	// GH_DEBUG prints requests, headers and all.
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, "GH_DEBUG=") || strings.HasPrefix(kv, "DEBUG=")
+		name, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(name, "GH_DEBUG") || strings.EqualFold(name, "DEBUG") // Windows takes either case
 	}), "GH_HOST="+host, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	cmd.WaitDelay = 5 * time.Second
 	var out, said bytes.Buffer

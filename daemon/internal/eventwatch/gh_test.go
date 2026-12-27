@@ -19,7 +19,7 @@ import (
 func TestMain(m *testing.M) {
 	if dir := os.Getenv("FAKE_GH"); dir != "" {
 		in, _ := io.ReadAll(os.Stdin)
-		called, _ := json.Marshal(map[string]any{"args": os.Args[1:], "stdin": string(in), "debug": os.Getenv("GH_DEBUG"), "host": os.Getenv("GH_HOST")})
+		called, _ := json.Marshal(map[string]any{"args": os.Args[1:], "stdin": string(in), "debug": os.Getenv("GH_DEBUG") + os.Getenv("Debug"), "host": os.Getenv("GH_HOST")})
 		_ = os.WriteFile(filepath.Join(dir, "called"), called, 0o600)
 		out, _ := os.ReadFile(filepath.Join(dir, "out"))
 		errs, _ := os.ReadFile(filepath.Join(dir, "err"))
@@ -53,6 +53,7 @@ func fakeGh(t *testing.T) (dir string) {
 	t.Setenv("PATH", dir)
 	t.Setenv("FAKE_GH", dir)
 	t.Setenv("GH_DEBUG", "api")
+	t.Setenv("Debug", "api")
 	t.Setenv("GH_HOST", "github.example")
 	return dir
 }
@@ -77,6 +78,8 @@ func TestGhIsAskedAndItsTroubleSaidInOurWords(t *testing.T) {
 		{"too many, in the answer", `{"errors": [{"type": "RATE_LIMITED"}]}`, "gh: slow down", 1, "too many questions", false, true},
 		{"a second limit, in the answer", `{"errors": [{"message": "slow down"}]}`, "gh: You have exceeded a secondary rate limit (HTTP 403)", 1, "too many questions", false, true},
 		{"a bad token, in the answer", `{"errors": [{"message": "Bad credentials"}]}`, "gh: Bad credentials (HTTP 401)", 1, "gh isn't signed in", false, true},
+		{"no answer at all", `{"data": null}`, "gh: API rate limit exceeded (HTTP 403)", 1, "too many questions", false, true},
+		{"an answer that broke off", `{"data": {"a": 1}}`, "gh: HTTP 502 (HTTP 502)", 1, "GitHub didn't answer", false, true},
 		{"not allowed", "", "gh: Resource not accessible (HTTP 403) " + secret, 1, "refused a question (code 403)", false, false},
 		{"a question it doesn't take", `{"errors": [{"type": "undefinedField"}]}`, "gh: no " + secret, 1, "refused a question", false, false},
 		{"nonsense", "<html>", "", 0, "can't be read", false, false},
