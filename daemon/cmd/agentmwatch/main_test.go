@@ -136,6 +136,21 @@ func TestCheckWithNoList(t *testing.T) {
 	}
 }
 
+func TestTheStatusBeforeAnyCheck(t *testing.T) {
+	m := newMachine(t, "")
+	if code, out, errs := m.run("status"); code != 0 || out == "" || errs != "" {
+		t.Errorf("exit %d, said %q, %q", code, out, errs)
+	}
+	var s eventwatch.Status
+	code, out, errs := m.run("status", "-json")
+	if err := json.Unmarshal([]byte(out), &s); code != 0 || err != nil || errs != "" || !s.LastCheck.IsZero() || s.StartedToday != 0 {
+		t.Errorf("exit %d, said %q, %q (%v)", code, out, errs, err)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, ".agentm")); !os.IsNotExist(err) {
+		t.Errorf("asking for the status wrote something: %v", err)
+	}
+}
+
 func TestCheckWritesAJobDownOnce(t *testing.T) {
 	m := newMachine(t, aList)
 	for i := range 2 {

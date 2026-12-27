@@ -13,7 +13,7 @@ Source: [`daemon/internal/eventwatch`](https://github.com/alexherrero/agentm/tre
 |---|---|
 | Program | `~/.local/bin/agentmwatch`, beside `agentmd` and `agentmdream` |
 | Runs | One check, then it exits. The runner's job `agentmwatch.yaml` starts it at every 30-minute cycle |
-| Asks GitHub | Through the `gh` command and the sign-in `gh` already has. It never reads the token |
+| Asks GitHub | github.com only, through the `gh` command and the sign-in `gh` already has. It never reads the token |
 | Calls to a model | None |
 | Its folder | `~/.agentm/watch`; `$AGENTM_WATCH_HOME` names another |
 

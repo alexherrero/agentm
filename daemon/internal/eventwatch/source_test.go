@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,30 +44,29 @@ func TestTheOnlyWayOutIsGh(t *testing.T) {
 		}
 		for _, i := range file.Imports {
 			name, _ := strconv.Unquote(i.Path.Value)
-			if name == "net" || strings.HasPrefix(name, "net/") && name != "net/url" || strings.Contains(name, "llm") {
+			if name == "net" || strings.HasPrefix(name, "net/") && name != "net/url" || strings.Contains(name, "llm") ||
+				strings.HasPrefix(name, "golang.org/x/") || name == "os/exec" && i.Name != nil {
 				t.Errorf("%s imports %s", path, name)
 			}
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
+			if f, ok := n.(*ast.SelectorExpr); ok {
+				from, _ := f.X.(*ast.Ident)
+				if from != nil && (from.Name == "os" && f.Sel.Name == "StartProcess" || from.Name == "syscall" && !strings.HasPrefix(f.Sel.Name, "SIG") || from.Name == "exec" && (f.Sel.Name == "Cmd" || f.Sel.Name == "Command")) {
+					t.Errorf("%s starts a program with %s.%s", path, from.Name, f.Sel.Name)
+				}
+				if from != nil && from.Name == "exec" && f.Sel.Name == "CommandContext" {
+					runs++
+				}
 			}
-			f, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			from, _ := f.X.(*ast.Ident)
-			if from != nil && from.Name == "os" && f.Sel.Name == "StartProcess" {
-				t.Errorf("%s starts a program", path)
-			}
-			if from == nil || from.Name != "exec" || !slices.Contains([]string{"Command", "CommandContext"}, f.Sel.Name) {
-				return true
-			}
-			runs++
-			program := call.Args[len(call.Args)-2]
-			if lit, ok := program.(*ast.BasicLit); !ok || lit.Value != `"gh"` {
-				t.Errorf("%s runs something other than gh", path)
+			if call, ok := n.(*ast.CallExpr); ok {
+				f, _ := call.Fun.(*ast.SelectorExpr)
+				if f == nil || f.Sel.Name != "CommandContext" {
+					return true
+				}
+				if lit, ok := call.Args[1].(*ast.BasicLit); !ok || lit.Value != `"gh"` {
+					t.Errorf("%s runs something other than gh", path)
+				}
 			}
 			return true
 		})

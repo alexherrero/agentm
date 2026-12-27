@@ -38,6 +38,9 @@ const (
 	perRequest = time.Minute
 )
 
+// host is the only GitHub asked, and the only one a link may lead to.
+const host = "github.com"
+
 // GH asks through the gh command, with the sign-in it already has. The token is
 // gh's alone: it is never asked for, and nothing gh prints on its error stream is
 // kept or shown.
@@ -105,7 +108,7 @@ func (g GH) run(ctx context.Context, in []byte, args ...string) ([]byte, error) 
 	// GH_DEBUG prints requests, headers and all.
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, "GH_DEBUG=") || strings.HasPrefix(kv, "DEBUG=")
-	}), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	}), "GH_HOST="+host, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	cmd.WaitDelay = 5 * time.Second
 	var out, said bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &said

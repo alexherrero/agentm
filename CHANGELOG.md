@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`agentmwatch`, a program that watches GitHub for events** (crickets task 123, step 3). A list that a plugin brings says what to look for, such as a failing workflow or a comment on your pull request. For each new event it works out which session should start or wake, and with what prompt. It handles each event once, and plans at most 3 new sessions a day. It can't start sessions yet: it only writes each job down. Its background job, `agentmwatch.yaml`, ships switched off, and no update switches it on. The list format is in the [event watcher reference](https://github.com/alexherrero/agentm/wiki/Event-Watcher).
+- **`agentmwatch`, a program that watches GitHub for events** (crickets task 123, step 3). A list that a plugin brings says what to look for, such as a failing workflow or a comment on your pull request. For each new event it works out which session should start or wake, and with what prompt. It handles each event once, and plans at most 3 new sessions a day. It can't start sessions yet: it only writes each job down. Its background job, `agentmwatch.yaml`, ships switched off, and no update switches it on. The list format is in the [event watcher reference](https://github.com/alexherrero/agentm/blob/main/wiki/internals/Event-Watcher.md).
 
 ## [10.35.1] - 2026-12-25
 

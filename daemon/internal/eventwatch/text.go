@@ -1,7 +1,6 @@
 package eventwatch
 
 import (
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,19 +16,14 @@ import (
 var (
 	repoForm  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 	loginForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$`)
-	hostForm  = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+$`)
 )
 
 const longestName = 80
 
 // link is a link GitHub gave, if it is the page it should be and nothing more.
 func link(given, repo, page string, number int64) (string, bool) {
-	u, err := url.Parse(given)
-	if err != nil || !repoForm.MatchString(repo) || number < 1 || !hostForm.MatchString(u.Host) {
-		return "", false
-	}
-	want := "https://" + u.Host + "/" + repo + "/" + page + "/" + strconv.FormatInt(number, 10)
-	return want, given == want
+	want := "https://" + host + "/" + repo + "/" + page + "/" + strconv.FormatInt(number, 10)
+	return want, given == want && number > 0 && repoForm.MatchString(repo)
 }
 
 // cleanName is a workflow's or a branch's name, on one line, short, and with

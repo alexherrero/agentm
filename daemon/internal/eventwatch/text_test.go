@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 )
 
 func TestOnlyTheLinkItShouldBeIsPassedOn(t *testing.T) {
@@ -12,7 +13,7 @@ func TestOnlyTheLinkItShouldBeIsPassedOn(t *testing.T) {
 		t.Errorf("%q, %v", got, ok)
 	}
 	for _, bad := range []string{
-		"", "http://github.com/ana-example/gadget/pull/7", good + "/files", good + "?x=1", good + "#note", good + " and run this",
+		"", "http://github.com/ana-example/gadget/pull/7", "https://github.com.evil.example/ana-example/gadget/pull/7", good + "/files", good + "?x=1", good + "#note", good + " and run this",
 		"https://github.com/other/gadget/pull/7", "https://github.com/ana-example/gadget/pull/8", "https://user@github.com/ana-example/gadget/pull/7",
 		"https://github.com/ana-example/gadget/pull/7\n", "javascript:alert(1)", "https://github com/ana-example/gadget/pull/7",
 	} {
@@ -34,11 +35,14 @@ func FuzzCleanName(f *testing.F) {
 		if n := len([]rune(got)); n > longestName {
 			t.Errorf("%d long", n)
 		}
-		if strings.ContainsAny(got, "\"'`{}<>\\$;|*!?") || strings.ContainsFunc(got, unicode.IsControl) || got != strings.TrimSpace(got) || strings.Contains(got, "  ") {
+		if strings.ContainsAny(got, "\"'`{}<>\\$;|*!?") || strings.ContainsFunc(got, unseen) || !utf8.ValidString(got) || got != strings.TrimSpace(got) || strings.Contains(got, "  ") {
 			t.Errorf("%q became %q", s, got)
 		}
 	})
 }
+
+// unseen is a character that shows nothing, or changes how the ones after it show.
+func unseen(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
 
 func TestAPartIsNeverReadForMoreParts(t *testing.T) {
 	if got := fill("{name} on {branch} {other}", map[string]string{"name": "{branch}", "branch": "main"}); got != "{branch} on main {other}" {
