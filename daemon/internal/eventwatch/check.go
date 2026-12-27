@@ -432,8 +432,14 @@ func (c *check) handled(g *group) {
 func (c *check) waits(g *group, job Job, why string) {
 	c.report.Waiting = append(c.report.Waiting, Waiting{Name: job.Name, Why: why, Since: c.since(g)})
 	for _, f := range g.items {
-		w := c.event(f.event, c.Now).Waiting[f.key]
-		w.Job, w.Name, w.Why = job.ID, job.Name, why
+		c.event(f.event, c.Now).Waiting[f.key].Group = g.key
+	}
+	for _, m := range c.Events { // what an event that was not read this time left of it, too
+		for _, w := range m.Waiting {
+			if w.Group == g.key {
+				w.Name, w.Why = job.Name, why
+			}
+		}
 	}
 }
 
@@ -448,8 +454,8 @@ func (c *check) waiting() (all []Waiting) {
 				continue
 			}
 			for _, w := range m.Waiting {
-				if held, ok := jobs[w.Job]; w.Job != "" && (!ok || w.First.Before(held.Since)) {
-					jobs[w.Job] = Waiting{Name: w.Name, Why: w.Why, Since: w.First}
+				if held, ok := jobs[w.Group]; w.Group != "" && (!ok || w.First.Before(held.Since)) {
+					jobs[w.Group] = Waiting{Name: w.Name, Why: w.Why, Since: w.First}
 				}
 			}
 		}

@@ -66,10 +66,11 @@ type handled struct {
 type waitedItem struct {
 	First time.Time `json:"first"` // when it was first found
 	At    time.Time `json:"at"`    // when it happened
-	// The job it is part of, once that could not be handed over, and why.
-	Job  string `json:"job,omitempty"`
-	Name string `json:"name,omitempty"`
-	Why  string `json:"why,omitempty"`
+	// The group whose job it is part of, once that could not be handed over, the
+	// job's name, and why.
+	Group string `json:"group,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Why   string `json:"why,omitempty"`
 }
 
 // handing is a job on its way to an app, written down before it goes, so that a

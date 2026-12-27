@@ -890,6 +890,25 @@ func TestTwoEventsThatSayTheSameShareASession(t *testing.T) {
 	}
 }
 
+func TestAJobOfTwoEventsWaitsOnceWhenOnlyOneCanBeRead(t *testing.T) {
+	w := newWatcher(t, readFile(t, "testdata/watch.yaml"))
+	w.o.Now = noon.Add(-soon)
+	w.check()
+	w.answers["pulls "+gadget] = pulls(with(pull(41, human("bo-example"), checkRun("t", "")), m{"createdAt": ago(10 * time.Minute)}))
+	pr := elsewhere(41, human("bo-example"))
+	pr["url"], pr["repository"] = "https://github.com/"+gadget+"/pull/41", m{"nameWithOwner": gadget}
+	pr["timelineItems"] = m{"nodes": []any{m{"id": "r", "createdAt": ago(9 * time.Minute), "actor": human("bo-example"), "requestedReviewer": human(me)}}}
+	const asked = "search is:pr is:open review-requested:" + me
+	w.answers[asked] = results(pr)
+	w.startErr = errors.New("Claude is closed")
+	w.later(soon)
+	w.fail[asked], w.startErr = errors.New("GitHub refused a question"), errors.New("Claude is asleep")
+	w.later(soon)
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 || s.Waiting[0].Why != "Claude is asleep" || !s.Waiting[0].Since.Equal(noon) {
+		t.Errorf("waiting %+v", s.Waiting)
+	}
+}
+
 func TestTwoEventsThatWakeWithOtherWordsAreTwoJobs(t *testing.T) {
 	other := strings.NewReplacer("name: said", "name: said-too", "wake: {prompt: hey}", "wake: {prompt: go}").Replace(saidOnMine)
 	w := newWatcher(t, oneEvent("one", saidOnMine+other))
