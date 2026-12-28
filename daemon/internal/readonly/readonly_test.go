@@ -393,7 +393,7 @@ func TestGhApiStaysOnItsPaths(t *testing.T) {
 
 func TestOneSessionsReadShowsNothingAboutAnother(t *testing.T) {
 	d := holding(t)
-	const second = "fedcba9876543210"
+	const second = "fedcbafedcbafedc"
 	prompt, err := d.Offer(second, nil)
 	if err != nil {
 		t.Fatal(err)

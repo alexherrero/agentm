@@ -183,7 +183,7 @@ func TestWhatIsNoProofThatASessionOpenedIt(t *testing.T) {
 		"the command failed":                      {[]string{asks, answers(link+"\n", true)}, false},
 		"it opened it":                            {[]string{asks, answers(link+"\n", false)}, true},
 		"it pushed to another project":            {[]string{push("ana-example/engine"), tied}, false},
-		"it pushed to another host":               {[]string{runs(1, dir, "a", "git push", "To git@git.example:ana/engine.git\n", map[string]any{"push": map[string]any{"branch": ours.Branch}}), tied}, false},
+		"it pushed to another host":               {[]string{runs(1, dir, "a", "git push", "To https://git.example/ana/engine.git\n", map[string]any{"push": map[string]any{"branch": ours.Branch}}), tied}, false},
 		"it pushed to a fork":                     {[]string{push("bo-example/gadget"), tied}, true},
 	} {
 		m := newMac(t)
