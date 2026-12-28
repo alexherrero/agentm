@@ -20,8 +20,9 @@ lookback: 365d
 
 command: "$HOME/.local/bin/agentmwatch check"
 
-# It writes only its own folder, ~/.agentm/watch, and makes no model call, so it
-# has no `budget:`.
+# It writes only its own folder, ~/.agentm/watch, and calls no model itself, so it
+# has no `budget:`. The sessions it starts use the Claude plan like any other. At
+# most 3 new ones start a day.
 tier: T3
 
 # The command does its work only when the runner lets it write.

@@ -22,6 +22,7 @@ type Job struct {
 	ReadOnly   bool         `json:"read_only"`  // for Start. Wake never reads it
 	Repository string       `json:"repository"` // owner/name: the folder it opens in is that repository's
 	PR         *PullRequest `json:"pull_request,omitempty"`
+	Scripts    []string     `json:"scripts,omitempty"` // what a read-only session may run besides
 }
 
 // PullRequest is enough to know a session's own pull request by.
@@ -65,6 +66,9 @@ type App interface {
 	// was cut off in the middle of handing it over. No means it never will be, for
 	// that check may only have slept. An error is "can't tell".
 	Took(ctx context.Context, id string) (bool, error)
+	// Tidy ends what earlier checks left: a new session that has finished its work is
+	// put where the user finds it, say. Every check begins with it.
+	Tidy(ctx context.Context) error
 }
 
 // Unsure is a hand-over that may have worked.
@@ -95,6 +99,9 @@ func (r Recorder) Start(_ context.Context, job Job) error {
 func (r Recorder) SessionFor(context.Context, PullRequest) (*Session, error) { return nil, nil }
 
 func (r Recorder) Wake(ctx context.Context, _ Session, job Job) error { return r.Start(ctx, job) }
+
+// Tidy has nothing to do.
+func (r Recorder) Tidy(context.Context) error { return nil }
 
 func (r Recorder) Took(_ context.Context, id string) (bool, error) {
 	raw, err := os.ReadFile(r.Path)

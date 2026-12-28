@@ -30,18 +30,10 @@ func (r Report) Line() string {
 	}
 	list := func(names []string) string { return strings.Join(names, "; ") + "." }
 	if n := len(r.Started); n > 0 {
-		how := "Started " + counted(n, "session", "sessions") + ": "
-		if r.onlyRecords {
-			how = "Wrote down " + counted(n, "job", "jobs") + " and started nothing, because this version can't open sessions yet: "
-		}
-		say = append(say, how+list(r.Started))
+		say = append(say, "Started "+counted(n, "session", "sessions")+": "+list(r.Started))
 	}
 	if n := len(r.Woke); n > 0 {
-		how := "Woke " + counted(n, "session", "sessions") + ": "
-		if r.onlyRecords {
-			how = "Wrote down " + counted(n, "message", "messages") + " and sent nothing: "
-		}
-		say = append(say, how+list(r.Woke))
+		say = append(say, "Woke "+counted(n, "session", "sessions")+": "+list(r.Woke))
 	}
 	if r.Followed > 0 {
 		say = append(say, "Left "+counted(r.Followed, "pull request", "pull requests")+" to the app, which follows it already.")

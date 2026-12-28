@@ -159,6 +159,12 @@ def default_runner_state() -> Path:
     return home / "state"
 
 
+def default_watch_dir() -> Path:
+    """The event watcher's folder, by the rule `agentmwatch` follows."""
+    env = os.environ.get("AGENTM_WATCH_HOME")
+    return Path(env).expanduser() if env else Path.home() / ".agentm" / "watch"
+
+
 # ── the clock ────────────────────────────────────────────────────────────────
 
 def night_start(now: float) -> float:
@@ -403,6 +409,7 @@ class Night:
     model_removals: list = field(default_factory=list)  # models that left the list lately, one line each (crickets task 113)
     model_pins: list = field(default_factory=list)      # preferred models agy does not serve (crickets task 113)
     memory_reached: list = field(default_factory=list)  # (host, status, detail): did memory reach the model (task 230)
+    watch: Optional[dict] = None    # the event watcher's status (crickets task 123)
     cross_review: Optional[tuple] = None    # (status, detail): the cross-review fallback rate (task 230)
 
 
@@ -463,7 +470,8 @@ def _coverage(ask: Ask, populations: Optional[dict], pause: float) -> tuple:
 
 
 def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
-           rollup: Path, out_dir: Path, ask: Ask, pause: float = COVERAGE_REREAD_PAUSE) -> Night:
+           rollup: Path, out_dir: Path, ask: Ask, pause: float = COVERAGE_REREAD_PAUSE,
+           watch_dir: Optional[Path] = None) -> Night:
     start = night_start(now)
     night = Night(now=now, start=start)
 
@@ -555,6 +563,10 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
         night.offenders = vault_offenders(vault)
     except Exception:  # a check that will not run costs the note one list
         night.offenders = []
+
+    if watch_dir is not None:
+        watch = _read_json(Path(watch_dir) / "state.json")
+        night.watch = watch.get("status") if isinstance(watch, dict) else None
 
     night.populations = corpus_scorecard.class_populations(vault)
     read_writes(night, vault, since=previous_window_end(out_dir, now))
@@ -948,6 +960,35 @@ def delivery_lines(night: Night) -> list:
     return lines
 
 
+# What the event watcher can't do, and how long that goes on before the note says so.
+WATCH_TROUBLES = (
+    ("cannot_read_github", 86400, "The event watcher hasn't been able to read GitHub since {since}"),
+    ("cannot_start_sessions", 86400, "The event watcher hasn't been able to start or wake a session since {since}"),
+    ("cannot_read_sessions", 0, "The event watcher couldn't look for the session that has a pull request"),
+)
+
+
+def watch_lines(night: Night) -> list:
+    """What the event watcher couldn't do for a day, and why. Saved sessions it
+    couldn't read are said the next morning, since a new session was started in
+    their place. A watcher that has stopped checking says nothing new, so its last
+    word is dropped after two days."""
+    status = night.watch if isinstance(night.watch, dict) else {}
+    checked = _epoch(status.get("last_check"))
+    if checked is None or night.now - checked > 2 * 86400:
+        return []
+    lines = []
+    for key, after, said in WATCH_TROUBLES:
+        trouble = status.get(key)
+        since = _epoch(trouble.get("since")) if isinstance(trouble, dict) else None
+        if since is None or night.now - since < after:
+            continue
+        day = datetime.fromtimestamp(since)
+        why = " ".join(str(trouble.get("why") or "it left no reason").split()).rstrip(".")
+        lines.append(f"- **{said.format(since=f'{day:%A} {day.day} {day:%B at %H:%M}')}:** {why[:300]}.")
+    return lines
+
+
 def needs_you(night: Night) -> list:
     lines = []
     lapsed = sum(claude_login.lapsed(r.get("errors") or []) for r in night.tonight_runs)
@@ -965,6 +1006,7 @@ def needs_you(night: Night) -> list:
     if night.pulse is not None and night.pulse.level in ("WARN", "FAIL"):
         lines.append(f"- **The runner {'has stopped' if night.pulse.level == 'FAIL' else 'is late'}:** "
                      f"{night.pulse.detail}. The doctor's `runner-cycle` row has the detail.")
+    lines.extend(watch_lines(night))
     if night.offenders:
         lines.append(f"- **Notes the vault gates fail** ({len(night.offenders)}), written where "
                      "no save-time check saw them: "
@@ -1459,7 +1501,7 @@ def render(night: Night, *, vault: Path) -> tuple:
 
 def build(vault: Path, *, now: Optional[float] = None, rel: Path = None,
           engine_dir: Path = None, runner_dir: Path = None, rollup: Path = None,
-          ask: Ask = None) -> tuple:
+          ask: Ask = None, watch_dir: Path = None) -> tuple:
     """Gather, render and write the note's one page and the morning's row in
     the history. Returns (page, history, headline)."""
     vault = Path(vault)
@@ -1471,7 +1513,9 @@ def build(vault: Path, *, now: Optional[float] = None, rel: Path = None,
         engine_dir=Path(engine_dir) if engine_dir is not None else engine_state.engine_state_dir(),
         runner_dir=Path(runner_dir) if runner_dir is not None else default_runner_state(),
         rollup=Path(rollup) if rollup is not None else DEFAULT_ROLLUP,
-        out_dir=out_dir, ask=ask or corpus_scorecard._agentmd)
+        out_dir=out_dir, ask=ask or corpus_scorecard._agentmd,
+        # Beside a runner that was named, as in a test, there is no watcher to read.
+        watch_dir=watch_dir if watch_dir is not None or runner_dir is not None else default_watch_dir())
     text, head = render(night, vault=vault)
     stable = out_dir / STABLE_NAME
     stable.write_text(text, encoding="utf-8")

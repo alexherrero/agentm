@@ -30,8 +30,6 @@ type Options struct {
 	Ask     Asker
 	Apps    map[string]App
 	Now     time.Time
-	// OnlyRecords says the apps write jobs down and start nothing.
-	OnlyRecords bool
 
 	// DryRun works out the jobs and stops there: no app is asked anything and
 	// nothing is remembered. Since is then how far back something new may be.
@@ -60,8 +58,6 @@ type Report struct {
 	Refused      []Refused
 	Problems     []string
 	CannotRead   string // why GitHub could not be read, when it couldn't
-
-	onlyRecords bool
 }
 
 type check struct {
@@ -69,6 +65,8 @@ type check struct {
 	*state
 	report Report
 	failed string // why an app could not take a job
+	unread string // whose saved sessions could not be read, and why
+	read   bool   // whether an app's could
 }
 
 // problem is told once a check, however many questions met it.
@@ -81,7 +79,7 @@ func (c *check) problem(what string) {
 // Check asks each list's questions once and hands over what is new. An error is a
 // check that could not be done, or was stopped; the report says how far it came.
 func Check(ctx context.Context, o Options) (Report, error) {
-	c := &check{Options: o, report: Report{Lists: len(o.Lists), Refused: o.Refused, onlyRecords: o.OnlyRecords}}
+	c := &check{Options: o, report: Report{Lists: len(o.Lists), Refused: o.Refused}}
 	if !o.DryRun {
 		// The short wait is for Windows, which can call a lock taken this instant "denied".
 		lock, err := vaultlock.AcquireNamed(filepath.Join(o.Home, "lock"), 30*time.Second, 200*time.Millisecond)
@@ -124,6 +122,11 @@ func (c *check) run(ctx context.Context) (err error) {
 	if !c.DryRun {
 		if err := c.settle(ctx); err != nil {
 			return err
+		}
+		for _, name := range slices.Sorted(maps.Keys(c.Apps)) {
+			if err := c.Apps[name].Tidy(ctx); err != nil && ctx.Err() == nil {
+				c.problem(oneLine(err.Error(), 200))
+			}
 		}
 	}
 	if len(c.Lists) == 0 {
@@ -312,7 +315,11 @@ func (c *check) job(g *group, prompt string) Job {
 		text += "\n\n" + ending
 	}
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%d", g.key, prompt, c.Writes)) // Writes is never the same twice
-	return Job{ID: fmt.Sprintf("%x", sum[:8]), List: e.list.Name, Event: e.Name, App: e.list.Apps[e.Kind],
+	var scripts []string
+	if *e.Start.ReadOnly {
+		scripts = e.list.scripts
+	}
+	return Job{Scripts: scripts, ID: fmt.Sprintf("%x", sum[:8]), List: e.list.Name, Event: e.Name, App: e.list.Apps[e.Kind],
 		Name: oneLine(fill(name, parts), 100), Prompt: fill(text, parts), ReadOnly: *e.Start.ReadOnly, Repository: f.repo, PR: pr}
 }
 
@@ -378,9 +385,11 @@ func (c *check) session(ctx context.Context, pr PullRequest) (last *Session) {
 			return nil
 		}
 		if err != nil {
-			c.problem(name + "'s saved sessions can't be read: " + oneLine(err.Error(), 200))
+			c.unread = sentence(name + "'s saved sessions can't be read: " + oneLine(err.Error(), 200))
+			c.problem(c.unread)
 			continue
 		}
+		c.read = true
 		if s != nil && (last == nil || s.Follows && !last.Follows || s.Follows == last.Follows && s.LastUsed.After(last.LastUsed)) {
 			last = &Session{App: name, ID: s.ID, LastUsed: s.LastUsed, Follows: s.Follows}
 		}
@@ -532,6 +541,12 @@ func (c *check) finish(line string) error {
 	}
 	if c.failed != "" {
 		c.Status.CannotStart = still(was.CannotStart, c.Now, c.failed)
+	}
+	switch t := was.CannotReadSessions; {
+	case c.unread != "":
+		c.Status.CannotReadSessions = still(t, c.Now, c.unread)
+	case t != nil && !c.read && c.Now.Sub(t.Last) < 24*time.Hour:
+		c.Status.CannotReadSessions = t
 	}
 	c.forget(c.Now)
 	return c.write(c.Home)

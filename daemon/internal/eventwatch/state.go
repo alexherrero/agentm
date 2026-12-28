@@ -18,13 +18,10 @@ import (
 // Home is the watcher's folder: what it has handled, and its log.
 // $AGENTM_WATCH_HOME names another one.
 func Home(env hookrt.Env) (string, error) {
-	if set := env.Get("AGENTM_WATCH_HOME"); set != "" {
-		return hookrt.CleanPath(env, set), nil
+	if home := hookrt.WatchHome(env); home != "" {
+		return home, nil
 	}
-	if env.Home() == "" {
-		return "", errors.New("there is no home folder to keep the watcher's records in")
-	}
-	return filepath.Join(env.Home(), ".agentm", "watch"), nil
+	return "", errors.New("there is no home folder to keep the watcher's records in")
 }
 
 func statePath(home string) string { return filepath.Join(home, "state.json") }
@@ -94,6 +91,9 @@ type Status struct {
 	// Since when GitHub can't be read, or no session can be started or woken, and why.
 	CannotRead  *Trouble `json:"cannot_read_github,omitempty"`
 	CannotStart *Trouble `json:"cannot_start_sessions,omitempty"`
+	// An app's saved sessions could not be read when something was looked for in them.
+	// It stays for a day after it last happened, or until they can be read again.
+	CannotReadSessions *Trouble `json:"cannot_read_sessions,omitempty"`
 }
 
 // Waiting is a job that has not been handed over yet.
@@ -106,15 +106,16 @@ type Waiting struct {
 // Trouble is something that has not worked since a time.
 type Trouble struct {
 	Since time.Time `json:"since"`
+	Last  time.Time `json:"last,omitzero"`
 	Why   string    `json:"why"`
 }
 
 // still is a trouble that goes on, from when it began.
 func still(t *Trouble, now time.Time, why string) *Trouble {
 	if t == nil {
-		return &Trouble{now, why}
+		return &Trouble{now, now, why}
 	}
-	return &Trouble{t.Since, why}
+	return &Trouble{t.Since, now, why}
 }
 
 // readState is what is remembered. One that can't be read is an error: taken for

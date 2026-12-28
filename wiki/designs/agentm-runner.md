@@ -9,6 +9,10 @@ governs:
   - scripts/agentm-runner.sh
   - daemon/cmd/agentmwatch/**
   - daemon/internal/eventwatch/**
+  - daemon/internal/claudeapp/**
+  - daemon/internal/readonly/**
+  - harness/hooks/read-only-sessions/**
+  - harness/watch/**
   - templates/jobs/agentmwatch.yaml
 parent: agentm-hld.md
 seeded: 2026-06-26
@@ -62,7 +66,7 @@ The runner reads every manifest each cycle, decides which jobs are due (`schedul
 | **Health check** (diagnostics) | an idempotent health snapshot; doubles as the fleet watchdog | daily / idle |
 | **Research learn-forward** (research) | `learn-forward` + `codebase-improvement` — the crickets caller of the experience pipeline | weekly |
 | **Persona loop / goal** (personas) | Maintainer / Researcher upkeep loops; Engineer / Researcher / Architect / Designer run-until-done goals (the [goal contract](agentm-goal-contract)) | per-persona |
-| **Event watcher** (`agentmwatch`) | one look at GitHub for the events an installed list names, and a job handed over for each new one | every cycle; ships off |
+| **Event watcher** (`agentmwatch`) | one look at GitHub for the events an installed list names, and a Claude session started or woken for each new one | every cycle; ships off |
 
 `content-refresh` is **not** a consumer — model-currency rides a CI drift-detector on CI cron. The one remaining maintenance touchpoint is the V7-6 security-vuln-watch job.
 
@@ -126,7 +130,11 @@ Background jobs spend tokens unattended, so two rules govern the spend:
 - **Each event is handled once.** The job is written down before it is handed over, and an app is asked about a hand-over that was cut off. When it can't say, the job counts as sent: a second session is worse than a missed one that the log names.
 - **At most 3 new sessions start a day on a machine**, across all lists. The rest wait.
 - **Other people's text stays out of a prompt.** Only links, numbers, usernames, and repository, workflow and branch names go in, each checked.
-- **An app is an interface.** Starting, finding, waking and "did you get this job" are its four calls. A stand-in that writes jobs to a file is the only one today, so nothing starts.
+- **An app is an interface.** Starting, finding, waking, "did you get this job" and tidying up are its five calls. Claude on a Mac is the only one today.
+- **A session starts in two steps.** A harmless first prompt gives it an ID. The job follows once a read-only session is seen to be held.
+- **Reading only is a hook's limit, not a mode's.** `read-only-sessions` runs before every tool call and allows a short list. It goes by the session's ID, by where a copy came from, and by folder. A call it can't judge is refused.
+- **A session is woken by one of two ways, and never gets a wider mode.** The `claude` command resumes one that nothing has open. For any other, a module in AgentM's plugin passes the message on from inside Claude.
+- **A job goes out once or not at all.** The sender and whoever gives a job up both create the same file, and only one can. So a check that slept through a hand-over can't finish it later.
 
 The list format, the questions and the files are in the [event watcher reference](Event-Watcher).
 
@@ -167,6 +175,8 @@ The list format, the questions and the files are in the [event watcher reference
 - the wiki-watch cycle (crickets) — the single-cycle idiom the runner generalizes.
 
 ## Amendment log
+
+**2026-12-27 — the event watcher starts and wakes Claude sessions (crickets task 123, step 4).** `claudeapp` takes the place of the stand-in, `read-only-sessions` holds sessions to reading, and `harness/watch/wake.ts` runs inside open sessions. The job still ships off. *Why a hook and not a permission mode:* a mode leaves some tools open, can be changed later, and `dontAsk` still runs what the user's own rules allow. *Why the hook lists a session from its first prompt:* anything later leaves a first turn unheld, in a folder whose `CLAUDE.md` may be hostile. *Why both ways to wake:* resuming a session that the app has open, or keeps ready, makes a copy of it, and the `claude` command doesn't list the ones kept ready. *Why not the message socket between sessions:* it would need a looser setting. *Why a list may name scripts:* a review in a read-only session needs its checking scripts, and naming each one is narrower than allowing `bash`. *Re-audit triggers:* a Claude Code version that changes its saved sessions, its list of running processes or what `--bg` prints; a copy named in the log; a tool that a read-only session needs and can't use.
 
 **2026-12-27 — the event watcher runs on the runner (crickets task 123, step 3).** A new section under Design describes `agentmwatch`, and the consumer table names it. It starts nothing yet, and its job ships off. *Why the runner and not a resident process or an Antigravity helper:* the runner already starts every 30 minutes with no app open. *Why a list lives in a plugin:* installing, updating and removing the plugin then does the same to the list, and nothing else has to copy it. *Why `schedule: 25m`:* a cycle starts a few seconds early or late, and a job due every 30 minutes would skip every other one. *Why a year's `lookback`:* the first cycle after a long sleep must check, and a job past its lookback waits another interval. *Why exit 75 when GitHub can't be read:* a weekend offline would otherwise reach the watchdog's stop rung. *Why the updater doesn't require the program:* a rollback to a release from before it must still work. *Re-audit triggers:* a second source beside GitHub, a list that must come from somewhere other than Claude Code, or a session started twice for one event.
 

@@ -88,6 +88,18 @@ func StateDir(env Env) string {
 	return CleanPath(env, "~/.local/state/agentm")
 }
 
+// WatchHome is the event watcher's folder, "" when there is no home folder to keep
+// it in. $AGENTM_WATCH_HOME names another one.
+func WatchHome(env Env) string {
+	if set := env.Get("AGENTM_WATCH_HOME"); set != "" {
+		return CleanPath(env, set)
+	}
+	if env.Home() == "" {
+		return ""
+	}
+	return filepath.Join(env.Home(), ".agentm", "watch")
+}
+
 // ErrNotSmall is a file that is not a plain one, or is far larger than anything
 // a hook is meant to read.
 var ErrNotSmall = errors.New("not a plain file of a readable size")

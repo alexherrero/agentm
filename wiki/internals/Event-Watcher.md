@@ -1,11 +1,11 @@
 <!-- mode: reference -->
 # Event watcher (`agentmwatch`) reference
 
-`agentmwatch` watches GitHub for events that an installed list names, and hands over a job for each new one. A job says which session to start or wake, and the exact prompt. This page covers the list format, where lists go, and what the watcher remembers.
+`agentmwatch` watches GitHub for events that an installed list names, and starts or wakes a Claude Code session for each new one. This page covers the list format, where lists go, how sessions start and wake, and what the watcher remembers.
 
-**It can't start a session yet.** This version writes each job to a file and stops there. Its background job also ships switched off.
+It ships switched off, and works on a Mac with the Claude desktop app.
 
-Source: [`daemon/internal/eventwatch`](https://github.com/alexherrero/agentm/tree/main/daemon/internal/eventwatch) and [`daemon/cmd/agentmwatch`](https://github.com/alexherrero/agentm/tree/main/daemon/cmd/agentmwatch). Design: [AgentM Runner](agentm-runner).
+Source: [`daemon/internal/eventwatch`](https://github.com/alexherrero/agentm/tree/main/daemon/internal/eventwatch), [`daemon/internal/claudeapp`](https://github.com/alexherrero/agentm/tree/main/daemon/internal/claudeapp), [`daemon/internal/readonly`](https://github.com/alexherrero/agentm/tree/main/daemon/internal/readonly) and [`daemon/cmd/agentmwatch`](https://github.com/alexherrero/agentm/tree/main/daemon/cmd/agentmwatch). Design: [AgentM Runner](agentm-runner).
 
 ## ⚡ Quick reference
 
@@ -14,7 +14,8 @@ Source: [`daemon/internal/eventwatch`](https://github.com/alexherrero/agentm/tre
 | Program | `~/.local/bin/agentmwatch`, beside `agentmd` and `agentmdream` |
 | Runs | One check, then it exits. The runner's job `agentmwatch.yaml` starts it at every 30-minute cycle |
 | Asks GitHub | github.com only, through the `gh` command and the sign-in `gh` already has. It never reads the token |
-| Calls to a model | None |
+| Calls to a model | None of its own. The sessions it starts use your Claude plan |
+| Starts sessions with | The `claude` command, only while the Claude app is open |
 | Its folder | `~/.agentm/watch`; `$AGENTM_WATCH_HOME` names another |
 
 ```bash
@@ -28,6 +29,8 @@ agentmwatch version
 ## Turning the job on
 
 No install or update registers the job or switches it on. [Run the background jobs](Run-The-Background-Jobs) sets up the runner and its folders. Then copy `templates/jobs/agentmwatch.yaml` to `~/.agentm/runner/jobs/` and set `enabled: true` in the copy.
+
+**Then let Claude Code trust the watcher's folder.** Run `claude` once in `~/.agentm/watch` and accept. The watcher opens a session there when a repository has no folder on this Mac. Until you do, such a job waits, and the log says so.
 
 A rollback to a release from before the watcher takes `agentmwatch` away. Switch the job off first, or it fails until the runner stops it.
 
@@ -90,6 +93,7 @@ events:
 | `name` | The list's own name, in small letters, digits and hyphens. Changing it, or an event's name, makes the watcher forget what it handled |
 | `limits.new_sessions_a_day` | From 1 to 3, and 3 when left out. The count is one for the whole machine, across every list |
 | `apps` | The app that each kind of event opens in. `github` is the only kind, and `claude` the only app |
+| `scripts` | Scripts that its read-only sessions may run, each as `<plugin>@<marketplace>/<path>`. The plugin must be installed for you and switched on. A session can give a script any arguments, so name only ones that change nothing |
 | `ending` | Text added after a blank line to the end of every prompt |
 | `prompts` | Each prompt, by name |
 | `events[].find` | The question to ask, from the table below |
@@ -142,14 +146,62 @@ Two events that would give a new session the same prompt about the same pull req
 - Two checks can't run at once: the second does nothing.
 - After a long sleep, events up to 30 days old are still found.
 
+## How a session starts
+
+1. The session opens with a harmless first prompt, so that its ID is known before it has work.
+2. For a read-only job, the watcher checks that the hook holds the session. If it doesn't, the session is removed and the job waits.
+3. The real prompt goes in.
+4. Once the session has finished, the next check shows it in the Claude app.
+
+It opens in one of these folders:
+
+| The repository | A read-only job | A job that changes code |
+|---|---|---|
+| Has a folder here that Claude Code trusts | That folder | A worktree of its own |
+| Has none | An empty folder in `rooms/` | A fresh copy in `copies/` |
+
+A session that changes code starts in the permission mode you set for new sessions.
+
+## How a session is found and woken
+
+The session for a pull request is the one whose own create command returned its link. Failing that, it is one that pushed to its branch and also shows the link. A session that only mentions the link is never picked. Where Auto-fix is on for the pull request, the app already tells the session, so the watcher sends nothing.
+
+| The session | How the message gets there |
+|---|---|
+| Isn't open anywhere | The `claude` command resumes it, in the permission mode it was last in |
+| Is open, or the app has it ready | A small module that runs in open Claude sessions passes it on. A session tells itself; if it isn't running, another session in the app sends it on |
+| Would come back in a wider mode than it was last in | The same module, never the command |
+
+- The module ships in AgentM's Claude plugin, so an install from a clone doesn't have it. It needs a session that you have used since the app opened.
+- A session's message can't be both given up and sent: whoever writes the job's file in `fate/` first has the last word.
+- If the `claude` command makes a copy of a session, the copy is stopped and the log says so. The job isn't sent again.
+
+## Sessions that only read
+
+The hook `read-only-sessions` holds them, with their sub-agents and any copies, for as long as they exist. They can read files, run `gh` commands that only read, run the scripts their list names, and write notes in `notes/<job>/`. Everything else is refused, and so is a call that the hook can't judge. Waking one changes nothing. [The hook's page](https://github.com/alexherrero/agentm/blob/main/harness/hooks/read-only-sessions/hook.md) has the exact limits.
+
+## When something doesn't work
+
+- **The Claude app is closed.** The jobs wait. You get one notification, however many checks pass, and the next check with the app open hands them over.
+- **GitHub can't be read, or no session can start, for a day.** The morning note says since when, and why.
+- **Saved sessions can't be read.** A new session starts where one would have been woken. The log says so, and so does the next morning note.
+
+`agentmwatch status -json` has all three, as `cannot_read_github`, `cannot_start_sessions` and `cannot_read_sessions`.
+
 ## Its folder
 
 | File | Contents |
 |---|---|
 | `watch.log` | One line for each check: what it found, started or woke, and what is waiting. Past a megabyte, the older half goes |
 | `state.json` | What was handled, what is waiting, today's count, and the last check's status. If it can't be read, nothing starts |
-| `jobs.jsonl` | The jobs this version writes down in place of starting them |
 | `lock` | Held while a check runs |
+| `held/`, `offers/` | The sessions held to reading, and the start file each one reads first |
+| `rooms/`, `copies/` | Folders for repositories that have none on this Mac |
+| `notes/` | What read-only sessions wrote |
+| `outbox/`, `fate/` | Messages for open sessions, and what became of each job |
+| `sessions/` | Sessions to show in the app once they finish |
+
+Don't delete `held/`: a session it lists would no longer be held.
 
 ## Trying a list
 

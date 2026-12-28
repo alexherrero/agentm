@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -21,6 +22,9 @@ import (
 func TestMain(m *testing.M) {
 	dir := os.Getenv("FAKE_GH")
 	if dir == "" {
+		open = func(_ string, _ hookrt.Env, home string) desk {
+			return recorded{eventwatch.Recorder{Path: filepath.Join(home, "jobs.jsonl")}}
+		}
 		os.Exit(m.Run())
 	}
 	in, _ := io.ReadAll(os.Stdin)
@@ -45,6 +49,16 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(0)
 }
+
+// recorded writes jobs down, so that no test starts a real session.
+type recorded struct{ eventwatch.Recorder }
+
+func (recorded) Tell(context.Context) error {
+	told++
+	return nil
+}
+
+var told int // how often anyone was asked to tell
 
 const aList = `format: 1
 name: made-up
@@ -148,6 +162,17 @@ func TestTheStatusBeforeAnyCheck(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(m.home, ".agentm")); !os.IsNotExist(err) {
 		t.Errorf("asking for the status wrote something: %v", err)
+	}
+}
+
+func TestTheAppItOpensIsClaude(t *testing.T) {
+	m := newMachine(t, aList)
+	told = 0
+	if code, _, _ := m.run("check", "-dry-run"); code != 0 || told != 0 || len(m.jobs()) != 0 {
+		t.Errorf("a dry run: exit %d, told %d times", code, told)
+	}
+	if code, _, _ := m.run("check"); code != 0 || told != 1 {
+		t.Errorf("a check: exit %d, told %d times", code, told)
 	}
 }
 

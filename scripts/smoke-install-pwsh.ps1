@@ -133,6 +133,7 @@ try {
         'hooks/compaction-reanchor/hook.md'
         'hooks/project-brief-session-start/hook.md'
         'hooks/vault-worktree-guard/hook.md'
+        'hooks/read-only-sessions/hook.md'
         'hooks/memory-automemory-note/hook.md'
     )
     foreach ($p in $expected) {
@@ -145,7 +146,7 @@ try {
     # A hook that agentmd runs keeps no script (task 214).
     foreach ($name in @('memory-recall-session-start', 'memory-recall-prompt-submit', 'harness-context-session-start',
                         'compaction-marker', 'compaction-reanchor', 'project-brief-session-start',
-                        'vault-worktree-guard', 'verify-dispatch', 'memory-reflect-stop', 'memory-automemory-note')) {
+                        'vault-worktree-guard', 'verify-dispatch', 'memory-reflect-stop', 'memory-automemory-note', 'read-only-sessions')) {
         foreach ($ext in @('sh', 'ps1')) {
             if (Test-Path -LiteralPath (Join-Path $prefix "hooks/$name/$name.$ext")) {
                 Write-Host "FAIL: $name still installs its .$ext"
@@ -261,8 +262,8 @@ try {
                 foreach ($h in $entry.hooks) { $commands += $h.command }
             }
         }
-        $moved = @('session-start', 'prompt-submit', 'harness-context', 'compaction-marker', 'compaction-reanchor', 'project-brief', 'vault-worktree-guard', 'verify-dispatch', 'reflect-stop', 'automemory-note')
-        $missing = @($moved | Where-Object { $name = $_; @($commands | Where-Object { $_ -like "*/bin/$exe hook $name" }).Count -ne 1 })
+        $moved = @('session-start', 'prompt-submit', 'harness-context', 'compaction-marker', 'compaction-reanchor', 'project-brief', 'vault-worktree-guard', 'verify-dispatch', 'reflect-stop', 'automemory-note', 'read-only-sessions')
+        $missing = @($moved | Where-Object { $name = $_; @($commands | Where-Object { $_ -like "*/bin/$exe hook $name" }).Count -ne $(if ($name -eq 'read-only-sessions') { 3 } else { 1 }) })
         if ($missing.Count -gt 0) {
             Write-Host "FAIL: settings.json has no merged fragment for: $($missing -join ', ')"
             $fail = $true

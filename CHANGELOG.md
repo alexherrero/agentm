@@ -11,7 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`agentmwatch`, a program that watches GitHub for events** (crickets task 123, step 3). A list that a plugin brings says what to look for, such as a failing workflow or a comment on your pull request. For each new event it works out which session should start or wake, and with what prompt. It handles each event once, and plans at most 3 new sessions a day. It can't start sessions yet: it only writes each job down. Its background job, `agentmwatch.yaml`, ships switched off, and no update switches it on. The list format is in the [event watcher reference](https://github.com/alexherrero/agentm/blob/main/wiki/internals/Event-Watcher.md).
+- **`agentmwatch`, a program that watches GitHub for events** (crickets task 123, step 3). A list that a plugin brings says what to look for, such as a failing workflow or a comment on your pull request. For each new event it starts or wakes a Claude Code session. It handles each event once, and starts at most 3 new sessions a day. Its background job, `agentmwatch.yaml`, ships switched off, and no update switches it on. The list format is in the [event watcher reference](https://github.com/alexherrero/agentm/blob/main/wiki/internals/Event-Watcher.md).
+- **Starting and waking Claude sessions** (crickets task 123, step 4). The watcher opens a session in the repository's own folder, in a worktree of its own when the job changes code. It finds the session that opened a pull request and wakes that one. While the Claude app is closed, jobs wait and you get one notification. This works on a Mac, and waking an open session needs AgentM's Claude plugin.
+- **A hook that holds a session to reading**, `read-only-sessions`. A session the watcher opens to look at someone else's pull request can read, run `gh` commands that only read, and write its own notes. Everything else is refused, for its sub-agents too. For all other sessions the hook does nothing.
+- **The morning note says when the event watcher is stuck**: it couldn't read GitHub or start a session for a day, or couldn't read saved sessions.
 
 ## [10.35.1] - 2026-12-25
 

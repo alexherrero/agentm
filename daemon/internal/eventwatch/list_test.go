@@ -1,9 +1,11 @@
 package eventwatch
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,6 +48,9 @@ func TestAListThatAsksForWhatIsntKnownIsRefusedWhole(t *testing.T) {
 		{swap("start: {", `group: repository, start: {name_for_one: " ", `), "name_for_one"},
 		{good + failingWorkflows, "name of its own"},
 		{good[:strings.Index(good, "events:")], "no events"},
+		{swap("events:", "scripts: [mine@shop/../../elsewhere.sh]\nevents:"), "must be <plugin>@<marketplace>/<path>"},
+		{swap("events:", "scripts: [/usr/bin/touch]\nevents:"), "must be <plugin>@<marketplace>/<path>"},
+		{swap("events:", "scripts: ['mine@shop/a b.sh']\nevents:"), "must be <plugin>@<marketplace>/<path>"},
 		{pulls(strings.Replace(redPulls, "checks: failed", "checks: odd", 1)), "odd"},
 		{pulls(strings.Replace(redPulls, "author: people, ", "", 1)), `needs "author"`},
 		{pulls(strings.Replace(redPulls, "author: people", "author: strangers", 1)), "strangers"},
@@ -133,6 +138,49 @@ func TestOnlyAListTheUserInstalledIsRead(t *testing.T) {
 	w.o.Lists, w.o.Refused = nil, refused[:1]
 	if r := w.check(); len(w.started) != 0 || len(w.github.asked) != 0 || !strings.HasPrefix(r.Line(), "Nothing was checked. The list from odd@shop isn't used:") {
 		t.Errorf("started %q, asked %q, said %q", w.names(), w.github.asked, r.Line())
+	}
+}
+
+// A list may name scripts its read-only sessions run besides. Each is a file of a
+// plugin the user installed and switched on, or the list isn't used.
+func TestTheScriptsAListNames(t *testing.T) {
+	const installed = `{"plugins": {
+		"mine@shop": [{"scope": "user", "installPath": "HOME/mine"}],
+		"tools@shop": [{"scope": "user", "installPath": "HOME/tools"}],
+		"off@shop": [{"scope": "user", "installPath": "HOME/off"}],
+		"theirs@shop": [{"scope": "project", "installPath": "HOME/theirs"}]}}`
+	const settings = `{"enabledPlugins": {"mine@shop": true, "tools@shop": true, "off@shop": false, "theirs@shop": true}}`
+	for script, works := range map[string]bool{
+		"tools@shop/scripts/look.sh": true, "tools@shop/scripts/gone.sh": false, "off@shop/scripts/look.sh": false,
+		"theirs@shop/scripts/look.sh": false, "nobody@shop/scripts/look.sh": false,
+	} {
+		env := plugins(t, installed, settings, map[string]string{
+			"mine": strings.Replace(oneEvent("mine", failingWorkflows), "events:", "scripts: ["+script+"]\nevents:", 1)})
+		for _, plugin := range []string{"tools", "off", "theirs"} {
+			at := filepath.Join(env.Home(), plugin, "scripts")
+			if err := errors.Join(os.MkdirAll(at, 0o755), os.WriteFile(filepath.Join(at, "look.sh"), nil, 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lists, refused := Installed(env, []string{"claude"})
+		if !works {
+			if len(lists) != 0 || len(refused) != 1 || !strings.Contains(refused[0].Why, "isn't installed") {
+				t.Errorf("%s: read %d lists, refused %+v", script, len(lists), refused)
+			}
+			continue
+		}
+		if len(lists) != 1 || !slices.Equal(lists[0].scripts, []string{filepath.Join(env.Home(), "tools", "scripts", "look.sh")}) {
+			t.Fatalf("%s: read %+v, refused %+v", script, lists, refused)
+		}
+		// They go with a job that only reads, and with no other.
+		for readOnly, want := range map[bool]int{true: 1, false: 0} {
+			w := redWatcher(t)
+			w.o.Lists = lists
+			*lists[0].Events[0].Start.ReadOnly = readOnly
+			if w.check(); len(w.started) != 1 || len(w.started[0].Scripts) != want {
+				t.Errorf("a job with read_only %v got %+v", readOnly, w.started)
+			}
+		}
 	}
 }
 

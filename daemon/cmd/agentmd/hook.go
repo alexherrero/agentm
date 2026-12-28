@@ -9,6 +9,7 @@ import (
 	"github.com/alexherrero/agentm/daemon/internal/guardhook"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 	"github.com/alexherrero/agentm/daemon/internal/planhook"
+	"github.com/alexherrero/agentm/daemon/internal/readonly"
 	"github.com/alexherrero/agentm/daemon/internal/recallhook"
 	"github.com/alexherrero/agentm/daemon/internal/tracehook"
 	"github.com/alexherrero/agentm/daemon/internal/vaultlock"
@@ -26,6 +27,7 @@ var hooks = map[string]hookrt.Hook{
 	"compaction-reanchor":            planhook.ReanchorHook(planhook.ReanchorBudget),
 	guardhook.GuardHook.Name:         guardhook.GuardHook,
 	guardhook.VerifyHook.Name:        guardhook.VerifyHook,
+	readonly.Hook.Name:               readonly.Hook,
 	tracehook.StopHook.Name:          tracehook.StopHook,
 	tracehook.NoteHook.Name:          tracehook.NoteHook,
 }

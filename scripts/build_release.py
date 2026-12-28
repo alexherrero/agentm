@@ -42,7 +42,7 @@ VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 # fnmatch patterns over tracked paths; `*` crosses directories.
 INCLUDE = (
     "LICENSE", "LICENSE-CONTENT", "NOTICE",
-    "harness/hooks/*", "harness/skills/*",
+    "harness/hooks/*", "harness/skills/*", "harness/watch/wake.ts",
     "adapters/antigravity/*", "adapters/claude-code/*", "adapters/gemini/settings.json",
     "opinions/*",
     "templates/agentmemory-context.md", "templates/inbox-card-prompt.md", "templates/jobs/*",

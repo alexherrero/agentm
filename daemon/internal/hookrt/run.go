@@ -38,7 +38,10 @@ type Hook struct {
 	// NotInstalled is what the hook says on stderr when it skips because agentm
 	// is not installed; "" is nothing.
 	NotInstalled string
-	Run          func(*Context) Result
+	// Closed: the hook's own crash is exit 1, not 0, which a registration with
+	// "onFailure": "block" takes for a refusal.
+	Closed bool
+	Run    func(*Context) Result
 }
 
 // Plugin names the agentm plugin in the adapter's once-per-message key.
@@ -47,8 +50,8 @@ const Plugin = "agentm"
 // Main runs one hook: it reads the payload once, decides the host, finds the
 // engine and the memory root, runs the body with a panic guard, and writes
 // the answer in the host's shape. It returns the process's exit code, which
-// is 0 for every failure of the hook's own: a hook never blocks a session.
-// The only other codes are deliberate: 1 for a wrong AGENTM_HOME, which the
+// is 0 for every failure of the hook's own, unless the hook is Closed: a hook
+// never blocks a session. The only other codes are deliberate: 1 for a wrong AGENTM_HOME, which the
 // host shows without blocking (wiki/designs/agentm-hld.md: a wrong
 // AGENTM_HOME is an error), and whatever the body returns on purpose: 2 for the
 // worktree guard's refusal, and the exit code of a project's own check.
@@ -75,6 +78,9 @@ func Main(h Hook, args []string, stdin io.Reader, stdout, stderr io.Writer, env 
 				io.WriteString(stdout, AnswerJSON(NoOpinion(event)))
 			}
 			code = 0
+			if h.Closed {
+				code = 1
+			}
 		}
 	}()
 

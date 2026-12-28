@@ -179,6 +179,8 @@ type desk struct {
 	finding  func()    // while a session is being looked for
 	during   func(Job) // while a session is being started or woken
 	looked   int
+	tidied   int
+	tidyErr  error
 }
 
 func (d *desk) Start(_ context.Context, j Job) error {
@@ -216,6 +218,8 @@ func (d *desk) Wake(_ context.Context, s Session, j Job) error {
 func (d *desk) Took(_ context.Context, id string) (bool, error) {
 	return slices.ContainsFunc(append(slices.Clone(d.started), d.woke...), func(j Job) bool { return j.ID == id }), d.tookErr
 }
+
+func (d *desk) Tidy(context.Context) error { d.tidied++; return d.tidyErr }
 
 func (d *desk) names() (all []string) {
 	for _, j := range d.started {

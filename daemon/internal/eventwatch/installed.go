@@ -8,6 +8,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 )
@@ -64,6 +65,21 @@ func Installed(env hookrt.Env, apps []string) (lists []*List, refused []Refused)
 		}
 	}
 
+	// at is where a script of an installed plugin is.
+	at := func(script string) (string, bool) {
+		plugin, path, _ := strings.Cut(script, "/")
+		if on := string(settings.Enabled[plugin]); on == "" || on == "false" || on == "null" {
+			return "", false
+		}
+		for _, entry := range plugins.Plugins[plugin] {
+			full := filepath.Join(entry.InstallPath, filepath.FromSlash(path))
+			if entry.Scope == "user" && filepath.IsAbs(full) && hookrt.Exists(full) {
+				return full, true
+			}
+		}
+		return "", false
+	}
+
 	names := map[string]bool{}
 	for _, plugin := range slices.Sorted(maps.Keys(plugins.Plugins)) {
 		if on := string(settings.Enabled[plugin]); on == "" || on == "false" || on == "null" {
@@ -81,6 +97,12 @@ func Installed(env hookrt.Env, apps []string) (lists []*List, refused []Refused)
 			l, err := readOne(raw, err, apps)
 			if err == nil && names[l.Name] {
 				err = fmt.Errorf("another plugin's list is already called %q", l.Name)
+			}
+			for i := 0; err == nil && i < len(l.Scripts); i++ {
+				full, ok := at(l.Scripts[i])
+				if l.scripts = append(l.scripts, full); !ok {
+					err = fmt.Errorf("it names the script %q, which isn't installed", l.Scripts[i])
+				}
 			}
 			if err != nil {
 				refused = append(refused, Refused{from, err.Error()})

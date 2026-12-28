@@ -33,6 +33,7 @@ _IN_AGENTMD = {
     "compaction-reanchor": "compaction-reanchor", "project-brief": "project-brief-session-start",
     "vault-worktree-guard": "vault-worktree-guard", "verify-dispatch": "verify-dispatch",
     "reflect-stop": "memory-reflect-stop", "automemory-note": "memory-automemory-note",
+    "read-only-sessions": "read-only-sessions",
 }
 
 
@@ -80,8 +81,19 @@ class TestPlugin(_Built):
                     name = _IN_AGENTMD[h["command"].removeprefix(f"{bcp.AGENTMD} hook ")]
                     got.append((event, g.get("matcher"), h.get("timeout"), name))
         want = self.fragments()
-        self.assertEqual(len(want), 10)  # 11 until memory-reflect-idle retired (2026-12-12)
+        self.assertEqual(len(want), 13)  # one of the eleven hooks is there for three events
         self.assertEqual(Counter(got), Counter(want))
+
+    def test_a_failure_of_the_hook_that_holds_sessions_blocks_the_call(self) -> None:
+        held = [h for e in ("PreToolUse", "PreSkillShellCommand") for g in self.hooks[e] for h in g["hooks"]
+                if h["command"].endswith("read-only-sessions")]
+        self.assertEqual([h.get("onFailure") for h in held], ["block", "block"])
+        self.assertTrue(all("onFailure" not in h for gs in self.hooks.values() for g in gs for h in g["hooks"] if h not in held))
+
+    def test_the_module_that_wakes_open_sessions_is_there(self) -> None:
+        said = json.loads((self.plugin / "hooks" / "hooks.json").read_text())
+        self.assertEqual(said["modules"], ["./wake.ts"])
+        self.assertEqual((self.plugin / "hooks" / "wake.ts").read_bytes(), (_REPO / "harness" / "watch" / "wake.ts").read_bytes())
 
     def test_every_hook_dir_is_registered(self) -> None:
         self.assertEqual({d.name for d in bcp.hook_dirs(_REPO)}, {f[3] for f in self.fragments()})
@@ -91,11 +103,11 @@ class TestPlugin(_Built):
         every fragment, both shells', runs a hook the binary has and nothing else."""
         code = {p.relative_to(self.plugin / "hooks").as_posix() for p in (self.plugin / "hooks").rglob("*")
                 if p.is_file() and p.suffix not in (".md", ".json")}
-        self.assertEqual(code, {"lib/locate-agentm.sh", "lib/locate-agentm.ps1", "lib/locate_agentm.py"})
+        self.assertEqual(code, {"lib/locate-agentm.sh", "lib/locate-agentm.ps1", "lib/locate_agentm.py", "wake.ts"})
         known = subprocess.run([go_hook.agentmd(), "hook", "--help"], capture_output=True, text=True).stderr.split("Hooks:")[1].split()
         said = [h["command"] for p in (_REPO / "harness" / "hooks").glob("*/settings-fragment-*.json")
                 for groups in json.loads(p.read_text(encoding="utf-8"))["hooks"].values() for g in groups for h in g["hooks"]]
-        self.assertEqual(sorted(said), sorted([f"agentmd hook {n}" for n in _IN_AGENTMD] * 2))
+        self.assertEqual(sorted(said), sorted([f"agentmd hook {n}" for n in (*_IN_AGENTMD, "read-only-sessions", "read-only-sessions")] * 2))
         self.assertLessEqual(set(_IN_AGENTMD), set(known))
         for name in ("locate-agentm.sh", "locate_agentm.py"):
             self.assertTrue((self.plugin / "hooks" / "lib" / name).is_file())
@@ -209,10 +221,16 @@ class TestClaudeLoadsIt(_Built):
         self.assertIn("Validation passed", self.claude("validate", str(self.out)))
         provides = self.claude("validate", str(self.plugin))
         for name in _IN_AGENTMD:
-            self.assertEqual(provides.count(f"$agentmd\\\" hook {name}"), 1, name)
+            self.assertEqual(provides.count(f"$agentmd\\\" hook {name}"), 3 if name == "read-only-sessions" else 1, name)
         for part in ("agentm:console", "agentm:doctor", "agentm:memory"):
             self.assertIn(part, provides)
         self.assertNotIn("adapt-evaluator", provides)
+
+        # The module's own tests, by Claude Code's kit. They ship with nothing.
+        tried = self.root / "tried"
+        shutil.copytree(self.plugin, tried)
+        shutil.copy2(_REPO / "harness" / "watch" / "wake.test.ts", tried / "hooks")
+        self.claude("test", str(tried))
 
         current = self.current()
         self.claude("marketplace", "add", str(current / "claude"))
@@ -221,7 +239,7 @@ class TestClaudeLoadsIt(_Built):
         self.assertEqual((row["enabled"], row["version"]), (True, "1.2.3"))
         self.assertEqual(row["readFromFolder"], str(current / "claude" / "agentm"))
         details = self.claude("details", "agentm@agentm")
-        for line in ("Skills (3)", "Agents (0)", "Hooks (6)"):
+        for line in ("Skills (3)", "Agents (0)", "Hooks (7)"):
             self.assertIn(line, details)
 
 

@@ -1,9 +1,9 @@
 // agentmwatch is the event watcher: it runs one check and exits.
 //
 // A check asks GitHub, through the gh command, the questions that installed lists
-// name, and hands over a job for each new answer. AgentM's background runner
-// starts it (templates/jobs/agentmwatch.yaml, which ships switched off). Nothing
-// here can start a session yet: each job is only written down.
+// name, and hands over a job for each new answer: to a new Claude Code session, or
+// to the one that has the pull request. AgentM's background runner starts it
+// (templates/jobs/agentmwatch.yaml, which ships switched off).
 package main
 
 import (
@@ -15,11 +15,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/buildinfo"
+	"github.com/alexherrero/agentm/daemon/internal/claudeapp"
 	"github.com/alexherrero/agentm/daemon/internal/eventwatch"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 )
@@ -45,6 +46,16 @@ const askAgain = 75
 
 // apps are the ones a list may name.
 var apps = []string{"claude"}
+
+// desk is an app that can also tell the person what waits for it.
+type desk interface {
+	eventwatch.App
+	Tell(ctx context.Context) error
+}
+
+// open gives an app by its name. A test puts something else here: the real one
+// starts real sessions.
+var open = func(_ string, env hookrt.Env, home string) desk { return claudeapp.New(env, home) }
 
 func main() {
 	os.Exit(run(os.Args[1:], hookrt.OSEnv(), os.Stdout, os.Stderr))
@@ -92,10 +103,11 @@ func check(args []string, env hookrt.Env, out, errs io.Writer) int {
 	if err != nil {
 		return fail(1, err)
 	}
-	recorder := eventwatch.Recorder{Path: filepath.Join(home, "jobs.jsonl")}
-	o := eventwatch.Options{Home: home, Ask: eventwatch.GH{Dir: os.TempDir()}, Apps: map[string]eventwatch.App{}, Now: env.Now(), OnlyRecords: true, DryRun: *dry}
+	o := eventwatch.Options{Home: home, Ask: eventwatch.GH{Dir: os.TempDir()}, Apps: map[string]eventwatch.App{}, Now: env.Now(), DryRun: *dry}
+	var desks []desk
 	for _, name := range apps {
-		o.Apps[name] = recorder
+		d := open(name, env, home)
+		desks, o.Apps[name] = append(desks, d), d
 	}
 	if *since != "" {
 		if o.Since, err = time.Parse(time.RFC3339, *since); err != nil {
@@ -125,6 +137,13 @@ func check(args []string, env hookrt.Env, out, errs io.Writer) int {
 	if errors.Is(err, eventwatch.ErrBusy) {
 		fmt.Fprintln(out, "Another check is running, so this one did nothing.")
 		return 0
+	}
+	if !*dry {
+		for _, d := range desks {
+			if err := d.Tell(ctx); err != nil {
+				fmt.Fprintln(errs, "agentmwatch:", err)
+			}
+		}
 	}
 	if *dry {
 		e := json.NewEncoder(out)
@@ -187,6 +206,9 @@ func status(args []string, env hookrt.Env, out, errs io.Writer) int {
 	}
 	if s.CannotStart != nil {
 		fmt.Fprintf(out, "No session could be reached since %s: %s.\n", day(s.CannotStart.Since), s.CannotStart.Why)
+	}
+	if t := s.CannotReadSessions; t != nil {
+		fmt.Fprintf(out, "Since %s, %s.\n", day(t.Since), strings.TrimSuffix(t.Why, "."))
 	}
 	for _, w := range s.Waiting {
 		fmt.Fprintf(out, "Waiting: %s, because %s.\n", w.Name, w.Why)

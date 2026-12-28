@@ -1,0 +1,226 @@
+// Package readonly holds the sessions that the event watcher opened to read, and
+// whatever they start, to reading. It is the watcher's half (which sessions) and
+// the hook's (which tool calls), so that the two can't disagree about the folders.
+package readonly
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/alexherrero/agentm/daemon/internal/hookrt"
+)
+
+// Dir is the watcher's folder. In it:
+//
+//	held/<session>    a session held to reading, for as long as it exists: nothing removes one
+//	offers/<job>.md   what a new session's first prompt names, by which the hook knows to hold it
+//	notes/<job>/      where it may write its notes
+//	rooms/<job>/      an empty folder to work in; every session in one is held
+type Dir string
+
+var (
+	jobForm     = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	sessionForm = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+)
+
+// IsSession says whether an id is one Claude Code gives a session.
+func IsSession(id string) bool { return sessionForm.MatchString(id) }
+
+func (d Dir) held(session string) string { return filepath.Join(string(d), "held", session) }
+func (d Dir) offer(job string) string    { return filepath.Join(string(d), "offers", job+".md") }
+func (d Dir) opening(job string) string {
+	return "Read the file " + d.offer(job) + " and answer only: ready."
+}
+func (d Dir) shown(job string) string  { return filepath.Join(string(d), "offers", job+".shown") }
+func (d Dir) record(job string) string { return filepath.Join(string(d), "offers", job+".json") }
+
+// Notes is where a job's session may write.
+func (d Dir) Notes(job string) string { return filepath.Join(string(d), "notes", job) }
+
+// Rooms holds the empty folders.
+func (d Dir) Rooms() string { return filepath.Join(string(d), "rooms") }
+
+// Offer makes ready for a session to be held, and gives the prompt to open it with.
+// The hook holds the session when that prompt arrives, before a model has seen it.
+// The prompt asks for one read, by which the hook shows that it judges the session's
+// tool calls, too (see Taken).
+//
+// scripts are the programs the session may run besides, by their whole paths.
+func (d Dir) Offer(job string, scripts []string) (prompt string, err error) {
+	if !jobForm.MatchString(job) {
+		return "", errors.New("a job's id is 16 hex digits")
+	}
+	notes := d.Notes(job)
+	for _, dir := range []string{filepath.Join(string(d), "held"), filepath.Join(string(d), "offers"), notes} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+	}
+	raw, err := json.Marshal(record{job, scripts})
+	if err != nil {
+		return "", err
+	}
+	if err := hookrt.ReplacePrivateFile(d.record(job), string(raw)+"\n"); err != nil {
+		return "", err
+	}
+	run := ""
+	for _, s := range scripts {
+		run += "- Allowed: `bash " + s + "` or `python3 " + s + "`, whichever it is, with plain arguments, and `< FILE` for one of your notes.\n"
+	}
+	return d.opening(job), hookrt.ReplacePrivateFile(d.offer(job), "This session may only read, and code holds it and its sub-agents to that.\n\n"+
+		"- Allowed: reading and searching files, starting sub-agents, and one plain `gh` command at a time that only reads, such as `gh pr view 12` or `gh pr diff 12`.\n"+
+		"- Notes: write them straight into `"+notes+"`, as .md, .txt or .json files. Nothing can be written anywhere else.\n"+run+
+		"- Refused: everything else, so don't try to edit, run, push, comment, approve or merge.\n")
+}
+
+// Withdraw ends an offer, taken or not.
+func (d Dir) Withdraw(job string) {
+	_ = os.Remove(d.offer(job))
+	_ = os.Remove(d.record(job))
+	_ = os.Remove(d.shown(job))
+}
+
+// Taken says whether the hook held a session from its first prompt on, and has
+// judged a call of its since.
+func (d Dir) Taken(job, session string) bool {
+	who, err := os.ReadFile(d.shown(job))
+	return err == nil && string(who) == session && hookrt.Exists(d.held(session))
+}
+
+// record is what a session is held to.
+type record struct {
+	Job     string   `json:"job"`
+	Scripts []string `json:"scripts,omitempty"`
+}
+
+// opens lists the session whose prompt is an offer's.
+func (d Dir) opens(session, prompt string) error {
+	offers, err := os.ReadDir(filepath.Join(string(d), "offers"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, o := range offers {
+		job, isOffer := strings.CutSuffix(o.Name(), ".md")
+		if !isOffer || !jobForm.MatchString(job) || strings.TrimSpace(prompt) != d.opening(job) || !IsSession(session) {
+			continue
+		}
+		raw, err := hookrt.ReadSmall(d.record(job))
+		if err != nil {
+			return err
+		}
+		return hookrt.ReplacePrivateFile(d.held(session), string(raw))
+	}
+	return err
+}
+
+// shows writes down that a held session's read of its offer was judged.
+func (d Dir) shows(session, path string) error {
+	job, isOffer := strings.CutSuffix(filepath.Base(path), ".md")
+	if !isOffer || !jobForm.MatchString(job) || filepath.Clean(path) != d.offer(job) || !hookrt.Exists(path) || !hookrt.Exists(d.held(session)) {
+		return nil
+	}
+	return hookrt.ReplacePrivateFile(d.shown(job), session)
+}
+
+// limits are what a held session may do besides reading.
+type limits struct {
+	notes   string // the folder it may write in, "" for none
+	scripts []string
+}
+
+// holds says whether a session is held, and to what. A copy has an id of its own,
+// but its saved file names the session it was made from, and one opened in a room
+// is held by its folder.
+func (d Dir) holds(session, saved, cwd string) (may limits, held bool, err error) {
+	ids := []string{session}
+	from, err := madeFrom(saved)
+	if err != nil {
+		return may, false, err
+	}
+	for _, id := range append(ids, from...) {
+		if !IsSession(id) {
+			continue
+		}
+		raw, err := os.ReadFile(d.held(id))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		var r record
+		if err == nil && json.Unmarshal(raw, &r) == nil && jobForm.MatchString(r.Job) {
+			may = limits{d.Notes(r.Job), r.Scripts}
+		}
+		return may, true, nil
+	}
+	return may, inside(d.Rooms(), cwd), nil
+}
+
+// inside says whether a path is a folder or in it, by name or once links are followed.
+func inside(folder, path string) bool {
+	if path == "" {
+		return false
+	}
+	for _, resolve := range []func(string) string{filepath.Clean, resolved} {
+		rel, err := filepath.Rel(resolve(folder), resolve(path))
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolved(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return filepath.Clean(path)
+}
+
+// header is how much of a saved session is read for what it was made from. Claude
+// Code writes that before the conversation.
+const header = 1 << 20
+
+// madeFrom is every session a saved one was copied or started from, however many
+// times over. A session that has saved nothing yet was made from none.
+func madeFrom(saved string) (ids []string, err error) {
+	if saved == "" {
+		return nil, nil
+	}
+	f, err := os.Open(saved)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	lines := bufio.NewReader(io.LimitReader(f, header))
+	for {
+		line, err := lines.ReadString('\n')
+		if strings.Contains(line, `"derived-from"`) {
+			var row struct {
+				Type     string `json:"type"`
+				Sessions []struct {
+					ID string `json:"id"`
+				} `json:"sessions"`
+			}
+			if json.Unmarshal([]byte(line), &row) == nil && row.Type == "derived-from" {
+				for _, s := range row.Sessions {
+					ids = append(ids, s.ID)
+				}
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return ids, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}

@@ -61,6 +61,7 @@ SILENT = {
     "memory-automemory-note",   # appends to the night's queue
     "memory-reflect-stop",      # stderr only
     "vault-worktree-guard",     # a block reason goes to stderr
+    "read-only-sessions",       # one line of JSON, or a reason on stderr
 }
 
 
