@@ -255,6 +255,11 @@ class TheEventWatchersLine(_Night):
         self.assertIn("start or wake a session since Friday 11 September", line)
         self.assertTrue(line.endswith("the Claude app isn't open."), line)
 
+    def test_a_blank_or_long_reason_still_ends_as_a_sentence(self):
+        for why, end in (("  \n ", ":** it left no reason."), ("a" * 299 + ". More.", "aa.")):
+            (line,) = self.lines(cannot_read_github=(86400, why))
+            self.assertTrue(line.endswith(end), line)
+
     def test_less_than_a_day_is_not_said(self):
         self.assertEqual(self.lines(cannot_read_github=(86000, "x"), cannot_start_sessions=(7200, "x")), [])
 

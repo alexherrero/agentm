@@ -5,7 +5,9 @@
 // app's own send_message, which starts it.
 //
 // A message changes nothing about what a session may do, and goes in as a message
-// from a plugin: it approves nothing in the person's name.
+// from a plugin: it approves nothing in the person's name. The words are the
+// watcher's and no model touches them, so a session held to reading passes them on
+// like any other: it can't write in the outbox.
 // wiki/internals/Event-Watcher.md has the folders.
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -35,7 +37,7 @@ async function canReach($: EngineInterface, id: string): Promise<boolean> {
   }
 }
 
-async function look($: EngineInterface, cwd: string) {
+async function look($: EngineInterface) {
   const folder = await watchFolder($)
   if (!folder || !(await $.fs.exists(`${folder}/outbox`))) return
   const self = await $.session.id()
@@ -55,8 +57,6 @@ async function look($: EngineInterface, cwd: string) {
     const isMine = message.session === self
     if (!isMine) {
       if (!message.app || age < ITS_OWN_TURN) continue
-      // A session held to reading sends nothing to another.
-      if (cwd.startsWith(`${folder}/rooms/`) || (await $.fs.exists(`${folder}/held/${self}`))) continue
       if (!(await canReach($, message.app))) continue
     }
     // Whoever makes this file has the last word on the job. The watcher makes it
@@ -80,7 +80,7 @@ export const register: Register = on => {
   let timer: { cancel(): void } | undefined
   on('session.start', ($, e, next) => {
     timer?.cancel() // a cleared session starts again
-    timer = $.clock.every(LOOK, () => look($, e.cwd))
+    timer = $.clock.every(LOOK, () => look($))
     return next(e)
   })
 }

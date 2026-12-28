@@ -82,12 +82,11 @@ test('nothing is sent once the watcher has given the job up', async ($, on) => {
   expect(m.files.get(FATE)).toBe('dropped')
 })
 
-test('a session that must not or cannot reach the other leaves the job alone', async ($, on) => {
+test("a session held to reading passes on the watcher's words like any other", async ($, on) => {
   const m = machine(on, { session: OTHER, app: 'local_2', text: 'x' }, { more: { [`/made-up/ana/.agentm/watch/held/${ME}`]: '{}' } })
   await start($)
-  await m.clock.advance(60_000)
-  expect(m.sent).toEqual([])
-  expect(m.files.has(FATE)).toBe(false)
+  await m.clock.advance(30_000)
+  expect(m.sent).toEqual(['app local_2: x'])
 })
 
 test('a session in a terminal leaves the job alone', async ($, on) => {
@@ -118,13 +117,6 @@ test('when nobody can tell, nothing is said and nothing is sent again', async ($
   await m.clock.advance(120_000)
   expect(m.files.get(FATE)).toBe('sending')
   expect(m.files.has(`${FATE}.failed`) || m.files.has(`${FATE}.done`)).toBe(false)
-})
-
-test('a session in a room leaves the job alone', async ($, on) => {
-  const m = machine(on, { session: OTHER, app: 'local_2', text: 'x' })
-  await $.session.start({ source: 'startup', cwd: `/made-up/ana/.agentm/watch/rooms/${JOB}` })
-  await m.clock.advance(60_000)
-  expect(m.files.has(FATE)).toBe(false)
 })
 
 test('a message that is nothing does not hold up the next one', async ($, on) => {

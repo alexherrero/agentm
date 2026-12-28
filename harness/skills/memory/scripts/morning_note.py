@@ -984,8 +984,8 @@ def watch_lines(night: Night) -> list:
         if since is None or night.now - since < after:
             continue
         day = datetime.fromtimestamp(since)
-        why = " ".join(str(trouble.get("why") or "it left no reason").split()).rstrip(".")
-        lines.append(f"- **{said.format(since=f'{day:%A} {day.day} {day:%B at %H:%M}')}:** {why[:300]}.")
+        why = " ".join(str(trouble.get("why") or "").split())[:300].rstrip(".") or "it left no reason"
+        lines.append(f"- **{said.format(since=f'{day:%A} {day.day} {day:%B at %H:%M}')}:** {why}.")
     return lines
 
 
