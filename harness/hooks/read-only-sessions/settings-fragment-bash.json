@@ -15,6 +15,7 @@
     ],
     "UserPromptSubmit": [
       {
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
@@ -26,6 +27,7 @@
     ],
     "PreSkillShellCommand": [
       {
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
