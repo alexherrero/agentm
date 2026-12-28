@@ -17,6 +17,8 @@ This compares them. A front page is stale when its own date is more than
     falls behind only when that stops or a task record moves without its
     tracker;
   - a system's `system.md` against every other note in that system's folder.
+    A system that is one page has nothing beneath it to fall behind, so its
+    page is held to its own age: past `ALONE_DAYS` it is due a read.
 
 Dates are read from frontmatter and never from the file's modification time:
 migrations have rewritten thousands of notes, and a file time says when a
@@ -46,6 +48,13 @@ from typing import Optional
 # project's charter included, which was ten days behind and described an offer
 # that had since been passed on.
 GRACE_DAYS = 7
+
+# How old a system's only page may be before it is due a read. Nothing in the
+# vault says when such a page stops being true: AgentM's own still said its jobs
+# ran from the clone after they had moved to an installed release (2026-12-28).
+# Two months, because these pages change a few times a year and each one listed
+# costs a read.
+ALONE_DAYS = 60
 
 _HEAD_BYTES = 16384
 _KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$")
@@ -114,7 +123,8 @@ def page_date(fm: dict) -> str:
 class Stale:
     page: str          # vault-relative path of the front page
     page_date: str
-    newest: str        # vault-relative path of the newest record beneath it
+    newest: str        # vault-relative path of the newest record beneath it;
+                       # "" for a system's only page, which is just old
     newest_date: str
     days_behind: int
     newer: int = 0     # how many records beneath it are newer than the page
@@ -153,19 +163,24 @@ def newest_beneath(folders: list, skip: set, today: str) -> "Optional[tuple]":
 
 
 def _compare(vault_root: Path, page: Path, folders: list, skip: set, today: str,
-             grace: int) -> "tuple[bool, Optional[Stale]]":
-    """(was it checked, the finding or None)."""
+             grace: int, alone: "Optional[int]" = None) -> "tuple[bool, Optional[Stale]]":
+    """(was it checked, the finding or None). `alone` is how old the page may
+    be when it has nothing beneath it; None lets such a page be any age."""
     own = page_date(read_head(page))
     if not own:
         return False, None
+    rel = lambda p: p.relative_to(vault_root).as_posix()  # noqa: E731
     records = records_beneath(folders, skip | {page}, today)
     if not records:
-        return True, None
+        age = (date.fromisoformat(today) - date.fromisoformat(own)).days
+        if alone is None or age <= alone:
+            return True, None
+        return True, Stale(page=rel(page), page_date=own, newest="", newest_date="",
+                           days_behind=age)
     found = max(records, key=lambda r: (r[0], r[1].as_posix()))
     behind = (date.fromisoformat(found[0]) - date.fromisoformat(own)).days
     if behind <= grace:
         return True, None
-    rel = lambda p: p.relative_to(vault_root).as_posix()  # noqa: E731
     return True, Stale(page=rel(page), page_date=own, newest=rel(found[1]),
                        newest_date=found[0], days_behind=behind,
                        newer=sum(1 for d, _p in records if d > own))
@@ -174,16 +189,17 @@ def _compare(vault_root: Path, page: Path, folders: list, skip: set, today: str,
 def stale_front_pages(vault_root, *, today: "Optional[date]" = None,
                       grace: int = GRACE_DAYS) -> "tuple[list, int]":
     """Every front page more than `grace` days behind the newest record
-    beneath it, most behind first, and how many front pages were checked."""
+    beneath it, and every system's only page past `ALONE_DAYS`, most behind
+    first, and how many front pages were checked."""
     vault_root = Path(vault_root)
     day = (today or date.today()).isoformat()
     stale, checked = [], 0
 
-    def check(page: Path, folders: list, skip: set) -> None:
+    def check(page: Path, folders: list, skip: set, alone: "Optional[int]" = None) -> None:
         nonlocal checked
         if not page.is_file():
             return
-        did, finding = _compare(vault_root, page, folders, skip, day, grace)
+        did, finding = _compare(vault_root, page, folders, skip, day, grace, alone)
         checked += int(did)
         if finding:
             stale.append(finding)
@@ -204,7 +220,7 @@ def stale_front_pages(vault_root, *, today: "Optional[date]" = None,
         for system in sorted(p for p in systems.iterdir() if p.is_dir()):
             if system.name.startswith("."):
                 continue
-            check(system / "system.md", [system], set())
+            check(system / "system.md", [system], set(), alone=ALONE_DAYS)
 
     stale.sort(key=lambda s: (-s.days_behind, s.page))
     return stale, checked

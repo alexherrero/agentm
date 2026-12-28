@@ -29,14 +29,15 @@ func typedCeiling(env hookrt.Env) int {
 
 // record writes the session's trace under the memory root, and returns its
 // path; "" when there is nothing to write. A session with nobody at it leaves
-// no trace, and nor does a subagent's transcript, whose work is its parent's.
+// no trace, and nor does a trial, or a subagent's transcript, whose work is its
+// parent's.
 func record(env hookrt.Env, memoryRoot, path, session string) (string, error) {
 	file, err := readTranscript(path)
 	if err != nil {
 		return "", err
 	}
 	r := &reading{transcript: file, ceiling: typedCeiling(env)}
-	if !r.attended() || has(strings.Split(filepath.ToSlash(path), "/"), "subagents") {
+	if !r.attended() || r.trial() || has(strings.Split(filepath.ToSlash(path), "/"), "subagents") {
 		return "", nil
 	}
 	known := noteNames(memoryRoot)

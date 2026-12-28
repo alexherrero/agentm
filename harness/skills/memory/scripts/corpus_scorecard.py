@@ -902,8 +902,9 @@ def section_front_pages(vault: Path, *, today=None) -> Section:
     s = Section("Front pages", blurb=(
         "A project's `charter.md` and `tracker.md` and a system's `system.md`, each "
         f"against the newest record beneath it. A page more than {grace} days behind "
-        "is listed; the fix is to read it and bring it up to date, or to confirm it "
-        "still holds and set its `updated`."))
+        "is listed, and so is a system's only page once it is "
+        f"{front_pages.ALONE_DAYS} days old. The fix is to read it and bring it up to "
+        "date, or to confirm it still holds and set its `updated`."))
     source = "front_pages.py"
     try:
         stale, checked = front_pages.stale_front_pages(vault_root_of(vault), today=today)
@@ -921,6 +922,11 @@ def section_front_pages(vault: Path, *, today=None) -> Section:
         note=("STALE: listed below, most behind first" if stale
               else "every front page is within a week of the work under it")))
     for row in stale[:FRONT_PAGE_ROWS]:
+        if not row.newest:
+            s.readings.append(Reading.measured(
+                f"`{row.page}`", f"{row.days_behind} days old", source=source,
+                note=f"last updated {row.page_date}; the system's only page, so nothing beneath it shows a change"))
+            continue
         s.readings.append(Reading.measured(
             f"`{row.page}`", f"{row.days_behind} days behind", source=source,
             note=(f"last updated {row.page_date}; {row.newer} record(s) beneath it are newer, "

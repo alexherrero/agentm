@@ -143,6 +143,22 @@ class TrackerAndSystemTests(_Vault):
         self.assertEqual(checked, 2)
         self.assertEqual([(s.page, s.days_behind) for s in stale], [("systems/homelab/system.md", 42)])
 
+    def test_a_systems_only_page_is_flagged_once_it_is_old(self):
+        # Nothing beneath either page; one is a day past the line, one is on it.
+        note(self.vault / "systems/crickets/system.md", kind="system", created="2026-08-01", updated="2026-09-13")
+        note(self.vault / "systems/mac/system.md", kind="system", created="2026-08-01", updated="2026-09-14")
+        self.assertEqual(fp.ALONE_DAYS, 60)
+        stale, checked = self.stale()
+        self.assertEqual(checked, 2)
+        self.assertEqual([(s.page, s.days_behind, s.newest) for s in stale], [("systems/crickets/system.md", 61, "")])
+
+    def test_an_old_overview_with_notes_beneath_it_is_held_to_them_not_to_its_age(self):
+        note(self.vault / "systems/house/system.md", kind="system", updated="2026-01-01")
+        note(self.vault / "systems/house/manual.md", kind="reference", created="2026-01-05")
+        # And a project's charter is never flagged for age alone.
+        note(self.vault / "projects/empty/charter.md", kind="project-index", updated="2026-01-01")
+        self.assertEqual(self.stale(), ([], 2))
+
     def test_the_most_behind_page_comes_first(self):
         for name, updated in (("a", "2026-10-25"), ("b", "2026-09-01"), ("c", "2026-10-10")):
             note(self.vault / f"projects/{name}/charter.md", kind="project-index", updated=updated)
@@ -164,6 +180,11 @@ class ScorecardSectionTests(_Vault):
         self.assertIn("| `projects/house/charter.md` | 21 days behind | last updated 2026-10-20; "
                       "1 record(s) beneath it are newer, the newest 2026-11-10: "
                       "`projects/house/candidates/one.md` |", text)
+
+    def test_the_section_says_a_lone_page_is_old_not_behind(self):
+        note(self.vault / "systems/crickets/system.md", kind="system", updated="2026-08-01")
+        self.assertIn("| `systems/crickets/system.md` | 104 days old | last updated 2026-08-01; the system's "
+                      "only page, so nothing beneath it shows a change |", self.section().render())
 
     def test_the_warning_clears_when_the_page_is_brought_up_to_date(self):
         charter = self.vault / "projects/house/charter.md"

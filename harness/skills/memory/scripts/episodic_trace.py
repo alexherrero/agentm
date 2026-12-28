@@ -129,7 +129,8 @@ class Trace:
     task: str = ""
     surface: str = ""
     # Whether the operator took a turn (`has_operator_turn`). A session nobody
-    # was at writes no trace, whatever it touched.
+    # was at writes no trace, whatever it touched, and nor does a trial
+    # (`is_trial`).
     attended: bool = True
     # A sub-agent's transcript (under `<session>/subagents/`), never written.
     helper: bool = False
@@ -389,6 +390,22 @@ def has_operator_turn(messages: list) -> bool:
     trace; the job's own run records say what it did."""
     import reflect
     return reflect.has_operator_turn(messages)
+
+
+# A name another session gives one it starts to try something out:
+# `trial-123-gap-0`, `watch-trial-wake-1`, `Trial: a copy to change`. A name that
+# only mentions a trial ("Snooze trial: overnight checks") is not one.
+_TRIAL_NAME = re.compile(r"^(?:[A-Za-z0-9]+-)*[Tt][Rr][Ii][Aa][Ll]\b", re.ASCII)
+
+
+def is_trial(host_title: str, messages: list) -> bool:
+    """Whether the session was started from the command line under a trial's
+    name. Its messages read as typed, but a script sent them. One the operator
+    opens in the app is kept, whatever it is called."""
+    if not _TRIAL_NAME.match(host_title):
+        return False
+    first = next((m for m in messages if m.get("type") == "user"), {})
+    return first.get("entrypoint") == "cli"
 
 
 def _first_request(messages: list) -> str:
@@ -692,7 +709,7 @@ def from_transcript(transcript_path: Path, *, session_id: str, when: date = None
                  candidates=list(candidates or [])[:MAX_CANDIDATES],
                  ideas=list(ideas or [])[:MAX_IDEAS],
                  project=project, task=task, surface=surface,
-                 attended=has_operator_turn(messages),
+                 attended=has_operator_turn(messages) and not is_trial(host, messages),
                  helper="subagents" in Path(transcript_path).parts,
                  title_from_host=bool(host))
 
@@ -1021,7 +1038,9 @@ def write_trace(vault_path, trace: Trace, *, today: "date | None" = None,
 
     A session with no operator turn writes nothing (the operator's ruling of
     2026-10-07): a scheduled poll every three hours wrote nine of the twenty
-    cards in the 2026-10-07 write-quality audit, each one a trace of nobody."""
+    cards in the 2026-10-07 write-quality audit, each one a trace of nobody. A
+    trial another session started writes nothing either: 39 of the 73 traces of
+    2026-12-22 to 12-28 were trials."""
     if not trace.attended:
         return None
     if not trace.touched and not trace.candidates and not trace.ideas:

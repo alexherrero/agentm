@@ -248,6 +248,26 @@ func (r *reading) attended() bool {
 	return false
 }
 
+// trialName is a name another session gives one it starts to try something out:
+// `trial-123-gap-0`, `watch-trial-wake-1`, `Trial: a copy to change`. A name that
+// only mentions a trial ("Snooze trial: overnight checks") is not one.
+var trialName = regexp.MustCompile(`^(?:[A-Za-z0-9]+-)*[Tt][Rr][Ii][Aa][Ll]\b`)
+
+// trial is true for a session started from the command line under a trial's name.
+// Its messages read as typed, but a script sent them. One you open in the app is
+// kept, whatever it is called.
+func (r *reading) trial() bool {
+	if !trialName.MatchString(r.name) {
+		return false
+	}
+	for _, m := range r.messages {
+		if str(m, "type") == "user" {
+			return str(m, "entrypoint") == "cli"
+		}
+	}
+	return false
+}
+
 // localCommands are the ones the host runs itself. They carry no request.
 var localCommands = func() map[string]bool {
 	out := map[string]bool{}

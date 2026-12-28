@@ -589,6 +589,33 @@ class TheUnattendedSessionTests(unittest.TestCase):
         _, written = self._write((_DESKTOP, command))
         self.assertIsNotNone(written)
 
+    def _named(self, name, **fields):
+        """The trace of a session with a typed opener and the name `name`."""
+        self._write(({"userType": "external", "isSidechain": False, **fields}, "Reply with the one word READY."))
+        with self.transcript.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "custom-title", "customTitle": name}) + "\n")
+        for old in (self.vault / "memory" / "episodic").iterdir():
+            old.unlink()  # `_write` filed the session before it had its name
+        return et.write_trace(self.vault, et.from_transcript(
+            self.transcript, session_id="44713056-c447", history_path=self.history))
+
+    def test_a_trial_another_session_started_writes_no_trace(self):
+        # Names from the 39 trials traced between 2026-12-22 and 12-28. Each
+        # prompt is stamped as typed, from the command line.
+        for name in ("trial-123-gap-0", "watch-trial-wake-1", "Trial: a copy to change",
+                     "Trial Hello-World: drill 990002"):
+            with self.subTest(name=name):
+                self.assertNoTrace(self._named(name, entrypoint="cli", promptSource="typed"))
+
+    def test_a_session_that_only_mentions_a_trial_keeps_its_trace(self):
+        for name in ("Snooze trial: overnight checks and GitHub", "Read the enrichment judge trial",
+                     "trials of the new model", "industrial-fan"):
+            with self.subTest(name=name):
+                self.assertIsNotNone(self._named(name, entrypoint="cli", promptSource="typed"))
+
+    def test_a_trial_the_operator_opened_in_the_app_keeps_its_trace(self):
+        self.assertIsNotNone(self._named("Trial: type /snooze", entrypoint="claude-desktop", promptSource="typed"))
+
     def test_an_ordinary_desktop_session_is_unchanged(self):
         # Stamped exactly as the scheduled run is; only the words differ.
         trace, written = self._write((_DESKTOP, "How far has the PlayOn job got?"))
