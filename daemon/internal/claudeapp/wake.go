@@ -17,7 +17,7 @@ import (
 
 // Wake sends a session a job's prompt, by one of two ways. When nothing has the
 // session open, the claude command resumes it, in the permission mode it was last
-// in. When something has, or when that command would give it a wider mode, the
+// in. When something has, or when that command would give it another mode, the
 // message goes in the outbox, and the module AgentM's plugin runs in every open
 // session (harness/watch/wake.ts) passes it on.
 func (a *App) Wake(ctx context.Context, s eventwatch.Session, job eventwatch.Job) error {

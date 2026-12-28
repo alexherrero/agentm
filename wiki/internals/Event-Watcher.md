@@ -164,13 +164,13 @@ A session that changes code starts in the permission mode you set for new sessio
 
 ## How a session is found and woken
 
-The session for a pull request is the one whose own create command returned its link. Failing that, it is one that pushed to its branch and also shows the link. A session that only mentions the link is never picked. Where Auto-fix is on for the pull request, the app already tells the session, so the watcher sends nothing.
+The session for a pull request is the one whose own create command returned its link. Failing that, it is one that pushed to its branch, if the push went to the pull request's repository or Claude Code itself ties the session to the pull request. A session that only mentions the link is never picked. Where Auto-fix is on for the pull request, the app already tells the session, so the watcher sends nothing.
 
 | The session | How the message gets there |
 |---|---|
 | Isn't open anywhere | The `claude` command resumes it, in the permission mode it was last in |
 | Is open, or the app has it ready | A small module that runs in open Claude sessions passes it on. A session tells itself; if it isn't running, another session in the app sends it on |
-| Would come back in a wider mode than it was last in | The same module, never the command |
+| Would come back in another mode than it was last in | The same module, never the command. A session last in the mode that allows everything is resumed as it is |
 
 - The module ships in AgentM's Claude plugin, so an install from a clone doesn't have it. It needs a session that you have used since the app opened.
 - A session's message can't be both given up and sent: whoever writes the job's file in `fate/` first has the last word.
