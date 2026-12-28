@@ -133,7 +133,7 @@ Background jobs spend tokens unattended, so two rules govern the spend:
 - **An app is an interface.** Starting, finding, waking, "did you get this job" and tidying up are its five calls. Claude on a Mac is the only one today.
 - **A session starts in two steps.** A harmless first prompt gives it an ID. The job follows once a read-only session is seen to be held.
 - **Reading only is a hook's limit, not a mode's.** `read-only-sessions` runs before every tool call and allows a short list. It goes by the session's ID, by where a copy came from, and by folder. A call it can't judge is refused.
-- **A session is woken by one of two ways, and never gets a wider mode.** The `claude` command resumes one that nothing has open. For any other, a module in AgentM's plugin passes the message on from inside Claude.
+- **A session is woken by one of two ways, and never gets a wider mode.** The `claude` command resumes one that nothing has open, unless that would bring it back in another mode. For the rest, a module in AgentM's plugin passes the message on from inside Claude.
 - **A job goes out once or not at all.** The sender and whoever gives a job up both create the same file, and only one can. So a check that slept through a hand-over can't finish it later.
 
 The list format, the questions and the files are in the [event watcher reference](Event-Watcher).
