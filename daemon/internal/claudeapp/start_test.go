@@ -428,3 +428,11 @@ func TestAWarningComesAfterWhatAProgramPrints(t *testing.T) {
 		t.Errorf("gave %q, %v", out, err)
 	}
 }
+
+func TestASessionThatIsOnlyStartingIsWaitedFor(t *testing.T) {
+	m := newMac(t)
+	m.slow = 3
+	if err := m.Start(bg, aJob("a", true)); err != nil || m.ran("claude rm") != 0 {
+		t.Errorf("said %v, ran %q", err, m.calls)
+	}
+}

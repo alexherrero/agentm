@@ -175,7 +175,13 @@ type agent struct {
 
 // over is true once a background session has no more to do by itself.
 func (g agent) over() bool {
-	return g.PID == 0 || g.Status != "busy" && slices.Contains([]string{"done", "blocked", "failed", "stopped"}, g.State)
+	return g.PID == 0 || g.settled()
+}
+
+// settled is over by its own word. A session that is only starting has no process yet
+// either.
+func (g agent) settled() bool {
+	return g.Status != "busy" && slices.Contains([]string{"done", "blocked", "failed", "stopped"}, g.State)
 }
 
 func (a *App) agents(ctx context.Context) ([]agent, error) {

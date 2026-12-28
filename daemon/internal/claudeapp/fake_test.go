@@ -37,6 +37,7 @@ type mac struct {
 	mute     bool // claude prints nothing it can be known by
 	fails    bool // claude ends with an error
 	crashed  bool // the process that had a session open is gone, and left its note
+	slow     int  // how often a new session is listed before it has a process
 	copies   bool // something else opens the session just before it is resumed
 
 	list  []*agent
@@ -92,7 +93,12 @@ func (m *mac) program(ctx context.Context, dir, program string, args ...string) 
 	case program != "claude":
 		m.t.Fatalf("ran %s", call)
 	case args[0] == "agents":
-		raw, err := json.Marshal(m.list)
+		list := slices.Clone(m.list)
+		if n := len(list); n > 0 && m.slow > 0 {
+			m.slow--
+			list[n-1] = &agent{ID: list[n-1].ID, SessionID: list[n-1].SessionID, State: "working"}
+		}
+		raw, err := json.Marshal(list)
 		return string(raw) + "\nWarning: this sign-in ends soon.\n", err
 	case args[0] == "stop":
 		m.agent(args[1]).PID = 0

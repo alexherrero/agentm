@@ -91,7 +91,7 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 
 // prepare waits for a new session's first answer, and ends its process.
 func (a *App) prepare(ctx context.Context, job eventwatch.Job, o *opened) error {
-	g, err := a.until(ctx, 120, func(g agent) bool { return g.ID == o.Short }, func(g *agent) bool { return g != nil && g.SessionID != "" && g.over() })
+	g, err := a.until(ctx, 120, func(g agent) bool { return g.ID == o.Short }, func(g *agent) bool { return g != nil && g.SessionID != "" && g.settled() })
 	if err != nil {
 		return err
 	}
