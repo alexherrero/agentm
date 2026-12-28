@@ -24,9 +24,9 @@ For every other session the hook says nothing. Until the watcher has opened its 
 
 | Allowed | Limits |
 |---|---|
-| Read, search and list files; load skills and tools; keep a task list | None |
+| Read, search and list files; load skills and tools; keep a task list | None: it can read any file you can |
 | Start sub-agents | Not in a worktree, on another machine or as another session |
-| One `gh` command | From a fixed list that only reads, such as `gh pr view` and `gh pr diff`, with nothing else on the line. `gh api` works for reading: a flag that would send something is refused |
+| One `gh` command | From a fixed list that only reads, such as `gh pr view` and `gh pr diff`, with nothing else on the line. `gh api` works for reading: a flag that would send something is refused, and so is a `--jq` filter that reads the environment |
 | A script named by its installed list | By its whole path, with `bash` or `python3`, and one of its own notes as input |
 | Write a note | A `.md`, `.txt` or `.json` file straight in `~/.agentm/watch/notes/<job>/`, and never through a link |
 

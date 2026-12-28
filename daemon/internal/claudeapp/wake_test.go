@@ -277,3 +277,11 @@ func TestASessionThatIsBusyInASecondProcessIsLeftAlone(t *testing.T) {
 		t.Errorf("said %v, ran %q", err, m.calls)
 	}
 }
+
+func TestAModeChangedAfterTheLastPromptCounts(t *testing.T) {
+	m := newMac(t)
+	m.saves("aaaaaaaa", says(1, t.TempDir(), "bypassPermissions", "hi"), line(2, "", "permission-mode", map[string]any{"permissionMode": "plan"}))
+	if err := m.wakes("aaaaaaaa", "a"); err != nil || m.ran("claude --bg --resume "+full("aaaaaaaa")+" --permission-mode plan") != 1 {
+		t.Errorf("said %v, ran %q", err, m.calls)
+	}
+}

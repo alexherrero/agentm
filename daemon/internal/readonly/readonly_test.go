@@ -124,6 +124,10 @@ func TestAHeldSessionOnlyReads(t *testing.T) {
 		{"Grep", map[string]any{"pattern": "x"}, "allow"},
 		{"Skill", map[string]any{"skill": "x"}, "allow"},
 		{"mcp__ccd_turn__update_plan", nil, "allow"},
+		{"mcp__ccd_turn__save", nil, "refuse"},
+		{"Bash", bash("gh api rate_limit --jq env"), "refuse"},
+		{"Bash", bash("gh pr view 12 --json title -q '.title + $ENV.HOME'"), "refuse"},
+		{"Bash", bash("gh pr view 12 --json title --jq=.title"), "allow"},
 		{"AskUserQuestion", nil, "pass"},
 		{"Agent", map[string]any{"description": "a", "prompt": "b", "subagent_type": "Explore"}, "allow"}, // root-casing: the tool that starts a sub-agent
 		{"Agent", map[string]any{"prompt": "b", "isolation": "worktree"}, "refuse"},                       // root-casing: the tool that starts a sub-agent
@@ -408,5 +412,23 @@ func TestOneSessionsReadShowsNothingAboutAnother(t *testing.T) {
 	ask(t, d, call(held, "Read", read))
 	if !d.Taken(second, other) || d.Taken(second, held) {
 		t.Error("another session's read took its place")
+	}
+}
+
+func TestAFirstPromptThatCantBeListedIsStopped(t *testing.T) {
+	d := holding(t)
+	const second = "fedcbafedcbafedc"
+	prompt, err := d.Offer(second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(d.record(second)); err != nil {
+		t.Fatal(err)
+	}
+	if got, said := ask(t, d, says(other, prompt)); got != "refuse" {
+		t.Errorf("got %s: %s", got, said)
+	}
+	if got, said := ask(t, d, says(other, "Hello.")); got != "pass" {
+		t.Errorf("another prompt got %s: %s", got, said)
 	}
 }

@@ -331,14 +331,18 @@ func about(path string) (kept, error) {
 	first := ""
 	err := eachLine(context.Background(), path, func(line []byte) {
 		var r row
-		if json.Unmarshal(line, &r) != nil || r.Type != "user" && r.Type != "assistant" {
+		if json.Unmarshal(line, &r) != nil {
+			return
+		}
+		// A change of mode has a row of its own, and may come after the last prompt.
+		if (r.Type == "user" || r.Type == "permission-mode") && r.PermissionMode != "" {
+			k.mode = r.PermissionMode
+		}
+		if r.Type != "user" && r.Type != "assistant" {
 			return
 		}
 		if first == "" {
 			first = r.CWD
-		}
-		if r.Type == "user" && r.PermissionMode != "" {
-			k.mode = r.PermissionMode
 		}
 		if r.Timestamp.After(k.last) {
 			k.last = r.Timestamp

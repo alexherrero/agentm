@@ -42,7 +42,9 @@ func run(c *hookrt.Context) hookrt.Result {
 	d, session, tool, input := Dir(home), c.In.Str("session_id"), c.In.Str("tool_name"), c.In.ToolInput()
 	if c.In.Str("hook_event_name") == string(hookrt.UserPromptSubmit) {
 		if err := d.opens(session, c.In.Str("prompt")); err != nil {
-			return fail("the session couldn't be listed: " + err.Error())
+			r := fail("the session couldn't be listed: " + err.Error())
+			r.Code = 2 // for a prompt, this is what stops it
+			return r
 		}
 		return hookrt.Result{}
 	}
@@ -88,7 +90,8 @@ func refuse(why, notes string) hookrt.Result {
 
 // harmless are the tools that change nothing outside the session.
 var harmless = strings.Fields("Read Grep Glob LS NotebookRead Skill ToolSearch AskUserQuestion StructuredOutput " +
-	"TodoWrite TaskCreate TaskUpdate TaskList TaskGet TaskOutput")
+	"TodoWrite TaskCreate TaskUpdate TaskList TaskGet TaskOutput " +
+	"mcp__ccd_turn__update_plan mcp__ccd_turn__wrap_up") // the app's own task list
 
 // agentParts are what a sub-agent may be started with. Any other part can put it
 // somewhere this hook doesn't see: a worktree, another machine, another session.
@@ -97,7 +100,7 @@ var agentParts = strings.Fields("description prompt subagent_type model effort r
 // judge says why a held session may not make a call, or nothing if it may.
 func judge(tool string, input map[string]any, may limits) string {
 	switch {
-	case slices.Contains(harmless, tool), strings.HasPrefix(tool, "mcp__ccd_turn__"): // the app's own task list
+	case slices.Contains(harmless, tool):
 		return ""
 	case tool == "Agent", tool == "Task": // root-casing: Claude Code's subagent tool names, not a vault path
 		for part := range input {
@@ -150,6 +153,7 @@ var ghReads = map[string]string{
 
 var (
 	repoForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+	readsEnv = regexp.MustCompile(`(?i)\benv\b`)
 	apiForm  = regexp.MustCompile(`^/?(repos|search|users|user|orgs|rate_limit)(/[A-Za-z0-9._/@+-]+)?(\?[A-Za-z0-9._/@+=&%:-]*)?$`)
 )
 
@@ -205,6 +209,9 @@ func judgeCommand(command string, may limits) string {
 		}
 		if (flag == "--repo" || flag == "-R") && !repoForm.MatchString(value) {
 			return "a repository is named as owner/name"
+		}
+		if (flag == "--jq" || flag == "-q") && readsEnv.MatchString(value) {
+			return "a jq filter may not read the environment, which can hold keys"
 		}
 	}
 	if name == "api" && named == 0 {

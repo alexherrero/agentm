@@ -102,6 +102,9 @@ type record struct {
 
 // opens lists the session whose prompt is an offer's.
 func (d Dir) opens(session, prompt string) error {
+	if !strings.HasPrefix(strings.TrimSpace(prompt), "Read the file "+filepath.Join(string(d), "offers")) {
+		return nil // no other prompt is ever stopped
+	}
 	offers, err := os.ReadDir(filepath.Join(string(d), "offers"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

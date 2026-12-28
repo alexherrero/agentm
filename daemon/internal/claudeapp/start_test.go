@@ -96,7 +96,8 @@ func TestWhereASessionOpens(t *testing.T) {
 
 	// With no copy here: an empty folder to read, and a fresh copy to change.
 	reads, changes := aJob("b", true), aJob("c", false)
-	reads.Repository, changes.Repository = "bo-example/lamp", "bo-example/lamp"
+	// A copy never has the repository's own name, which could make it this folder's settings.
+	reads.Repository, changes.Repository = "bo-example/lamp", "bo-example/.claude"
 	if err := m.Start(bg, reads); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestWhereASessionOpens(t *testing.T) {
 	if got := m.at["00000002"]; got != filepath.Join(m.home, "rooms", reads.ID) {
 		t.Errorf("reading opened in %q", got)
 	}
-	if got := m.at["00000003"]; got != filepath.Join(m.home, "copies", changes.ID) || m.ran("gh repo clone bo-example/lamp "+filepath.Join(got, "lamp")) != 1 {
+	if got := m.at["00000003"]; got != filepath.Join(m.home, "copies", changes.ID) || m.ran("gh repo clone bo-example/.claude "+filepath.Join(got, "repo")) != 1 {
 		t.Errorf("changing opened in %q: %q", got, m.calls)
 	}
 }
@@ -330,11 +331,12 @@ func TestAFolderCanOnlyTakeTheHookAway(t *testing.T) {
 		own, folder string
 		starts      bool
 	}{
-		"it names the hook itself":     {`{}`, `{"note":"hook read-only-sessions"}`, false},
-		"it switches a plugin on":      {`{}`, `{"enabledPlugins":{"p@shop":true}}`, false},
-		"it switches the plugin off":   {`{"enabledPlugins":{"p@shop":true}}`, `{"enabledPlugins":{"p@shop":false}}`, false},
-		"it can't be read":             {`{"enabledPlugins":{"p@shop":true}}`, `{`, false},
-		"it says nothing about either": {`{"enabledPlugins":{"p@shop":true}}`, `{"model":"x"}`, true},
+		"it names the hook itself":      {`{}`, `{"note":"hook read-only-sessions"}`, false},
+		"it switches a plugin on":       {`{}`, `{"enabledPlugins":{"p@shop":true}}`, false},
+		"it switches the plugin off":    {`{"enabledPlugins":{"p@shop":true}}`, `{"enabledPlugins":{"p@shop":false}}`, false},
+		"it can't be read":              {`{"enabledPlugins":{"p@shop":true}}`, `{`, false},
+		"it moves the watcher's folder": {`{"enabledPlugins":{"p@shop":true}}`, `{"env":{"AGENTM_WATCH_HOME":"/x"}}`, false},
+		"it says nothing about either":  {`{"enabledPlugins":{"p@shop":true}}`, `{"env":{"X":"1"}}`, true},
 	} {
 		m := newMac(t)
 		dir := m.trusts("code/gadget", "https://github.com/ana-example/gadget", true)

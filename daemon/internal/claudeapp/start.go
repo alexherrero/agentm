@@ -122,6 +122,7 @@ func (a *App) hooked(dir string) error {
 	for _, path := range []string{own, filepath.Join(dir, ".claude", "settings.json"), filepath.Join(dir, ".claude", "settings.local.json")} {
 		var its struct {
 			Off     bool                       `json:"disableAllHooks"`
+			Env     map[string]json.RawMessage `json:"env"`
 			Plugins map[string]json.RawMessage `json:"enabledPlugins"`
 		}
 		raw, err := hookrt.ReadSmall(path)
@@ -130,6 +131,11 @@ func (a *App) hooked(dir string) error {
 		}
 		if err != nil || json.Unmarshal(raw, &its) != nil || its.Off {
 			return errNoHook
+		}
+		for name := range its.Env { // by these the hook finds the watcher's folder, and is found itself
+			if path != own && slices.Contains([]string{"AGENTM_WATCH_HOME", "HOME", "PATH"}, name) {
+				return errNoHook
+			}
 		}
 		for name, v := range its.Plugins {
 			on[name] = string(v) == "true" && (path == own || on[name])
@@ -177,7 +183,9 @@ func (a *App) place(ctx context.Context, job eventwatch.Job) (dir, prompt string
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", nil, err
 	}
-	_, name, _ := strings.Cut(job.Repository, "/")
+	// The copy's name isn't the repository's own: one called .claude would be read as
+	// this folder's settings.
+	const name = "repo"
 	if _, err := a.run(ctx, dir, "gh", "repo", "clone", job.Repository, filepath.Join(dir, name)); err != nil {
 		a.clear(job.ID)
 		return "", "", nil, fmt.Errorf("%s couldn't be copied to this Mac", job.Repository)
