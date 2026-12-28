@@ -256,7 +256,7 @@ class TheEventWatchersLine(_Night):
         self.assertTrue(line.endswith("the Claude app isn't open."), line)
 
     def test_a_blank_or_long_reason_still_ends_as_a_sentence(self):
-        for why, end in (("  \n ", ":** it left no reason."), ("a" * 299 + ". More.", "aa.")):
+        for why, end in (("  \n ", ":** it left no reason."), ("a" * 299 + ". More.", "aa."), ("a" * 298 + ". More.", "aa.")):
             (line,) = self.lines(cannot_read_github=(86400, why))
             self.assertTrue(line.endswith(end), line)
 
