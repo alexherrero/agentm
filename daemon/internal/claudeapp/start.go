@@ -120,24 +120,26 @@ func (a *App) hooked(dir string) error {
 	on := map[string]bool{} // the plugins
 	own := filepath.Join(a.claude, "settings.json")
 	for _, path := range []string{own, filepath.Join(dir, ".claude", "settings.json"), filepath.Join(dir, ".claude", "settings.local.json")} {
-		var its struct {
-			Off     bool                       `json:"disableAllHooks"`
-			Env     map[string]json.RawMessage `json:"env"`
-			Plugins map[string]json.RawMessage `json:"enabledPlugins"`
-		}
+		// By its exact keys, as Claude Code reads it: Go would take disableallhooks for one.
+		var its map[string]json.RawMessage
 		raw, err := hookrt.ReadSmall(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil || json.Unmarshal(raw, &its) != nil || its.Off {
+		if err != nil || json.Unmarshal(raw, &its) != nil {
 			return errNoHook
 		}
-		for name := range its.Env { // by these the hook finds the watcher's folder, and is found itself
-			if path != own && slices.Contains([]string{"AGENTM_WATCH_HOME", "HOME", "PATH"}, name) {
-				return errNoHook
-			}
+		if off, set := its["disableAllHooks"]; set && string(off) != "false" {
+			return errNoHook
 		}
-		for name, v := range its.Plugins {
+		if _, sets := its["env"]; sets && path != own {
+			return errors.New("the folder's own settings set environment variables, which can keep the hook from working")
+		}
+		var enabled map[string]json.RawMessage
+		if raw, set := its["enabledPlugins"]; set && json.Unmarshal(raw, &enabled) != nil {
+			return errNoHook
+		}
+		for name, v := range enabled {
 			on[name] = string(v) == "true" && (path == own || on[name])
 		}
 	}

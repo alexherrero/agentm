@@ -331,12 +331,14 @@ func TestAFolderCanOnlyTakeTheHookAway(t *testing.T) {
 		own, folder string
 		starts      bool
 	}{
-		"it names the hook itself":      {`{}`, `{"note":"hook read-only-sessions"}`, false},
-		"it switches a plugin on":       {`{}`, `{"enabledPlugins":{"p@shop":true}}`, false},
-		"it switches the plugin off":    {`{"enabledPlugins":{"p@shop":true}}`, `{"enabledPlugins":{"p@shop":false}}`, false},
-		"it can't be read":              {`{"enabledPlugins":{"p@shop":true}}`, `{`, false},
-		"it moves the watcher's folder": {`{"enabledPlugins":{"p@shop":true}}`, `{"env":{"AGENTM_WATCH_HOME":"/x"}}`, false},
-		"it says nothing about either":  {`{"enabledPlugins":{"p@shop":true}}`, `{"env":{"X":"1"}}`, true},
+		"it names the hook itself":         {`{}`, `{"note":"hook read-only-sessions"}`, false},
+		"it switches a plugin on":          {`{}`, `{"enabledPlugins":{"p@shop":true}}`, false},
+		"it switches the plugin off":       {`{"enabledPlugins":{"p@shop":true}}`, `{"enabledPlugins":{"p@shop":false}}`, false},
+		"it can't be read":                 {`{"enabledPlugins":{"p@shop":true}}`, `{`, false},
+		"it hides that behind a lookalike": {`{"enabledPlugins":{"p@shop":true}}`, `{"env":{"AGENTM_WATCH_HOME":"/x"},"Env":null}`, false},
+		"it hides the switch as well":      {`{"enabledPlugins":{"p@shop":true}}`, `{"disableAllHooks":true,"disableallhooks":false}`, false},
+		"it moves the watcher's folder":    {`{"enabledPlugins":{"p@shop":true}}`, `{"env":{"AGENTM_WATCH_HOME":"/x"}}`, false},
+		"it says nothing about either":     {`{"enabledPlugins":{"p@shop":true}}`, `{"model":"x"}`, true},
 	} {
 		m := newMac(t)
 		dir := m.trusts("code/gadget", "https://github.com/ana-example/gadget", true)

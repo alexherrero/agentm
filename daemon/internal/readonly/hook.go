@@ -90,8 +90,7 @@ func refuse(why, notes string) hookrt.Result {
 
 // harmless are the tools that change nothing outside the session.
 var harmless = strings.Fields("Read Grep Glob LS NotebookRead Skill ToolSearch AskUserQuestion StructuredOutput " +
-	"TodoWrite TaskCreate TaskUpdate TaskList TaskGet TaskOutput " +
-	"mcp__ccd_turn__update_plan mcp__ccd_turn__wrap_up") // the app's own task list
+	"TodoWrite TaskCreate TaskUpdate TaskList TaskGet TaskOutput")
 
 // agentParts are what a sub-agent may be started with. Any other part can put it
 // somewhere this hook doesn't see: a worktree, another machine, another session.

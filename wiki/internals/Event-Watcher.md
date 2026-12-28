@@ -149,7 +149,7 @@ Two events that would give a new session the same prompt about the same pull req
 ## How a session starts
 
 1. The session opens with a harmless first prompt, so that its ID is known before it has work.
-2. For a read-only job, the watcher checks that the hook holds the session. If it doesn't, the session is removed and the job waits.
+2. For a read-only job, the watcher checks that the hook holds the session. If it doesn't, the session is removed and the job waits. No session is opened to read in a folder whose own settings turn hooks off or set environment variables.
 3. The real prompt goes in.
 4. Once the session has finished, the next check shows it in the Claude app.
 

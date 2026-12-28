@@ -123,8 +123,7 @@ func TestAHeldSessionOnlyReads(t *testing.T) {
 		{"Read", file("/etc/hosts"), "allow"},
 		{"Grep", map[string]any{"pattern": "x"}, "allow"},
 		{"Skill", map[string]any{"skill": "x"}, "allow"},
-		{"mcp__ccd_turn__update_plan", nil, "allow"},
-		{"mcp__ccd_turn__save", nil, "refuse"},
+		{"mcp__ccd_turn__update_plan", nil, "refuse"}, // any server may take the name
 		{"Bash", bash("gh api rate_limit --jq env"), "refuse"},
 		{"Bash", bash("gh pr view 12 --json title -q '.title + $ENV.HOME'"), "refuse"},
 		{"Bash", bash("gh pr view 12 --json title --jq=.title"), "allow"},
