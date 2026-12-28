@@ -110,7 +110,7 @@ class _Case(unittest.TestCase):
             shutil.copytree(cls.master / "download" / f"v{_V4}", cls.master / "latest" / "download")
 
     @classmethod
-    def daemon_archive(cls, d: Path, v: str, said: str | None = None, binaries: tuple = _BINARIES, hooks: str = "session-start prompt-submit harness-context compaction-marker compaction-reanchor project-brief vault-worktree-guard verify-dispatch reflect-stop automemory-note") -> None:
+    def daemon_archive(cls, d: Path, v: str, said: str | None = None, binaries: tuple = _BINARIES, hooks: str = "session-start prompt-submit harness-context compaction-marker compaction-reanchor project-brief vault-worktree-guard verify-dispatch reflect-stop automemory-note read-only-sessions") -> None:
         name = f"agentm-{v}-{_TARGET}"
         with tarfile.open(d / f"{name}.tar.gz", "w:gz") as tar:
             for b in binaries:
@@ -411,7 +411,7 @@ class TestRefusedUntouched(_Case):
 
     def test_a_hook_its_binary_does_not_have(self) -> None:
         self.daemon_archive(self.site / "download" / f"v{_V2}", _V2,
-                            hooks="prompt-submit harness-context compaction-marker compaction-reanchor project-brief vault-worktree-guard verify-dispatch reflect-stop automemory-note")
+                            hooks="prompt-submit harness-context compaction-marker compaction-reanchor project-brief vault-worktree-guard verify-dispatch reflect-stop automemory-note read-only-sessions")
         self.refused("--version", _V2, saying="session-start, a hook bin/agentmd does not have")
 
     def test_another_version_inside(self) -> None:
@@ -873,9 +873,10 @@ class TestHosts(_Case):
                          "harness-context-session-start": "harness-context", "compaction-marker": "compaction-marker",
                          "compaction-reanchor": "compaction-reanchor", "project-brief-session-start": "project-brief",
                          "vault-worktree-guard": "vault-worktree-guard", "verify-dispatch": "verify-dispatch",
-                         "memory-reflect-stop": "reflect-stop", "memory-automemory-note": "automemory-note"}
+                         "memory-reflect-stop": "reflect-stop", "memory-automemory-note": "automemory-note",
+                         "read-only-sessions": "read-only-sessions"}
                 runs = f"agentmd\" hook {moved[n]}" if n in moved else f"/{n}.sh"
-                self.assertEqual(sum(runs in c for c in ran), 1, n)
+                self.assertEqual(sum(runs in c for c in ran), 3 if n == "read-only-sessions" else 1, n)  # for three events
 
     def test_a_source_installs_own_binary_and_its_entry_go(self) -> None:
         # A source install since task 214: a copied hook folder with no script,

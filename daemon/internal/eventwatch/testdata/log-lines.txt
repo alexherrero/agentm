@@ -5,7 +5,7 @@ Checked 18 repositories and found 1 new thing. Woke 1 session: engine: bo-exampl
 Checked 18 repositories and found 4 new things. Started 1 session: gadget: Nightly build failed on main. 1 job is waiting, because 3 new sessions have started today, and no more may: engine: bo-example tagged me on a pull request.
 Checked 18 repositories and found 1 new thing. 1 job is waiting, because Claude is closed: gadget: bo-example opened a pull request.
 Checked 18 repositories and found 1 new thing. Left 1 pull request to the app, which follows it already.
-Checked 18 repositories and found 1 new thing. Wrote down 1 job and started nothing, because this version can't open sessions yet: gadget: Nightly build failed on main.
+Checked 18 repositories and found 1 new thing. 1 job is waiting, because the Claude app isn't open: gadget: Nightly build failed on main.
 GitHub couldn't be checked: gh isn't signed in to GitHub; run gh auth login in a terminal.
 GitHub couldn't be checked: GitHub didn't answer.
 Nothing was checked. The list from lights@harbour isn't used: its format is 2, and this version reads format 1.

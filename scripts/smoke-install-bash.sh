@@ -72,6 +72,7 @@ expected=(
   hooks/compaction-reanchor/hook.md
   hooks/project-brief-session-start/hook.md
   hooks/vault-worktree-guard/hook.md
+  hooks/read-only-sessions/hook.md
   hooks/memory-automemory-note/hook.md
 )
 for p in "${expected[@]}"; do
@@ -84,7 +85,7 @@ done
 # A hook that agentmd runs keeps no script (task 214).
 for name in memory-recall-session-start memory-recall-prompt-submit harness-context-session-start \
     compaction-marker compaction-reanchor project-brief-session-start \
-    vault-worktree-guard verify-dispatch memory-reflect-stop memory-automemory-note; do
+    vault-worktree-guard verify-dispatch memory-reflect-stop memory-automemory-note read-only-sessions; do
   for ext in sh ps1; do
     if [[ -e "$PREFIX/hooks/$name/$name.$ext" ]]; then
       echo "FAIL: $name still installs its .$ext" >&2
@@ -203,8 +204,8 @@ commands = [
 ]
 binary = os.path.join(os.path.dirname(path), "bin", "agentmd")
 moved = ("session-start", "prompt-submit", "harness-context", "compaction-marker", "compaction-reanchor", "project-brief",
-         "vault-worktree-guard", "verify-dispatch", "reflect-stop", "automemory-note")
-missing = [h for h in moved if commands.count(f"{binary} hook {h}") != 1]
+         "vault-worktree-guard", "verify-dispatch", "reflect-stop", "automemory-note", "read-only-sessions")
+missing = [h for h in moved if commands.count(f"{binary} hook {h}") != (3 if h == "read-only-sessions" else 1)]  # that one is there for three events
 if missing:
     print(f"FAIL: settings.json has no merged fragment for: {missing}", file=sys.stderr)
     sys.exit(1)

@@ -229,6 +229,66 @@ class _Night(unittest.TestCase):
         return page.read_text(encoding="utf-8"), page, history, head
 
 
+class TheEventWatchersLine(_Night):
+    """What `agentmwatch` couldn't do for a day, and why (crickets task 123)."""
+
+    def lines(self, now=NOW, checked=3600, **troubles):
+        def stamp(ago):
+            return datetime.fromtimestamp(now - ago, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+        status = {"last_check": stamp(checked)}
+        for key, (ago, why) in troubles.items():
+            status[key] = {"since": stamp(ago), "last": stamp(checked), "why": why}
+        home = self.root / "watch"
+        home.mkdir(exist_ok=True)
+        (home / "state.json").write_text(json.dumps({"status": status}), encoding="utf-8")
+        page, _, _ = mn.build(self.vault, now=now, engine_dir=self.engine, runner_dir=self.runner,
+                              rollup=self.rollup, ask=_ask_fine, watch_dir=home)
+        return [ln for ln in page.read_text(encoding="utf-8").splitlines() if "event watcher" in ln]
+
+    def test_a_day_without_github_is_said_with_when_and_why(self):
+        self.assertEqual(self.lines(cannot_read_github=(86400, "gh isn't signed in.")),
+                         ["- **The event watcher hasn't been able to read GitHub since "
+                          "Friday 11 September at 05:30:** gh isn't signed in."])
+
+    def test_a_day_without_starting_a_session_is_said_too(self):
+        (line,) = self.lines(cannot_start_sessions=(90000, "the Claude app\nisn't open"))
+        self.assertIn("start or wake a session since Friday 11 September", line)
+        self.assertTrue(line.endswith("the Claude app isn't open."), line)
+
+    def test_a_blank_or_long_reason_still_ends_as_a_sentence(self):
+        for why, end in (("  \n ", ":** it left no reason."), ("a" * 299 + ". More.", "aa."), ("a" * 298 + ". More.", "aa.")):
+            (line,) = self.lines(cannot_read_github=(86400, why))
+            self.assertTrue(line.endswith(end), line)
+
+    def test_less_than_a_day_is_not_said(self):
+        self.assertEqual(self.lines(cannot_read_github=(86000, "x"), cannot_start_sessions=(7200, "x")), [])
+
+    def test_sessions_it_could_not_read_are_said_the_next_morning(self):
+        (line,) = self.lines(cannot_read_sessions=(7200, "a saved session has a form it doesn't know"))
+        self.assertIn("couldn't look for the session that has a pull request", line)
+
+    def test_a_watcher_that_stopped_checking_is_not_quoted_for_ever(self):
+        self.assertEqual(self.lines(checked=3 * 86400, cannot_read_github=(5 * 86400, "x")), [])
+
+    def test_no_watcher_or_a_damaged_file_says_nothing(self):
+        for text in (None, "", "[]", "{}", '{"status": 3}', '{"status": {"last_check": "x"}}',
+                     '{"status": {"last_check": 1789200000, "cannot_read_github": "x"}}'):
+            home = self.root / "watch"
+            home.mkdir(exist_ok=True)
+            if text is not None:
+                (home / "state.json").write_text(text, encoding="utf-8")
+            page, _, _ = mn.build(self.vault, now=NOW, engine_dir=self.engine, runner_dir=self.runner,
+                                  rollup=self.rollup, ask=_ask_fine, watch_dir=home)
+            self.assertNotIn("event watcher", page.read_text(encoding="utf-8"), text)
+
+    def test_the_folder_is_the_one_the_watcher_uses(self):
+        with mock.patch.dict(os.environ, {"AGENTM_WATCH_HOME": str(self.root / "w")}):
+            self.assertEqual(mn.default_watch_dir(), self.root / "w")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("AGENTM_WATCH_HOME", None)
+            self.assertEqual(mn.default_watch_dir(), Path.home() / ".agentm" / "watch")
+
+
 class TheSpendLine(_Night):
     """The design's ask (session 4's second loose end): the spend section gains
     per-job lines for enrichment deep, enrichment light and crystallize, beside

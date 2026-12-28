@@ -36,6 +36,12 @@ type List struct {
 	Ending  string            `yaml:"ending"`  // put at the end of every prompt
 	Prompts map[string]string `yaml:"prompts"` // by name
 	Events  []*Event          `yaml:"events"`
+	// Scripts are what its read-only sessions may run besides, each a file of a
+	// plugin the user installed: <plugin>@<marketplace>/<path in it>. A session can
+	// give one any arguments, so it must be one that changes nothing.
+	Scripts []string `yaml:"scripts"`
+
+	scripts []string // where those are on this machine
 }
 
 // Limits are a list's own, at or under the watcher's.
@@ -130,6 +136,7 @@ var (
 	plainName  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	part       = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 	authorForm = regexp.MustCompile(`^(people|not-me|app/[A-Za-z0-9-]+)$`)
+	scriptForm = regexp.MustCompile(`^[A-Za-z0-9_-]+@[A-Za-z0-9_-]+(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$`)
 	hours      = regexp.MustCompile(`^[1-9][0-9]{0,3}h$`)
 )
 
@@ -163,6 +170,11 @@ func ReadList(raw []byte, apps []string) (*List, error) {
 		}
 		if !slices.Contains(apps, l.Apps[kind]) {
 			return nil, fmt.Errorf("it names the app %q, which this version can't hand a job to", l.Apps[kind])
+		}
+	}
+	for _, s := range l.Scripts {
+		if !scriptForm.MatchString(s) {
+			return nil, fmt.Errorf("it names the script %q, which must be <plugin>@<marketplace>/<path>", oneLine(s, 80))
 		}
 	}
 	if len(l.Events) == 0 {

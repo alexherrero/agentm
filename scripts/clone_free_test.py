@@ -206,9 +206,10 @@ class Run:
                     "project-brief": lambda: "PLAN.md" in r.stdout,
                     "vault-worktree-guard": lambda: "vault" in r.stderr.lower(),
                     "verify-dispatch": lambda: "verified" in r.stdout,
+                    "read-only-sessions": lambda: not r.stdout + r.stderr,  # no session is held here
                 }[name]
                 self.check(f"  it did its work", did(), said)
-        self.check("every registered hook was run", n == 10, f"{n} hooks")
+        self.check("every registered hook was run", n == 13, f"{n} hooks")
 
     # ── the runner ───────────────────────────────────────────────────────────
 

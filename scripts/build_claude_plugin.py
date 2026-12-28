@@ -53,6 +53,11 @@ AGENTMD = (
     '"$agentmd"')
 
 
+# The one part that runs inside Claude Code: it passes the event watcher's messages to
+# open sessions. Only the plugin can carry it, so a clone's install doesn't have it.
+WAKE = "harness/watch/wake.ts"
+
+
 class BuildError(Exception):
     """A source the plugin is built from is missing or malformed."""
 
@@ -116,7 +121,10 @@ def build(repo: Path, out: Path, version: str, only: Optional[frozenset] = None,
     })
     hooks = repo / "harness" / "hooks"
     _copy_tree(repo, hooks, plugin / "hooks", only)
-    _write_json(plugin / "hooks" / "hooks.json", hooks_json(repo, agentmd))
+    if only is not None and WAKE not in only:
+        raise BuildError(f"{WAKE} isn't on the release's list")
+    shutil.copy2(repo / WAKE, plugin / "hooks" / Path(WAKE).name)
+    _write_json(plugin / "hooks" / "hooks.json", dict(hooks_json(repo, agentmd), modules=[f"./{Path(WAKE).name}"]))
     for root in SKILL_ROOTS:
         for src in sorted((repo / root).iterdir()):
             if (src / "SKILL.md").is_file():

@@ -20,7 +20,7 @@ func TestTheCodeNamesNoListsOwnProject(t *testing.T) {
 	if len(words) < 10 {
 		t.Fatalf("only %d words to look for", len(words))
 	}
-	for path, text := range sources(t) {
+	for path, text := range sources(t, ".", "../../cmd/agentmwatch", "../claudeapp", "../readonly") {
 		for n, line := range strings.Split(text, "\n") {
 			for _, w := range words {
 				if w = strings.ToLower(strings.Trim(strings.ReplaceAll(w, "\x00", " "), " ")); strings.Contains(strings.ToLower(line), w) {
@@ -35,14 +35,14 @@ func TestTheCodeNamesNoListsOwnProject(t *testing.T) {
 // start a program, and none can reach a network.
 var imports = strings.Fields(`bytes cmp context crypto/sha256 encoding/json errors flag fmt io io/fs maps net/url os os/exec os/signal
 	path/filepath regexp slices strconv strings syscall time unicode unicode/utf8 gopkg.in/yaml.v3
-	github.com/alexherrero/agentm/daemon/internal/buildinfo github.com/alexherrero/agentm/daemon/internal/eventwatch
+	github.com/alexherrero/agentm/daemon/internal/buildinfo github.com/alexherrero/agentm/daemon/internal/claudeapp github.com/alexherrero/agentm/daemon/internal/eventwatch
 	github.com/alexherrero/agentm/daemon/internal/hookrt github.com/alexherrero/agentm/daemon/internal/vaultlock`)
 
-// The only program it runs is gh, and nothing else here can reach a network, so no
+// The only program it runs is gh (the Claude app's half, claudeapp, has a test of its own), and nothing else here can reach a network, so no
 // check can call a model.
 func TestTheOnlyWayOutIsGh(t *testing.T) {
 	named, runs := 0, 0
-	for path, text := range sources(t) {
+	for path, text := range sources(t, ".", "../../cmd/agentmwatch") {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
@@ -84,10 +84,10 @@ func TestTheOnlyWayOutIsGh(t *testing.T) {
 	}
 }
 
-func sources(t *testing.T) map[string]string {
+func sources(t *testing.T, dirs ...string) map[string]string {
 	t.Helper()
 	all := map[string]string{}
-	for _, dir := range []string{".", "../../cmd/agentmwatch"} {
+	for _, dir := range dirs {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil || len(files) == 0 {
 			t.Fatalf("no Go files in %s: %v", dir, err)

@@ -871,6 +871,62 @@ func TestAMessageWaitsForItsAppToo(t *testing.T) {
 	}
 }
 
+func TestTheStatusSaysWhenSavedSessionsCantBeRead(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	said := func(id string, d time.Duration) *Trouble {
+		t.Helper()
+		if id != "" {
+			at := w.o.Now.Add(d - time.Minute).Format(time.RFC3339)
+			w.answers[mineSearch] = results(elsewhere(1, human(me), comment(id, human("bo-example"), at)))
+		}
+		w.later(d)
+		s, err := ReadStatus(w.o.Home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.CannotReadSessions
+	}
+	w.findErr = errors.New("the file is odd")
+	first := said("a", soon)
+	if first == nil || first.Why != "Claude's saved sessions can't be read: the file is odd." || len(w.started) != 1 {
+		t.Fatalf("the status says %+v, and %d were started", first, len(w.started))
+	}
+	if got := said("", soon); got == nil || !got.Last.Equal(first.Last) {
+		t.Errorf("after a check that looked for no session: %+v", got)
+	}
+	if got := said("b", soon); got == nil || !got.Since.Equal(first.Since) || !got.Last.After(first.Last) {
+		t.Errorf("when it went on: %+v, first %+v", got, first)
+	}
+	w.findErr = nil
+	if got := said("c", soon); got != nil {
+		t.Errorf("once they could be read: %+v", got)
+	}
+	w.later(24 * time.Hour) // three were started today, and a fourth would wait
+	w.findErr = errors.New("the file is odd")
+	said("d", soon)
+	if got := said("", 25*time.Hour); got != nil {
+		t.Errorf("a day after it last happened: %+v", got)
+	}
+}
+
+func TestEveryCheckTidiesFirstButADryRun(t *testing.T) {
+	w := redWatcher(t)
+	w.tidyErr = errors.New("a finished session couldn't be shown in the Claude app")
+	w.during = func(Job) {
+		if w.tidied != 1 {
+			t.Errorf("a job was started after %d tidyings", w.tidied)
+		}
+	}
+	if r := w.check(); len(w.started) != 1 || !strings.Contains(r.Line(), "couldn't be shown in the Claude app") {
+		t.Errorf("started %q, said %q", w.names(), r.Line())
+	}
+	w.o.DryRun, w.o.Since = true, noon.Add(-time.Hour)
+	if w.check(); w.tidied != 1 {
+		t.Errorf("a dry run tidied")
+	}
+}
+
 // ── one job for two events ───────────────────────────────────────────────────
 
 func TestTwoEventsThatSayTheSameShareASession(t *testing.T) {
@@ -1292,13 +1348,12 @@ func TestADryRunCountsWhatWasHandledSinceThen(t *testing.T) {
 
 func TestOneLogLineACheck(t *testing.T) {
 	w := redWatcher(t)
-	w.o.OnlyRecords = true
 	w.check()
 	w.later(soon)
 	lines := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(w.o.Home, LogFile))), "\n")
 	at := func(d time.Duration) string { return noon.Add(d).Local().Format("2006-01-02 15:04") + "  " }
 	want := []string{
-		at(0) + "Checked 1 repository and found 1 new thing. Wrote down 1 job and started nothing, because this version can't open sessions yet: Tests in gadget.",
+		at(0) + "Checked 1 repository and found 1 new thing. Started 1 session: Tests in gadget.",
 		at(soon) + "Checked 1 repository and found nothing new.",
 	}
 	if !slices.Equal(lines, want) {
