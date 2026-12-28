@@ -44,7 +44,7 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 	if err := a.ready(ctx, job); err != nil {
 		return err
 	}
-	if !repoForm.MatchString(job.Repository) {
+	if !repoForm.MatchString(job.Repository) || strings.HasSuffix(job.Repository, "/.") || strings.HasSuffix(job.Repository, "/..") {
 		return errors.New("its repository has an odd name")
 	}
 	dir, prompt, args, err := a.place(ctx, job)
@@ -116,17 +116,24 @@ func (a *App) hooked(dir string) error {
 		return err == nil && strings.Contains(raw, "hook "+readonly.Hook.Name)
 	}
 	var settings struct {
-		Off     bool                       `json:"disableAllHooks"`
 		Enabled map[string]json.RawMessage `json:"enabledPlugins"`
 	}
 	raw, err := hookrt.ReadSmall(filepath.Join(a.claude, "settings.json"))
-	if err != nil || json.Unmarshal(raw, &settings) != nil || settings.Off {
+	if err != nil || json.Unmarshal(raw, &settings) != nil {
 		return errNoHook
 	}
+	found := false
 	for _, path := range []string{filepath.Join(a.claude, "settings.json"), filepath.Join(dir, ".claude", "settings.json"), filepath.Join(dir, ".claude", "settings.local.json")} {
-		if has(path) {
-			return nil
+		var its struct {
+			Off bool `json:"disableAllHooks"`
 		}
+		if raw, err := hookrt.ReadSmall(path); err == nil && (json.Unmarshal(raw, &its) != nil || its.Off) {
+			return errNoHook
+		}
+		found = found || has(path)
+	}
+	if found {
+		return nil
 	}
 	var plugins struct {
 		Plugins map[string][]struct{ InstallPath string }
@@ -280,14 +287,15 @@ func (a *App) Tidy(ctx context.Context) error {
 		return nil
 	}
 	a.forget()
+	open, err := a.isOpen(ctx) // which also ends the wait for the next notification
+	if err != nil || !open {
+		return err
+	}
 	entries, err := os.ReadDir(filepath.Join(a.home, "sessions"))
 	if errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
 		return nil
 	}
 	if err != nil {
-		return err
-	}
-	if open, err := a.isOpen(ctx); err != nil || !open {
 		return err
 	}
 	all, err := a.agents(ctx)
@@ -324,7 +332,12 @@ func (a *App) Tidy(ctx context.Context) error {
 				}
 			}
 		}
-		if rec, err := a.recordOf(o.Session); err == nil && rec == nil {
+		rec, err := a.recordOf(o.Session)
+		if err != nil {
+			failed = errors.Join(failed, errors.New("whether the Claude app shows a finished session can't be read"))
+			continue
+		}
+		if rec == nil {
 			if _, err := a.run(ctx, "", "open", "-g", "claude://resume?session="+o.Session); err != nil {
 				failed = errors.Join(failed, errors.New("a finished session couldn't be shown in the Claude app"))
 				continue

@@ -22,7 +22,8 @@ async function watchFolder($: EngineInterface): Promise<string | undefined> {
   const set = await $.env.get('AGENTM_WATCH_HOME')
   if (set?.startsWith('/')) return set
   const home = await $.env.get('HOME')
-  return home && `${home}/.agentm/watch`
+  if (!home) return undefined
+  return set?.startsWith('~/') ? `${home}/${set.slice(2)}` : `${home}/.agentm/watch`
 }
 
 /** Whether the app has the session, and this one can reach it. */
@@ -34,7 +35,7 @@ async function canReach($: EngineInterface, id: string): Promise<boolean> {
   }
 }
 
-async function look($: EngineInterface) {
+async function look($: EngineInterface, cwd: string) {
   const folder = await watchFolder($)
   if (!folder || !(await $.fs.exists(`${folder}/outbox`))) return
   const self = await $.session.id()
@@ -50,11 +51,12 @@ async function look($: EngineInterface) {
     } catch {
       continue // taken back in the meantime
     }
+    if (typeof message?.session !== 'string' || typeof message.text !== 'string') continue
     const isMine = message.session === self
     if (!isMine) {
       if (!message.app || age < ITS_OWN_TURN) continue
       // A session held to reading sends nothing to another.
-      if (await $.fs.exists(`${folder}/held/${self}`)) continue
+      if (cwd.startsWith(`${folder}/rooms/`) || (await $.fs.exists(`${folder}/held/${self}`))) continue
       if (!(await canReach($, message.app))) continue
     }
     // Whoever makes this file has the last word on the job. The watcher makes it
@@ -78,7 +80,7 @@ export const register: Register = on => {
   let timer: { cancel(): void } | undefined
   on('session.start', ($, e, next) => {
     timer?.cancel() // a cleared session starts again
-    timer = $.clock.every(LOOK, () => look($))
+    timer = $.clock.every(LOOK, () => look($, e.cwd))
     return next(e)
   })
 }

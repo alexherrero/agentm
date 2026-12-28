@@ -87,14 +87,21 @@ func (a *App) Wake(ctx context.Context, s eventwatch.Session, job eventwatch.Job
 // those; resuming such a session makes a copy. So this reads the notes that every
 // Claude Code process keeps of itself.
 func (a *App) held(ctx context.Context, session string) (bool, error) {
-	notes, _ := filepath.Glob(filepath.Join(a.claude, "sessions", "*.json"))
-	for _, path := range notes {
+	errUnknown := errors.New("which sessions are open can't be read")
+	notes, err := os.ReadDir(filepath.Join(a.claude, "sessions"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, errUnknown
+	}
+	for _, note := range notes {
+		if filepath.Ext(note.Name()) != ".json" {
+			continue
+		}
 		var p struct {
 			PID       int    `json:"pid"`
 			SessionID string `json:"sessionId"`
 			Kind      string `json:"kind"`
 		}
-		raw, err := hookrt.ReadSmall(path)
+		raw, err := hookrt.ReadSmall(filepath.Join(a.claude, "sessions", note.Name()))
 		if errors.Is(err, os.ErrNotExist) {
 			continue // it ended just now
 		}
@@ -102,7 +109,7 @@ func (a *App) held(ctx context.Context, session string) (bool, error) {
 			err = json.Unmarshal(raw, &p)
 		}
 		if err != nil {
-			return false, errors.New("which sessions are open can't be read")
+			return false, errUnknown
 		}
 		if p.SessionID != session || p.Kind == "bg" || p.Kind == "background" || p.PID <= 0 {
 			continue
@@ -119,18 +126,21 @@ func (a *App) held(ctx context.Context, session string) (bool, error) {
 
 const widest = "bypassPermissions"
 
-// flagFor is a saved permission mode as the claude command takes it. What isn't
-// known counts as the mode that asks.
+const asks = "manual" // the mode that asks before most things. It is saved as "default"
+
+// flagFor is the permission mode a session was last in, as the claude command takes
+// it. What isn't known counts as the mode that asks.
 func flagFor(mode string) string {
 	if slices.Contains([]string{"acceptEdits", "auto", widest, "dontAsk", "plan"}, mode) {
 		return mode
 	}
-	return "manual"
+	return asks
 }
 
 // savedMode is the permission mode that a background session was started with, and
 // comes back in when it is resumed. saved is false when it has no saved options.
-// "" is the person's usual mode, whatever that is.
+// "" is the person's usual mode, whatever that is, and one that isn't known stays as
+// it is, so that it is never taken for a narrow one.
 func (a *App) savedMode(short string) (mode string, saved bool, err error) {
 	raw, err := hookrt.ReadSmall(filepath.Join(a.claude, "jobs", short, "state.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -145,15 +155,21 @@ func (a *App) savedMode(short string) (mode string, saved bool, err error) {
 	if err != nil {
 		return "", true, errors.New("its session's saved options can't be read")
 	}
+	named := func(v string) string {
+		if v == "default" {
+			return asks
+		}
+		return v
+	}
 	for i, f := range job.Flags {
 		if f == "--dangerously-skip-permissions" {
 			return widest, true, nil
 		}
 		if v, ok := strings.CutPrefix(f, "--permission-mode="); ok {
-			mode = flagFor(v)
+			mode = named(v)
 		}
 		if f == "--permission-mode" && i+1 < len(job.Flags) {
-			mode = flagFor(job.Flags[i+1])
+			mode = named(job.Flags[i+1])
 		}
 	}
 	return mode, true, nil
@@ -204,6 +220,8 @@ func (a *App) pass(ctx context.Context, session string, job eventwatch.Job) erro
 			return eventwatch.Unsure("what became of its message can't be read")
 		case fate == wentOut:
 			return nil
+		case fate == dropped:
+			return errGivenUp // by a later check, while this one slept
 		case fate == refused:
 			return errors.New("the Claude app wouldn't pass its message on")
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -220,5 +221,49 @@ func TestASessionThatIsGoneIsNotWoken(t *testing.T) {
 	m.saves("aaaaaaaa", says(1, filepath.Join(t.TempDir(), "gone"), "default", "hi"))
 	if err := m.wakes("aaaaaaaa", "a"); err == nil || isUnsure(err) || m.ran("claude --bg") != 0 {
 		t.Errorf("said %v", err)
+	}
+}
+
+func TestASavedModeNobodyKnowsIsNotResumed(t *testing.T) {
+	m := newMac(t)
+	m.saves("aaaaaaaa", says(1, t.TempDir(), "default", "hi"))
+	m.savesFlags("aaaaaaaa", "--permission-mode", "futureWideMode")
+	got := m.takes(wentOut)
+	if err := m.wakes("aaaaaaaa", "a"); err != nil || len(*got) != 1 || m.ran("claude --bg") != 0 {
+		t.Errorf("said %v, %d in the outbox, ran %q", err, len(*got), m.calls)
+	}
+}
+
+func TestAMessageALaterCheckGaveUpIsNotWaitedFor(t *testing.T) {
+	m := newMac(t)
+	m.saves("aaaaaaaa", says(1, t.TempDir(), "default", "hi"))
+	m.opens("aaaaaaaa")
+	looks := 0
+	m.look = func() {
+		if looks++; looks == 1 {
+			if took, err := m.Took(bg, aJob("a", false).ID); took || err != nil {
+				t.Errorf("Took says %v, %v", took, err)
+			}
+		}
+	}
+	if err := m.wakes("aaaaaaaa", "a"); err == nil || isUnsure(err) || looks > 2 {
+		t.Errorf("said %v after %d looks", err, looks)
+	}
+}
+
+func TestWhichSessionsAreOpenCantBeRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("nothing is unreadable here")
+	}
+	m := newMac(t)
+	m.saves("aaaaaaaa", says(1, t.TempDir(), "default", "hi"))
+	m.opens("aaaaaaaa")
+	dir := filepath.Join(m.claude, "sessions")
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	if err := m.wakes("aaaaaaaa", "a"); err == nil || isUnsure(err) || m.ran("claude --bg") != 0 {
+		t.Errorf("said %v, ran %q", err, m.calls)
 	}
 }

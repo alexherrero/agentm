@@ -162,3 +162,43 @@ func TestAnAppThatFollowsThePullRequestItself(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatIsNoProofThatASessionOpenedIt(t *testing.T) {
+	dir := t.TempDir()
+	asks := line(1, dir, "assistant", map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": "a", "name": "Bash", "input": map[string]any{"command": "gh pr create --fill"}}}}})
+	answers := func(text string, isError bool) string {
+		return line(1, dir, "user", map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "a", "is_error": isError, "content": text}}}})
+	}
+	push := func(to string) string {
+		return runs(1, dir, "a", "git push", "To https://github.com/"+to+".git\n   1..2  HEAD -> "+ours.Branch+"\n", map[string]any{"push": map[string]any{"branch": ours.Branch}})
+	}
+	tied := line(2, "", "pr-link", map[string]any{"prUrl": link})
+	there := "a pull request for branch \"x\" into branch \"main\" already exists:\n" + link + "\n"
+	for name, c := range map[string]struct {
+		lines []string
+		its   bool
+	}{
+		"it was there before":                     {[]string{asks, answers(there, true)}, false},
+		"it was there before, and nothing failed": {[]string{asks, answers(there, false)}, false},
+		"the command failed":                      {[]string{asks, answers(link+"\n", true)}, false},
+		"it opened it":                            {[]string{asks, answers(link+"\n", false)}, true},
+		"it pushed to another project":            {[]string{push("ana-example/engine"), tied}, false},
+		"it pushed to a fork":                     {[]string{push("bo-example/gadget"), tied}, true},
+	} {
+		m := newMac(t)
+		m.saves("aaaaaaaa", c.lines...)
+		if s, err := m.SessionFor(bg, ours); err != nil || (s != nil) != c.its {
+			t.Errorf("%s: found %+v, %v", name, s, err)
+		}
+	}
+}
+
+func TestALinkInOtherCaseIsTheSame(t *testing.T) {
+	mixed := ours
+	mixed.Link = strings.Replace(link, "ana-example/gadget", "Ana-Example/Gadget", 1)
+	m := newMac(t)
+	m.saves("aaaaaaaa", runs(1, t.TempDir(), "a", "gh pr create --fill", link+"\n", nil))
+	if s, err := m.SessionFor(bg, mixed); err != nil || s == nil {
+		t.Errorf("found %+v, %v", s, err)
+	}
+}

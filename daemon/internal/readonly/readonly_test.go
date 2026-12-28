@@ -15,10 +15,10 @@ import (
 
 const (
 	job     = "0123456789abcdef"
-	held    = "11111111-1111-4111-8111-111111111111"
-	other   = "22222222-2222-4222-8222-222222222222"
-	copied  = "33333333-3333-4333-8333-333333333333"
-	another = "44444444-4444-4444-8444-444444444444"
+	held    = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	other   = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	copied  = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	another = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 )
 
 // ask runs the hook as agentmd does, and says "allow", "refuse", "pass" or "broken".
@@ -125,9 +125,9 @@ func TestAHeldSessionOnlyReads(t *testing.T) {
 		{"Skill", map[string]any{"skill": "x"}, "allow"},
 		{"mcp__ccd_turn__update_plan", nil, "allow"},
 		{"AskUserQuestion", nil, "pass"},
-		{"Agent", map[string]any{"description": "a", "prompt": "b", "subagent_type": "Explore"}, "allow"},
-		{"Agent", map[string]any{"prompt": "b", "isolation": "worktree"}, "refuse"},
-		{"Agent", map[string]any{"prompt": "b", "isolation": "remote"}, "refuse"},
+		{"Agent", map[string]any{"description": "a", "prompt": "b", "subagent_type": "Explore"}, "allow"}, // root-casing: the tool that starts a sub-agent
+		{"Agent", map[string]any{"prompt": "b", "isolation": "worktree"}, "refuse"},                       // root-casing: the tool that starts a sub-agent
+		{"Agent", map[string]any{"prompt": "b", "isolation": "remote"}, "refuse"},                         // root-casing: the tool that starts a sub-agent
 		{"Task", map[string]any{"prompt": "b", "team_name": "x"}, "refuse"},
 
 		{"Write", file(filepath.Join(notes, "review.md")), "allow"},
@@ -370,5 +370,43 @@ func TestWhatCannotBeJudgedIsNotAllowed(t *testing.T) {
 	crash.Run = func(*hookrt.Context) hookrt.Result { panic("x") }
 	if code := hookrt.Main(crash, nil, strings.NewReader("{}"), io.Discard, io.Discard, hookrt.Env{Getenv: func(string) string { return "" }}); code != 1 {
 		t.Errorf("a crash is exit %d", code)
+	}
+}
+
+func TestANoteCantLeaveThroughALinkedFolder(t *testing.T) {
+	d := holding(t)
+	for _, path := range []string{d.Notes(job) + "/link/../x.md", d.Notes(job) + "/./x.md", d.Notes(job) + "//x.md"} {
+		if got, _ := ask(t, d, call(held, "Write", map[string]any{"file_path": path})); got != "refuse" {
+			t.Errorf("%s got %s", path, got)
+		}
+	}
+}
+
+func TestGhApiStaysOnItsPaths(t *testing.T) {
+	d := holding(t)
+	for _, path := range []string{"repos/../graphql", "repos/../gists", "/repos/a/b/../../../notifications"} {
+		if got, _ := ask(t, d, call(held, "Bash", map[string]any{"command": "gh api " + path})); got != "refuse" {
+			t.Errorf("%s got %s", path, got)
+		}
+	}
+}
+
+func TestOneSessionsReadShowsNothingAboutAnother(t *testing.T) {
+	d := holding(t)
+	const second = "fedcba9876543210"
+	prompt, err := d.Offer(second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask(t, d, says(other, prompt))
+	read := map[string]any{"file_path": d.offer(second)}
+	ask(t, d, call(held, "Read", read))
+	if d.Taken(second, other) || d.Taken(second, held) {
+		t.Error("another session's read counted")
+	}
+	ask(t, d, call(other, "Read", read))
+	ask(t, d, call(held, "Read", read))
+	if !d.Taken(second, other) || d.Taken(second, held) {
+		t.Error("another session's read took its place")
 	}
 }

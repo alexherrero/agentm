@@ -4,22 +4,22 @@ import { expect, mock, test } from 'claude-code/testing'
 
 const NOW = Date.UTC(2026, 2, 10, 18)
 const JOB = '0123456789abcdef'
-const BOX = `/home/ana/.agentm/watch/outbox/${JOB}.json`
-const FATE = `/home/ana/.agentm/watch/fate/${JOB}`
-const ME = '11111111-1111-4111-8111-111111111111'
-const OTHER = '22222222-2222-4222-8222-222222222222'
+const BOX = `/made-up/ana/.agentm/watch/outbox/${JOB}.json`
+const FATE = `/made-up/ana/.agentm/watch/fate/${JOB}`
+const ME = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 
 /** Stands in for the disk and the app. `lacksApp`: this session is in a terminal. */
 function machine(
   on: On,
   message: object | string | undefined,
-  { lacksApp = false, refuses = false, breaks = false, drop = undefined as string | undefined, more = {} as Record<string, string> } = {},
+  { lacksApp = false, refuses = false, breaks = false, drop = undefined as string | undefined, set = '', more = {} as Record<string, string> } = {},
 ) {
   const files = new Map<string, string>(Object.entries(more))
   if (message !== undefined) files.set(BOX, typeof message === 'string' ? message : JSON.stringify(message))
   const sent: string[] = []
   const clock = mock.clock(on, { now: NOW })
-  mock.env(on, { HOME: '/home/ana' })
+  mock.env(on, { HOME: '/made-up/ana', ...(set && { AGENTM_WATCH_HOME: set }) })
   const has = (path: string) => files.has(path) || [...files.keys()].some(name => name.startsWith(`${path}/`))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: ME }))
@@ -83,7 +83,7 @@ test('nothing is sent once the watcher has given the job up', async ($, on) => {
 })
 
 test('a session that must not or cannot reach the other leaves the job alone', async ($, on) => {
-  const m = machine(on, { session: OTHER, app: 'local_2', text: 'x' }, { more: { [`/home/ana/.agentm/watch/held/${ME}`]: '{}' } })
+  const m = machine(on, { session: OTHER, app: 'local_2', text: 'x' }, { more: { [`/made-up/ana/.agentm/watch/held/${ME}`]: '{}' } })
   await start($)
   await m.clock.advance(60_000)
   expect(m.sent).toEqual([])
@@ -118,6 +118,29 @@ test('when nobody can tell, nothing is said and nothing is sent again', async ($
   await m.clock.advance(120_000)
   expect(m.files.get(FATE)).toBe('sending')
   expect(m.files.has(`${FATE}.failed`) || m.files.has(`${FATE}.done`)).toBe(false)
+})
+
+test('a session in a room leaves the job alone', async ($, on) => {
+  const m = machine(on, { session: OTHER, app: 'local_2', text: 'x' })
+  await $.session.start({ source: 'startup', cwd: `/made-up/ana/.agentm/watch/rooms/${JOB}` })
+  await m.clock.advance(60_000)
+  expect(m.files.has(FATE)).toBe(false)
+})
+
+test('a message that is nothing does not hold up the next one', async ($, on) => {
+  const first = BOX.replace(JOB, '0000000000000000')
+  const m = machine(on, { session: ME, text: 'Look at this.' }, { more: { [first]: 'null' } })
+  await start($)
+  await m.clock.advance(15_000)
+  expect(m.sent).toEqual(['self: Look at this.'])
+})
+
+test('the folder can be named from the home folder', async ($, on) => {
+  const box = BOX.replace('.agentm/watch', 'other')
+  const m = machine(on, undefined, { set: '~/other', more: { [box]: JSON.stringify({ session: ME, text: 'Look at this.' }) } })
+  await start($)
+  await m.clock.advance(15_000)
+  expect(m.sent).toEqual(['self: Look at this.'])
 })
 
 test('an empty outbox and a broken message do no harm', async ($, on) => {

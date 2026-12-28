@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexherrero/agentm/daemon/internal/claudeapp"
 	"github.com/alexherrero/agentm/daemon/internal/eventwatch"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 )
@@ -22,6 +23,7 @@ import (
 func TestMain(m *testing.M) {
 	dir := os.Getenv("FAKE_GH")
 	if dir == "" {
+		shipped = open
 		open = func(_ string, _ hookrt.Env, home string) desk {
 			return recorded{eventwatch.Recorder{Path: filepath.Join(home, "jobs.jsonl")}}
 		}
@@ -58,7 +60,10 @@ func (recorded) Tell(context.Context) error {
 	return nil
 }
 
-var told int // how often anyone was asked to tell
+var (
+	told    int // how often anyone was asked to tell
+	shipped func(string, hookrt.Env, string) desk
+)
 
 const aList = `format: 1
 name: made-up
@@ -166,6 +171,9 @@ func TestTheStatusBeforeAnyCheck(t *testing.T) {
 }
 
 func TestTheAppItOpensIsClaude(t *testing.T) {
+	if _, isClaude := shipped("", hookrt.Env{Getenv: func(string) string { return "" }}, t.TempDir()).(*claudeapp.App); !isClaude {
+		t.Error("the program as it ships opens something else")
+	}
 	m := newMachine(t, aList)
 	told = 0
 	if code, _, _ := m.run("check", "-dry-run"); code != 0 || told != 0 || len(m.jobs()) != 0 {
@@ -230,8 +238,9 @@ func TestCheckOfflineAsksTheRunnerToTryAgain(t *testing.T) {
 func TestTheStatusNamesWhatWaits(t *testing.T) {
 	m := newMachine(t, "")
 	m.put(filepath.Join(m.home, ".agentm", "watch", "state.json"), `{"format":1,"status":{"last_check":"2026-03-10T17:30:00Z","last_line":"GitHub couldn't be checked.",
+		"cannot_read_sessions":{"since":"2026-03-10T17:00:00Z","why":"some of the saved sessions can't be opened"},
 		"waiting":[{"name":"gadget: Tests failed","why":"Claude is closed","since":"2026-03-10T17:00:00Z"}]}}`, 0o600)
-	if code, out, _ := m.run("status"); code != 0 || !strings.Contains(out, "Waiting: gadget: Tests failed, because Claude is closed.\n") {
+	if code, out, _ := m.run("status"); code != 0 || !strings.Contains(out, "Waiting: gadget: Tests failed, because Claude is closed.\n") || !strings.Contains(out, ", some of the saved sessions can't be opened.\n") {
 		t.Errorf("exit %d, said %q", code, out)
 	}
 }

@@ -119,7 +119,7 @@ func judge(tool string, input map[string]any, may limits) string {
 var noteForm = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9 ._-]{0,120}\.(md|txt|json)$`)
 
 func judgeNote(path, notes string) string {
-	if notes == "" || filepath.Dir(path) != notes || !noteForm.MatchString(filepath.Base(path)) {
+	if notes == "" || filepath.Clean(path) != path || filepath.Dir(path) != notes || !noteForm.MatchString(filepath.Base(path)) {
 		return "it can't write to that file"
 	}
 	for _, p := range []string{notes, path} { // neither may lead anywhere else
@@ -186,7 +186,7 @@ func judgeCommand(command string, may limits) string {
 	for i := 0; i < len(rest); i++ {
 		w := rest[i]
 		if !strings.HasPrefix(w, "-") {
-			if named++; named > 1 || name == "api" && !apiForm.MatchString(w) || strings.Contains(w, "://") && !strings.HasPrefix(w, "https://github.com/") {
+			if named++; named > 1 || name == "api" && (!apiForm.MatchString(w) || strings.Contains(w, "..")) || strings.Contains(w, "://") && !strings.HasPrefix(w, "https://github.com/") {
 				return "gh " + name + " can't be asked about that"
 			}
 			continue

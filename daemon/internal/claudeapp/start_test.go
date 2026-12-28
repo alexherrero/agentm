@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ var bg = context.Background()
 
 func TestAReadOnlySessionIsHeldBeforeItGetsTheJob(t *testing.T) {
 	m := newMac(t)
-	dir := m.trusts("code/gadget", "git@github.com:ana-example/gadget.git", true)
+	dir := m.trusts("code/gadget", "git@"+"github.com:ana-example/gadget.git", true)
 	job := aJob("a", true)
 	m.on = func(call string) {
 		if strings.Contains(call, job.Prompt) && !hookrt.Exists(filepath.Join(m.home, "held", "00000001-0000-4000-8000-000000000000")) {
@@ -83,7 +84,7 @@ func TestWhereASessionOpens(t *testing.T) {
 	m.trusts("gadget", "https://github.com/ana-example/gadget.git", false) // the person never trusted this one
 	m.trusts(".claude/worktrees/gadget", "https://github.com/ana-example/gadget.git", true)
 	m.trusts(".agentm/watch/copies/x/gadget", "https://github.com/ana-example/gadget.git", true)
-	want := m.trusts("code/gadget", "https://someone@github.com/Ana-Example/Gadget", true)
+	want := m.trusts("code/gadget", "https://someone@"+"github.com/Ana-Example/Gadget", true)
 
 	code := aJob("a", false)
 	if err := m.Start(bg, code); err != nil {
@@ -311,4 +312,66 @@ func TestASessionStartedFromASessionIsOnItsOwn(t *testing.T) {
 	if got := outside(plain); !slices.Equal(got, plain) {
 		t.Errorf("the person's own settings became %q", got)
 	}
+}
+
+func TestAFolderThatSwitchesHooksOffGetsNoReadOnlySession(t *testing.T) {
+	for _, file := range []string{"settings.json", "settings.local.json"} {
+		m := newMac(t)
+		dir := m.trusts("code/gadget", "https://github.com/ana-example/gadget", true)
+		m.put(filepath.Join(dir, ".claude", file), `{"disableAllHooks":true,"x":"hook read-only-sessions"}`)
+		if err := m.Start(bg, aJob("a", true)); err != errNoHook || m.ran("claude --bg") != 0 {
+			t.Errorf("%s: said %v, ran %q", file, err, m.calls)
+		}
+	}
+}
+
+func TestARepositoryNamedLikeAFolderAboveIsRefused(t *testing.T) {
+	for _, name := range []string{"ana-example/..", "ana-example/."} {
+		m := newMac(t)
+		job := aJob("a", false)
+		job.Repository = name
+		if err := m.Start(bg, job); err == nil || m.ran("gh") != 0 {
+			t.Errorf("%s: said %v, ran %q", name, err, m.calls)
+		}
+	}
+}
+
+func TestASessionStaysOnTheListUntilItIsKnownToShow(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("nothing is unreadable here")
+	}
+	m := newMac(t)
+	if err := m.Start(bg, aJob("a", true)); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(m.records, "x", "local_1.json")
+	m.put(record, "{}")
+	if err := os.Chmod(record, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(record, 0o600)
+	if err := m.Tidy(bg); err == nil || !hookrt.Exists(m.in("sessions", aJob("a", true).ID)) {
+		t.Errorf("said %v, and the session is on no list", err)
+	}
+}
+
+func TestAnotherNotificationOnceTheAppWasOpen(t *testing.T) {
+	m := newMac(t)
+	tells := func(id string, want int) {
+		t.Helper()
+		m.closed, m.App.closed = true, nil
+		if err := m.Start(bg, aJob(id, true)); err != errClosed {
+			t.Fatal(err)
+		}
+		if err := m.Tell(bg); err != nil || m.ran("osascript") != want {
+			t.Errorf("%v, and %d notifications, not %d", err, m.ran("osascript"), want)
+		}
+	}
+	tells("a", 1)
+	tells("b", 1)
+	m.closed = false // open during a check that has nothing to do
+	if err := m.Tidy(bg); err != nil {
+		t.Fatal(err)
+	}
+	tells("c", 2)
 }

@@ -123,8 +123,12 @@ func (d Dir) opens(session, prompt string) error {
 // shows writes down that a held session's read of its offer was judged.
 func (d Dir) shows(session, path string) error {
 	job, isOffer := strings.CutSuffix(filepath.Base(path), ".md")
-	if !isOffer || !jobForm.MatchString(job) || filepath.Clean(path) != d.offer(job) || !hookrt.Exists(path) || !hookrt.Exists(d.held(session)) {
+	if !isOffer || !jobForm.MatchString(job) || filepath.Clean(path) != d.offer(job) || !hookrt.Exists(path) {
 		return nil
+	}
+	var its record
+	if raw, err := os.ReadFile(d.held(session)); err != nil || json.Unmarshal(raw, &its) != nil || its.Job != job {
+		return nil // another session's read shows nothing about this one
 	}
 	return hookrt.ReplacePrivateFile(d.shown(job), session)
 }

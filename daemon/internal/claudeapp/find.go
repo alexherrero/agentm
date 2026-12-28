@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -205,6 +204,9 @@ var creates = regexp.MustCompile(`\bgh\s+pr\s+create\b`)
 
 func look(ctx context.Context, path string, pr eventwatch.PullRequest) (e evidence, err error) {
 	link := []byte(pr.Link)
+	if i := bytes.LastIndex(link, []byte("/pull/")); i >= 0 {
+		link = link[i:] // the names before it can be written in any case
+	}
 	creating := map[string]bool{} // the session's commands that open a pull request
 	err = eachLine(ctx, path, func(line []byte) {
 		hasLink := bytes.Contains(line, link)
@@ -231,7 +233,11 @@ func look(ctx context.Context, path string, pr eventwatch.PullRequest) (e eviden
 			}
 		case "user":
 			for _, b := range blocks {
-				if b.Type == "tool_result" && creating[b.UseID] && hasLine(textOf(b.Content), pr.Link) {
+				if b.Type != "tool_result" || b.IsError || !creating[b.UseID] {
+					continue
+				}
+				// gh gives the link of one that was there before, too.
+				if text := textOf(b.Content); hasLine(text, pr.Link) && !strings.Contains(text, "already exists") {
 					e.created = true
 				}
 			}
@@ -262,15 +268,22 @@ func (e *evidence) did(result json.RawMessage, pr eventwatch.PullRequest) {
 	if r.Git.PR.Action == "created" && strings.EqualFold(r.Git.PR.URL, pr.Link) {
 		e.created = true
 	}
-	if pr.Branch != "" && r.Git.Push.Branch == pr.Branch {
-		e.pushed = true
-		for line := range strings.Lines(r.Out + "\n" + r.Err) {
-			to, ok := strings.CutPrefix(strings.TrimSpace(line), "To ")
-			if m := origin.FindStringSubmatch(to); ok && m != nil && strings.EqualFold(m[1], pr.Repository) {
-				e.there = true
-			}
-		}
+	if pr.Branch == "" || r.Git.Push.Branch != pr.Branch {
+		return
 	}
+	_, name, _ := strings.Cut(pr.Repository, "/")
+	for line := range strings.Lines(r.Out + "\n" + r.Err) {
+		to, ok := strings.CutPrefix(strings.TrimSpace(line), "To ")
+		m := origin.FindStringSubmatch(to)
+		if !ok || m == nil {
+			continue
+		}
+		if _, its, _ := strings.Cut(m[1], "/"); !strings.EqualFold(its, name) {
+			return // another project's branch of that name. A fork has its project's name
+		}
+		e.there = e.there || strings.EqualFold(m[1], pr.Repository)
+	}
+	e.pushed = true
 }
 
 func hasLine(text, line string) bool {
@@ -309,14 +322,14 @@ type kept struct {
 
 func about(path string) (kept, error) {
 	k := kept{id: strings.TrimSuffix(filepath.Base(path), ".jsonl")}
-	var dirs []string
+	first := ""
 	err := eachLine(context.Background(), path, func(line []byte) {
 		var r row
 		if json.Unmarshal(line, &r) != nil || r.Type != "user" && r.Type != "assistant" {
 			return
 		}
-		if r.CWD != "" && !slices.Contains(dirs, r.CWD) {
-			dirs = append(dirs, r.CWD)
+		if first == "" {
+			first = r.CWD
 		}
 		if r.Type == "user" && r.PermissionMode != "" {
 			k.mode = r.PermissionMode
@@ -325,8 +338,8 @@ func about(path string) (kept, error) {
 			k.last = r.Timestamp
 		}
 	})
-	if len(dirs) > 0 && hookrt.IsDir(dirs[0]) {
-		k.dir = dirs[0]
+	if first != "" && hookrt.IsDir(first) {
+		k.dir = first
 	}
 	return k, err
 }
