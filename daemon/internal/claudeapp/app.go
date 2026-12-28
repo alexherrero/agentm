@@ -67,7 +67,8 @@ func (a *App) limits() readonly.Dir { return readonly.Dir(a.home) }
 func (a *App) in(kind, job string) string { return filepath.Join(a.home, kind, job) }
 
 // run is the one way this package starts a program, and program is one of five.
-// Every argument is passed as it is: no shell reads them.
+// Every argument is passed as it is: no shell reads them. It gives what the program
+// printed, with its warnings after that.
 func run(ctx context.Context, dir, program string, args ...string) (string, error) {
 	path := map[string]string{"ps": "/bin/ps", "open": "/usr/bin/open", "osascript": "/usr/bin/osascript"}[program]
 	if path == "" {
@@ -87,15 +88,15 @@ func run(ctx context.Context, dir, program string, args ...string) (string, erro
 		}
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
-	var out bytes.Buffer
-	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &out
+	var out, warned bytes.Buffer
+	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &warned
 	cmd.Env = outside(os.Environ())
 	cmd.WaitDelay = 5 * time.Second // what it leaves running may keep its output open
 	err := cmd.Run()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
-	return out.String(), err
+	return out.String() + "\n" + warned.String(), err
 }
 
 // outside is an environment without what a Claude Code session gives the programs
@@ -181,7 +182,7 @@ func (a *App) agents(ctx context.Context) ([]agent, error) {
 	out, err := a.run(ctx, a.home, "claude", "agents", "--json", "--all")
 	var all []agent
 	if err == nil {
-		err = json.Unmarshal([]byte(out), &all)
+		err = json.NewDecoder(strings.NewReader(out)).Decode(&all) // and no further: a warning may follow
 	}
 	if err != nil {
 		return nil, errors.New("the claude command doesn't list its sessions")

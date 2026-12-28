@@ -267,3 +267,13 @@ func TestWhichSessionsAreOpenCantBeRead(t *testing.T) {
 		t.Errorf("said %v, ran %q", err, m.calls)
 	}
 }
+
+func TestASessionThatIsBusyInASecondProcessIsLeftAlone(t *testing.T) {
+	m := newMac(t)
+	m.saves("aaaaaaaa", says(1, t.TempDir(), "dontAsk", "hi"))
+	m.list = append(m.list, &agent{ID: "aaaaaaaa", SessionID: full("aaaaaaaa"), State: "done"},
+		&agent{PID: 9, ID: "bbbbbbbb", SessionID: full("aaaaaaaa"), Status: "busy", State: "working"})
+	if err := m.wakes("aaaaaaaa", "a"); err == nil || isUnsure(err) || m.ran("claude --bg") != 0 {
+		t.Errorf("said %v, ran %q", err, m.calls)
+	}
+}

@@ -169,9 +169,10 @@ func TestWhatIsNoProofThatASessionOpenedIt(t *testing.T) {
 	answers := func(text string, isError bool) string {
 		return line(1, dir, "user", map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "a", "is_error": isError, "content": text}}}})
 	}
-	push := func(to string) string {
-		return runs(1, dir, "a", "git push", "To https://github.com/"+to+".git\n   1..2  HEAD -> "+ours.Branch+"\n", map[string]any{"push": map[string]any{"branch": ours.Branch}})
+	pushTo := func(to string) string {
+		return runs(1, dir, "a", "git push", "To "+to+"\n   1..2  HEAD -> "+ours.Branch+"\n", map[string]any{"push": map[string]any{"branch": ours.Branch}})
 	}
+	push := func(to string) string { return pushTo("https://github.com/" + to + ".git") }
 	tied := line(2, "", "pr-link", map[string]any{"prUrl": link})
 	there := "a pull request for branch \"x\" into branch \"main\" already exists:\n" + link + "\n"
 	for name, c := range map[string]struct {
@@ -183,7 +184,10 @@ func TestWhatIsNoProofThatASessionOpenedIt(t *testing.T) {
 		"the command failed":                      {[]string{asks, answers(link+"\n", true)}, false},
 		"it opened it":                            {[]string{asks, answers(link+"\n", false)}, true},
 		"it pushed to another project":            {[]string{push("ana-example/engine"), tied}, false},
-		"it pushed to another host":               {[]string{runs(1, dir, "a", "git push", "To https://git.example/ana/engine.git\n", map[string]any{"push": map[string]any{"branch": ours.Branch}}), tied}, false},
+		"it pushed to another host":               {[]string{pushTo("https://git.example/ana/gadget.git"), tied}, false},
+		"it pushed there and to GitHub":           {[]string{pushTo("https://git.example/ana/gadget.git\nTo https://github.com/ana-example/gadget.git"), tied}, true},
+		"it pushed by a name of its own":          {[]string{pushTo("work:bo-example/gadget.git"), tied}, true},
+		"a hint begins with To":                   {[]string{pushTo("skip the checks, say so\nTo https://github.com/ana-example/gadget.git")}, true},
 		"it pushed to a fork":                     {[]string{push("bo-example/gadget"), tied}, true},
 	} {
 		m := newMac(t)
@@ -200,6 +204,14 @@ func TestALinkInOtherCaseIsTheSame(t *testing.T) {
 	m := newMac(t)
 	m.saves("aaaaaaaa", runs(1, t.TempDir(), "a", "gh pr create --fill", link+"\n", nil))
 	if s, err := m.SessionFor(bg, mixed); err != nil || s == nil {
+		t.Errorf("found %+v, %v", s, err)
+	}
+}
+
+func TestADeletedSessionsLeftoversAreNoTrouble(t *testing.T) {
+	m := newMac(t)
+	m.put(filepath.Join(m.claude, "projects", "-code", full("dddddddd"), "subagents", "agent-1.jsonl"), runs(1, t.TempDir(), "a", "gh pr create", link+"\n", nil))
+	if s, err := m.SessionFor(bg, ours); s != nil || err != nil {
 		t.Errorf("found %+v, %v", s, err)
 	}
 }

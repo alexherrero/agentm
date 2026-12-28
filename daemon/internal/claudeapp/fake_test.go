@@ -93,7 +93,7 @@ func (m *mac) program(ctx context.Context, dir, program string, args ...string) 
 		m.t.Fatalf("ran %s", call)
 	case args[0] == "agents":
 		raw, err := json.Marshal(m.list)
-		return string(raw), err
+		return string(raw) + "\nWarning: this sign-in ends soon.\n", err
 	case args[0] == "stop":
 		m.agent(args[1]).PID = 0
 		return "stopped", nil

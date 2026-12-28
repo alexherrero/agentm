@@ -54,10 +54,10 @@ func (a *App) Wake(ctx context.Context, s eventwatch.Session, job eventwatch.Job
 	of := func(g agent) bool { return g.SessionID == s.ID }
 	args := []string{"--resume", s.ID}
 	short := s.ID[:8]
+	if slices.ContainsFunc(all, func(g agent) bool { return of(g) && !g.over() }) {
+		return errors.New("its session is busy")
+	}
 	if i := slices.IndexFunc(all, of); i >= 0 {
-		if !all[i].over() {
-			return errors.New("its session is busy")
-		}
 		short = all[i].ID
 	}
 	switch mode, saved, err := a.savedMode(short); {

@@ -206,7 +206,7 @@ func (a *App) remove(ctx context.Context, job string, o opened) {
 	_ = os.Remove(a.in("sessions", job))
 }
 
-var origin = regexp.MustCompile(`(?i)(?:^|[/@])github\.com[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$`)
+var origin = regexp.MustCompile(`(?i)^(?:[a-z+]+://)?(?:[^/@]*@)?github\.com[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$`)
 
 // folderOf is the repository's own folder on this Mac: one that Claude Code
 // already trusts, since only the person can say so of another. "" for none.

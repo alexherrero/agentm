@@ -399,3 +399,28 @@ func TestAnotherNotificationOnceTheAppWasOpen(t *testing.T) {
 	}
 	tells("c", 2)
 }
+
+func TestOnlyGitHubsOwnAddressIsGitHub(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://github.com/a/b.git": "a/b", "ssh://git@" + "github.com/a/b": "a/b", "git@" + "github.com:a/b.git": "a/b",
+		"https://git.example/github.com/a/b": "", "https://notgithub.com/a/b": "",
+	} {
+		if got := originOf("[remote \"origin\"]\n\turl = " + url + "\n"); got != want {
+			t.Errorf("%s gives %q", url, got)
+		}
+	}
+}
+
+func TestAWarningComesAfterWhatAProgramPrints(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\necho careful >&2\necho '[]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if out, err := run(bg, dir, "claude"); err != nil || out != "[]\n\ncareful\n" {
+		t.Errorf("gave %q, %v", out, err)
+	}
+}

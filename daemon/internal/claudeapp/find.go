@@ -82,6 +82,9 @@ func (a *App) SessionFor(ctx context.Context, pr eventwatch.PullRequest) (*event
 			continue
 		}
 		s, err := about(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // it was deleted, and only its sub-agents' files are left
+		}
 		if err != nil {
 			unread = errUnreadable
 			continue
@@ -272,18 +275,21 @@ func (e *evidence) did(result json.RawMessage, pr eventwatch.PullRequest) {
 		return
 	}
 	_, name, _ := strings.Cut(pr.Repository, "/")
+	said, could := false, false // where the push went, and that it could be the pull request's project or a fork
 	for line := range strings.Lines(r.Out + "\n" + r.Err) {
 		to, ok := strings.CutPrefix(strings.TrimSpace(line), "To ")
-		if !ok {
+		if !ok || strings.Contains(to, " ") {
 			continue
 		}
-		if its := to[strings.LastIndexAny(to, "/:")+1:]; !strings.EqualFold(strings.TrimSuffix(its, ".git"), name) {
-			return // another project's branch of that name. A fork has its project's name
-		}
+		said = true
 		m := origin.FindStringSubmatch(to)
+		// A name without a dot is one the person gave GitHub in their ssh settings.
+		isAlias := m == nil && !strings.Contains(to, "://") && !strings.Contains(strings.SplitN(to, ":", 2)[0], ".")
+		its := to[strings.LastIndexAny(to, "/:")+1:]
+		could = could || (m != nil || isAlias) && strings.EqualFold(strings.TrimSuffix(its, ".git"), name)
 		e.there = e.there || m != nil && strings.EqualFold(m[1], pr.Repository)
 	}
-	e.pushed = true
+	e.pushed = e.pushed || could || !said
 }
 
 func hasLine(text, line string) bool {
