@@ -87,7 +87,8 @@ The `morning-note` job writes it as the last step of the night, order 5 in the `
    `tracker.md` and each system's `system.md` against the newest record beneath it, by the dates in
    their frontmatter. A page more than 7 days behind gets a row: how far behind, how many records
    under it are newer, and which one is newest. Open the page and bring it up to date, or, if it
-   still holds, set its `updated` to today; either clears the row the next night. A map, the
+   still holds, set its `updated` to today; either clears the row the next night. A system that is only its `system.md` has nothing beneath it,
+   so it gets a row once the page is 60 days old. A map, the
    generated project tracker, an `updated` that only records the enrichment pass and a file's
    modification time never count as work.
 

@@ -145,7 +145,7 @@ class Maker:
         m = {"type": "user", "message": {"role": "user", "content": self.content(text)}}
         for key, values, chance in (("origin", [{"kind": "human"}, {"kind": "peer"}, {}, "x"], .15), ("turnOrigin", ["human", "sdk", "peer", ""], .15),
                                     ("isMeta", [True, False, None], .08), ("isSidechain", [True, False], .08), ("isCompactSummary", [True], .04),
-                                    ("entrypoint", ["sdk-cli", "cli"], .06), ("promptSource", ["sdk", "typed"], .06)):
+                                    ("entrypoint", ["sdk-cli", "cli", "cli"], .2), ("promptSource", ["sdk", "typed"], .06)):
             if r.random() < chance:
                 m[key] = r.choice(values)
         return m
@@ -180,7 +180,8 @@ class Maker:
                 m["cwd"] = cwd
         rows = [json.dumps(m, ensure_ascii=r.random() < 0.5) for m in out]
         if r.random() < 0.15:
-            title = r.choice(["Align the widget", "Résumé ✨ of the day", "  ", "slug: x", self.words(1)])
+            title = r.choice(["Align the widget", "Résumé ✨ of the day", "  ", "slug: x", self.words(1),
+                              "trial-123-gap-0", "watch-TRIAL-1", "Trial: a copy", "Trial️ run", "trialé", "Snooze trial: x"])
             rows.append(json.dumps({"type": "custom-title", "customTitle": title}))
         if r.random() < 0.1:
             rows.insert(r.randrange(len(rows) + 1), r.choice(['{"type":"user","message', "", "not json", '{"type":"attachment","cwd":"/x"}']))

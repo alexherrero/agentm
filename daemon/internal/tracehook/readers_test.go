@@ -46,6 +46,31 @@ func scratch(t *testing.T) (env hookrt.Env, vault, root string) {
 		Clock: func() time.Time { return time.Date(2026, 6, 15, 18, 0, 0, 0, time.UTC) }}, vault, filepath.Join(vault, "agent")
 }
 
+// A session another one started under a trial's name leaves no trace; one that
+// only mentions a trial, or that was opened in the app, does.
+func TestATrialLeavesNoTrace(t *testing.T) {
+	for _, c := range []struct {
+		name, entrypoint string
+		want             bool
+	}{
+		{"trial-123-gap-0", "cli", true},
+		{"watch-trial-wake-1", "cli", true},
+		{"Trial: a copy to change", "cli", true},
+		{"Trial: type /snooze", "claude-desktop", false},
+		{"trial-123-gap-0", "", false},
+		{"Snooze trial: overnight checks and GitHub", "cli", false},
+		{"trials of the new model", "cli", false},
+		{"industrial-fan", "cli", false},
+		{"", "cli", false},
+	} {
+		r := &reading{transcript: &transcript{name: c.name, messages: []message{
+			{"type": "assistant"}, {"type": "user", "entrypoint": c.entrypoint}, {"type": "user", "entrypoint": "cli"}}}}
+		if got := r.trial(); got != c.want {
+			t.Errorf("trial() for %q from %q = %v, want %v", c.name, c.entrypoint, got, c.want)
+		}
+	}
+}
+
 // The two jobs that read a trace at night read the one this hook writes.
 func TestTheNightReadsWhatTheHookWrote(t *testing.T) {
 	env, vault, root := scratch(t)

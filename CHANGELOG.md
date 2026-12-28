@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A hook that holds a session to reading**, `read-only-sessions`. A session the watcher opens to look at someone else's pull request can read, run `gh` commands that only read, and write its own notes. Everything else is refused, for its sub-agents too. For all other sessions the hook does nothing.
 - **The morning note says when the event watcher is stuck**: it couldn't read GitHub or start a session for a day, or couldn't read saved sessions.
 
+### Changed
+
+- **The scorecard's *Front pages* section lists a system's only page once it is 60 days old.** Such a page has nothing beneath it to fall behind, so it was never listed, however wrong it had become.
+
+### Fixed
+
+- **A trial session no longer leaves a trace.** A session that a script starts from the command line under a name such as `trial-123-gap-0` or `Trial: a copy to change` was filed in `episodic/` beside your real ones. A session you open in the app is still kept, whatever its name.
+
 ## [10.35.1] - 2026-12-25
 
 The vault worktree guard reads four more ways of writing a command, and no longer refuses one that is harmless.
