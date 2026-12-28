@@ -173,11 +173,11 @@ func TestTheScriptsAListNames(t *testing.T) {
 			t.Fatalf("%s: read %+v, refused %+v", script, lists, refused)
 		}
 		// They go with a job that only reads, and with no other.
-		for readOnly, want := range map[bool]int{true: 1, false: 0} {
+		for readOnly, want := range map[bool][]string{true: lists[0].scripts, false: nil} {
 			w := redWatcher(t)
 			w.o.Lists = lists
 			*lists[0].Events[0].Start.ReadOnly = readOnly
-			if w.check(); len(w.started) != 1 || len(w.started[0].Scripts) != want {
+			if w.check(); len(w.started) != 1 || !slices.Equal(w.started[0].Scripts, want) {
 				t.Errorf("a job with read_only %v got %+v", readOnly, w.started)
 			}
 		}

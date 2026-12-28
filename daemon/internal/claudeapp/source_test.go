@@ -28,7 +28,7 @@ func TestTheProgramsItRuns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, never := range []string{"crossSessionInbound", "asUser", "dangerously-skip-permissions\"}", "\"net", "os.StartProcess", "syscall"} {
+		for _, never := range []string{"crossSessionInbound", "asUser", "\"net", "os.StartProcess", "syscall"} {
 			if strings.Contains(string(raw), never) {
 				t.Errorf("%s has %s", f, never)
 			}
@@ -41,6 +41,11 @@ func TestTheProgramsItRuns(t *testing.T) {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
+			}
+			for _, arg := range call.Args { // no session is ever opened with a wider mode than its own
+				if s, ok := arg.(*ast.BasicLit); ok && strings.Contains(s.Value, "skip-permissions") {
+					t.Errorf("%s passes %s", f, s.Value)
+				}
 			}
 			s, ok := call.Fun.(*ast.SelectorExpr)
 			if !ok {

@@ -385,8 +385,11 @@ func (c *check) session(ctx context.Context, pr PullRequest) (last *Session) {
 			return nil
 		}
 		if err != nil {
-			c.unread = sentence(name + "'s saved sessions can't be read: " + oneLine(err.Error(), 200))
-			c.problem(c.unread)
+			why := sentence(name + "'s saved sessions can't be read: " + oneLine(err.Error(), 200))
+			c.problem(why)
+			if !strings.Contains(c.unread, why) {
+				c.unread = strings.TrimSpace(c.unread + " " + why)
+			}
 			continue
 		}
 		c.read = true

@@ -58,6 +58,7 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 			return err
 		}
 		if prompt, err = a.limits().Offer(job.ID, job.Scripts); err != nil {
+			a.clear(job.ID)
 			return err
 		}
 		defer a.limits().Withdraw(job.ID)
@@ -108,45 +109,44 @@ func (a *App) prepare(ctx context.Context, job eventwatch.Job, o *opened) error 
 }
 
 // hooked says whether the hook that holds a session to reading is set up for
-// sessions in a folder. A new one shows by itself that the hook works, but by then
-// it has read that folder's instructions once.
+// sessions in a folder: in the person's own settings or a plugin they switched on.
+// The folder's settings can only take it away. A new session shows by itself that
+// the hook works, but by then it has read that folder's instructions once.
 func (a *App) hooked(dir string) error {
 	has := func(path string) bool {
 		raw, err := hookrt.ReadText(path)
 		return err == nil && strings.Contains(raw, "hook "+readonly.Hook.Name)
 	}
-	var settings struct {
-		Enabled map[string]json.RawMessage `json:"enabledPlugins"`
-	}
-	raw, err := hookrt.ReadSmall(filepath.Join(a.claude, "settings.json"))
-	if err != nil || json.Unmarshal(raw, &settings) != nil {
-		return errNoHook
-	}
-	found := false
-	for _, path := range []string{filepath.Join(a.claude, "settings.json"), filepath.Join(dir, ".claude", "settings.json"), filepath.Join(dir, ".claude", "settings.local.json")} {
+	on := map[string]bool{} // the plugins
+	own := filepath.Join(a.claude, "settings.json")
+	for _, path := range []string{own, filepath.Join(dir, ".claude", "settings.json"), filepath.Join(dir, ".claude", "settings.local.json")} {
 		var its struct {
-			Off bool `json:"disableAllHooks"`
+			Off     bool                       `json:"disableAllHooks"`
+			Plugins map[string]json.RawMessage `json:"enabledPlugins"`
 		}
-		if raw, err := hookrt.ReadSmall(path); err == nil && (json.Unmarshal(raw, &its) != nil || its.Off) {
+		raw, err := hookrt.ReadSmall(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || json.Unmarshal(raw, &its) != nil || its.Off {
 			return errNoHook
 		}
-		found = found || has(path)
+		for name, v := range its.Plugins {
+			on[name] = string(v) == "true" && (path == own || on[name])
+		}
 	}
-	if found {
+	if has(own) {
 		return nil
 	}
 	var plugins struct {
 		Plugins map[string][]struct{ InstallPath string }
 	}
-	if raw, err = hookrt.ReadSmall(filepath.Join(a.claude, "plugins", "installed_plugins.json")); err == nil {
+	if raw, err := hookrt.ReadSmall(filepath.Join(a.claude, "plugins", "installed_plugins.json")); err == nil {
 		_ = json.Unmarshal(raw, &plugins)
 	}
 	for name, all := range plugins.Plugins {
-		if string(settings.Enabled[name]) != "true" {
-			continue
-		}
 		for _, p := range all {
-			if has(filepath.Join(p.InstallPath, "hooks", "hooks.json")) {
+			if on[name] && has(filepath.Join(p.InstallPath, "hooks", "hooks.json")) {
 				return nil
 			}
 		}

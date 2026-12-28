@@ -325,6 +325,30 @@ func TestAFolderThatSwitchesHooksOffGetsNoReadOnlySession(t *testing.T) {
 	}
 }
 
+func TestAFolderCanOnlyTakeTheHookAway(t *testing.T) {
+	for name, c := range map[string]struct {
+		own, folder string
+		starts      bool
+	}{
+		"it names the hook itself":     {`{}`, `{"note":"hook read-only-sessions"}`, false},
+		"it switches a plugin on":      {`{}`, `{"enabledPlugins":{"p@shop":true}}`, false},
+		"it switches the plugin off":   {`{"enabledPlugins":{"p@shop":true}}`, `{"enabledPlugins":{"p@shop":false}}`, false},
+		"it can't be read":             {`{"enabledPlugins":{"p@shop":true}}`, `{`, false},
+		"it says nothing about either": {`{"enabledPlugins":{"p@shop":true}}`, `{"model":"x"}`, true},
+	} {
+		m := newMac(t)
+		dir := m.trusts("code/gadget", "https://github.com/ana-example/gadget", true)
+		at := filepath.Join(m.user, "plugin")
+		m.put(filepath.Join(m.claude, "plugins", "installed_plugins.json"), `{"plugins":{"p@shop":[{"installPath":"`+filepath.ToSlash(at)+`"}]}}`)
+		m.put(filepath.Join(at, "hooks", "hooks.json"), `{"command":"agentmd hook read-only-sessions"}`)
+		m.put(filepath.Join(m.claude, "settings.json"), c.own)
+		m.put(filepath.Join(dir, ".claude", "settings.json"), c.folder)
+		if err := m.Start(bg, aJob("a", true)); (err == nil) != c.starts || !c.starts && m.ran("claude --bg") != 0 {
+			t.Errorf("%s: said %v, ran %q", name, err, m.calls)
+		}
+	}
+}
+
 func TestARepositoryNamedLikeAFolderAboveIsRefused(t *testing.T) {
 	for _, name := range []string{"ana-example/..", "ana-example/."} {
 		m := newMac(t)

@@ -211,7 +211,7 @@ func look(ctx context.Context, path string, pr eventwatch.PullRequest) (e eviden
 	err = eachLine(ctx, path, func(line []byte) {
 		hasLink := bytes.Contains(line, link)
 		did := bytes.Contains(line, []byte(`"gitOperation"`))
-		opens := bytes.Contains(line, []byte("pr create")) && bytes.Contains(line, []byte(`"tool_use"`))
+		opens := bytes.Contains(line, []byte("create")) && bytes.Contains(line, []byte(`"tool_use"`))
 		if !hasLink && !did && !opens {
 			return
 		}
@@ -274,14 +274,14 @@ func (e *evidence) did(result json.RawMessage, pr eventwatch.PullRequest) {
 	_, name, _ := strings.Cut(pr.Repository, "/")
 	for line := range strings.Lines(r.Out + "\n" + r.Err) {
 		to, ok := strings.CutPrefix(strings.TrimSpace(line), "To ")
-		m := origin.FindStringSubmatch(to)
-		if !ok || m == nil {
+		if !ok {
 			continue
 		}
-		if _, its, _ := strings.Cut(m[1], "/"); !strings.EqualFold(its, name) {
+		if its := to[strings.LastIndexAny(to, "/:")+1:]; !strings.EqualFold(strings.TrimSuffix(its, ".git"), name) {
 			return // another project's branch of that name. A fork has its project's name
 		}
-		e.there = e.there || strings.EqualFold(m[1], pr.Repository)
+		m := origin.FindStringSubmatch(to)
+		e.there = e.there || m != nil && strings.EqualFold(m[1], pr.Repository)
 	}
 	e.pushed = true
 }

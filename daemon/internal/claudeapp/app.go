@@ -254,7 +254,10 @@ func (a *App) background(ctx context.Context, dir string, args ...string) (strin
 		if inWatchFolder := strings.HasPrefix(dir, a.home+string(filepath.Separator)); inWatchFolder {
 			dir = a.home
 		}
-		return "", untrusted(strings.Replace(dir, a.user, "~", 1))
+		if rest, ok := strings.CutPrefix(dir, a.user+string(filepath.Separator)); ok {
+			dir = filepath.Join("~", rest)
+		}
+		return "", untrusted(dir)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
