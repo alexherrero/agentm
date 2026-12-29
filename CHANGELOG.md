@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.37.0] - 2026-12-29
+
+Your morning note now tells you which project pages have fallen behind the work, and more of those pages are checked. The next crickets release does the other half: closing a plan updates these pages first.
+
 ### Added
 
 - **The morning note names pages that have fallen behind.** *What needs you* now lists the first five and counts the rest. The scorecard has listed them since November, where few people look, and they went from 0 to 13 in five weeks.
