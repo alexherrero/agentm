@@ -13,6 +13,8 @@ AgentM can watch GitHub and have a Claude session already working when something
 
 **`agentmwatch` arrives on the second update.** The updater in 10.35.1 and earlier doesn't know the new program and leaves it out. Run `agentm-update` twice.
 
+**Restart the Claude sessions you had open before the update.** Until you do, the watcher can't wake them while they are open. This matters only once you switch the watcher on.
+
 ### Added
 
 - **`agentmwatch`, a program that watches GitHub for events** (crickets task 123, step 3). A list that a plugin brings says what to look for, such as a failing workflow or a comment on your pull request. For each new event it starts or wakes a Claude Code session. It handles each event once, and starts at most 3 new sessions a day. Its background job, `agentmwatch.yaml`, ships switched off, and no update switches it on. The list format is in the [event watcher reference](https://github.com/alexherrero/agentm/blob/main/wiki/internals/Event-Watcher.md).
