@@ -166,6 +166,61 @@ class TrackerAndSystemTests(_Vault):
         self.assertEqual(self.pages(), ["projects/b/charter.md", "projects/c/charter.md", "projects/a/charter.md"])
 
 
+class DetailPageTests(_Vault):
+    """Blueprints, project docs and a system's other pages."""
+
+    def due(self):
+        return [(s.page, s.days_behind) for s in fp.stale_detail_pages(self.vault, today=TODAY)[0]]
+
+    def task(self, name, closed, status="done", under="completed/tasks"):
+        note(self.vault / f"projects/p/{under}/{name}/tracker.md", kind="tracker", status=status, closed=closed)
+
+    def test_a_blueprint_and_a_doc_are_held_to_the_newest_finished_task(self):
+        note(self.vault / "projects/p/blueprint.md", kind="blueprint", status="draft", created="2026-09-01",
+             updated="2026-10-01")
+        note(self.vault / "projects/p/docs/how/conventions.md", updated="2026-10-02")
+        self.task("001-a", "2026-10-20")
+        self.task("002-b", "2026-11-01", under="tasks")
+        self.assertEqual((fp.DETAIL_GRACE_DAYS, self.due()), (30, [("projects/p/blueprint.md", 31)]))
+        row = fp.stale_detail_pages(self.vault, today=TODAY)[0][0]
+        self.assertEqual((row.newest, row.newer), ("projects/p/tasks/002-b/tracker.md", 2))
+
+    def test_only_a_task_that_finished_counts(self):
+        note(self.vault / "projects/p/docs/a.md", updated="2026-01-01")
+        self.task("001-a", "2026-11-01", status="dropped")
+        self.task("002-b", "", status="active", under="tasks")
+        self.task("003-c", "2026-12-25")  # after today: a typo
+        note(self.vault / "projects/p/research/r.md", created="2026-11-10")
+        self.assertEqual(fp.stale_detail_pages(self.vault, today=TODAY), ([], 1))
+
+    def test_a_systems_other_pages_are_held_to_their_age(self):
+        note(self.vault / "systems/homelab/system.md", kind="system", updated="2026-01-01")
+        note(self.vault / "systems/homelab/components/ups.md", kind="component", updated="2026-08-14")
+        note(self.vault / "systems/homelab/components/nas.md", kind="component", updated="2026-08-15")
+        self.assertEqual((fp.DETAIL_AGE_DAYS, self.due()), (90, [("systems/homelab/components/ups.md", 91)]))
+
+    def test_a_record_is_never_due_a_read(self):
+        self.task("001-a", "2026-11-01")
+        for i, status in enumerate(fp.RECORD_STATUSES):
+            note(self.vault / f"projects/p/docs/{i}.md", status=status, updated="2026-01-01")
+        for kind in fp.RECORD_KINDS:
+            note(self.vault / f"systems/homelab/{kind}.md", kind=kind, status="active", updated="2026-01-01")
+        note(self.vault / "projects/p/docs/undated.md", kind="reference")
+        self.assertEqual(fp.stale_detail_pages(self.vault, today=TODAY), ([], 0))
+
+    def test_a_project_can_opt_out_of_both_checks(self):
+        note(self.vault / "projects/p/charter.md", updated="2026-01-01")
+        note(self.vault / "projects/p/docs/a.md", updated="2026-01-01")
+        self.task("001-a", "2026-11-01")
+        settings = self.vault / "projects/p/project.yaml"
+        for text, checked in (("slug: p\npage_checks: true\n", 1), ("slug: p\n# page_checks: false\n", 1),
+                              ("slug: p\npage_checks: false  # Antigravity runs it\n", 0)):
+            with self.subTest(text=text):
+                settings.write_text(text, encoding="utf-8")
+                self.assertEqual((self.stale()[1], fp.stale_detail_pages(self.vault, today=TODAY)[1]),
+                                 (checked, checked))
+
+
 class ScorecardSectionTests(_Vault):
     def section(self):
         return sc.section_front_pages(self.vault / "agent", today=TODAY)
@@ -209,6 +264,19 @@ class ScorecardSectionTests(_Vault):
         listed = [r for r in section.readings if r.label.startswith("`projects/")]
         self.assertEqual(len(listed), sc.FRONT_PAGE_ROWS)
         self.assertIn("| and more | 3 |", section.render())
+
+    def test_the_other_pages_get_their_own_rows(self):
+        note(self.vault / "projects/p/charter.md", updated="2026-11-12")
+        note(self.vault / "projects/p/docs/a.md", updated="2026-09-01")
+        note(self.vault / "projects/p/tasks/001-a/tracker.md", kind="tracker", status="done", closed="2026-11-10")
+        note(self.vault / "systems/homelab/components/ups.md", kind="component", updated="2026-08-01")
+        text = self.section().render()
+        self.assertIn("| more than 7 days behind | 0 |", text)
+        self.assertIn("| blueprints, project docs and system pages checked | 2 |", text)
+        self.assertIn("| of those, due a read | 2 | STALE: listed below, most behind first |", text)
+        self.assertIn("| `projects/p/docs/a.md` | 70 days behind | last updated 2026-09-01; 1 task(s) finished "
+                      "since, the newest 2026-11-10: `projects/p/tasks/001-a/tracker.md` |", text)
+        self.assertIn("| `systems/homelab/components/ups.md` | 104 days old | last updated 2026-08-01 |", text)
 
     def test_a_flat_vault_is_its_own_root(self):
         flat = Path(self._tmp.name) / "flat"

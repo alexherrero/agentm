@@ -90,7 +90,10 @@ The `morning-note` job writes it as the last step of the night, order 5 in the `
    still holds, set its `updated` to today; either clears the row the next night. A system that is only its `system.md` has nothing beneath it,
    so it gets a row once the page is 60 days old. A map, the
    generated project tracker, an `updated` that only records the enrichment pass and a file's
-   modification time never count as work.
+   modification time never count as work. A second group of rows covers the pages behind those: a project's
+   `blueprint.md` and `docs/` pages, listed once they are more than 30 days behind its newest finished
+   task, and a system's other pages, listed once they are 90 days old. The morning note names the
+   first five of both groups. `page_checks: false` in a project's `project.yaml` leaves it out.
 
 6. **Read the completeness number with its sample size.** `claim-level coverage`
    is the headline, and the cell beside it says how many notes and how many

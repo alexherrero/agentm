@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.37.0] - 2026-12-29
+
+Your morning note now tells you which project pages have fallen behind the work, and more of those pages are checked. The next crickets release does the other half: closing a plan updates these pages first.
+
+### Added
+
+- **The morning note names pages that have fallen behind.** *What needs you* now lists the first five and counts the rest. The scorecard has listed them since November, where few people look, and they went from 0 to 13 in five weeks.
+- **More pages are checked.** A project's blueprint and `docs/` pages are listed once they are more than 30 days behind its newest finished task, and a system's other pages once they are 90 days old. A map, a report, or a page marked done, superseded or parked is left out.
+- **`page_checks: false` in a project's `project.yaml`** leaves that project's pages out of these checks, for a project someone else keeps.
+
 ## [10.36.0] - 2026-12-28
 
 AgentM can watch GitHub and have a Claude session already working when something needs you. The watcher ships switched off. This release also keeps scripted trial sessions out of your memories, and lists an old page that nothing else would have flagged.

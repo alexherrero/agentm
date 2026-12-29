@@ -1236,6 +1236,32 @@ class TheVaultOffenders(_Night):
         self.full_night()
         self.assertNotIn("vault gates fail", self._note())
 
+    def page(self, rel, **fields):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("---\n" + "".join(f"{k}: {v}\n" for k, v in fields.items()) + "---\n\nBody.\n",
+                        encoding="utf-8")
+
+    def test_pages_behind_the_work_are_named_first_and_the_rest_counted(self):
+        (self.root / ".obsidian").mkdir()
+        self.assertNotIn("fallen behind", self._note())
+        self.page("projects/a/charter.md", updated="2026-06-01")
+        self.page("projects/a/research/new.md", created="2026-07-01")
+        for i in range(mn.FIRST):
+            self.page(f"systems/s{i}/system.md", kind="system", updated="2026-01-01")
+        self.page("systems/s0/parts/x.md", kind="component", updated="2026-01-01")
+        needs = self._note().split("## What needs you", 1)[1]
+        line = next(l for l in needs.splitlines() if "Pages that have fallen behind" in l)
+        self.assertIn(f"({mn.FIRST + 1})", line)
+        self.assertIn("`systems/s1/system.md` (", line)
+        self.assertIn("days old)", line)
+        self.assertIn("`projects/a/charter.md` (30 days behind the work)", line)
+        self.assertIn(", and 1 more", line)
+
+    def test_a_page_check_that_breaks_costs_the_note_one_list(self):
+        with mock.patch.object(mn.front_pages, "stale_front_pages", side_effect=RuntimeError("boom")):
+            self.assertNotIn("fallen behind", self._note())
+
     def test_a_sweep_that_breaks_costs_the_note_one_list(self):
         with mock.patch.object(mn, "vault_offenders", side_effect=RuntimeError("boom")):
             self.assertNotIn("vault gates fail", self._note())
