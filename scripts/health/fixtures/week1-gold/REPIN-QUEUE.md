@@ -77,7 +77,7 @@ For the trail: R@5 was 0.540 when #749 was filed (2026-09-29), 0.635 after
 
 ### `ep06` — when dev-setup was last worked
 
-- **Expected:** `projects/dev-setup/desk/progress.md` and the 2026-06-26
+- **Expected:** `projects/dev-setup/completed/desk/progress.md` and the 2026-06-26
   ecosystem-reconciliation design.
 - **Why it misses:** entity pages crowd the top five. The dev-setup repo page
   is first by the exact-name rule, and release pages for v2, v3 and v4 sit
