@@ -22,6 +22,7 @@ Every vault project's root carries a `project.yaml` — the grounding config a s
 | `map_folders` | list of project-relative folders | no | Folders the project's map lists beyond `research/`, `drafts/` and `desk/`, each a plain path with no `..` and no hidden or `_`-prefixed part (`check-project-yaml`). See [Map folders](#map-folders) (task 193). |
 | `recall_excludes` | list of project slugs | no | The projects whose notes this project's sessions must not be served. See [Recall excludes](#recall-excludes). |
 | `recall_cwd_match` | list of folder fragments | no | The project's own notes are served only to a session whose folder contains one. See [Recall cwd match](#recall-cwd-match). |
+| `page_checks` | `true` or `false` | no | `false` leaves the project's pages out of the stale-page checks in the scorecard and the morning note, for a project kept somewhere else. Leaving it out means `true`. |
 | Where's the template? | — | — | `standards/templates/project.yaml` — seeds every new project's copy, minus `slug`. `standards/templates/` is in `recall_exempt_areas`, so the template is never indexed or served by recall; it's a shape to copy, never content to surface. |
 | What checks it? | — | — | `check-project-yaml` — see [CI gates reference](CI-Gates). |
 | Related pages | — | — | [Memory daemon reference](Memory-Daemon), [CI gates reference](CI-Gates), [Project config reference](Project-Config) (a different file — the *harness's* `.harness/project.json`) |
@@ -51,6 +52,7 @@ recall_excludes:
   - other-project
 recall_cwd_match:
   - /private-repo/
+page_checks: true
 ```
 
 `standards/templates/project.yaml` is checked the same way, except it carries no `slug` — the one field a template can't have, since it names the directory the template itself isn't in (`scripts/check-project-yaml.py:79`).

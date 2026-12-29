@@ -903,11 +903,15 @@ def section_front_pages(vault: Path, *, today=None) -> Section:
         "A project's `charter.md` and `tracker.md` and a system's `system.md`, each "
         f"against the newest record beneath it. A page more than {grace} days behind "
         "is listed, and so is a system's only page once it is "
-        f"{front_pages.ALONE_DAYS} days old. The fix is to read it and bring it up to "
+        f"{front_pages.ALONE_DAYS} days old. A project's blueprint and `docs/` pages are "
+        f"listed once they are more than {front_pages.DETAIL_GRACE_DAYS} days behind its newest "
+        f"finished task, and a system's other pages once they are {front_pages.DETAIL_AGE_DAYS} "
+        "days old. The fix is to read it and bring it up to "
         "date, or to confirm it still holds and set its `updated`."))
     source = "front_pages.py"
     try:
         stale, checked = front_pages.stale_front_pages(vault_root_of(vault), today=today)
+        detail, detail_checked = front_pages.stale_detail_pages(vault_root_of(vault), today=today)
     except OSError as exc:
         s.readings.append(Reading.unavailable("front pages checked", str(exc), source=source))
         return s
@@ -915,7 +919,36 @@ def section_front_pages(vault: Path, *, today=None) -> Section:
         s.readings.append(Reading.unavailable(
             "front pages checked", "no project or system front page carries a date",
             source=source))
-        return s
+    else:
+        _front_page_rows(s, stale, checked, grace, source)
+    if detail_checked:
+        _detail_page_rows(s, detail, detail_checked, source)
+    return s
+
+
+def _detail_page_rows(s: Section, stale: list, checked: int, source: str) -> None:
+    s.readings.append(Reading.measured(
+        "blueprints, project docs and system pages checked", checked, source=source))
+    s.readings.append(Reading.measured(
+        "of those, due a read", len(stale), source=source,
+        note="STALE: listed below, most behind first" if stale else "none is past its line"))
+    for row in stale[:FRONT_PAGE_ROWS]:
+        if row.newest:
+            s.readings.append(Reading.measured(
+                f"`{row.page}`", f"{row.days_behind} days behind", source=source,
+                note=(f"last updated {row.page_date}; {row.newer} task(s) finished since, "
+                      f"the newest {row.newest_date}: `{row.newest}`")))
+        else:
+            s.readings.append(Reading.measured(
+                f"`{row.page}`", f"{row.days_behind} days old", source=source,
+                note=f"last updated {row.page_date}"))
+    if len(stale) > FRONT_PAGE_ROWS:
+        s.readings.append(Reading.measured(
+            "and more of them", len(stale) - FRONT_PAGE_ROWS, source=source,
+            note="not listed above; run `front_pages.stale_detail_pages` for all"))
+
+
+def _front_page_rows(s: Section, stale: list, checked: int, grace: int, source: str) -> None:
     s.readings.append(Reading.measured("front pages checked", checked, source=source))
     s.readings.append(Reading.measured(
         f"more than {grace} days behind", len(stale), source=source,
@@ -935,7 +968,6 @@ def section_front_pages(vault: Path, *, today=None) -> Section:
         s.readings.append(Reading.measured(
             "and more", len(stale) - FRONT_PAGE_ROWS, source=source,
             note="stale front pages not listed above; run `front_pages.stale_front_pages` for all"))
-    return s
 
 
 # ── the report ──────────────────────────────────────────────────────────────

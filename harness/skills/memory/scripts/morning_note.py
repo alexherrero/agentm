@@ -15,7 +15,7 @@ Four sections, each left out when it has nothing to say:
      sank · calls · tokens · model; the dreaming binary's seven jobs; the
      Python cycle's findings; and which nightly steps did not run, and why.
   2. **What needs you.** Notes the vault gates fail, which no save-time check
-     saw; unfiled notes the batch judged below the floor,
+     saw; pages that have fallen behind the work they describe; unfiled notes the batch judged below the floor,
      possible twins, shared keys, proposed facets, the binary's archive
      candidates, and what sank this week — counts and the first five of each,
      with the needs-review map holding the full lists.
@@ -58,6 +58,7 @@ if str(_HERE) not in sys.path:
 import claude_login  # noqa: E402  (same skill dir)
 import corpus_scorecard  # noqa: E402
 import cross_review_rate  # noqa: E402
+import front_pages  # noqa: E402
 import dreaming_budget  # noqa: E402
 import engine_state  # noqa: E402
 import hook_delivery  # noqa: E402
@@ -395,6 +396,7 @@ class Night:
     worktrees: list = field(default_factory=list)  # signs of a git worktree in the vault
     writes: Optional[dict] = None   # the write meter over the last 24 hours
     offenders: list = field(default_factory=list)  # notes the vault gates fail (task 195)
+    stale_pages: list = field(default_factory=list)  # pages behind the work they describe
     writes_missing: str = ""
     size: Optional[dict] = None     # the vault's notes by area, now and before (task 199)
     pulse: Optional["runner_pulse.Pulse"] = None  # is the runner still cycling (task 198)
@@ -563,6 +565,15 @@ def gather(vault: Path, *, now: float, engine_dir: Path, runner_dir: Path,
         night.offenders = vault_offenders(vault)
     except Exception:  # a check that will not run costs the note one list
         night.offenders = []
+
+    # The scorecard has listed stale pages since task 205, and nobody opens it:
+    # the count went from 0 to 13 in five weeks (2026-11-20 to 2026-12-28).
+    try:
+        root, day = corpus_scorecard.vault_root_of(vault), datetime.fromtimestamp(now).date()
+        night.stale_pages = (front_pages.stale_front_pages(root, today=day)[0]
+                             + front_pages.stale_detail_pages(root, today=day)[0])
+    except Exception:  # a check that will not run costs the note one list
+        night.stale_pages = []
 
     if watch_dir is not None:
         watch = _read_json(Path(watch_dir) / "state.json")
@@ -1013,6 +1024,13 @@ def needs_you(night: Night) -> list:
                      + _first(night.offenders,
                               lambda o: f"`{o['rel']}` ({o['project']}): {o['finding']}")
                      + ". Fix each by hand; `check-all` names the same notes.")
+    if night.stale_pages:
+        lines.append(f"- **Pages that have fallen behind** ({len(night.stale_pages)}): "
+                     + _first(night.stale_pages,
+                              lambda p: f"`{p.page}` ({p.days_behind} days "
+                                        f"{'behind the work' if p.newest else 'old'})")
+                     + ". Read each and bring it up to date, or set its `updated` to today if it "
+                     "still holds. The scorecard's *Front pages* section says what overtook each.")
     if night.worktrees:
         lines.append(f"- **A git worktree is in the vault** ({len(night.worktrees)}): "
                      + "; ".join(night.worktrees[:FIRST])
