@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.36.0] - 2026-12-28
+
+AgentM can watch GitHub and have a Claude session already working when something needs you. The watcher ships switched off. This release also keeps scripted trial sessions out of your memories, and lists an old page that nothing else would have flagged.
+
 **`agentmwatch` arrives on the second update.** The updater in 10.35.1 and earlier doesn't know the new program and leaves it out. Run `agentm-update` twice.
+
+**Restart the Claude sessions you had open before the update.** Until you do, the watcher can't wake them while they are open. This matters only once you switch the watcher on.
 
 ### Added
 
