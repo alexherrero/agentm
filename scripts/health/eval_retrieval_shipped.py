@@ -211,7 +211,7 @@ _PROJECTS_REMAPS = (
     ("projects/crickets/_harness/archive/designs/developer-workflows-autonomy/parts/autonomy-doctrine.md", "projects/crickets/designs/developer-workflows-autonomy/parts/autonomy-doctrine.md"),  # harness-deprecation: the frozen gold set's spelling, remapped at score time
     ("projects/crickets/_harness/archive/progress-model-routing-and-levers.md", "projects/crickets/tasks/044-model-routing-and-levers/progress.md"),  # harness-deprecation: the frozen gold set's spelling, remapped at score time
     ("projects/crickets/_harness/archive/wave-c/PLAN.archive.20260706-wave-c-design-and-conventions.md", "projects/crickets/tasks/079-wave-c-design-and-conventions/plan.md"),  # harness-deprecation: the frozen gold set's spelling, remapped at score time
-    ("projects/dev-setup/_harness/progress.md", "projects/dev-setup/desk/progress.md"),  # harness-deprecation: the frozen gold set's spelling, remapped at score time
+    ("projects/dev-setup/_harness/progress.md", "projects/dev-setup/completed/desk/progress.md"),  # harness-deprecation: the frozen gold set's spelling, remapped at score time
     ("projects/home-tech-next/_index.md", "projects/home-tech-next/charter.md"),
     ("projects/primos/_index.md", "projects/primos/charter.md"),
     ("projects/sherwood/_index.md", "projects/sherwood/charter.md"),
