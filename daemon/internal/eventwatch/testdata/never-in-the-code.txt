@@ -5,6 +5,8 @@ development-lifecycle
 code-review
 build-it
 create-it
+developer-workflow
+creative-workflow
 bugfix
 council
 coordinate

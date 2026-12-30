@@ -4,13 +4,13 @@ Universal instructions for AI coding agents working in a project using `agentm`.
 
 ## What this harness is
 
-A phase-gated workflow with on-disk state — single-threaded, one phase per session, with context carried between sessions on disk rather than in the conversation. Since the V5 unbundling the phase loop itself (Setup · Plan · Work · Release · Bugfix, plus the `/spec` and `/build-it` / `/create-it` loop) is provided by the companion crickets **development-lifecycle** / **code-review** plugins; `agentm` owns the durable state substrate and the memory engine those phases run on. The plugins are optional — a bare `agentm` is the memory engine alone.
+A phase-gated workflow with on-disk state — single-threaded, one phase per session, with context carried between sessions on disk rather than in the conversation. Since the V5 unbundling the phase loop itself (Setup · Plan · Work · Release · Bugfix, plus the `/spec` and `/developer-workflow` / `/creative-workflow` loop) is provided by the companion crickets **development-lifecycle** / **code-review** plugins; `agentm` owns the durable state substrate and the memory engine those phases run on. The plugins are optional — a bare `agentm` is the memory engine alone.
 
 ## Phases (hard boundaries)
 
 1. **Setup** — first-time scaffold and `init.sh`. Run once per project.
 2. **Spec & Plan** — `/spec` writes the task anchor; `/plan` turns a brief into a plan with tasks and verification criteria. No code written.
-3. **Work** — run each task from the plan through `/build-it` (code) or `/create-it` (art, sound, UI look, prose), update `progress.md`, and run the `evaluator` done-check. For reviewing an existing change, run `/build-it --check` (which replaced the retired `/review` phase).
+3. **Work** — run each task from the plan through `/developer-workflow` (code) or `/creative-workflow` (art, sound, UI look, prose), update `progress.md`, and run the `evaluator` done-check. For reviewing an existing change, run `/developer-workflow --check` (which replaced the retired `/review` phase).
 4. **Release** — pre-merge gate. Clean tree, all verification passes, changelog updated.
 5. **Bugfix** — a different pipeline: Report → Analyze → Fix → Verify. Used instead of Plan+Work for bugs.
 
@@ -23,7 +23,7 @@ Each phase's canonical spec ships in the crickets **development-lifecycle** plug
 3. **Verification must be executable.** LLM-judge "looks good to me" is not verification. Deterministic checks (typecheck, lint, tests, build) come first; LLM review augments, never replaces.
 4. **State is on disk, not in this conversation.** Write progress to the plan's own progress file at the end of every phase: `tasks/<name>/progress.md` when the project keeps its plans in the vault, `.harness/progress.md` when it doesn't. The next session won't have your context.
 5. **Tests check real behavior. Don't dumb them down, disable them, or convert them into change-detectors.** A failing test is information — read it, understand the behavior it asserts, and fix the implementation. The forbidden moves are: weakening an assertion so it tolerates the broken output ("dumbing down"); slapping `@skip` / `xfail` on a real failure ("disabling"); or rewriting an assertion to match whatever the code now produces without preserving what's being checked ("change-detector"). When an accepted code change genuinely extends or alters the contract a test exercises, **updating the test is required** — not optional, not "stop for input" — to keep it checking the same semantic intent against the new contract. The distinction is *why* you're editing: to keep verifying the same behavior under a changed shape (allowed), or to make a real failure go away (forbidden).
-6. **Sub-agents are for read-only fan-out**, not parallel implementation. Dispatch them to gather context; never to edit code. The one exception is the `worker`, the single implementer of its plan in its own worktree (on Antigravity, the sub-agent the host's worktree primitive spawns for it); there is still never more than one implementer per plan.
+6. **Sub-agents are for read-only fan-out**, not parallel implementation. Dispatch them to gather context. Only two may edit files: the `worker`, the single implementer of its plan in its own worktree (on Antigravity, the sub-agent the host's worktree primitive spawns for it), and the `writer`, which `/developer-workflow` or `/creative-workflow` starts to do one task's writing. Only one of them writes for a plan at a time, and the session that started a `writer` leaves that task's files alone until its loop ends.
 
 ## Conventions
 
@@ -83,8 +83,8 @@ your-project/
 
 These entrypoints are provided by the crickets **development-lifecycle** plugin — a bare `agentm` does not ship them:
 
-- **Claude Code:** `/spec <brief>`, `/plan <brief>`, `/work`, `/build-it <what>`, `/create-it <what>`, `/release`, `/bugfix <report>`.
-- **Antigravity:** the same commands ship as plugin skills and work as slash commands (`/<name>`). Antigravity's built-in `/plan` wins a bare name clash, so invoke crickets' plan skill as `/development-lifecycle:plan`; `/spec`, `/work`, `/build-it`, `/create-it`, `/release`, and `/bugfix` do not collide.
+- **Claude Code:** `/spec <brief>`, `/plan <brief>`, `/work`, `/developer-workflow <what>`, `/creative-workflow <what>`, `/release`, `/bugfix <report>`.
+- **Antigravity:** the same commands ship as plugin skills and work as slash commands (`/<name>`). Antigravity's built-in `/plan` wins a bare name clash, so invoke crickets' plan skill as `/development-lifecycle:plan`; `/spec`, `/work`, `/developer-workflow`, `/creative-workflow`, `/release`, and `/bugfix` do not collide.
 
 ## Personal customizations
 

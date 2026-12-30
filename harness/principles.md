@@ -23,7 +23,7 @@ A single session should do exactly one of: scaffold, plan, implement, release. T
 - Fresh context at each boundary is cheaper and more reliable than trying to compact across roles. ([Trail of Bits' fresh-session discipline](https://github.com/trailofbits/claude-code-config) — "interview first, implement second, in a clean session.")
 - When something goes wrong, you can see *which phase* broke.
 
-**The verbs:** `setup / spec / plan / work / release`, with `/build-it` and `/create-it` doing each step and `--check` reviewing, plus a `bugfix` pipeline for triage-first work. Borrowed from [Chachamaru127/claude-code-harness](https://github.com/Chachamaru127/claude-code-harness). Since the V5 unbundling, the phase loop itself ships from the companion crickets `development-lifecycle` plugin — this repo owns the state substrate and memory engine the phases run on, not the phase specs.
+**The verbs:** `setup / spec / plan / work / release`, with `/developer-workflow` and `/creative-workflow` doing each step and `--check` reviewing, plus a `bugfix` pipeline for triage-first work. Borrowed from [Chachamaru127/claude-code-harness](https://github.com/Chachamaru127/claude-code-harness). Since the V5 unbundling, the phase loop itself ships from the companion crickets `development-lifecycle` plugin — this repo owns the state substrate and memory engine the phases run on, not the phase specs.
 
 ## 3. Single-threaded for coherence, fan-out only for read-only breadth
 
@@ -31,13 +31,13 @@ From Cognition's ["Don't Build Multi-Agents"](https://cognition.ai/blog/dont-bui
 
 But parallel *read-only* sub-agents are fine and often strictly better than sequential reads — they compress independent regions of the codebase before the main agent synthesizes. This is why Claude Code's Task tool exists.
 
-**Rule:** sub-agents gather context; they never write code. One implementer per `/work` session.
+**Rule:** sub-agents are for read-only fan-out, not parallel implementation. Dispatch them to gather context. Only two may edit files: the `worker`, the single implementer of its plan in its own worktree, and the `writer`, which `/developer-workflow` or `/creative-workflow` starts to do one task's writing. Only one of them writes for a plan at a time, and the session that started a `writer` leaves that task's files alone until its loop ends.
 
 ## 4. Deterministic verification before LLM judgment
 
 LLM judges are sycophantic under pressure and degrade >50% when rebutted ([Challenging the Evaluator, 2025](https://arxiv.org/html/2511.10871v1)). Typecheckers and tests are neither sycophantic nor expensive.
 
-**Ordering for a review (`/build-it`'s passes and `/build-it --check`):**
+**Ordering for a review (`/developer-workflow`'s passes and `/developer-workflow --check`):**
 1. Typecheck
 2. Lint
 3. Unit tests
