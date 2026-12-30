@@ -43,13 +43,13 @@ Expected name sets:
 
 | Surface | Required (harness-shipped) | Crickets-provided / optional (graceful-skip if absent — never FAIL) |
 |---|---|---|
-| `$ROOT/commands/*.md` | — (agentm vendors no commands) | `bugfix, build-it, create-it, open, plan, release, setup, spec, work` (crickets development-lifecycle — moved out of agentm in the V5 dev-loop slim); `recent-wiki-changes` (crickets wiki — retired from agentm 2026-08-12) |
+| `$ROOT/commands/*.md` | — (agentm vendors no commands) | `bugfix, creative-workflow, developer-workflow, open, plan, release, setup, spec, work` (crickets development-lifecycle — moved out of agentm in the V5 dev-loop slim); `recent-wiki-changes` (crickets wiki — retired from agentm 2026-08-12) |
 | `$ROOT/agents/*.md` | none (agentm ships no sub-agent since `adapt-evaluator` retired, 2026-12-12) | `adversarial-reviewer, adversarial-reviewer-cross, security-auditor` (crickets code-review); `evaluator, explorer, worker` (crickets development-lifecycle); `documenter` (crickets wiki) |
 | `$ROOT/skills/*/` | `doctor` | `memory` (harness compound); `dependabot-fixer, pii-scrubber, ship-release, wiki-author`, plus the `/design` command (crickets — `design` fully crickets-owned since 2026-11-21; `diataxis-author` folded into `wiki-author` in crickets plan 105; `ship-release` fully crickets-owned since 2026-07-01; `wiki-author` fully crickets-owned since 2026-08-12) |
 
 The table above is written with Claude Code's surfaces (`commands` / `agents` / `skills`); on **Antigravity** map them per the detection table (the same Required name sets apply); on **Gemini** the required skills come from the shared `.agents/skills/*/` delivery. The dev-loop surfaces (phase commands + review agents) are crickets-provided on every host — `[OK] present` if crickets is paired, `[SKIP] not installed` if absent, never FAIL.
 
-"Required" must be present and parse cleanly — missing or broken is FAIL. "Optional" is reported as `[OK] N present` or `[SKIP] not installed` — never FAIL. Extras outside both lists are reported as a soft `note:` row, not a failure.
+"Required" must be present and parse cleanly — missing or broken is FAIL. "Optional" is reported as `[OK] N present` or `[SKIP] not installed` — never FAIL. Extras outside both lists are reported as a soft `note:` row, not a failure. A crickets from before the rename has `build-it` and `create-it` instead of `developer-workflow` and `creative-workflow`, and the first one after it has both: count each command once under either name, so neither case is a missing row or a `note:` extra.
 
 For each expected file:
 1. Exists at the right path.

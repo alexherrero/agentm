@@ -252,7 +252,20 @@ class TestDevloopSlimRetired(unittest.TestCase):
         required_subagents = "none required (agentm ships none)"
         # Changed on purpose (agentm task 224, U17): /review retired; the doctor
         # now names the nine real crickets development-lifecycle commands.
-        phase_commands = "bugfix, build-it, create-it, open, plan, release, setup, spec, work"
+        # Changed on purpose (crickets task 124): `/build-it` is now
+        # `/developer-workflow` and `/create-it` is `/creative-workflow`. A
+        # crickets from before the rename still has the old two, so both
+        # doctor copies must name them as accepted.
+        phase_commands = (
+            "bugfix, creative-workflow, developer-workflow, open, plan, "
+            "release, setup, spec, work"
+        )
+        old_names_accepted = (
+            "A crickets from before the rename has `build-it` and `create-it` "
+            "instead of `developer-workflow` and `creative-workflow`, and the "
+            "first one after it has both: count each command once under either "
+            "name"
+        )
         # Changed on purpose (agentm task 242): `explorer` is
         # development-lifecycle's, and code-review also ships security-auditor.
         review_agents = "adversarial-reviewer, adversarial-reviewer-cross, security-auditor"
@@ -272,6 +285,12 @@ class TestDevloopSlimRetired(unittest.TestCase):
                 text,
                 f"{rel}: the phase commands `{phase_commands}` must be named "
                 "as crickets-provided (development-lifecycle).",
+            )
+            self.assertIn(
+                old_names_accepted,
+                text,
+                f"{rel}: the doctor must accept `build-it` and `create-it` "
+                "from a crickets older than the rename.",
             )
             self.assertIn(
                 review_agents,

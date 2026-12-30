@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+AgentM gets ready for two changes in the next crickets release: new names for two commands, and a sub-agent that can do one task's writing (crickets task 124). `/build-it` becomes `/developer-workflow`, and `/create-it` becomes `/creative-workflow`. You can't use the new names or the writer until you also have that crickets release, which ships after this AgentM release. Updating only AgentM doesn't add them. A crickets older than the rename still has the old names.
+
+### Changed
+
+- **AgentM's docs use `/developer-workflow` and `/creative-workflow`.** These are the names in the next crickets release.
+- **A `writer` sub-agent may edit files.** Rule 6 in `AGENTS.md` let only the `worker` do that. With the next crickets release, `--clean-writer` on either command starts a `writer` to do the writing of a medium or large task, and your main session judges what reviewers find. Only one of the `worker` and the `writer` writes for a plan at a time, and the session that started a `writer` leaves that task's files alone until its loop ends.
+- **The doctor accepts both sets of names.** It counts each command once, whether your crickets has the old name, the new one or both.
+
 ## [10.37.0] - 2026-12-29
 
 Your morning note now tells you which project pages have fallen behind the work, and more of those pages are checked. The next crickets release does the other half: closing a plan updates these pages first.

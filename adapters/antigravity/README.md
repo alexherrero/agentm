@@ -1,6 +1,6 @@
 # Antigravity adapter
 
-Adapter for running agentm in [Antigravity](https://antigravity.google.com/). Since the V5 unbundling this adapter is **slim**: it puts the memory engine on Antigravity, at user level. The phase-gated dev loop (setup/plan/work/release/bugfix + spec/build-it/create-it) and the review sub-agents are not vendored by agentm. The crickets development-lifecycle and code-review plugins provide them, with their own Antigravity surface.
+Adapter for running agentm in [Antigravity](https://antigravity.google.com/). Since the V5 unbundling this adapter is **slim**: it puts the memory engine on Antigravity, at user level. The phase-gated dev loop (setup/plan/work/release/bugfix + spec/developer-workflow/creative-workflow) and the review sub-agents are not vendored by agentm. The crickets development-lifecycle and code-review plugins provide them, with their own Antigravity surface.
 
 ## What an install puts on Antigravity
 
@@ -17,7 +17,7 @@ Nothing is installed into a project: there is no `.agents/` folder to set up. Bo
 
 agentm's repositioning in V5 is "storage-agnostic memory OS + plugin host". The phase-gated dev loop that used to live in `adapters/antigravity/workflows/` + `adapters/antigravity/skills/` (the `explorer` / `adversarial-reviewer` / `adversarial-reviewer-cross` review sub-agents) moved to the crickets **development-lifecycle** and **code-review** plugins. A bare agentm install is intentionally unaware of that dev loop: it's optional, provided by crickets when installed, with no pointer and no requirement from agentm's side.
 
-If you want the full spec/plan/work/build-it/create-it/release loop in Antigravity, install the crickets developer plugins alongside agentm. `agy` plugins have no `commands/` folder, so crickets ships each phase as a skill, which Antigravity exposes directly as a `/<name>` slash command (`/spec`, `/work`, `/build-it`, `/create-it`, `/release`, `/bugfix`). A bare `/plan` is agy's own planning mode; type `/development-lifecycle:plan` for the crickets one. Review sub-agents (`explorer`, `evaluator`, `adversarial-reviewer`, `adversarial-reviewer-cross`, `security-auditor`) ship under `agents/`.
+If you want the full spec/plan/work/developer-workflow/creative-workflow/release loop in Antigravity, install the crickets developer plugins alongside agentm. `agy` plugins have no `commands/` folder, so crickets ships each phase as a skill, which Antigravity exposes directly as a `/<name>` slash command (`/spec`, `/work`, `/developer-workflow`, `/creative-workflow`, `/release`, `/bugfix`). A bare `/plan` is agy's own planning mode; type `/development-lifecycle:plan` for the crickets one. Review sub-agents (`explorer`, `evaluator`, `adversarial-reviewer`, `adversarial-reviewer-cross`, `security-auditor`) ship under `agents/`.
 
 ## Automatic recall on Antigravity
 

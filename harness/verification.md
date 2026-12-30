@@ -14,7 +14,7 @@ Run in order. Short-circuit on first failure — feed the full error output back
 
 These commands are defined per project in `.harness/init.sh` so every phase uses the same ones.
 
-## LLM review (`/build-it`'s review passes and `/build-it --check`, after deterministic gates pass)
+## LLM review (`/developer-workflow`'s review passes and `/developer-workflow --check`, after deterministic gates pass)
 
 The adversarial reviewer (crickets code-review's `adversarial-reviewer`) is invoked once deterministic gates are green.
 

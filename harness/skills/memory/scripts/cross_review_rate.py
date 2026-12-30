@@ -8,8 +8,8 @@ a `CROSS-REVIEW-DEGRADED` line when it falls back, and task 225 raised its
 ceilings. This counts that marker across the newest loop records, so the rate
 shows up on the doctor and in the morning note instead of in an audit.
 
-A loop record is the JSON file the build-it and create-it loop keeps for one
-step. They live in a registered repo's `.harness/` (`loops/*.json` or
+A loop record is the JSON file the developer-workflow and creative-workflow
+loop keeps for one step. They live in a registered repo's `.harness/` (`loops/*.json` or
 `loop-*.json`) and, for a repo whose plans live in the vault, beside each task
 (`projects/<slug>/tasks/<task>/loop-*.json`, and under `completed/tasks/`). The
 newest `WINDOW_RECORDS` records modified in the last `WINDOW_DAYS` days count.
