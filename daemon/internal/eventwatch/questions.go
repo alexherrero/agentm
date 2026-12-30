@@ -547,9 +547,14 @@ type post struct {
 	EditedAt    *time.Time `json:"lastEditedAt"`
 	SubmittedAt *time.Time // a review's
 	Author      *user
-	Association string                 `json:"authorAssociation"`
-	Body        string                 `json:"bodyHTML"`
-	Comments    struct{ Nodes []post } // a review's
+	Association string `json:"authorAssociation"`
+	Body        string `json:"bodyHTML"`
+	Comments    posts  // a review's
+}
+
+type posts struct {
+	PageInfo page
+	Nodes    []post
 }
 
 // when is when it was last put there: a tag can be added by an edit.
@@ -578,7 +583,7 @@ type talkedAbout struct {
 			Reviewer  *user `json:"requestedReviewer"`
 		}
 	} `json:"timelineItems"`
-	Reviews struct{ Nodes []post }
+	Reviews posts
 }
 
 const pullRequestFields = `id number url createdAt headRefName author{__typename login} repository{nameWithOwner} `
@@ -675,29 +680,59 @@ func (p post) hasAccess() bool {
 	return slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, p.Association)
 }
 
+// What is asked about each comment and each review.
+const (
+	commentFields = `{pageInfo{hasNextPage endCursor} nodes{id createdAt author{__typename login} authorAssociation}}`
+	reviewFields  = `{pageInfo{hasNextPage endCursor} nodes{id submittedAt author{__typename login} authorAssociation}}`
+)
+
 // comments finds what people said on the account's own pull requests, open or
-// not. A reply under a review is a review of its own here.
+// not. A reply under a review is a review of its own here. All of it is read, however
+// much there is, so that nobody can bury what another person said.
 func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answers, err error) {
-	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from),
-		`comments(last:100){nodes{id createdAt author{__typename login} authorAssociation}} reviews(last:100){nodes{id submittedAt author{__typename login} authorAssociation}}`,
-		func(pr *talkedAbout) {
-			for _, c := range pr.Comments.Nodes {
-				if f, ok := r.about(e, pr, c.ID, c.when(), c.Author, saidComment); ok && !f.at.Before(from) {
-					f.access = c.hasAccess()
-					a.found = append(a.found, f)
-				}
+	var prs []*talkedAbout
+	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from), "comments(first:100)"+commentFields+" reviews(first:100)"+reviewFields,
+		func(pr *talkedAbout) { prs = append(prs, pr) })
+	for _, pr := range prs {
+		if more := errors.Join(r.rest(ctx, pr, "comments", commentFields, &pr.Comments), r.rest(ctx, pr, "reviews", reviewFields, &pr.Reviews)); err == nil {
+			err = more
+		}
+		add := func(p post, said string) {
+			if f, ok := r.about(e, pr, p.ID, p.when(), p.Author, said); ok && !f.at.Before(from) {
+				f.access = p.hasAccess()
+				a.found = append(a.found, f)
 			}
-			for _, v := range pr.Reviews.Nodes {
-				if v.SubmittedAt == nil {
-					continue
-				}
-				if f, ok := r.about(e, pr, v.ID, v.when(), v.Author, saidReview); ok && !f.at.Before(from) {
-					f.access = v.hasAccess()
-					a.found = append(a.found, f)
-				}
+		}
+		for _, c := range pr.Comments.Nodes {
+			add(c, saidComment)
+		}
+		for _, v := range pr.Reviews.Nodes {
+			if v.SubmittedAt != nil {
+				add(v, saidReview)
 			}
-		})
+		}
+	}
 	return a, err
+}
+
+// rest reads the comments or reviews of a pull request past the first hundred.
+func (r *reader) rest(ctx context.Context, pr *talkedAbout, kind, fields string, held *posts) error {
+	if !held.PageInfo.More {
+		return nil
+	}
+	query := `query($id:ID!,$after:String){node(id:$id){... on PullRequest{` + kind + `(first:100,after:$after)` + fields + `}}}`
+	return r.pages(ctx, query, map[string]any{"id": pr.ID, "after": held.PageInfo.End}, func(data json.RawMessage) (page, error) {
+		var a struct{ Node map[string]posts }
+		if err := read(data, &a); err != nil {
+			return page{}, err
+		}
+		next, ok := a.Node[kind]
+		if !ok {
+			return page{}, errors.New(oddAnswer)
+		}
+		held.Nodes = append(held.Nodes, next.Nodes...)
+		return next.PageInfo, nil
+	})
 }
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }

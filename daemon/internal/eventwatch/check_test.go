@@ -471,7 +471,7 @@ func TestGitHubIsAskedHowEachPersonStands(t *testing.T) {
 	w := newWatcher(t, oneEvent("one", saidOnMine))
 	w.check()
 	for _, kind := range []string{"comments", "reviews"} {
-		_, after, _ := strings.Cut(w.fields, kind+"(last:100){nodes{")
+		_, after, _ := strings.Cut(w.fields, kind+"(first:100){pageInfo{hasNextPage endCursor} nodes{")
 		if fields, _, ok := strings.Cut(after, "}}"); !ok || !strings.HasSuffix(fields, "authorAssociation") {
 			t.Errorf("for %s it asks %q", kind, fields)
 		}
@@ -613,6 +613,51 @@ func TestACheckCutOffBetweenTheTwoKinds(t *testing.T) {
 	w.during = nil
 	w.later(soon)
 	w.want("the next check", bo, zed)
+}
+
+// Somebody who comments a hundred times and more hides nobody else's comment.
+func TestNobodyIsBuried(t *testing.T) {
+	for _, kind := range []string{"comments", "reviews"} {
+		w := newWatcher(t, oneEvent("one", saidOnMine))
+		w.check()
+		w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+		var many []any
+		for i := range 100 {
+			many = append(many, strange(fmt.Sprintf("z%d", i), human("zed-example"), ago(-time.Minute)))
+		}
+		a := comment("a", human("bo-example"), ago(-2*time.Minute))
+		for _, x := range append(many, a) {
+			x.(m)["submittedAt"] = x.(m)["createdAt"]
+		}
+		more := func(end string) m { return m{"hasNextPage": true, "endCursor": end} }
+		w.answers[mineSearch] = results(with(elsewhere(1, human(me)), m{kind: m{"pageInfo": more("p1"), "nodes": many}}))
+		w.answers[kind+" PR_1 after p1"] = m{"node": m{kind: m{"pageInfo": more("p2"), "nodes": many}}}
+		w.answers[kind+" PR_1 after p2"] = m{"node": m{kind: m{"pageInfo": lastPage, "nodes": []any{a}}}}
+		w.fail[kind+" PR_1 after p2"] = errors.New("GitHub refused a question")
+		if r := w.later(soon); len(r.Problems) != 1 { // or what it hides would be taken for read
+			t.Errorf("%s: a page that can't be read, and it said %q", kind, r.Line())
+		}
+		w.want(kind+", the last page can't be read", nil, zed)
+		delete(w.fail, kind+" PR_1 after p2")
+		w.later(soon)
+		w.later(soon)
+		w.want(kind, bo, zed)
+	}
+}
+
+// The part of a pull request's job that goes to a new session waits its own time, not
+// the time of the part that a session got.
+func TestAStrangerTakesNobodysPlace(t *testing.T) {
+	w := twoKinds(t)
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-2*time.Minute))))
+	w.wakeErr = errors.New("Claude is closed")
+	w.later(soon)
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	w.later(soon)
+	w.wakeErr = nil
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-2*time.Minute)), strange("z", human("zed-example"), ago(-50*time.Minute))))
+	w.later(24 * time.Hour)
+	w.want("the next day", bo, append([]string{"red 1", "red 2", "red 3", "red 4"}, zed...))
 }
 
 // What waits goes by how its writer stands when it goes, not when it was found. Cy has

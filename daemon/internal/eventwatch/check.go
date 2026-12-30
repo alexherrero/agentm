@@ -163,15 +163,20 @@ func (c *check) run(ctx context.Context) (err error) {
 			c.event(f.event, c.Now).Waiting[f.key].Group = g.key
 		}
 	}
-	for _, g := range jobs {
+	for i := 0; i < len(jobs); i++ {
 		if ctx.Err() != nil {
 			if c.report.CannotRead != "" { // it ran out of time asking, and that is what to say
 				return nil
 			}
 			return ErrStopped
 		}
-		if err := c.handOver(ctx, g); err != nil {
+		others, err := c.handOver(ctx, jobs[i])
+		if err != nil {
 			return err
+		}
+		if others != nil {
+			jobs = append(jobs, others)
+			c.first(jobs[i+1:]) // in a place of its own, by how long it has waited itself
 		}
 	}
 	return nil
@@ -358,8 +363,9 @@ func (c *check) message(g *group) Job {
 // error stops the check: what was handled could not be written down.
 //
 // Only those with access to the repository can wake a session, which may change code
-// and push. What anyone else did goes to a new one, which only reads.
-func (c *check) handOver(ctx context.Context, g *group) error {
+// and push. What anyone else did goes to a new one, which only reads. When a session
+// got the first, others is the second, still to be handed over.
+func (c *check) handOver(ctx context.Context, g *group) (others *group, err error) {
 	e := g.items[0].event
 	full := ""
 	if c.Started >= e.list.limit() {
@@ -367,7 +373,7 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 	}
 	if c.DryRun {
 		c.plan(g, full)
-		return nil
+		return nil, nil
 	}
 	if e.Wake != nil {
 		inside, others := g.part(true), g.part(false)
@@ -376,25 +382,19 @@ func (c *check) handOver(ctx context.Context, g *group) error {
 		} else {
 			s := c.session(ctx, *g.items[0].pr)
 			if ctx.Err() != nil {
-				return ErrStopped // one may have it that was not found
+				return nil, ErrStopped // one may have it that was not found
 			}
 			if s != nil {
-				if err := c.tell(ctx, inside, *s); err != nil || others == nil {
-					return err
-				}
-				if ctx.Err() != nil {
-					return ErrStopped
-				}
-				g = others
+				return others, c.tell(ctx, inside, *s)
 			}
 		}
 	}
 	start := c.job(g, e.Start.Prompt)
 	if full != "" {
 		c.waits(g, start, full)
-		return nil
+		return nil, nil
 	}
-	return c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
+	return nil, c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
 }
 
 // tell gives a group's job to the session that has its pull request. Where the app

@@ -60,6 +60,12 @@ func (g *github) Query(_ context.Context, query string, vars map[string]any) (js
 		g.fields = query
 		g.searchs = append(g.searchs, q)
 		return g.answer("search "+dated.ReplaceAllString(q, "")+after, results())
+	case strings.Contains(query, "comments("), strings.Contains(query, "reviews("):
+		kind := "comments"
+		if strings.Contains(query, "reviews(") {
+			kind = "reviews"
+		}
+		return g.answer(fmt.Sprintf("%s %s%s", kind, vars["id"], after), nil)
 	case strings.Contains(query, "node("):
 		return g.answer(fmt.Sprintf("checks %s after %s", vars["id"], vars["checks"]), nil)
 	}
