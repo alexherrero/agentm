@@ -27,6 +27,7 @@ type found struct {
 	name   string // a workflow's, cleaned
 	person string
 	said   string
+	access bool // the person has access to the repository: only a comment or a review says so
 	pr     *PullRequest
 }
 
@@ -546,6 +547,7 @@ type post struct {
 	EditedAt    *time.Time `json:"lastEditedAt"`
 	SubmittedAt *time.Time // a review's
 	Author      *user
+	Association string                 `json:"authorAssociation"`
 	Body        string                 `json:"bodyHTML"`
 	Comments    struct{ Nodes []post } // a review's
 }
@@ -666,14 +668,22 @@ func (r *reader) requests(ctx context.Context, e *Event, from time.Time) (a answ
 		})
 }
 
+// hasAccess says whether GitHub names a comment's author as somebody with access to
+// the repository: its owner, a member of the organization that owns it, or an invited
+// collaborator. Anything else, and no answer, is no access.
+func (p post) hasAccess() bool {
+	return slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, p.Association)
+}
+
 // comments finds what people said on the account's own pull requests, open or
 // not. A reply under a review is a review of its own here.
 func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answers, err error) {
 	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from),
-		`comments(last:100){nodes{id createdAt author{__typename login}}} reviews(last:100){nodes{id submittedAt author{__typename login}}}`,
+		`comments(last:100){nodes{id createdAt author{__typename login} authorAssociation}} reviews(last:100){nodes{id submittedAt author{__typename login} authorAssociation}}`,
 		func(pr *talkedAbout) {
 			for _, c := range pr.Comments.Nodes {
 				if f, ok := r.about(e, pr, c.ID, c.when(), c.Author, saidComment); ok && !f.at.Before(from) {
+					f.access = c.hasAccess()
 					a.found = append(a.found, f)
 				}
 			}
@@ -682,6 +692,7 @@ func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answ
 					continue
 				}
 				if f, ok := r.about(e, pr, v.ID, v.when(), v.Author, saidReview); ok && !f.at.Before(from) {
+					f.access = v.hasAccess()
 					a.found = append(a.found, f)
 				}
 			}

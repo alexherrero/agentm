@@ -51,6 +51,8 @@ func TestAListThatAsksForWhatIsntKnownIsRefusedWhole(t *testing.T) {
 		{swap("events:", "scripts: [mine@shop/../../elsewhere.sh]\nevents:"), "must be <plugin>@<marketplace>/<path>"},
 		{swap("events:", "scripts: [/usr/bin/touch]\nevents:"), "must be <plugin>@<marketplace>/<path>"},
 		{swap("events:", "scripts: ['mine@shop/a b.sh']\nevents:"), "must be <plugin>@<marketplace>/<path>"},
+		{pulls(strings.Replace(saidOnMine, "read_only: true", "read_only: false", 1)), "must start a read-only session"},
+		{pulls(strings.NewReplacer("read_only: true", "read_only: false", "wake: {prompt: hey}, ", "").Replace(saidOnMine)), "must start a read-only session"},
 		{pulls(strings.Replace(redPulls, "checks: failed", "checks: odd", 1)), "odd"},
 		{pulls(strings.Replace(redPulls, "author: people, ", "", 1)), `needs "author"`},
 		{pulls(strings.Replace(redPulls, "author: people", "author: strangers", 1)), "strangers"},

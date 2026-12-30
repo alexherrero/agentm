@@ -58,8 +58,8 @@ func jobOf(t *testing.T, c aCase) (Job, *watcher) {
 
 func TestEachEventGivesItsExactPromptAndAction(t *testing.T) {
 	all, ending := cases(t)
-	if len(all) != 10 {
-		t.Fatalf("%d cases, want 10", len(all))
+	if len(all) != 11 {
+		t.Fatalf("%d cases, want 11", len(all))
 	}
 	for _, c := range all {
 		t.Run(c.Case, func(t *testing.T) {

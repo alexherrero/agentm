@@ -9,8 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 AgentM gets ready for two changes in the next crickets release: new names for two commands, and a sub-agent that can do one task's writing (crickets task 124). `/build-it` becomes `/developer-workflow`, and `/create-it` becomes `/creative-workflow`. You can't use the new names or the writer until you also have that crickets release, which ships after this AgentM release. Updating only AgentM doesn't add them. A crickets older than the rename still has the old names.
 
+The event watcher also gets stricter about who can wake one of your sessions (crickets task 123).
+
 ### Changed
 
+- **Only people with access to a repository can wake a session.** The event watcher wakes the session that has your pull request when the repository's owner, a member of its organization or an invited collaborator comments on it or reviews it. Before, anyone could, and a woken session can change code and push. Everyone else's comments now start a session that can only read, also when Auto-fix is on. No list can loosen this: the watcher refuses one whose comments would start a session that changes code. It still ships switched off.
 - **AgentM's docs use `/developer-workflow` and `/creative-workflow`.** These are the names in the next crickets release.
 - **A `writer` sub-agent may edit files.** Rule 6 in `AGENTS.md` let only the `worker` do that. With the next crickets release, `--clean-writer` on either command starts a `writer` to do the writing of a medium or large task, and your main session judges what reviewers find. Only one of the `worker` and the `writer` writes for a plan at a time, and the session that started a `writer` leaves that task's files alone until its loop ends.
 - **The doctor accepts both sets of names.** It counts each command once, whether your crickets has the old name, the new one or both.

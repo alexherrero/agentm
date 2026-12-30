@@ -100,8 +100,8 @@ events:
 | `events[].where` | What narrows the question |
 | `events[].group` | `repository` puts all that one check finds in a repository into one job |
 | `events[].words` | How a prompt says what happened, for `{did}` |
-| `events[].wake` | The prompt for the session that already has the pull request. Only `comments-on-my-pull-requests` takes it |
-| `events[].start` | A new session: its `prompt`, its `name`, `name_for_one` for a group of one, and `read_only`, which must be given |
+| `events[].wake` | The prompt for the session that already has the pull request. Only `comments-on-my-pull-requests` takes it, and only [people with access](#who-can-wake-a-session) set it off |
+| `events[].start` | A new session: its `prompt`, its `name`, `name_for_one` for a group of one, and `read_only`, which must be given. For `comments-on-my-pull-requests` it must be `true` |
 
 A list is used whole or not at all. An unknown key, question, app, filter or `{part}` refuses it, and the log says why. Other lists still work.
 
@@ -128,6 +128,22 @@ A list is used whole or not at all. An unknown key, question, app, filter or `{p
 
 Two events that would give a new session the same prompt about the same pull request in one check share one job.
 
+## Who can wake a session
+
+A woken session can change code and push, and anyone can comment on a public pull request. So only people with access to the repository can wake one. No list can change that.
+
+GitHub says how each person stands to the repository. `OWNER`, `MEMBER` (of the organization that owns it) and `COLLABORATOR` have access. Every other answer counts as no access, and so does a missing one or one the watcher doesn't know.
+
+| Who commented or reviewed | A session has the pull request | It has one, with Auto-fix on | None has it |
+|---|---|---|---|
+| Someone with access | It is woken | Nothing is sent: the app tells it | A new read-only session |
+| Someone without | A new read-only session | A new read-only session | A new read-only session |
+| Both, in one check | It is woken about the first, and one new read-only session gets the second | One new read-only session gets the second | One new read-only session gets both |
+
+- The app only passes on comments from people who can push, so Auto-fix doesn't silence anyone else here.
+- The read-only session counts towards the daily limit. If one of the two has to wait, the other still goes.
+- How someone stands is read again at every check, so a comment that waits goes by the latest answer.
+
 **A prompt never carries what other people wrote.** It gets links, numbers, usernames, and repository, workflow and branch names. Each link is rebuilt and compared, and workflow and branch names are cut to 80 plain characters.
 
 ## What is handled once
@@ -141,7 +157,7 @@ Two events that would give a new session the same prompt about the same pull req
 
 - Something that happened counts only from when its event was first looked for. A failing workflow or pull request counts whenever it is found.
 - A job over the daily limit, or one whose app can't take it, waits. The longest waiting goes first. Waking a session doesn't count towards the limit.
-- However many comments a pull request gets, one check sends one message about it.
+- However many comments a pull request gets, one check sends at most one message about it and starts at most one session.
 - A job is written down before it is handed over. After a check that was cut off, the app is asked whether it got the job. If it can't say, the job isn't sent again, and the log names it.
 - Two checks can't run at once: the second does nothing.
 - After a long sleep, events up to 30 days old are still found.
@@ -164,7 +180,7 @@ A session that changes code starts in the permission mode you set for new sessio
 
 ## How a session is found and woken
 
-The session for a pull request is the one whose own create command returned its link. Failing that, it is one that pushed to its branch, if the push went to the pull request's repository or Claude Code itself ties the session to the pull request. A session that only mentions the link is never picked. Where Auto-fix is on for the pull request, the app already tells the session, so the watcher sends nothing.
+The session for a pull request is the one whose own create command returned its link. Failing that, it is one that pushed to its branch, if the push went to the pull request's repository or Claude Code itself ties the session to the pull request. A session that only mentions the link is never picked. Where Auto-fix is on for the pull request, the app already tells the session, so the watcher sends it nothing. [Who can wake a session](#who-can-wake-a-session) says whose comments get this far.
 
 | The session | How the message gets there |
 |---|---|
@@ -205,7 +221,7 @@ Don't delete `held/`: a session it lists would no longer be held.
 
 ## Trying a list
 
-`-list` reads a list that isn't installed, and `-since` counts older events as new. Both need `-dry-run`, which hands nothing over. It still asks GitHub.
+`-list` reads a list that isn't installed, and `-since` counts older events as new. Both need `-dry-run`, which hands nothing over. It still asks GitHub. It doesn't look for sessions, so a job's `if` says when it would go: a comment from someone without access has only a `start`, with no `if`.
 
 ```bash
 agentmwatch check -dry-run -list ./watch.yaml -since 2026-01-31T00:00:00Z

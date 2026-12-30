@@ -36,6 +36,7 @@ type github struct {
 	fail    map[string]error
 	asked   []string
 	searchs []string // the searches as sent, with their dates
+	fields  string   // what the last search asked for
 }
 
 func newGitHub(t *testing.T) *github {
@@ -56,6 +57,7 @@ func (g *github) Query(_ context.Context, query string, vars map[string]any) (js
 		return g.answer(fmt.Sprintf("pulls %s/%s%s", vars["owner"], vars["name"], after), pulls())
 	case strings.Contains(query, "search("):
 		q := vars["q"].(string)
+		g.fields = query
 		g.searchs = append(g.searchs, q)
 		return g.answer("search "+dated.ReplaceAllString(q, "")+after, results())
 	case strings.Contains(query, "node("):
@@ -141,7 +143,14 @@ func elsewhere(number int, by m, comments ...any) m {
 		"comments": m{"nodes": comments}, "reviews": m{"nodes": []any{}}}
 }
 
-func comment(id string, by m, at string) m { return m{"id": id, "createdAt": at, "author": by} }
+// comment is by somebody with access to the repository, and strange by somebody without.
+func comment(id string, by m, at string) m {
+	return m{"id": id, "createdAt": at, "author": by, "authorAssociation": "COLLABORATOR"}
+}
+
+func strange(id string, by m, at string) m {
+	return with(comment(id, by, at), m{"authorAssociation": "NONE"})
+}
 
 const (
 	workflowsPath = "repos/" + gadget + "/actions/workflows?per_page=100"

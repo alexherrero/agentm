@@ -39,7 +39,8 @@ type Session struct {
 	ID       string
 	LastUsed time.Time
 	// Follows is true when the app itself already tells one of its sessions about the
-	// pull request's comments. No session is then told again.
+	// pull request's comments, which it does for people who can push. No session is
+	// then told again of what those with access to the repository said.
 	Follows bool
 }
 
