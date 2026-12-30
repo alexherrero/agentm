@@ -564,6 +564,16 @@ func TestOneKindThatWaitsLeavesTheOtherAlone(t *testing.T) {
 	w.later(soon)
 	w.later(soon)
 	w.want("after both waited", bo, zed)
+
+	// They are two even where a list calls both the same.
+	w = newWatcher(t, oneEvent("one", strings.Replace(saidOnMine, "{person} on", "On", 1)))
+	w.check()
+	w.sessions[engine1], w.answers[mineSearch] = &Session{ID: "s1", LastUsed: noon}, twoKinds(t).answers[mineSearch]
+	w.wakeErr, w.startErr = errors.New("Claude is closed"), errors.New("Claude is closed")
+	w.later(soon)
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 2 {
+		t.Errorf("waiting: %+v", s.Waiting)
+	}
 }
 
 func TestACheckCutOffBetweenTheTwoKinds(t *testing.T) {

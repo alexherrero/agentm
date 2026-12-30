@@ -68,7 +68,8 @@ type waitedItem struct {
 	At     time.Time `json:"at"`               // when it happened
 	Group  string    `json:"group,omitempty"`  // whose job it is part of
 	Access bool      `json:"access,omitempty"` // who did it has access to the repository, as GitHub last said
-	// That job's name, and why it could not be handed over, once it couldn't.
+	// That job's id and name, and why it could not be handed over, once it couldn't.
+	Job  string `json:"job,omitempty"`
 	Name string `json:"name,omitempty"`
 	Why  string `json:"why,omitempty"`
 }

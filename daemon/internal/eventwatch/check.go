@@ -530,7 +530,7 @@ func (c *check) waits(g *group, job Job, why string) {
 	for _, m := range c.Events { // what an event that was not read this time left of it, too
 		for _, w := range m.Waiting {
 			if g.has(w) {
-				w.Name, w.Why = job.Name, why
+				w.Job, w.Name, w.Why = job.ID, job.Name, why
 			}
 		}
 	}
@@ -539,8 +539,8 @@ func (c *check) waits(g *group, job Job, why string) {
 // waiting is every job of these lists that could not be handed over yet, the
 // longest-waiting first. One whose event was not read this time is there still.
 func (c *check) waiting() (all []Waiting) {
-	type job struct{ group, name, why string } // the two parts of a group can wait each for its own reason
-	jobs := map[job]Waiting{}
+	type one struct{ group, job string } // the two parts of a group are a job each
+	jobs := map[one]Waiting{}
 	for _, l := range c.Lists {
 		for _, e := range l.Events {
 			m := c.Events[l.Name+"/"+e.Name]
@@ -548,7 +548,7 @@ func (c *check) waiting() (all []Waiting) {
 				continue
 			}
 			for _, w := range m.Waiting {
-				j := job{w.Group, w.Name, w.Why}
+				j := one{w.Group, w.Job}
 				if held, ok := jobs[j]; w.Name != "" && (!ok || w.First.Before(held.Since)) {
 					jobs[j] = Waiting{Name: w.Name, Why: w.Why, Since: w.First}
 				}
