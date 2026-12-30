@@ -74,7 +74,7 @@ type page struct {
 
 // mostPages is how much of one question a check reads. mostTalk is that for what was said
 // on one pull request: anyone can add to it, and what they add must not hide what others
-// said. It is more than anyone could write in the time a check looks back.
+// said. The time a check may take runs out first.
 const (
 	mostPages = 50
 	mostTalk  = 1000
