@@ -630,7 +630,7 @@ func TestNobodyIsBuried(t *testing.T) {
 			x.(m)["submittedAt"] = x.(m)["createdAt"]
 		}
 		// Nothing before one this old is asked for, however much there is.
-		long := strange("long ago", human("zed-example"), ago(9*24*time.Hour))
+		long := strange("long ago", human("zed-example"), ago(32*24*time.Hour))
 		more := func(end string) m { return m{"hasPreviousPage": true, "startCursor": end} }
 		w.answers[mineSearch] = results(with(elsewhere(1, human(me)), m{kind: m{"pageInfo": more("p1"), "nodes": many}}))
 		w.answers[kind+" PR_1 after p1"] = m{"node": m{kind: m{"pageInfo": more("p2"), "nodes": many}}}
@@ -649,15 +649,33 @@ func TestNobodyIsBuried(t *testing.T) {
 		}
 	}
 
-	// GitHub that can't be read at all is said as that, and nothing more is asked.
+	// Nor by more than a check reads of any other question.
 	w := newWatcher(t, oneEvent("one", saidOnMine))
 	w.check()
-	pages := m{"comments": m{"pageInfo": m{"hasPreviousPage": true, "startCursor": "p1"}, "nodes": []any{}}}
-	w.answers[mineSearch] = results(with(elsewhere(1, human(me)), pages), with(elsewhere(2, human(me)), pages))
+	w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+	page := func(n int, nodes ...any) m {
+		return m{"comments": m{"pageInfo": m{"hasPreviousPage": n < 3*mostPages, "startCursor": fmt.Sprintf("p%d", n)}, "nodes": nodes}}
+	}
+	w.answers[mineSearch] = results(with(elsewhere(1, human(me)), page(0)))
+	for n := range 3 * mostPages {
+		w.answers[fmt.Sprintf("comments PR_1 after p%d", n)] = m{"node": page(n+1, strange(fmt.Sprintf("z%d", n), human("zed-example"), ago(-time.Minute)))}
+	}
+	w.answers[fmt.Sprintf("comments PR_1 after p%d", 3*mostPages-1)] = m{"node": page(3*mostPages, comment("a", human("bo-example"), ago(-2*time.Minute)))}
+	w.later(soon)
+	w.want("a flood", bo, zed)
+
+	// GitHub that can't be read at all is said as that, and nothing more is asked. What
+	// was read by then still goes.
+	w = newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+	pages := m{"comments": m{"pageInfo": m{"hasPreviousPage": true, "startCursor": "p1"}, "nodes": []any{comment("a", human("bo-example"), ago(-time.Minute))}}}
+	w.answers[mineSearch] = results(with(elsewhere(1, human(me)), pages), with(elsewhere(2, human(me)), m{"comments": m{"pageInfo": m{"hasPreviousPage": true, "startCursor": "p1"}, "nodes": []any{comment("c", human("cy-example"), ago(-time.Minute))}}}))
 	w.fail["comments PR_1 after p1"] = noAnswer
 	if r := w.later(soon); r.CannotRead == "" || slices.Contains(w.github.asked, "comments PR_2 after p1") {
 		t.Errorf("said %q, asked %q", r.Line(), w.github.asked)
 	}
+	w.want("GitHub went away", bo, []string{"cy-example on 2"})
 }
 
 // The part of a pull request's job that goes to a new session waits its own time, not
@@ -673,6 +691,20 @@ func TestAStrangerTakesNobodysPlace(t *testing.T) {
 	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-2*time.Minute)), strange("z", human("zed-example"), ago(-50*time.Minute))))
 	w.later(24 * time.Hour)
 	w.want("the next day", bo, append([]string{"red 1", "red 2", "red 3", "red 4"}, zed...))
+
+	// Nor does it lose its own place to what came after it.
+	w = twoKinds(t)
+	a, z := comment("a", human("bo-example"), ago(-2*time.Minute)), strange("z", human("zed-example"), ago(-22*time.Minute))
+	w.wakeErr, w.startErr = errors.New("Claude is closed"), errors.New("Claude is closed")
+	w.answers[mineSearch] = results(elsewhere(1, human(me), a))
+	w.later(soon)
+	w.answers[mineSearch] = results(elsewhere(1, human(me), a, z))
+	w.later(soon)
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	w.later(soon)
+	w.wakeErr, w.startErr = nil, nil
+	w.later(soon)
+	w.want("the first three", bo, append(slices.Clone(zed), "red 1", "red 2"))
 }
 
 // What waits goes by how its writer stands when it goes, not when it was found. Cy has

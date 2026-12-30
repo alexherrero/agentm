@@ -72,11 +72,17 @@ type page struct {
 	End  string `json:"endCursor"`
 }
 
-const mostPages = 50
+// mostPages is how much of one question a check reads. mostTalk is that for what was said
+// on one pull request: anyone can add to it, and what they add must not hide what others
+// said. It is more than anyone could write in the time a check looks back.
+const (
+	mostPages = 50
+	mostTalk  = 1000
+)
 
 // pages asks a query again until it has no more. each reads one page.
-func (r *reader) pages(ctx context.Context, query string, vars map[string]any, each func(json.RawMessage) (page, error)) error {
-	for range mostPages {
+func (r *reader) pages(ctx context.Context, most int, query string, vars map[string]any, each func(json.RawMessage) (page, error)) error {
+	for range most {
 		data, err := r.ask.Query(ctx, query, vars)
 		if err != nil {
 			return err
@@ -105,7 +111,7 @@ func read(data json.RawMessage, into any) error {
 func (r *reader) repositories(ctx context.Context) error {
 	const query = `query($after:String){viewer{login repositories(first:100,after:$after,ownerAffiliations:[OWNER],isFork:false,isArchived:false){` +
 		`pageInfo{hasNextPage endCursor} nodes{nameWithOwner isFork isArchived owner{login} defaultBranchRef{name}}}}}`
-	return r.pages(ctx, query, map[string]any{}, func(data json.RawMessage) (page, error) {
+	return r.pages(ctx, mostPages, query, map[string]any{}, func(data json.RawMessage) (page, error) {
 		var a struct {
 			Viewer struct {
 				Login        string
@@ -253,7 +259,7 @@ func (r *reader) pullRequests(ctx context.Context, repo string) ([]pullRequest, 
 		`commits(last:1){nodes{commit{committedDate statusCheckRollup{` + contextFields + `}}}}}}}}`
 	owner, name, _ := strings.Cut(repo, "/")
 	var all []pullRequest
-	err := r.pages(ctx, query, map[string]any{"owner": owner, "name": name}, func(data json.RawMessage) (page, error) {
+	err := r.pages(ctx, mostPages, query, map[string]any{"owner": owner, "name": name}, func(data json.RawMessage) (page, error) {
 		var a struct {
 			Repository *struct {
 				PullRequests struct {
@@ -596,7 +602,7 @@ const pullRequestFields = `id number url createdAt headRefName author{__typename
 func (r *reader) search(ctx context.Context, what, fields string, each func(*talkedAbout)) error {
 	query := `query($q:String!,$after:String){search(query:$q,type:ISSUE,first:20,after:$after){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{` +
 		pullRequestFields + fields + `}}}}`
-	return r.pages(ctx, query, map[string]any{"q": "is:pr " + what}, func(data json.RawMessage) (page, error) {
+	return r.pages(ctx, mostPages, query, map[string]any{"q": "is:pr " + what}, func(data json.RawMessage) (page, error) {
 		var a struct {
 			Search struct {
 				PageInfo page
@@ -697,16 +703,18 @@ func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answ
 	var prs []*talkedAbout
 	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from), "comments(last:100)"+commentFields+" reviews(last:100)"+reviewFields,
 		func(pr *talkedAbout) { prs = append(prs, pr) })
-	for _, pr := range prs {
-		for _, more := range []error{r.rest(ctx, pr, "comments", commentFields, from, &pr.Comments), r.rest(ctx, pr, "reviews", reviewFields, from, &pr.Reviews)} {
-			var all Unreadable
-			if errors.As(more, &all) {
-				return a, more
-			}
-			if err == nil {
-				err = more
-			}
+	var away Unreadable // then nothing more is asked, and what was read still counts
+	rest := func(pr *talkedAbout, kind, fields string, held *posts) {
+		if errors.As(err, &away) {
+			return
 		}
+		if failed := r.rest(ctx, pr, kind, fields, from, held); err == nil || errors.As(failed, &away) {
+			err = failed
+		}
+	}
+	for _, pr := range prs {
+		rest(pr, "comments", commentFields, &pr.Comments)
+		rest(pr, "reviews", reviewFields, &pr.Reviews)
 		add := func(p post, said string) {
 			if f, ok := r.about(e, pr, p.ID, p.when(), p.Author, said); ok && !f.at.Before(from) {
 				f.access = p.hasAccess()
@@ -727,7 +735,7 @@ func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answ
 
 // longestDraft is how long before it is sent a review may have been started. GitHub
 // lists it by when that was.
-const longestDraft = 7 * 24 * time.Hour
+const longestDraft = 30 * 24 * time.Hour
 
 // rest reads the comments or reviews of a pull request before the newest hundred, back
 // to the ones that are too old to be news.
@@ -741,7 +749,7 @@ func (r *reader) rest(ctx context.Context, pr *talkedAbout, kind, fields string,
 		return nil
 	}
 	query := `query($id:ID!,$after:String){node(id:$id){... on PullRequest{` + kind + `(last:100,before:$after)` + fields + `}}}`
-	return r.pages(ctx, query, map[string]any{"id": pr.ID, "after": first.End}, func(data json.RawMessage) (page, error) {
+	return r.pages(ctx, mostTalk, query, map[string]any{"id": pr.ID, "after": first.End}, func(data json.RawMessage) (page, error) {
 		var a struct{ Node map[string]posts }
 		if err := read(data, &a); err != nil {
 			return page{}, err

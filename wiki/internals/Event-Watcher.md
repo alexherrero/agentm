@@ -142,7 +142,7 @@ GitHub says how each person stands to the repository. `OWNER`, `MEMBER` (of the 
 
 - The app only passes on comments from people who can push, so Auto-fix doesn't silence anyone else here.
 - The read-only session counts towards the daily limit. If one of the two has to wait, the other still goes.
-- Comments and reviews are read newest first, back to the last check, however many there are. So nobody can bury what someone else said.
+- Comments and reviews are read newest first, back to the last check, however many there are. So nobody can bury what someone else said. One gap: a review that was sent more than 30 days after it was started can be missed, if over 100 newer ones came after it.
 - How someone stands is read again at every check, so a comment that waits goes by the latest answer.
 
 **A prompt never carries what other people wrote.** It gets links, numbers, usernames, and repository, workflow and branch names. Each link is rebuilt and compared, and workflow and branch names are cut to 80 plain characters.
