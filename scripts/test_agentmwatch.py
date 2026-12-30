@@ -39,7 +39,7 @@ class TestPlainEnglish(unittest.TestCase):
 
     def test_every_session_name_is_plain(self) -> None:
         names = [c["name"] for c in yaml.safe_load((_DATA / "cases.yaml").read_text(encoding="utf-8"))["cases"]]
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 11)
         for name in names:
             self.assertEqual(plain_check.check(name, ""), [], name)
 
