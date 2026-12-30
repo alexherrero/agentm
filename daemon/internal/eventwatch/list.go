@@ -57,8 +57,8 @@ type Event struct {
 	Where Where             `yaml:"where"`
 	Group string            `yaml:"group"` // "" is one job each; "repository" is one for all found together in it
 	Words map[string]string `yaml:"words"` // how a prompt says what happened
-	Wake  *Wake             `yaml:"wake"`  // for the session that already has the pull request
-	Start *Start            `yaml:"start"` // for a new session, when none has it
+	Wake  *Wake             `yaml:"wake"`  // for the session that already has the pull request, and only from somebody with access to the repository
+	Start *Start            `yaml:"start"` // for a new session, when none has it or it may not be woken
 
 	list *List
 }
@@ -227,6 +227,9 @@ func (e *Event) check() error {
 	}
 	if e.Start.NameOne != "" && (e.Group == "" || strings.TrimSpace(e.Start.NameOne) == "") {
 		return errors.New("has a name_for_one that is blank, or that only a grouped event uses")
+	}
+	if e.Find == commentsOnMine && !*e.Start.ReadOnly {
+		return errors.New("must start a read-only session: anyone can comment on a public pull request, and those without access to the repository get that session")
 	}
 	if e.Wake != nil && e.Find != commentsOnMine {
 		return errors.New("can't wake a session: only a comment on your own pull request has one to wake")

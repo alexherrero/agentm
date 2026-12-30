@@ -382,7 +382,7 @@ func TestOneMessageACheckHoweverManyComments(t *testing.T) {
 	link := "https://github.com/some-team/engine/pull/1"
 	w.sessions[link] = &Session{ID: "s1", LastUsed: noon}
 	pr := elsewhere(1, human(me), comment("a", human("bo-example"), ago(-1*time.Minute)), comment("b", human("cy-example"), ago(-2*time.Minute)), comment("c", human("bo-example"), ago(-3*time.Minute)))
-	pr["reviews"] = m{"nodes": []any{m{"id": "d", "submittedAt": ago(-4 * time.Minute), "state": "APPROVED", "author": human("bo-example")}}}
+	pr["reviews"] = m{"nodes": []any{m{"id": "d", "submittedAt": ago(-4 * time.Minute), "state": "APPROVED", "author": human("bo-example"), "authorAssociation": "OWNER"}}}
 	w.answers[mineSearch] = results(pr)
 	r := w.later(soon)
 	if len(w.woke) != 1 || len(w.started) != 0 {
@@ -420,6 +420,346 @@ func TestNothingIsSentWhereTheAppFollowsThePullRequest(t *testing.T) {
 	w.later(soon)
 	if n := len(w.woke) + len(w.started) + len(other.woke) + len(other.started); n != 0 {
 		t.Errorf("%d messages and sessions, want none", n)
+	}
+}
+
+// ── who may wake a session ───────────────────────────────────────────────────
+
+const engine1 = "https://github.com/some-team/engine/pull/1"
+
+// Every word GitHub has for how somebody stands to a repository, then no word, none
+// that is known, and one that is nearly right.
+var stands = map[string]bool{
+	`"OWNER"`: true, `"MEMBER"`: true, `"COLLABORATOR"`: true,
+	`"CONTRIBUTOR"`: false, `"FIRST_TIME_CONTRIBUTOR"`: false, `"FIRST_TIMER"`: false, `"MANNEQUIN"`: false, `"NONE"`: false,
+	"": false, "null": false, `""`: false, `"MAINTAINER"`: false, `"owner"`: false,
+}
+
+func TestOnlySomebodyWithAccessWakesASession(t *testing.T) {
+	for word, access := range stands {
+		for _, kind := range []string{"comments", "reviews"} {
+			for _, session := range []*Session{nil, {ID: "s1", LastUsed: noon}, {ID: "s1", LastUsed: noon, Follows: true}} {
+				w := newWatcher(t, oneEvent("one", saidOnMine))
+				w.check()
+				w.sessions[engine1] = session
+				said := m{"id": "a", "createdAt": ago(-time.Minute), "submittedAt": ago(-time.Minute), "author": human("bo-example")}
+				if word != "" {
+					said["authorAssociation"] = json.RawMessage(word)
+				}
+				w.answers[mineSearch] = results(with(elsewhere(1, human(me)), m{kind: m{"nodes": []any{said}}}))
+				w.later(soon)
+				w.later(soon)
+				wokes, starts := 0, 1
+				if access && session != nil {
+					wokes, starts = 1, 0
+					if session.Follows {
+						wokes = 0
+					}
+				}
+				if len(w.woke) != wokes || len(w.started) != starts || starts == 1 && !w.started[0].ReadOnly {
+					t.Errorf("%s in %s, session %+v: woke %d and started %+v, want %d and %d that only reads", word, kind, session, len(w.woke), w.started, wokes, starts)
+				}
+				if !access && w.looked != 0 {
+					t.Errorf("%s in %s: looked for a session to wake", word, kind)
+				}
+			}
+		}
+	}
+}
+
+func TestGitHubIsAskedHowEachPersonStands(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	for _, kind := range []string{"comments", "reviews"} {
+		_, after, _ := strings.Cut(w.fields, kind+"(last:100){pageInfo{hasPreviousPage startCursor} nodes{")
+		if fields, _, ok := strings.Cut(after, "}}"); !ok || !strings.HasSuffix(fields, "authorAssociation") {
+			t.Errorf("for %s it asks %q", kind, fields)
+		}
+	}
+}
+
+// twoKinds has one of each comment on a pull request that a session has.
+func twoKinds(t *testing.T) *watcher {
+	w := newWatcher(t, oneEvent("one", redPulls+saidOnMine))
+	w.check()
+	w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+	w.answers[mineSearch] = results(elsewhere(1, human(me), strange("z", human("zed-example"), ago(-1*time.Minute)), comment("a", human("bo-example"), ago(-2*time.Minute))))
+	return w
+}
+
+// want is what was done in all, by the names of the jobs.
+func (w *watcher) want(when string, woke, started []string) {
+	w.t.Helper()
+	var names []string
+	for _, j := range w.woke {
+		names = append(names, j.Name)
+	}
+	if !slices.Equal(names, woke) || !slices.Equal(w.names(), started) {
+		w.t.Fatalf("%s: woke %q and started %q, want %q and %q", when, names, w.names(), woke, started)
+	}
+}
+
+var (
+	bo  = []string{"bo-example on 1"}
+	zed = []string{"zed-example on 1"}
+)
+
+func TestBothKindsInOneCheckAreAMessageAndAReadOnlySession(t *testing.T) {
+	w := twoKinds(t)
+	w.later(soon)
+	w.later(soon)
+	w.want("a session has it", bo, zed)
+	if s, _ := ReadStatus(w.o.Home); !w.started[0].ReadOnly || s.StartedToday != 1 {
+		t.Errorf("started %+v, counted as %d", w.started, s.StartedToday)
+	}
+
+	w = twoKinds(t)
+	w.sessions[engine1].Follows = true
+	if r := w.later(soon); r.Followed != 1 {
+		t.Errorf("left %d to the app, want 1", r.Followed)
+	}
+	w.later(soon)
+	w.want("the app follows it", nil, zed)
+
+	w = twoKinds(t)
+	delete(w.sessions, engine1)
+	w.later(soon)
+	w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+	w.later(soon)
+	w.want("no session has it", nil, []string{"zed-example and bo-example on 1"})
+}
+
+func TestOneKindThatWaitsLeavesTheOtherAlone(t *testing.T) {
+	w := twoKinds(t)
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3)
+	w.later(soon)
+	w.later(soon)
+	w.want("at the daily limit", bo, []string{"red 1", "red 2", "red 3"})
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 || s.Waiting[0].Name != zed[0] || !strings.Contains(s.Waiting[0].Why, "no more may") {
+		t.Errorf("waiting: %+v", s.Waiting)
+	}
+	w.later(24 * time.Hour)
+	w.later(soon)
+	w.want("the next day", bo, append([]string{"red 1", "red 2", "red 3"}, zed...))
+
+	w = twoKinds(t)
+	w.wakeErr = errors.New("Claude is closed")
+	w.later(soon)
+	w.want("the message can't go", nil, zed)
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 || s.Waiting[0].Name != bo[0] {
+		t.Errorf("waiting: %+v", s.Waiting)
+	}
+	w.wakeErr = nil
+	w.later(soon)
+	w.later(soon)
+	w.want("once it can", bo, zed)
+
+	w = twoKinds(t)
+	w.wakeErr, w.startErr = errors.New("Claude is closed"), errors.New("Claude is closed")
+	w.later(soon)
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 2 {
+		t.Errorf("waiting: %+v", s.Waiting)
+	}
+	w.wakeErr, w.startErr = nil, nil
+	w.later(soon)
+	w.later(soon)
+	w.want("after both waited", bo, zed)
+
+	// They are two even where a list calls both the same.
+	w = newWatcher(t, oneEvent("one", strings.Replace(saidOnMine, "{person} on", "On", 1)))
+	w.check()
+	w.sessions[engine1], w.answers[mineSearch] = &Session{ID: "s1", LastUsed: noon}, twoKinds(t).answers[mineSearch]
+	w.wakeErr, w.startErr = errors.New("Claude is closed"), errors.New("Claude is closed")
+	w.later(soon)
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 2 {
+		t.Errorf("waiting: %+v", s.Waiting)
+	}
+}
+
+func TestACheckCutOffBetweenTheTwoKinds(t *testing.T) {
+	for _, had := range []bool{false, true} {
+		for at := 1; at <= 2; at++ { // in the message, then in the start
+			w := twoKinds(t)
+			w.o.Now = w.o.Now.Add(soon)
+			n := 0
+			w.cutOff(func(j Job) {
+				if n++; n < at {
+					return
+				}
+				if had && at == 1 {
+					w.woke = append(w.woke, j)
+				} else if had {
+					w.started = append(w.started, j)
+				}
+				panic("killed")
+			})
+			w.later(soon)
+			w.later(soon)
+			w.want(fmt.Sprintf("killed in hand-over %d, had it: %v", at, had), bo, zed)
+			if s, _ := ReadStatus(w.o.Home); s.StartedToday != 1 {
+				t.Errorf("%d counted as started today, want 1", s.StartedToday)
+			}
+		}
+	}
+
+	w := twoKinds(t)
+	w.o.Now = w.o.Now.Add(soon)
+	ctx, stop := context.WithCancel(context.Background())
+	w.during = func(Job) { stop() }
+	if _, err := Check(ctx, w.o); !errors.Is(err, ErrStopped) {
+		t.Errorf("error %v", err)
+	}
+	w.want("stopped after the message", bo, nil)
+	w.during = nil
+	w.later(soon)
+	w.want("the next check", bo, zed)
+}
+
+// Somebody who comments a hundred times and more hides nobody else's comment.
+func TestNobodyIsBuried(t *testing.T) {
+	for _, kind := range []string{"comments", "reviews"} {
+		w := newWatcher(t, oneEvent("one", saidOnMine))
+		w.check()
+		w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+		var many []any
+		for i := range 100 {
+			many = append(many, strange(fmt.Sprintf("z%d", i), human("zed-example"), ago(-time.Minute)))
+		}
+		a := comment("a", human("bo-example"), ago(-2*time.Minute))
+		for _, x := range append(many, a) {
+			x.(m)["submittedAt"] = x.(m)["createdAt"]
+		}
+		// Nothing before one this old is asked for, however much there is.
+		long := strange("long ago", human("zed-example"), ago(32*24*time.Hour))
+		more := func(end string) m { return m{"hasPreviousPage": true, "startCursor": end} }
+		w.answers[mineSearch] = results(with(elsewhere(1, human(me)), m{kind: m{"pageInfo": more("p1"), "nodes": many}}))
+		w.answers[kind+" PR_1 after p1"] = m{"node": m{kind: m{"pageInfo": more("p2"), "nodes": many}}}
+		w.answers[kind+" PR_1 after p2"] = m{"node": m{kind: m{"pageInfo": more("p3"), "nodes": []any{a, long}}}}
+		w.fail[kind+" PR_1 after p2"] = errors.New("GitHub refused a question")
+		if r := w.later(soon); len(r.Problems) != 1 { // or what it hides would be taken for read
+			t.Errorf("%s: a page that can't be read, and it said %q", kind, r.Line())
+		}
+		w.want(kind+", the last page can't be read", nil, zed)
+		delete(w.fail, kind+" PR_1 after p2")
+		w.later(soon)
+		w.later(soon)
+		w.want(kind, bo, zed)
+		if slices.Contains(w.github.asked, kind+" PR_1 after p3") {
+			t.Errorf("%s: read on past what is too old to be news", kind)
+		}
+	}
+
+	// Nor by more than a check reads of any other question.
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+	page := func(n int, nodes ...any) m {
+		return m{"comments": m{"pageInfo": m{"hasPreviousPage": n < 3*mostPages, "startCursor": fmt.Sprintf("p%d", n)}, "nodes": nodes}}
+	}
+	w.answers[mineSearch] = results(with(elsewhere(1, human(me)), page(0)))
+	for n := range 3 * mostPages {
+		w.answers[fmt.Sprintf("comments PR_1 after p%d", n)] = m{"node": page(n+1, strange(fmt.Sprintf("z%d", n), human("zed-example"), ago(-time.Minute)))}
+	}
+	w.answers[fmt.Sprintf("comments PR_1 after p%d", 3*mostPages-1)] = m{"node": page(3*mostPages, comment("a", human("bo-example"), ago(-2*time.Minute)))}
+	w.later(soon)
+	w.want("a flood", bo, zed)
+
+	// GitHub that can't be read at all is said as that, and nothing more is asked. What
+	// was read by then still goes.
+	w = newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+	pages := m{"comments": m{"pageInfo": m{"hasPreviousPage": true, "startCursor": "p1"}, "nodes": []any{comment("a", human("bo-example"), ago(-time.Minute))}}}
+	w.answers[mineSearch] = results(with(elsewhere(1, human(me)), pages), with(elsewhere(2, human(me)), m{"comments": m{"pageInfo": m{"hasPreviousPage": true, "startCursor": "p1"}, "nodes": []any{comment("c", human("cy-example"), ago(-time.Minute))}}}))
+	w.fail["comments PR_1 after p1"] = noAnswer
+	if r := w.later(soon); r.CannotRead == "" || slices.Contains(w.github.asked, "comments PR_2 after p1") {
+		t.Errorf("said %q, asked %q", r.Line(), w.github.asked)
+	}
+	w.want("GitHub went away", bo, []string{"cy-example on 2"})
+}
+
+// The part of a pull request's job that goes to a new session waits its own time, not
+// the time of the part that a session got.
+func TestAStrangerTakesNobodysPlace(t *testing.T) {
+	w := twoKinds(t)
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-2*time.Minute))))
+	w.wakeErr = errors.New("Claude is closed")
+	w.later(soon)
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	w.later(soon)
+	w.wakeErr = nil
+	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-2*time.Minute)), strange("z", human("zed-example"), ago(-50*time.Minute))))
+	w.later(24 * time.Hour)
+	w.want("the next day", bo, append([]string{"red 1", "red 2", "red 3", "red 4"}, zed...))
+
+	// Nor does it lose its own place to what came after it.
+	w = twoKinds(t)
+	a, z := comment("a", human("bo-example"), ago(-2*time.Minute)), strange("z", human("zed-example"), ago(-22*time.Minute))
+	w.wakeErr, w.startErr = errors.New("Claude is closed"), errors.New("Claude is closed")
+	w.answers[mineSearch] = results(elsewhere(1, human(me), a))
+	w.later(soon)
+	w.answers[mineSearch] = results(elsewhere(1, human(me), a, z))
+	w.later(soon)
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	w.later(soon)
+	w.wakeErr, w.startErr = nil, nil
+	w.later(soon)
+	w.want("the first three", bo, append(slices.Clone(zed), "red 1", "red 2"))
+}
+
+// What waits goes by how its writer stands when it goes, not when it was found. Cy has
+// access throughout, and comments once a session can be woken again.
+func TestAccessThatChangesWhileACommentWaits(t *testing.T) {
+	for _, gets := range []bool{true, false} {
+		before, after := strange, comment
+		if !gets {
+			before, after = comment, strange
+		}
+		w := newWatcher(t, oneEvent("one", saidOnMine))
+		w.check()
+		w.sessions[engine1] = &Session{ID: "s1", LastUsed: noon}
+		w.wakeErr, w.startErr = errors.New("Claude is closed"), errors.New("Claude is closed")
+		w.answers[mineSearch] = results(elsewhere(1, human(me), before("a", human("bo-example"), ago(-time.Minute))))
+		w.later(soon)
+		w.wakeErr = nil
+		w.answers[mineSearch] = results(elsewhere(1, human(me), after("a", human("bo-example"), ago(-time.Minute)), comment("c", human("cy-example"), ago(-40*time.Minute))))
+		w.later(soon)
+		w.startErr = nil // a new session has to wait once more
+		w.later(soon)
+		w.later(soon)
+		if gets {
+			w.want("access given", []string{"bo-example and cy-example on 1"}, nil)
+		} else {
+			w.want("access taken away", []string{"cy-example on 1"}, bo)
+		}
+	}
+}
+
+func TestADryRunTellsTheTwoKindsApart(t *testing.T) {
+	const has, none = "a session has this pull request", "no session has this pull request"
+	a, z := comment("a", human("bo-example"), ago(time.Minute)), strange("z", human("zed-example"), ago(2*time.Minute))
+	for _, c := range []struct {
+		said []any
+		want []string
+	}{
+		{[]any{z}, []string{"start zed-example on 1, if "}},
+		{[]any{a}, []string{"wake bo-example on 1, if " + has, "start bo-example on 1, if " + none}},
+		{[]any{a, z}, []string{"wake bo-example on 1, if " + has, "start zed-example on 1, if " + has, "start zed-example and bo-example on 1, if " + none}},
+	} {
+		w := newWatcher(t, strings.Replace(oneEvent("one", saidOnMine+openedPulls), "apps:", "limits: {new_sessions_a_day: 2}\napps:", 1))
+		w.answers[mineSearch] = results(elsewhere(1, human(me), c.said...))
+		w.answers["pulls "+gadget] = pulls(with(pull(7, human("bo-example")), m{"createdAt": ago(time.Minute)}))
+		w.o.DryRun, w.o.Since = true, noon.Add(-time.Hour)
+		var got []string
+		for _, p := range w.check().Planned {
+			got = append(got, p.Do+" "+p.Job.Name+", if "+p.If)
+			if p.Waits != "" || p.Job.ReadOnly != (p.Do == "start") {
+				t.Errorf("planned %+v", p)
+			}
+		}
+		if want := append(c.want, "start opened 7, if "); !slices.Equal(got, want) {
+			t.Errorf("planned %q, want %q", got, want)
+		}
 	}
 }
 

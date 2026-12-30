@@ -163,15 +163,20 @@ func (c *check) run(ctx context.Context) (err error) {
 			c.event(f.event, c.Now).Waiting[f.key].Group = g.key
 		}
 	}
-	for _, g := range jobs {
+	for i := 0; i < len(jobs); i++ {
 		if ctx.Err() != nil {
 			if c.report.CannotRead != "" { // it ran out of time asking, and that is what to say
 				return nil
 			}
 			return ErrStopped
 		}
-		if err := c.handOver(ctx, g); err != nil {
+		others, err := c.handOver(ctx, jobs[i])
+		if err != nil {
 			return err
+		}
+		if others != nil {
+			jobs = append(jobs, others)
+			c.first(jobs[i+1:]) // in a place of its own, by how long it has waited itself
 		}
 	}
 	return nil
@@ -209,6 +214,7 @@ func (c *check) news(ctx context.Context, r *reader, e *Event) ([]found, error) 
 			w = &waitedItem{First: c.Now, At: f.at}
 			c.report.New++
 		}
+		w.Access = f.access
 		m.Waiting[f.key] = w // until it is handed over
 		news = append(news, f)
 	}
@@ -220,6 +226,29 @@ func (c *check) news(ctx context.Context, r *reader, e *Event) ([]found, error) 
 type group struct {
 	key   string
 	items []found
+	// half is set on the part of one that those with access to the repository did, or
+	// that the others did. Each part is then a job of its own.
+	half   bool
+	access bool
+}
+
+// part is what those with access to the repository did, or the others; nil if nothing.
+func (g *group) part(access bool) *group {
+	p := &group{key: g.key, half: true, access: access}
+	for _, f := range g.items {
+		if f.access == access {
+			p.items = append(p.items, f)
+		}
+	}
+	if p.items == nil {
+		return nil
+	}
+	return p
+}
+
+// has says whether something that waits is part of it.
+func (g *group) has(w *waitedItem) bool {
+	return w.Group == g.key && (!g.half || w.Access == g.access)
 }
 
 func gather(groups []*group, news []found) []*group {
@@ -332,46 +361,77 @@ func (c *check) message(g *group) Job {
 
 // handOver gives a group's job to the session that has it, or to a new one. An
 // error stops the check: what was handled could not be written down.
-func (c *check) handOver(ctx context.Context, g *group) error {
+//
+// Only those with access to the repository can wake a session, which may change code
+// and push. What anyone else did goes to a new one, which only reads. When a session
+// got the first, others is the second, still to be handed over.
+func (c *check) handOver(ctx context.Context, g *group) (others *group, err error) {
 	e := g.items[0].event
-	start := c.job(g, e.Start.Prompt)
 	full := ""
 	if c.Started >= e.list.limit() {
 		full = fmt.Sprintf("%s started today, and no more may", counted(c.Started, "new session has", "new sessions have"))
 	}
 	if c.DryRun {
-		p := Planned{Do: "start", Job: start, Waits: full}
-		if e.Wake != nil {
-			p.If = "no session has this pull request"
-			c.report.Planned = append(c.report.Planned, Planned{Do: "wake", If: "a session has this pull request", Job: c.message(g)})
-		}
-		if full == "" {
-			c.Started++
-		}
-		c.report.Planned = append(c.report.Planned, p)
-		return nil
+		c.plan(g, full)
+		return nil, nil
 	}
 	if e.Wake != nil {
-		s := c.session(ctx, *g.items[0].pr)
-		if ctx.Err() != nil {
-			return ErrStopped // one may have it that was not found
-		}
-		if s != nil {
-			if s.Follows {
-				c.report.Followed++
-				c.handled(c.items(g), c.Now)
-				return c.write(c.Home)
+		inside, others := g.part(true), g.part(false)
+		if inside == nil {
+			g = others
+		} else {
+			s := c.session(ctx, *g.items[0].pr)
+			if ctx.Err() != nil {
+				return nil, ErrStopped // one may have it that was not found
 			}
-			job := c.message(g)
-			job.App = s.App
-			return c.send(ctx, g, job, false, func(a App) error { return a.Wake(ctx, *s, job) })
+			if s != nil {
+				return others, c.tell(ctx, inside, *s)
+			}
 		}
 	}
+	start := c.job(g, e.Start.Prompt)
 	if full != "" {
 		c.waits(g, start, full)
-		return nil
+		return nil, nil
 	}
-	return c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
+	return nil, c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
+}
+
+// tell gives a group's job to the session that has its pull request. Where the app
+// follows the pull request itself, that session knows already.
+func (c *check) tell(ctx context.Context, g *group, s Session) error {
+	if s.Follows {
+		c.report.Followed++
+		c.handled(c.items(g), c.Now)
+		return c.write(c.Home)
+	}
+	job := c.message(g)
+	job.App = s.App
+	return c.send(ctx, g, job, false, func(a App) error { return a.Wake(ctx, s, job) })
+}
+
+// plan is what handOver would do. No app is asked, so it holds both what happens if a
+// session has the pull request and what happens if none has. Either way at most one
+// new session starts.
+func (c *check) plan(g *group, full string) {
+	const has, none = "a session has this pull request", "no session has this pull request"
+	e := g.items[0].event
+	start := func(g *group, when string) {
+		c.report.Planned = append(c.report.Planned, Planned{Do: "start", If: when, Waits: full, Job: c.job(g, e.Start.Prompt)})
+	}
+	inside, others := g.part(true), g.part(false)
+	if e.Wake == nil || inside == nil {
+		start(g, "")
+	} else {
+		c.report.Planned = append(c.report.Planned, Planned{Do: "wake", If: has, Job: c.message(inside)})
+		if others != nil {
+			start(others, has)
+		}
+		start(g, none)
+	}
+	if full == "" {
+		c.Started++
+	}
 }
 
 // session is the one that has a pull request, the last used if several do. One
@@ -453,7 +513,7 @@ func (c *check) items(g *group) map[string]int64 {
 				continue // by the list as it is now, that is another job
 			}
 			for key, w := range m.Waiting {
-				if w.Group == g.key {
+				if g.has(w) {
 					items[event+"\n"+key] = 0
 				}
 			}
@@ -469,8 +529,8 @@ func (c *check) waits(g *group, job Job, why string) {
 	c.report.Waiting = append(c.report.Waiting, Waiting{Name: job.Name, Why: why, Since: c.since(g)})
 	for _, m := range c.Events { // what an event that was not read this time left of it, too
 		for _, w := range m.Waiting {
-			if w.Group == g.key {
-				w.Name, w.Why = job.Name, why
+			if g.has(w) {
+				w.Job, w.Name, w.Why = job.ID, job.Name, why
 			}
 		}
 	}
@@ -479,7 +539,8 @@ func (c *check) waits(g *group, job Job, why string) {
 // waiting is every job of these lists that could not be handed over yet, the
 // longest-waiting first. One whose event was not read this time is there still.
 func (c *check) waiting() (all []Waiting) {
-	jobs := map[string]Waiting{}
+	type one struct{ group, job string } // the two parts of a group are a job each
+	jobs := map[one]Waiting{}
 	for _, l := range c.Lists {
 		for _, e := range l.Events {
 			m := c.Events[l.Name+"/"+e.Name]
@@ -487,8 +548,9 @@ func (c *check) waiting() (all []Waiting) {
 				continue
 			}
 			for _, w := range m.Waiting {
-				if held, ok := jobs[w.Group]; w.Name != "" && (!ok || w.First.Before(held.Since)) {
-					jobs[w.Group] = Waiting{Name: w.Name, Why: w.Why, Since: w.First}
+				j := one{w.Group, w.Job}
+				if held, ok := jobs[j]; w.Name != "" && (!ok || w.First.Before(held.Since)) {
+					jobs[j] = Waiting{Name: w.Name, Why: w.Why, Since: w.First}
 				}
 			}
 		}

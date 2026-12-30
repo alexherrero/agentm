@@ -27,6 +27,7 @@ type found struct {
 	name   string // a workflow's, cleaned
 	person string
 	said   string
+	access bool // the person has access to the repository: only a comment or a review says so
 	pr     *PullRequest
 }
 
@@ -71,11 +72,17 @@ type page struct {
 	End  string `json:"endCursor"`
 }
 
-const mostPages = 50
+// mostPages is how much of one question a check reads. mostTalk is that for what was said
+// on one pull request: anyone can add to it, and what they add must not hide what others
+// said. The time a check may take runs out first.
+const (
+	mostPages = 50
+	mostTalk  = 1000
+)
 
 // pages asks a query again until it has no more. each reads one page.
-func (r *reader) pages(ctx context.Context, query string, vars map[string]any, each func(json.RawMessage) (page, error)) error {
-	for range mostPages {
+func (r *reader) pages(ctx context.Context, most int, query string, vars map[string]any, each func(json.RawMessage) (page, error)) error {
+	for range most {
 		data, err := r.ask.Query(ctx, query, vars)
 		if err != nil {
 			return err
@@ -104,7 +111,7 @@ func read(data json.RawMessage, into any) error {
 func (r *reader) repositories(ctx context.Context) error {
 	const query = `query($after:String){viewer{login repositories(first:100,after:$after,ownerAffiliations:[OWNER],isFork:false,isArchived:false){` +
 		`pageInfo{hasNextPage endCursor} nodes{nameWithOwner isFork isArchived owner{login} defaultBranchRef{name}}}}}`
-	return r.pages(ctx, query, map[string]any{}, func(data json.RawMessage) (page, error) {
+	return r.pages(ctx, mostPages, query, map[string]any{}, func(data json.RawMessage) (page, error) {
 		var a struct {
 			Viewer struct {
 				Login        string
@@ -252,7 +259,7 @@ func (r *reader) pullRequests(ctx context.Context, repo string) ([]pullRequest, 
 		`commits(last:1){nodes{commit{committedDate statusCheckRollup{` + contextFields + `}}}}}}}}`
 	owner, name, _ := strings.Cut(repo, "/")
 	var all []pullRequest
-	err := r.pages(ctx, query, map[string]any{"owner": owner, "name": name}, func(data json.RawMessage) (page, error) {
+	err := r.pages(ctx, mostPages, query, map[string]any{"owner": owner, "name": name}, func(data json.RawMessage) (page, error) {
 		var a struct {
 			Repository *struct {
 				PullRequests struct {
@@ -546,8 +553,18 @@ type post struct {
 	EditedAt    *time.Time `json:"lastEditedAt"`
 	SubmittedAt *time.Time // a review's
 	Author      *user
-	Body        string                 `json:"bodyHTML"`
-	Comments    struct{ Nodes []post } // a review's
+	Association string `json:"authorAssociation"`
+	Body        string `json:"bodyHTML"`
+	Comments    posts  // a review's
+}
+
+// posts is one page of them, and where the one before it ends.
+type posts struct {
+	PageInfo struct {
+		More bool   `json:"hasPreviousPage"`
+		End  string `json:"startCursor"`
+	}
+	Nodes []post
 }
 
 // when is when it was last put there: a tag can be added by an edit.
@@ -576,7 +593,7 @@ type talkedAbout struct {
 			Reviewer  *user `json:"requestedReviewer"`
 		}
 	} `json:"timelineItems"`
-	Reviews struct{ Nodes []post }
+	Reviews posts
 }
 
 const pullRequestFields = `id number url createdAt headRefName author{__typename login} repository{nameWithOwner} `
@@ -585,7 +602,7 @@ const pullRequestFields = `id number url createdAt headRefName author{__typename
 func (r *reader) search(ctx context.Context, what, fields string, each func(*talkedAbout)) error {
 	query := `query($q:String!,$after:String){search(query:$q,type:ISSUE,first:20,after:$after){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{` +
 		pullRequestFields + fields + `}}}}`
-	return r.pages(ctx, query, map[string]any{"q": "is:pr " + what}, func(data json.RawMessage) (page, error) {
+	return r.pages(ctx, mostPages, query, map[string]any{"q": "is:pr " + what}, func(data json.RawMessage) (page, error) {
 		var a struct {
 			Search struct {
 				PageInfo page
@@ -666,27 +683,84 @@ func (r *reader) requests(ctx context.Context, e *Event, from time.Time) (a answ
 		})
 }
 
+// hasAccess says whether GitHub names a comment's author as somebody with access to
+// the repository: its owner, a member of the organization that owns it, or an invited
+// collaborator. Anything else, and no answer, is no access.
+func (p post) hasAccess() bool {
+	return slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, p.Association)
+}
+
+// What is asked about each comment and each review.
+const (
+	commentFields = `{pageInfo{hasPreviousPage startCursor} nodes{id createdAt author{__typename login} authorAssociation}}`
+	reviewFields  = `{pageInfo{hasPreviousPage startCursor} nodes{id createdAt submittedAt author{__typename login} authorAssociation}}`
+)
+
 // comments finds what people said on the account's own pull requests, open or
-// not. A reply under a review is a review of its own here.
+// not. A reply under a review is a review of its own here. All that is new is read, the
+// newest first, so that nobody can bury what another person said.
 func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answers, err error) {
-	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from),
-		`comments(last:100){nodes{id createdAt author{__typename login}}} reviews(last:100){nodes{id submittedAt author{__typename login}}}`,
-		func(pr *talkedAbout) {
-			for _, c := range pr.Comments.Nodes {
-				if f, ok := r.about(e, pr, c.ID, c.when(), c.Author, saidComment); ok && !f.at.Before(from) {
-					a.found = append(a.found, f)
-				}
+	var prs []*talkedAbout
+	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from), "comments(last:100)"+commentFields+" reviews(last:100)"+reviewFields,
+		func(pr *talkedAbout) { prs = append(prs, pr) })
+	var away Unreadable // then nothing more is asked, and what was read still counts
+	rest := func(pr *talkedAbout, kind, fields string, held *posts) {
+		if errors.As(err, &away) {
+			return
+		}
+		if failed := r.rest(ctx, pr, kind, fields, from, held); err == nil || errors.As(failed, &away) {
+			err = failed
+		}
+	}
+	for _, pr := range prs {
+		rest(pr, "comments", commentFields, &pr.Comments)
+		rest(pr, "reviews", reviewFields, &pr.Reviews)
+		add := func(p post, said string) {
+			if f, ok := r.about(e, pr, p.ID, p.when(), p.Author, said); ok && !f.at.Before(from) {
+				f.access = p.hasAccess()
+				a.found = append(a.found, f)
 			}
-			for _, v := range pr.Reviews.Nodes {
-				if v.SubmittedAt == nil {
-					continue
-				}
-				if f, ok := r.about(e, pr, v.ID, v.when(), v.Author, saidReview); ok && !f.at.Before(from) {
-					a.found = append(a.found, f)
-				}
+		}
+		for _, c := range pr.Comments.Nodes {
+			add(c, saidComment)
+		}
+		for _, v := range pr.Reviews.Nodes {
+			if v.SubmittedAt != nil {
+				add(v, saidReview)
 			}
-		})
+		}
+	}
 	return a, err
+}
+
+// longestDraft is how long before it is sent a review may have been started. GitHub
+// lists it by when that was.
+const longestDraft = 30 * 24 * time.Hour
+
+// rest reads the comments or reviews of a pull request before the newest hundred, back
+// to the ones that are too old to be news.
+func (r *reader) rest(ctx context.Context, pr *talkedAbout, kind, fields string, from time.Time, held *posts) error {
+	next := func(p posts) page {
+		old := slices.ContainsFunc(p.Nodes, func(x post) bool { return x.CreatedAt.Before(from.Add(-longestDraft)) })
+		return page{More: p.PageInfo.More && !old, End: p.PageInfo.End}
+	}
+	first := next(*held)
+	if !first.More {
+		return nil
+	}
+	query := `query($id:ID!,$after:String){node(id:$id){... on PullRequest{` + kind + `(last:100,before:$after)` + fields + `}}}`
+	return r.pages(ctx, mostTalk, query, map[string]any{"id": pr.ID, "after": first.End}, func(data json.RawMessage) (page, error) {
+		var a struct{ Node map[string]posts }
+		if err := read(data, &a); err != nil {
+			return page{}, err
+		}
+		more, ok := a.Node[kind]
+		if !ok {
+			return page{}, errors.New(oddAnswer)
+		}
+		held.Nodes = append(held.Nodes, more.Nodes...)
+		return next(more), nil
+	})
 }
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }
