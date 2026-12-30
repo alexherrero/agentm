@@ -552,9 +552,13 @@ type post struct {
 	Comments    posts  // a review's
 }
 
+// posts is one page of them, and where the one before it ends.
 type posts struct {
-	PageInfo page
-	Nodes    []post
+	PageInfo struct {
+		More bool   `json:"hasPreviousPage"`
+		End  string `json:"startCursor"`
+	}
+	Nodes []post
 }
 
 // when is when it was last put there: a tag can be added by an edit.
@@ -682,20 +686,26 @@ func (p post) hasAccess() bool {
 
 // What is asked about each comment and each review.
 const (
-	commentFields = `{pageInfo{hasNextPage endCursor} nodes{id createdAt author{__typename login} authorAssociation}}`
-	reviewFields  = `{pageInfo{hasNextPage endCursor} nodes{id submittedAt author{__typename login} authorAssociation}}`
+	commentFields = `{pageInfo{hasPreviousPage startCursor} nodes{id createdAt author{__typename login} authorAssociation}}`
+	reviewFields  = `{pageInfo{hasPreviousPage startCursor} nodes{id createdAt submittedAt author{__typename login} authorAssociation}}`
 )
 
 // comments finds what people said on the account's own pull requests, open or
-// not. A reply under a review is a review of its own here. All of it is read, however
-// much there is, so that nobody can bury what another person said.
+// not. A reply under a review is a review of its own here. All that is new is read, the
+// newest first, so that nobody can bury what another person said.
 func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answers, err error) {
 	var prs []*talkedAbout
-	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from), "comments(first:100)"+commentFields+" reviews(first:100)"+reviewFields,
+	err = r.search(ctx, "author:"+r.login+" updated:>="+stamp(from), "comments(last:100)"+commentFields+" reviews(last:100)"+reviewFields,
 		func(pr *talkedAbout) { prs = append(prs, pr) })
 	for _, pr := range prs {
-		if more := errors.Join(r.rest(ctx, pr, "comments", commentFields, &pr.Comments), r.rest(ctx, pr, "reviews", reviewFields, &pr.Reviews)); err == nil {
-			err = more
+		for _, more := range []error{r.rest(ctx, pr, "comments", commentFields, from, &pr.Comments), r.rest(ctx, pr, "reviews", reviewFields, from, &pr.Reviews)} {
+			var all Unreadable
+			if errors.As(more, &all) {
+				return a, more
+			}
+			if err == nil {
+				err = more
+			}
 		}
 		add := func(p post, said string) {
 			if f, ok := r.about(e, pr, p.ID, p.when(), p.Author, said); ok && !f.at.Before(from) {
@@ -715,23 +725,33 @@ func (r *reader) comments(ctx context.Context, e *Event, from time.Time) (a answ
 	return a, err
 }
 
-// rest reads the comments or reviews of a pull request past the first hundred.
-func (r *reader) rest(ctx context.Context, pr *talkedAbout, kind, fields string, held *posts) error {
-	if !held.PageInfo.More {
+// longestDraft is how long before it is sent a review may have been started. GitHub
+// lists it by when that was.
+const longestDraft = 7 * 24 * time.Hour
+
+// rest reads the comments or reviews of a pull request before the newest hundred, back
+// to the ones that are too old to be news.
+func (r *reader) rest(ctx context.Context, pr *talkedAbout, kind, fields string, from time.Time, held *posts) error {
+	next := func(p posts) page {
+		old := slices.ContainsFunc(p.Nodes, func(x post) bool { return x.CreatedAt.Before(from.Add(-longestDraft)) })
+		return page{More: p.PageInfo.More && !old, End: p.PageInfo.End}
+	}
+	first := next(*held)
+	if !first.More {
 		return nil
 	}
-	query := `query($id:ID!,$after:String){node(id:$id){... on PullRequest{` + kind + `(first:100,after:$after)` + fields + `}}}`
-	return r.pages(ctx, query, map[string]any{"id": pr.ID, "after": held.PageInfo.End}, func(data json.RawMessage) (page, error) {
+	query := `query($id:ID!,$after:String){node(id:$id){... on PullRequest{` + kind + `(last:100,before:$after)` + fields + `}}}`
+	return r.pages(ctx, query, map[string]any{"id": pr.ID, "after": first.End}, func(data json.RawMessage) (page, error) {
 		var a struct{ Node map[string]posts }
 		if err := read(data, &a); err != nil {
 			return page{}, err
 		}
-		next, ok := a.Node[kind]
+		more, ok := a.Node[kind]
 		if !ok {
 			return page{}, errors.New(oddAnswer)
 		}
-		held.Nodes = append(held.Nodes, next.Nodes...)
-		return next.PageInfo, nil
+		held.Nodes = append(held.Nodes, more.Nodes...)
+		return next(more), nil
 	})
 }
 

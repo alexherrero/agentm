@@ -471,7 +471,7 @@ func TestGitHubIsAskedHowEachPersonStands(t *testing.T) {
 	w := newWatcher(t, oneEvent("one", saidOnMine))
 	w.check()
 	for _, kind := range []string{"comments", "reviews"} {
-		_, after, _ := strings.Cut(w.fields, kind+"(first:100){pageInfo{hasNextPage endCursor} nodes{")
+		_, after, _ := strings.Cut(w.fields, kind+"(last:100){pageInfo{hasPreviousPage startCursor} nodes{")
 		if fields, _, ok := strings.Cut(after, "}}"); !ok || !strings.HasSuffix(fields, "authorAssociation") {
 			t.Errorf("for %s it asks %q", kind, fields)
 		}
@@ -629,10 +629,12 @@ func TestNobodyIsBuried(t *testing.T) {
 		for _, x := range append(many, a) {
 			x.(m)["submittedAt"] = x.(m)["createdAt"]
 		}
-		more := func(end string) m { return m{"hasNextPage": true, "endCursor": end} }
+		// Nothing before one this old is asked for, however much there is.
+		long := strange("long ago", human("zed-example"), ago(9*24*time.Hour))
+		more := func(end string) m { return m{"hasPreviousPage": true, "startCursor": end} }
 		w.answers[mineSearch] = results(with(elsewhere(1, human(me)), m{kind: m{"pageInfo": more("p1"), "nodes": many}}))
 		w.answers[kind+" PR_1 after p1"] = m{"node": m{kind: m{"pageInfo": more("p2"), "nodes": many}}}
-		w.answers[kind+" PR_1 after p2"] = m{"node": m{kind: m{"pageInfo": lastPage, "nodes": []any{a}}}}
+		w.answers[kind+" PR_1 after p2"] = m{"node": m{kind: m{"pageInfo": more("p3"), "nodes": []any{a, long}}}}
 		w.fail[kind+" PR_1 after p2"] = errors.New("GitHub refused a question")
 		if r := w.later(soon); len(r.Problems) != 1 { // or what it hides would be taken for read
 			t.Errorf("%s: a page that can't be read, and it said %q", kind, r.Line())
@@ -642,6 +644,19 @@ func TestNobodyIsBuried(t *testing.T) {
 		w.later(soon)
 		w.later(soon)
 		w.want(kind, bo, zed)
+		if slices.Contains(w.github.asked, kind+" PR_1 after p3") {
+			t.Errorf("%s: read on past what is too old to be news", kind)
+		}
+	}
+
+	// GitHub that can't be read at all is said as that, and nothing more is asked.
+	w := newWatcher(t, oneEvent("one", saidOnMine))
+	w.check()
+	pages := m{"comments": m{"pageInfo": m{"hasPreviousPage": true, "startCursor": "p1"}, "nodes": []any{}}}
+	w.answers[mineSearch] = results(with(elsewhere(1, human(me)), pages), with(elsewhere(2, human(me)), pages))
+	w.fail["comments PR_1 after p1"] = noAnswer
+	if r := w.later(soon); r.CannotRead == "" || slices.Contains(w.github.asked, "comments PR_2 after p1") {
+		t.Errorf("said %q, asked %q", r.Line(), w.github.asked)
 	}
 }
 
