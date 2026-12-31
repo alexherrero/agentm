@@ -16,14 +16,14 @@ This page goes into detail on the parts of the system named in [How AgentM works
 
 The plugin is how M reaches your agent. It adds two things to the harness.
 
-- **Hooks** are small scripts the harness runs at set moments. When a session starts, a hook loads the notes that always apply, such as your standing preferences. Before each message you send, another hook asks the memory service for the notes that match it, and adds them to the conversation. The agent reads them along with your message.
+- **Hooks** are small commands the harness runs at set moments. When a session starts, a hook loads the notes that always apply, such as your standing preferences. Before each message you send, another hook asks the memory service for the notes that match it, and adds them to the conversation. The agent reads them along with your message.
 - **Memory tools** let the agent search the vault, or save a new note, whenever it decides to in the middle of a session.
 
 A hook never holds a session up. If the memory service doesn't answer in a fraction of a second, the message goes ahead without the notes.
 
 Claude Code gets a little more than Antigravity today. There, a hook also keeps a short record of each session as it goes, and the plugin adds three commands: `/agentm:memory` to work with memories by hand, `/agentm:doctor` to check the install, and `/agentm:console` to see how the vault is doing. [Compatibility](Compatibility) lists what each harness gets.
 
-The hooks are Python scripts.
+The hooks are part of `agentmd`, the memory service's own program, so they need no Python.
 
 ### The memory service
 
