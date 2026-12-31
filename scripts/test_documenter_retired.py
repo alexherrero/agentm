@@ -217,9 +217,11 @@ class TestDocumenterRetired(unittest.TestCase):
         # Changed on purpose (agentm task 242): the old group put documenter
         # beside `diataxis-evaluator`, which crickets no longer ships, and
         # `evaluator`, which is development-lifecycle's.
+        # Changed on purpose (crickets task 124): tech-lead, art-director and
+        # writer are new crickets agents.
         crickets_groups = (
-            "`adversarial-reviewer, adversarial-reviewer-cross, security-auditor`",
-            "`evaluator, explorer, worker`",
+            "`adversarial-reviewer, adversarial-reviewer-cross, security-auditor, tech-lead`",
+            "`art-director, evaluator, explorer, worker, writer`",
             "`documenter`",
         )
         # Post-V5 dev-loop slim the three review agents (adversarial-reviewer /
