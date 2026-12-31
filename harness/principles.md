@@ -31,7 +31,7 @@ From Cognition's ["Don't Build Multi-Agents"](https://cognition.ai/blog/dont-bui
 
 But parallel *read-only* sub-agents are fine and often strictly better than sequential reads — they compress independent regions of the codebase before the main agent synthesizes. This is why Claude Code's Task tool exists.
 
-**Rule:** sub-agents are for read-only fan-out, not parallel implementation. Dispatch them to gather context. Only two may edit files: the `worker`, the single implementer of its plan in its own worktree, and the `writer`, which `/developer-workflow` or `/creative-workflow` starts to do one task's writing. Only one of them writes for a plan at a time, and the session that started a `writer` leaves that task's files alone until its loop ends.
+**Rule:** sub-agents are for read-only fan-out, not parallel implementation. Dispatch them to gather context. Only two may edit files: the `worker`, the single implementer of its plan in its own worktree, and the `writer`, which `/developer-workflow` or `/creative-workflow` starts to do one task's writing. Only one of them writes for a plan at a time, and the session that started a `writer` leaves that task's files alone until its loop ends. The `documenter`, which edits only a repo's wiki, is outside this rule.
 
 ## 4. Deterministic verification before LLM judgment
 

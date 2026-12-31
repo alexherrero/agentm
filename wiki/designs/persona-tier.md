@@ -97,7 +97,7 @@ This design treats the pre-audit as a pre-audit; the key assumptions were re-che
 
 **Model a persona as a skill. Rejected** — a skill is a capability (the thing a persona composes); filing a persona as a skill collapses the tier distinction and inverts the arrow.
 
-**Model a persona as a sub-agent. Rejected** — sub-agents are ephemeral fan-out, read-only apart from the `worker` and the `writer` (AGENTS.md rule 6); a persona is a durable classification with hard substrate deps and declared soft composition. It may be surfaced through a sub-agent, but it is not one.
+**Model a persona as a sub-agent. Rejected** — sub-agents are ephemeral fan-out, read-only apart from the `worker` and the `writer` (AGENTS.md rule 6) and the `documenter`, which edits only a wiki; a persona is a durable classification with hard substrate deps and declared soft composition. It may be surfaced through a sub-agent, but it is not one.
 
 **Add a `composes:` keyword. Rejected** — see DC-3 in the Amendment log (the former ADR 0016); identical semantics to `enhances:`, so a second keyword is pure machinery.
 
@@ -166,7 +166,7 @@ Fully reversible. The tier is additive: removing `personas/`, the `kind: persona
 
 ## Amendment log
 
-**2026-12-29 — a sub-agent is no longer always read-only (crickets task 124).** The rejected alternative above said sub-agents are read-only, citing AGENTS.md rule 6. The rule now lets two edit files, the `worker` and the `writer`, one at a time for a plan. *Why not drop the rejection:* a sub-agent is still dispatched and gone, and a persona is a durable classification. *Re-audit trigger:* rule 6 changes which sub-agents may edit files.
+**2026-12-29 — a sub-agent is no longer always read-only (crickets task 124).** The rejected alternative above said sub-agents are read-only, citing AGENTS.md rule 6. The rule now lets two edit files, the `worker` and the `writer`, one at a time for a plan, and leaves out the `documenter`, which edits only a repo's wiki. *Why not drop the rejection:* a sub-agent is still dispatched and gone, and a persona is a durable classification. *Re-audit trigger:* rule 6 changes which sub-agents may edit files.
 
 **2026-07-06 — `rememberer.md` → `brain.md` rename closed.** The manifest file rename this tier's prose already assumed throughout is done — `personas/rememberer.md` is now `personas/brain.md` (frontmatter `name:` included), with test fixtures and reference pages updated to match. The four-new-manifest-axes item (below) stays open.
 

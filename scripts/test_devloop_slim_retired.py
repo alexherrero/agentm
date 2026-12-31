@@ -251,14 +251,15 @@ class TestDevloopSlimRetired(unittest.TestCase):
         """
         required_subagents = "none required (agentm ships none)"
         # Changed on purpose (agentm task 224, U17): /review retired; the doctor
-        # now names the nine real crickets development-lifecycle commands.
+        # now names the real crickets development-lifecycle commands.
         # Changed on purpose (crickets task 124): `/build-it` is now
         # `/developer-workflow` and `/create-it` is `/creative-workflow`. A
         # crickets from before the rename still has the old two, so both
         # doctor copies must name them as accepted.
+        # The doctor also names `/coordinate` and `/snooze`, which crickets ships.
         phase_commands = (
-            "bugfix, creative-workflow, developer-workflow, open, plan, "
-            "release, setup, spec, work"
+            "bugfix, coordinate, creative-workflow, developer-workflow, open, "
+            "plan, release, setup, snooze, spec, work"
         )
         old_names_accepted = (
             "A crickets from before the rename has `build-it` and `create-it` "
@@ -268,7 +269,8 @@ class TestDevloopSlimRetired(unittest.TestCase):
         )
         # Changed on purpose (agentm task 242): `explorer` is
         # development-lifecycle's, and code-review also ships security-auditor.
-        review_agents = "adversarial-reviewer, adversarial-reviewer-cross, security-auditor"
+        # Changed on purpose (crickets task 124): it also ships tech-lead.
+        review_agents = "adversarial-reviewer, adversarial-reviewer-cross, security-auditor, tech-lead"
         for rel in (
             "harness/skills/doctor.md",
             "adapters/claude-code/skills/doctor/SKILL.md",
