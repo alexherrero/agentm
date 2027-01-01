@@ -575,7 +575,8 @@ func TestWhatTheAppSaysForTheUserDoesNotEndTheLimit(t *testing.T) {
 	} {
 		for name, row := range map[string]string{
 			"sent": wrote(t, text, nil), "with a reminder": wrote(t, reminder+text, nil), "in parts": wrote(t, []map[string]any{{"type": "text", "text": reminder}, {"type": "text", "text": text}}, nil),
-			"queued": queued(t, text, nil), "queued with a reminder": queued(t, reminder+text, nil),
+			"with one after": wrote(t, reminder+text+"\n"+reminder+reminder, nil),
+			"queued":         queued(t, text, nil), "queued with a reminder": queued(t, reminder+text, nil),
 		} {
 			if got := ends(row); got != want {
 				t.Errorf("%q, %s: ends the limit = %v, want %v", text, name, got, want)

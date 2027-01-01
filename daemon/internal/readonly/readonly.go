@@ -376,15 +376,9 @@ func plain(text string) string {
 // The app's retry sends a prompt again, and it is then saved as the user's. The app's
 // reminders may stand around the words the first time and not the second.
 func repeats(text string, earlier []string) bool {
-	bare := func(s string) string { // without the reminders after it
-		for s = plain(s); strings.HasSuffix(s, reminded) && strings.Contains(s, reminder); {
-			s = strings.TrimSpace(s[:strings.LastIndex(s, reminder)])
-		}
-		return s
-	}
-	text = bare(text)
+	text = plain(text)
 	return slices.ContainsFunc(earlier, func(e string) bool {
-		before, found := strings.CutSuffix(bare(e), text)
+		before, found := strings.CutSuffix(plain(untrailed(e)), text)
 		before = strings.TrimSpace(before)
 		return found && (before == "" || strings.HasSuffix(before, reminded))
 	})
@@ -400,6 +394,14 @@ type unsaid struct {
 }
 
 const reminder, reminded = "<system-reminder>", "</system-reminder>"
+
+// untrailed is text without the reminders after it.
+func untrailed(text string) string {
+	for text = strings.TrimSpace(text); strings.HasSuffix(text, reminded) && strings.Contains(text, reminder); {
+		text = strings.TrimSpace(text[:strings.LastIndex(text, reminder)])
+	}
+	return text
+}
 
 // prompt reads a saved row as a prompt. It gives all its text, whoever wrote it, and
 // the words the user typed in the app, or none if they didn't.
@@ -459,8 +461,8 @@ func prompt(line []byte) (all, words string) {
 	if !yours {
 		return all, ""
 	}
-	// The app puts its own reminders before the user's words.
-	for text = strings.TrimSpace(text); strings.HasPrefix(text, reminder); {
+	// The app puts its own reminders before the user's words, and might put some after.
+	for text = untrailed(text); strings.HasPrefix(text, reminder); {
 		_, rest, _ := strings.Cut(text, reminded)
 		if text = strings.TrimSpace(rest); strings.Contains(text, reminded) && !strings.HasPrefix(text, reminder) {
 			return all, "" // a reminder that quotes its own end: where it stops can't be told
