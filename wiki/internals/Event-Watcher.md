@@ -222,7 +222,7 @@ The session for a pull request is the one whose own create command returned its 
 
 The hook `read-only-sessions` holds them, with their sub-agents and any copies, until you type a message in one in the Claude app. Until then they can read files, run `gh` commands that only read, run the scripts their list names, and write notes in `notes/<job>/`. Everything else is refused, and so is a call that the hook can't judge. Waking one changes nothing.
 
-After your message, the session can do what you ask, such as merge the pull request or run tests, under the permission mode shown below the message box. Sub-agents that were already running stay held. Only words you type in the app count. A slash command doesn't, and neither does a suggested reply you click or what the app sends by itself after an error. A message from another session, a notice, a scheduled task or a terminal doesn't. [The hook's page](https://github.com/alexherrero/agentm/blob/main/harness/hooks/read-only-sessions/hook.md) has the exact limits.
+After your message, the session can do what you ask, such as merge the pull request or run tests, under the permission mode shown below the message box. Sub-agents that were already running stay held. Only words you type in the app count. A slash command doesn't, and neither does a suggested reply you click or what the app sends by itself after an error. Two things can still count: a few of the app's buttons that send ready-made words, and text that a link filled in, once you send it. A message from another session, a notice, a scheduled task or a terminal doesn't. [The hook's page](https://github.com/alexherrero/agentm/blob/main/harness/hooks/read-only-sessions/hook.md) has the exact limits.
 
 ## When something doesn't work
 

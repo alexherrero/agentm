@@ -39,7 +39,7 @@ Claude Code saves where each message came from, and the hook reads that before e
 
 A sub-agent that was already running stays held, with any it starts. So do the agents of a workflow, and any other whose start the hook can't trace. Another session that this one starts is held too, until you write there.
 
-Some buttons in the app send ready-made words, such as one that moves a session out of its worktree. Those can end the limit too, because you pressed them.
+Some buttons in the app send ready-made words, such as one that moves a session out of its worktree. Those can end the limit too, because you pressed them. So can text that a link or a page filled in for you, once you send it, so read it first.
 
 **A question ends the limit too, and so does "stop".** To stop a session, press the stop button. The session still has the pull request's text in it, and an older sub-agent can still report to it. After your message, both are held back only by the model's judgment and the permission mode. So if you don't trust a pull request, read the answer and give the order in a new session.
 

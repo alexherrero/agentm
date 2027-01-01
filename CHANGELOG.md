@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-You can give orders to the sessions the event watcher opens to read (crickets task 123).
+## [10.40.0] - 2027-01-01
+
+The event watcher opens some sessions to read only, because what they look at was written by other people. Until now nothing ended that, not even your own orders. Now your first message does (crickets task 123).
 
 ### Changed
 
