@@ -135,9 +135,10 @@ Where the machinery does apply, a card that nobody recalls again sinks to
 `dormant` at `dormant_after_days`, is archived at `archive_after_days` by
 being moved to `agent/archive/memory/<class>/`, and is deleted at
 `forget_after_days`. A trace runs the shorter line in `lifecycle_overrides`.
-Any genuine recall before the archive move returns the note to day zero, and
-after it, serving the note on an explicit archive query or moving it back
-returns it `active` with its clock reset. `pinned` is the one word that
+Any genuine recall before the archive move returns the note to day zero. After
+it, a search that asks for archived notes finds the note and restarts its wait
+for deletion, and the note stays archived; moving it back returns it `active`
+with its clock reset. `pinned` is the one word that
 exempts; `type: preference` and `type: convention` decay but never sink,
 because a rule nobody has needed in a year is still the rule; a crystallized
 lesson never sinks, and goes to the archive only once a newer lesson has

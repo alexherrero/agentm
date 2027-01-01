@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The event watcher could only open sessions in Claude. Now it can use Antigravity too (crickets task 123).
+## [10.42.0] - 2027-01-01
+
+The event watcher could only open sessions in Claude. Now it can use Antigravity too (crickets task 123). And a search that asks for archived notes now finds them; until now it put them so far down that they hardly ever showed.
 
 ### Added
 
 - **The event watcher starts and wakes sessions in Antigravity.** A list can name `antigravity` as the app for its events, and the same prompts open there. When someone with access comments on your pull request, the session that made it is woken, in whichever app that is. If both apps have one, the one you used last is woken. Sessions that may only read still open in Claude, because Antigravity can't hold a session to reading. So do jobs in a repository that isn't yours.
 - **AgentM Watch, a helper inside the Antigravity app.** Only a program the app runs itself can wake its sessions. An install or update on a Mac puts AgentM Watch on the app's Automations page, switched off. To use it, click Enable there, once. Until then jobs for Antigravity wait, with one notification. Nothing changes for Claude until you switch it on. [How to switch on AgentM Watch](https://github.com/alexherrero/agentm/wiki/Switch-On-AgentM-Watch) has the steps.
+
+### Fixed
+
+- **Archived notes show up when you ask for them.** With `include_archived` on `memory_search`, or `-include-archived` on `agentmd search`, an archived note was marked down up to three times: for being archived, for its folder, and for the lesson written from it. It also had no vector, so a `hybrid` search couldn't rank it properly. On a vault with 19 archived notes, one made the first five when searched for by its exact title. Now all 19 do. Everyday search still leaves archived notes out, and its answers don't change.
+- **The filing rules say what finding an archived note does.** They said it makes the note active again. It doesn't: it restarts the note's wait for deletion, and the note stays archived until you move it back or run `/memory revive`. A vault set up before this release keeps its own copy of the rules, so correct the sentence there if you want it to match.
 
 ## [10.41.0] - 2027-01-01
 

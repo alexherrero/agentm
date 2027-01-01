@@ -14,7 +14,7 @@ import (
 // notes and a vector arm with no vectors looks exactly like one that is cold.
 func TestDefaultEmbedScopeFollowsMemoryRoot(t *testing.T) {
 	got := defaultEmbedScope("agent")
-	want := []string{"agent/memory", "agent/desk", "agent/external", "agent/diagnostics", "agent/inbox", "projects", "calendar", "standards", "personal/ideas", "resources", "systems"}
+	want := []string{"agent/memory", "agent/desk", "agent/external", "agent/diagnostics", "agent/inbox", "agent/archive", "projects", "calendar", "standards", "personal/ideas", "resources", "systems"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -26,7 +26,7 @@ func TestDefaultEmbedScopeFollowsMemoryRoot(t *testing.T) {
 func TestDefaultEmbedScopeWithoutMemoryRoot(t *testing.T) {
 	for _, root := range []string{"", "  ", "/"} {
 		got := defaultEmbedScope(root)
-		want := "memory,desk,external,diagnostics,inbox,projects,calendar,standards,personal/ideas,resources,systems"
+		want := "memory,desk,external,diagnostics,inbox,archive,projects,calendar,standards,personal/ideas,resources,systems"
 		if strings.Join(got, ",") != want {
 			t.Errorf("memory_root %q gave %v, want %s", root, got, want)
 		}
@@ -42,6 +42,15 @@ func TestDefaultEmbedScopeCoversTheDropFolder(t *testing.T) {
 	got := strings.Join(defaultEmbedScope("agent"), ",")
 	if !strings.Contains(got, "agent/inbox") {
 		t.Errorf("the drop folder is outside the vector arm's scope: %s", got)
+	}
+}
+
+// `archive` is IN the default scope for the same reason. Everyday search leaves an
+// archived note out whether or not it has a vector; a search that asks for
+// archived notes needs both arms to see it.
+func TestDefaultEmbedScopeCoversTheArchive(t *testing.T) {
+	if scope := defaultEmbedScope("agent"); !slices.Contains(scope, "agent/archive") {
+		t.Errorf("the archive is outside the vector arm's scope: %v", scope)
 	}
 }
 

@@ -33,6 +33,9 @@ class ArchiveDemotionParity(unittest.TestCase):
     def test_both_arms_use_the_same_multiplier(self):
         self.assertEqual(_go_weight("ClassArchiveClass"), recall._ARCHIVE_DEMOTION)
 
+    def test_both_arms_weigh_an_archived_note_alike(self):
+        self.assertEqual(_go_weight("ClassArchived"), recall._ARCHIVE_DEMOTION)
+
     def test_the_retired_spelling_weighs_the_same(self):
         self.assertEqual(_go_weight("ClassCompleted"), _go_weight("ClassArchiveClass"))
 

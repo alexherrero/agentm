@@ -263,12 +263,12 @@ _UNSERVED_STATUSES = frozenset({"superseded", "inbox", "ingest_staged", "ingest_
 # not a visibility one: it is demoted below its active twin here and in the
 # daemon, never walled. `pinned` and `active` are served untouched.
 _UNSERVED_LIFECYCLES = frozenset({"superseded", "archived"})
-# The daemon's class weight for a dormant note (note.Weights[ClassDormant]) —
-# and for an archived one the explicit archive query brought back (present,
-# demoted, never restored to parity) — applied here so the in-process arm and
-# the daemon agree on the ordering. The daemon's own sweep found strength is
-# not the knob — every weight at or below 0.6 ranks the same — so this is not
-# a tuning surface either.
+# The daemon's class weight for a dormant or superseded note
+# (note.Weights[ClassDormant]), applied here so the in-process arm and the daemon
+# agree on the ordering. The daemon's own sweep found strength is not the knob —
+# every weight at or below 0.6 ranks the same — so this is not a tuning surface
+# either. An archived note takes `_ARCHIVE_DEMOTION` instead, once: it is served
+# only to a caller who asked for archived notes, and at 0.30 it was buried there.
 _LIFECYCLE_DEMOTION = 0.30
 _DEMOTED_LIFECYCLES = frozenset({"dormant", "archived", "superseded"})
 
@@ -619,13 +619,16 @@ def _is_walled(key: str, vault, walled=None) -> bool:
             or storage_rules.in_area(_vault_root_rel(key, vault), walled))
 
 
-def _area_demotion(key: str, vault, dampened=None) -> float:
+def _area_demotion(key: str, vault, dampened=None, *, archive: bool = True) -> float:
     """The multiplier a path earns from where it sits: a dampened area, the
     archive family, or both.
 
     Both, when both apply: the classes compose multiplicatively here exactly as
     they do in the daemon, so the operator's own `personal/Home/_Archive` is a
     quiet space holding finished work and ranks below either one alone.
+
+    `archive=False` leaves the archive family out, for a card whose
+    `lifecycle: archived` was charged already.
     """
     import storage_rules  # noqa: E402 — lazy, mirrors this module's other cross-file imports
 
@@ -635,7 +638,7 @@ def _area_demotion(key: str, vault, dampened=None) -> float:
     mult = 1.0
     if storage_rules.in_area(rel, dampened):
         mult *= _SPACE_DEMOTION
-    if in_archive_class(rel):
+    if archive and in_archive_class(rel):
         mult *= _ARCHIVE_DEMOTION
     return mult
 
@@ -1486,10 +1489,16 @@ def query(
         # demotion.
         lifecycle_value = _lifecycle_of(fm)
         demoted = lifecycle_value in _DEMOTED_LIFECYCLES
-        if demoted:
+        archived = lifecycle_value == "archived"
+        if archived:
+            decay_score *= _ARCHIVE_DEMOTION
+        elif demoted:
             decay_score *= _LIFECYCLE_DEMOTION
-        # The lesson this card taught, once one has been written.
-        decay_score *= _stamp_demotion(fm, present_lessons)
+        # The lesson this card taught, once one has been written. Not for an
+        # archived card: the caller asked for it, and the lesson is in everyday
+        # search already.
+        if not archived:
+            decay_score *= _stamp_demotion(fm, present_lessons)
         # The filing axis, multiplicatively and independently: a dormant
         # unfiled capture takes both, which is what the daemon does too.
         status_value = _status_of(fm)
@@ -1504,7 +1513,8 @@ def query(
         # This arm had neither until the axis-per-space landing — `personal/`
         # ranked here at full weight and at x0.30 in the daemon, and an
         # `_archive/` note was invisible here and merely quiet there.
-        decay_score *= _area_demotion(path, vault, dampened_areas)
+        # An archived card has answered for its folder above.
+        decay_score *= _area_demotion(path, vault, dampened_areas, archive=not archived)
 
         combined = fused[path] * decay_score
 
