@@ -461,14 +461,16 @@ func prompt(line []byte) (all, words string) {
 	if !yours {
 		return all, ""
 	}
-	// The app puts its own reminders before the user's words, and might put some after.
-	for text = untrailed(text); strings.HasPrefix(text, reminder); {
+	// The app puts its own reminders before the user's words.
+	for text = strings.TrimSpace(text); strings.HasPrefix(text, reminder); {
 		_, rest, _ := strings.Cut(text, reminded)
 		if text = strings.TrimSpace(rest); strings.Contains(text, reminded) && !strings.HasPrefix(text, reminder) {
 			return all, "" // a reminder that quotes its own end: where it stops can't be told
 		}
 	}
-	if tagged.MatchString(text) || resumes(text) {
+	// It might put some after them instead. With both, words between two reminders can't
+	// be told from one reminder that quotes the tags, and that was refused above.
+	if text = untrailed(text); tagged.MatchString(text) || resumes(text) {
 		return all, ""
 	}
 	return all, text
