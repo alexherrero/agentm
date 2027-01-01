@@ -5,6 +5,7 @@ package readonly
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
@@ -19,7 +21,7 @@ import (
 
 // Dir is the watcher's folder. In it:
 //
-//	held/<session>    a session held to reading, for as long as it exists: nothing removes one
+//	held/<session>    a session held to reading until its user writes in it: nothing removes one
 //	offers/<job>.md   what a new session's first prompt names, by which the hook knows to hold it
 //	notes/<job>/      where it may write its notes
 //	rooms/<job>/      an empty folder to work in; every session in one is held
@@ -75,7 +77,7 @@ func (d Dir) Offer(job string, scripts []string) (prompt string, err error) {
 	for _, s := range scripts {
 		run += "- Allowed: `bash " + s + "` or `python3 " + s + "`, whichever it is, with plain arguments, and `< FILE` for one of your notes.\n"
 	}
-	return d.opening(job), hookrt.ReplacePrivateFile(d.offer(job), "This session may only read, and code holds it and its sub-agents to that.\n\n"+
+	return d.opening(job), hookrt.ReplacePrivateFile(d.offer(job), "This session may only read, and code holds it and its sub-agents to that, until the user types a message in it in the Claude app.\n\n"+
 		"- Allowed: reading and searching files, starting sub-agents, and one plain `gh` command at a time that only reads, such as `gh pr view 12` or `gh pr diff 12`.\n"+
 		"- Notes: write them straight into `"+notes+"`, as .md, .txt or .json files. Nothing can be written anywhere else.\n"+run+
 		"- Refused: everything else, so don't try to edit, run, push, comment, approve or merge.\n\n"+
@@ -174,6 +176,184 @@ func (d Dir) holds(session, saved, cwd string) (may limits, held bool, err error
 		return may, true, nil
 	}
 	return may, inside(d.Rooms(), cwd), nil
+}
+
+// inApp is the name Claude Code gives the Claude desktop app.
+const inApp = "claude-desktop"
+
+// told says whether the user has written in a session themself, which ends its limit.
+//
+// Claude Code saves where each message came from, before the session's next tool call.
+// The watcher's own prompts go in with the claude command, and are marked as a
+// person's too, so only one from the app counts. Messages from other sessions, from
+// plugins and notices carry other marks. A scheduled task carries this one, but its
+// text, like a slash command's, begins with a tag.
+//
+// The prompt a session begins with never counts. Here it is the watcher's, and a
+// session started from a held one can begin with an agent's words that carry the
+// user's mark: those of a task the user clicked on.
+//
+// A held session can't write in the file, and what it reads is saved there as text
+// inside a row, never as a row.
+//
+// For a sub-agent's call, the session must have started it after that message. One
+// that ran before may be waiting, on a stranger's word, for the limit to end.
+func told(saved, agent string) (bool, error) {
+	if saved == "" {
+		return false, nil
+	}
+	start := ""
+	if agent != "" {
+		if start = startOf(saved, agent); start == "" {
+			return false, nil
+		}
+	}
+	f, err := os.Open(saved)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	lines := bufio.NewReader(f)
+	for begun, free := false, false; ; {
+		line, err := lines.ReadBytes('\n')
+		if !begun {
+			begun = prompts(line)
+		} else if !free && bytes.Contains(line, []byte(`"`+inApp+`"`)) && bytes.Contains(line, []byte(`"human"`)) && typed(line) {
+			if free = true; start == "" {
+				return true, nil
+			}
+		}
+		if start != "" && bytes.Contains(line, []byte(start)) && calls(line, start) {
+			return free, nil // the first time counts, should the row be saved again
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
+
+// prompts says whether a saved row is a prompt, whoever wrote it.
+func prompts(line []byte) bool {
+	var row struct {
+		Type   string `json:"type"`
+		Source string `json:"promptSource"`
+	}
+	return json.Unmarshal(line, &row) == nil && row.Type == "user" && row.Source != ""
+}
+
+var agentForm = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+
+// startOf is the id of the session's own call that a sub-agent comes from, through
+// however many others. It is empty for one that can't be traced.
+func startOf(saved, agent string) string {
+	for range 10 {
+		if !agentForm.MatchString(agent) {
+			return ""
+		}
+		raw, err := hookrt.ReadSmall(filepath.Join(strings.TrimSuffix(saved, ".jsonl"), "subagents", "agent-"+agent+".meta.json"))
+		var from struct {
+			Call   string `json:"toolUseId"`
+			Parent string `json:"parentAgentId"`
+		}
+		if err != nil || json.Unmarshal(raw, &from) != nil {
+			return ""
+		}
+		if from.Parent == "" {
+			return from.Call
+		}
+		agent = from.Parent
+	}
+	return ""
+}
+
+// block is a part of a saved message.
+type block struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+	ID   string `json:"id"`
+}
+
+// calls says whether a saved row is the session making the call with this id.
+func calls(line []byte, id string) bool {
+	var row struct {
+		Type      string `json:"type"`
+		Sidechain bool   `json:"isSidechain"`
+		Message   struct {
+			Content []block `json:"content"`
+		} `json:"message"`
+	}
+	return json.Unmarshal(line, &row) == nil && row.Type == "assistant" && !row.Sidechain &&
+		slices.ContainsFunc(row.Message.Content, func(b block) bool { return b.Type == "tool_use" && b.ID == id })
+}
+
+// tagged is text that begins with a tag, as what Claude Code and the app write does,
+// or with a comment, by which an agent says that it wrote a prompt.
+var tagged = regexp.MustCompile(`^<(!|[A-Za-z][A-Za-z0-9_-]*[\s/>])`)
+
+// typed says whether a saved row is words the user typed in the app.
+func typed(line []byte) bool {
+	type origin struct {
+		Kind string `json:"kind"`
+	}
+	var row struct {
+		Type       string `json:"type"`
+		Entrypoint string `json:"entrypoint"`
+		Source     string `json:"promptSource"`
+		Meta       bool   `json:"isMeta"`
+		Sidechain  bool   `json:"isSidechain"`
+		Origin     origin `json:"origin"`
+		Message    struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+		Queued struct { // a message typed while the session was at work
+			Type   string          `json:"type"`
+			Mode   string          `json:"commandMode"`
+			Meta   bool            `json:"isMeta"`
+			Origin origin          `json:"origin"`
+			Prompt json.RawMessage `json:"prompt"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(line, &row) != nil || row.Entrypoint != inApp || row.Meta || row.Sidechain {
+		return false
+	}
+	content := row.Message.Content
+	switch q := row.Queued; {
+	case row.Type == "user" && row.Source == "sdk" && row.Origin.Kind == "human":
+	case row.Type == "attachment" && q.Type == "queued_command" && q.Mode == "prompt" && q.Origin.Kind == "human" && !q.Meta:
+		content = q.Prompt
+	default:
+		return false
+	}
+	var text string
+	if json.Unmarshal(content, &text) != nil {
+		var blocks []block
+		if json.Unmarshal(content, &blocks) != nil {
+			return false
+		}
+		for _, b := range blocks {
+			switch b.Type {
+			case "text":
+				text += b.Text + "\n"
+			case "tool_result": // the answer to a call, whatever comes with it
+				return false
+			}
+		}
+	}
+	// The app puts its own reminders before the user's words.
+	const end = "</system-reminder>"
+	for text = strings.TrimSpace(text); strings.HasPrefix(text, "<system-reminder>"); {
+		_, rest, _ := strings.Cut(text, end)
+		if text = strings.TrimSpace(rest); strings.Contains(text, end) && !strings.HasPrefix(text, "<system-reminder>") {
+			return false // a reminder that quotes its own end: where it stops can't be told
+		}
+	}
+	return text != "" && !tagged.MatchString(text)
 }
 
 // inside says whether a path is a folder or in it, by name or once links are followed.
