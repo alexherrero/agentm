@@ -245,6 +245,7 @@ If the app refused to start the session, the worktree is removed and the job wai
 | A list names `claude`, and AgentM Watch is off | Claude gets the job, as it would without Antigravity |
 | Antigravity is closed, or AgentM Watch is off | The job waits. You get one notification, and no other until AgentM Watch has run again |
 | AgentM Watch is on and doesn't take the order within a minute | The watcher takes the order back, and the job waits |
+| A new session opened, and Antigravity refused to give it the job | The job waits, and no new session is tried for 6 hours. The empty session stays in the app |
 | It took the order and didn't say how it went | The job counts as sent, and the log names it |
 | Two checks, or two helpers, at once | The first to create the job's file in `fate/` sends it. The other does nothing |
 | Antigravity isn't installed | Jobs for it wait, and the log says why. Everything for Claude works as before |

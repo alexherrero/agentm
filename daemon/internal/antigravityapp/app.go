@@ -32,6 +32,7 @@ import (
 //	alive             the helper writes it every few seconds while it runs, and leaves it
 //	orders/<job>.json what the helper is to do
 //	copies/<owner>_<name>/ a copy of a repository that has none on this Mac
+//	refused           a new session was opened, and Antigravity wouldn't give it its job
 //	told              a notification was shown since the helper last ran
 type App struct {
 	home    string // the watcher's folder
@@ -237,6 +238,10 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 	if err := a.ready(ctx, job); err != nil {
 		return err
 	}
+	refused := own(a.home, "refused")
+	if i, err := os.Stat(refused); err == nil && time.Since(i.ModTime()).Abs() < 6*time.Hour {
+		return errors.New(noJob)
+	}
 	dir, err := a.folder(ctx, job.Repository)
 	if err != nil {
 		return err
@@ -252,6 +257,11 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 	}
 	err = a.give(ctx, job.ID, order{Project: project, Title: job.Name, Prompt: job.Prompt,
 		Opening: "Your own copy of " + job.Repository + " is the folder " + tree + ", a git worktree on a branch of its own. Work only in there. Answer only: ready."})
+	if err == nil {
+		_ = os.Remove(refused)
+	} else if err.Error() == noJob {
+		_ = hookrt.ReplacePrivateFile(refused, "")
+	}
 	var unsure eventwatch.Unsure
 	if err != nil && !errors.As(err, &unsure) {
 		// A session may be in it, unless it is known that none got the job.

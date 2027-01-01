@@ -213,6 +213,56 @@ func TestACheckoutThatFailsLeavesNoBranch(t *testing.T) {
 	}
 }
 
+func TestACheckoutThatIsCutOffLeavesNothing(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	path, branch := treeOf(dir, job(1).ID)
+	git(t, dir, "worktree", "add", "--quiet", "--lock", "--reason", "initializing", "-b", branch, path) // as git leaves it
+	m.fell(bg, dir, job(1).ID)
+	if left := git(t, dir, "branch", "--list", "watch-*") + git(t, dir, "worktree", "list"); strings.Contains(left, "watch-") || hookrt.Exists(path) {
+		t.Errorf("left %s", left)
+	}
+}
+
+// Each try leaves an empty session in the app, so they are hours apart.
+func TestAJobThatANewSessionIsRefusedIsNotTriedAtEveryCheck(t *testing.T) {
+	m := newMac(t)
+	m.made(1, "", m.clones(filepath.Join(m.user, "gadget"), repo))
+	m.says["send-message"] = func() (string, error) {
+		return `{"error":"rpc error: code = PermissionDenied"}`, &exec.ExitError{}
+	}
+	m.helps()
+	opened := func() (n int) {
+		for _, c := range m.asked {
+			if c.args[0] == "new-conversation" {
+				n++
+			}
+		}
+		return n
+	}
+	for n := range 4 {
+		if err := m.Start(bg, job(n)); err == nil || isUnsure(err) || err.Error() != noJob {
+			t.Errorf("said %v", err)
+		}
+	}
+	if opened() != 1 {
+		t.Errorf("opened %d sessions", opened())
+	}
+	old := time.Now().Add(-7 * time.Hour)
+	if err := os.Chtimes(own(m.home, "refused"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	delete(m.says, "send-message")
+	for n := range 2 {
+		if err := m.Start(bg, job(5+n)); err != nil {
+			t.Error(err)
+		}
+	}
+	if opened() != 3 {
+		t.Errorf("opened %d sessions", opened())
+	}
+}
+
 // The helper is done in the moment in which the check is stopped.
 func TestAStoppedCheckKeepsTheCopyOfAJobThatWentOut(t *testing.T) {
 	m := newMac(t)

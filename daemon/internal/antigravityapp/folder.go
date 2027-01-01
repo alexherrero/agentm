@@ -215,6 +215,6 @@ func (a *App) fell(ctx context.Context, dir, job string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	path, branch := treeOf(dir, job)
-	_ = a.git(ctx, dir, "worktree", "remove", "--force", path)
+	_ = a.git(ctx, dir, "worktree", "remove", "--force", "--force", path) // twice: git locks one that it was still making
 	_ = a.git(ctx, dir, "branch", "--quiet", "-D", branch)
 }

@@ -149,10 +149,13 @@ func (h helper) do(ctx context.Context, o order) (how, why string) {
 		time.Sleep(h.tick)
 	}
 	if how == handoff.Refused && o.Session == "" {
-		return how, "Antigravity opened a session and wouldn't give it its job"
+		return how, noJob
 	}
 	return how, why
 }
+
+// noJob leaves an empty session in the app, so a start isn't tried again at once.
+const noJob = "Antigravity opened a session and wouldn't give it its job"
 
 // answer is what agentapi prints.
 type answer struct {

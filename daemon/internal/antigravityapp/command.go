@@ -12,6 +12,7 @@ var gitQuietly = strings.Fields("add checkout commit fetch init ls-remote merge 
 
 var (
 	assigns  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	onlyTry  = regexp.MustCompile(`^(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)$`) // git shows the same lines, and pushes nothing
 	howMany  = regexp.MustCompile(`^-?[a-z]?[0-9]*$`)
 	document = regexp.MustCompile(`\$\(cat <<-?[ \t]*['"]?([A-Za-z_]+)['"]?[ \t]*\n`)
 )
@@ -43,7 +44,7 @@ func proves(command string) (pushes, creates bool) {
 				return false, false
 			}
 		case "gh":
-			if len(args) < 2 || args[0] != "pr" || args[1] != "create" {
+			if len(args) < 2 || args[0] != "pr" || args[1] != "create" || slices.Contains(args, "--dry-run") {
 				return false, false
 			}
 			creates = true
@@ -54,7 +55,7 @@ func proves(command string) (pushes, creates bool) {
 				}
 				args = args[min(1, len(args)):]
 			}
-			if len(args) == 0 || !slices.Contains(gitQuietly, args[0]) {
+			if len(args) == 0 || !slices.Contains(gitQuietly, args[0]) || args[0] == "push" && slices.ContainsFunc(args, onlyTry.MatchString) {
 				return false, false
 			}
 			pushes = pushes || args[0] == "push"
