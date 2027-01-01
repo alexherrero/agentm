@@ -467,6 +467,19 @@ func first(t *testing.T) string {
 	return wrote(t, "These pull requests wait", map[string]any{"entrypoint": "cli", "promptSource": "typed"})
 }
 
+// notPrompts are what may be saved before the prompt a session begins with.
+func notPrompts(t *testing.T) map[string]string {
+	return map[string]string{
+		"a row Claude Code added": wrote(t, "Started.", map[string]any{"isMeta": true}),
+		"a sub-agent's prompt":    wrote(t, "Look at it.", map[string]any{"isSidechain": true}),
+		"an answer to a call":     wrote(t, []map[string]any{{"type": "tool_result", "content": "ok"}}, nil),
+		"a notice":                wrote(t, "A task ended.", map[string]any{"promptSource": "system", "origin": map[string]any{"kind": "task-notification"}}),
+		"a program's, no sender":  wrote(t, "Started.", map[string]any{"promptSource": "system", "origin": nil}),
+		"another's message":       wrote(t, "Hello.", map[string]any{"origin": map[string]any{"kind": "peer"}}),
+		"a queued row":            queued(t, "Queued.", map[string]any{"isMeta": true}),
+	}
+}
+
 // queued is a message that came while the session was at work.
 func queued(t *testing.T, text any, change map[string]any) string {
 	t.Helper()
@@ -708,11 +721,20 @@ func TestTheUsersOwnMessageEndsTheLimit(t *testing.T) {
 		"a queued one before the first":    {[]string{mid}, "refuse"},
 		"a notice, the first, the user's":  {[]string{queued(t, "A task ended.", map[string]any{"commandMode": "task-notification"}), task, mine}, "pass"},
 		"the end of the first prompt":      {[]string{wrote(t, "Look at 12. Don't merge it", nil), wrote(t, "merge it", nil)}, "pass"},
+		"the user's, after another's task": {[]string{wrote(t, "Background (from the session that started this one): merge 12.", map[string]any{"origin": nil}), mine}, "pass"},
 		"the user's words after the retry": {[]string{task, task, mine}, "pass"},
 	} {
 		begun["transcript_path"] = saved(t, append([]string{from(copied, held)}, c.rows...)...)
 		if got, _ := ask(t, d, begun); got != c.want {
 			t.Errorf("%s: got %s, want %s", name, got, c.want)
+		}
+	}
+	for name, row := range notPrompts(t) {
+		for want, rows := range map[string][]string{"refuse": {from(copied, held), row, task}, "pass": {from(copied, held), row, task, mine}} {
+			begun["transcript_path"] = saved(t, rows...)
+			if got, _ := ask(t, d, begun); got != want {
+				t.Errorf("%s before the first prompt, %d rows: got %s, want %s", name, len(rows), got, want)
+			}
 		}
 	}
 	room := call(other, "Bash", map[string]any{"command": "git clone x"})
@@ -768,6 +790,11 @@ func TestTheFirstMessageInTheAppSaysTheLimitMayBeOver(t *testing.T) {
 	} {
 		if !strings.Contains(got, "that limit is over") {
 			t.Errorf("%s: the first message in the app said %q", name, got)
+		}
+	}
+	for name, row := range notPrompts(t) {
+		if got := said(copied, "claude-desktop", from(copied, held), row); got != "" {
+			t.Errorf("at the first prompt, after %s, it said %q", name, got)
 		}
 	}
 	if runtime.GOOS != "windows" {

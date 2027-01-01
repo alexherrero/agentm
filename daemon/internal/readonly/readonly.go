@@ -230,7 +230,7 @@ func told(saved, agent string) (bool, error) {
 				}
 			}
 			earlier = append(earlier, all)
-			begun = begun || prompts(line) // a notice may be saved before the first prompt
+			begun = begun || prompts(line)
 		}
 		if start != "" && bytes.Contains(line, []byte(start)) && calls(line, start) {
 			return free, nil // the first time counts, should the row be saved again
@@ -262,13 +262,30 @@ func begun(saved string) bool {
 	}
 }
 
-// prompts says whether a saved row is a prompt, whoever wrote it.
+// prompts says whether a saved row is a prompt such as a session begins with, be it the
+// watcher's, an agent's or the user's. It has a person's mark, or no sender's when
+// another session wrote it as its task for this one. Notices, answers to calls and what
+// Claude Code adds may be saved before it.
 func prompts(line []byte) bool {
 	var row struct {
-		Type   string `json:"type"`
-		Source string `json:"promptSource"`
+		Type      string `json:"type"`
+		Source    string `json:"promptSource"`
+		Meta      bool   `json:"isMeta"`
+		Sidechain bool   `json:"isSidechain"`
+		Origin    struct {
+			Kind string `json:"kind"`
+		} `json:"origin"`
+		Message struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
 	}
-	return json.Unmarshal(line, &row) == nil && row.Type == "user" && row.Source != ""
+	if json.Unmarshal(line, &row) != nil || row.Type != "user" || row.Meta || row.Sidechain ||
+		row.Source != "sdk" && row.Source != "typed" || row.Origin.Kind != "human" && row.Origin.Kind != "" {
+		return false
+	}
+	var blocks []block // none when the content is plain text
+	_ = json.Unmarshal(row.Message.Content, &blocks)
+	return !slices.ContainsFunc(blocks, func(b block) bool { return b.Type == "tool_result" })
 }
 
 var agentForm = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
