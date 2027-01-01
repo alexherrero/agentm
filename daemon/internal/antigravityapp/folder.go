@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,8 +79,11 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 	for _, p := range all {
 		dirs = append(dirs, p.dir())
 	}
-	if dir := handoff.Own(dirs, repository, a.home); dir != "" {
-		return dir, nil
+	for dir := handoff.Own(dirs, repository, a.home); dir != ""; dir = handoff.Own(dirs, repository, a.home) {
+		if a.isPlain(ctx, dir) {
+			return dir, nil
+		}
+		dirs = slices.DeleteFunc(dirs, func(d string) bool { return d == dir })
 	}
 	dirs, _ = handoff.Trusted(a.trusted) // a file it can't read only costs a copy
 	if dir := handoff.Own(dirs, repository, a.home); dir != "" {
@@ -101,6 +106,31 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 		return "", fmt.Errorf("%s couldn't be copied to this Mac", repository)
 	}
 	return filepath.EvalSymlinks(copied)
+}
+
+// plainly are the settings of a repository that make git run nothing.
+var plainly = regexp.MustCompile(`^(?:` + strings.Join([]string{
+	`core\.(?:abbrev|autocrlf|bare|eol|filemode|hookspath|ignorecase|logallrefupdates|longpaths|precomposeunicode|quotepath|repositoryformatversion|safecrlf|symlinks|untrackedcache)`,
+	`(?:branch|extensions|init|pull|push|user)\..+`, `remote\.pushdefault`,
+	`remote\..+\.(?:fetch|gh-resolved|mirror|partialclonefilter|promisor|prune|push|pushurl|tagopt|url)`,
+	`submodule\..+\.(?:active|url)`, `lfs\.(?:locksverify|repositoryformatversion|sshtransfer|url)`, `lfs\..+\.(?:access|locksverify)`,
+}, "|") + `)$`)
+
+// isPlain says whether git can be run in a folder: its own settings name no program.
+// Nobody has told Claude Code to trust this one, and a folder that was downloaded
+// brings its settings with it. The repository's hooks are never run.
+func (a *App) isPlain(ctx context.Context, dir string) bool {
+	out, err := a.run(ctx, "git", "-C", dir, "config", "--list", "--show-scope", "--name-only")
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(out) {
+		scope, key, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if (scope == "local" || scope == "worktree") && !plainly.MatchString(strings.ToLower(key)) {
+			return false
+		}
+	}
+	return true
 }
 
 // project is the id of Antigravity's project for a folder: one with only that folder,
@@ -157,15 +187,23 @@ func (a *App) git(ctx context.Context, dir string, args ...string) error {
 // that the person's own copy stays as it is. It begins at the newest that GitHub has.
 func (a *App) tree(ctx context.Context, dir, job string) (string, error) {
 	path, branch := treeOf(dir, job)
-	fetching, cancel := context.WithTimeout(ctx, time.Minute)
-	_ = a.git(fetching, dir, "fetch", "--quiet", "origin") // offline, what is here will do
-	cancel()
-	var err error
-	for _, from := range []string{"origin/HEAD", "HEAD"} {
-		if err = a.git(ctx, dir, "worktree", "add", "--quiet", "--no-track", "-b", branch, path, from); err == nil {
-			return path, nil
+	// A repository can hold a link there, which leads out of it.
+	for _, at := range []string{filepath.Join(dir, ".claude"), filepath.Dir(path)} {
+		if i, err := os.Lstat(at); err == nil && !i.IsDir() {
+			return "", errors.New("the repository's folder .claude/worktrees leads somewhere else")
 		}
 	}
+	fetching, cancel := context.WithTimeout(ctx, time.Minute)
+	_ = a.git(fetching, dir, "fetch", "--quiet", "origin") // offline, what is here will do
+	if a.git(ctx, dir, "rev-parse", "--verify", "--quiet", "origin/HEAD") != nil {
+		_ = a.git(fetching, dir, "remote", "set-head", "origin", "--auto")
+	}
+	cancel()
+	// Never from what is checked out, which can be somebody else's pull request.
+	if a.git(ctx, dir, "worktree", "add", "--quiet", "--no-track", "-b", branch, path, "origin/HEAD") == nil {
+		return path, nil
+	}
+	a.fell(ctx, dir, job) // git leaves the branch
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}

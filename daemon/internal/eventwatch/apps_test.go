@@ -155,3 +155,15 @@ func TestTheLogLinesAboutBothApps(t *testing.T) {
 		t.Errorf("the lines are\n%s", strings.Join(got, "\n"))
 	}
 }
+
+// A repository's own files speak to a session, and nothing limits one in the other app.
+func TestAJobThatChangesSomebodyElsesRepositoryOpensInClaude(t *testing.T) {
+	e := &Event{Name: "x", Kind: kindGitHub, Start: &Start{Prompt: "p", Name: "x", ReadOnly: new(bool)}, list: &List{Apps: map[string]string{kindGitHub: "other"}, Prompts: map[string]string{"p": "x"}}}
+	for repo, want := range map[string]string{"Ana-Example/gadget": "other", "some-team/engine": "claude"} {
+		c := &check{Options: Options{Apps: map[string]App{"claude": &desk{}, "other": wide{&desk{}}}}, state: &state{}, login: "ana-example"}
+		g := &group{items: []found{{event: e, repo: repo}}}
+		if got := c.starts(g).App; got != want || (len(c.report.Problems) == 0) != (want == "other") {
+			t.Errorf("%s opens in %s, and the log says %q", repo, got, c.report.Problems)
+		}
+	}
+}

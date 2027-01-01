@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,7 +87,8 @@ func (h helper) work(ctx context.Context, over func() bool) error {
 	defer func() {
 		stop()
 		<-ended
-		_ = os.Remove(alive)
+		// It stays, as the sign that the person has switched this on.
+		_ = os.Chtimes(alive, time.Unix(0, 0), time.Unix(0, 0))
 	}()
 	for !over() {
 		orders, _ := filepath.Glob(own(h.home, "orders", "*.json"))
@@ -147,7 +149,7 @@ func (h helper) do(ctx context.Context, o order) (how, why string) {
 		time.Sleep(h.tick)
 	}
 	if how == handoff.Refused && o.Session == "" {
-		return unclear, "Antigravity opened a session and wouldn't give it its job"
+		return how, "Antigravity opened a session and wouldn't give it its job"
 	}
 	return how, why
 }
@@ -168,8 +170,9 @@ func (h helper) ask(ctx context.Context, project string, args ...string) (said a
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	out, err := h.api(ctx, project, args...)
-	var notRun *exec.Error
-	if errors.As(err, &notRun) {
+	var notFound *exec.Error
+	var notRun *fs.PathError
+	if errors.As(err, &notFound) || errors.As(err, &notRun) {
 		return said, handoff.Refused, "Antigravity's own command for sessions isn't there"
 	}
 	if json.Unmarshal([]byte(out), &said) != nil || said.Error == "" && err != nil {

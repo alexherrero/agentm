@@ -140,15 +140,13 @@ type row struct {
 }
 
 var (
-	creates = regexp.MustCompile(`\bgh\s+pr\s+create\b`)
-	pushes  = regexp.MustCompile(`\bgit\b[^|;&\n]*\spush\b`)
 	// A sub-agent's id, in what came back from starting it.
 	began = regexp.MustCompile(`"conversationId":\s*"([0-9a-f-]{36})"`)
 	// Where a command that runs on in the background writes.
 	onward = regexp.MustCompile(`task id: [0-9a-f-]{36}/(task-[0-9]+)\b`)
-	// What git says of a branch that it pushed. One that was refused or deleted has
-	// another sign in front.
-	pushed = regexp.MustCompile(`^(?:\* \[new branch\]|\+? ?[0-9a-f]+\.\.\.?[0-9a-f]+) +\S+ +-> +(\S+)(?: \(forced update\))?$`)
+	// What git says of a branch that it pushed, with the spaces it begins with: a file's
+	// name in a list has a tab there. One that was refused or deleted has another sign.
+	pushed = regexp.MustCompile(`^ (?:\* \[new branch\]|[ +] [0-9a-f]+\.\.\.?[0-9a-f]+) +\S+ +-> +(\S+)(?: \(forced update\))?$`)
 )
 
 // look reads one saved conversation. The result of a row's first command is the row
@@ -185,8 +183,10 @@ func (a *App) look(ctx context.Context, id string, pr eventwatch.PullRequest) (s
 			case c.Name != "run_command":
 			case c.Args.Command == nil:
 				odd = errOther
-			case creates.MatchString(*c.Args.Command) || pushes.MatchString(*c.Args.Command):
-				waits[*r.Step+i+1] = *c.Args.Command
+			default:
+				if pushes, creates := proves(*c.Args.Command); pushes || creates {
+					waits[*r.Step+i+1] = *c.Args.Command
+				}
 			}
 		}
 	})
@@ -209,19 +209,22 @@ func (a *App) came(s *saved, id, command, text string, pr eventwatch.PullRequest
 		text = string(raw)
 	}
 	lines := strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' })
+	pushes, creates := proves(command)
 	link, old, to := false, strings.Contains(text, "already exists"), ""
 	for _, l := range lines {
-		l = strings.TrimSpace(l)
+		l = strings.TrimRight(l, " \t")
 		link = link || strings.EqualFold(l, pr.Link)
 		if at, ok := strings.CutPrefix(l, "To "); ok {
 			to = handoff.OnGitHub(at)
+		} else if strings.HasPrefix(l, "From ") { // a fetch's lines look the same
+			to = ""
 		}
-		if m := pushed.FindStringSubmatch(l); m != nil && pr.Branch != "" && m[1] == pr.Branch && strings.EqualFold(to, pr.Repository) {
+		if m := pushed.FindStringSubmatch(l); pushes && m != nil && pr.Branch != "" && m[1] == pr.Branch && strings.EqualFold(to, pr.Repository) {
 			s.isIts = true
 		}
 	}
 	// gh gives the link of one that was there before, too.
-	s.isIts = s.isIts || link && !old && creates.MatchString(command)
+	s.isIts = s.isIts || link && !old && creates
 }
 
 // used is when a session was last written to, or wrote.

@@ -71,7 +71,7 @@ func TestWhoseSessionAPullRequestIs(t *testing.T) {
 		"it opened another that mentions it": {"gh pr create --body 'see 12'", "See " + link + " for more.\nhttps://github.com/ana-example/gadget/pull/13", false},
 		"another with the same start":        {"gh pr create --fill", link + "3", false},
 		"it pushed to its branch":            {"git push origin HEAD:fix/one", "Counting objects: 50% (1/2)\rCounting objects: 100% (2/2), done.\n" + pushedIt, true},
-		"over ssh":                           {"cd x && git -c a=b push", strings.Replace(pushedIt, "https://github.com/", "git@github.com:", 1), true},
+		"over ssh":                           {"cd x && git -c a=b push", strings.Replace(pushedIt, "https://github.com/", "git@"+"github.com:", 1), true},
 		"a new branch":                       {"git push", "To github.com:ana-example/gadget\n * [new branch]      HEAD -> fix/one\nbranch 'fix/one' set up to track 'origin/fix/one'.", true},
 		"with force":                         {"git push --force-with-lease", "To https://github.com/ana-example/gadget\n + 1a2b3c4...5d6e7f8 fix/one -> fix/one (forced update)", true},
 		"it was refused":                     {"git push", "To https://github.com/ana-example/gadget\n ! [rejected]        fix/one -> fix/one (fetch first)", false},
@@ -83,6 +83,17 @@ func TestWhoseSessionAPullRequestIs(t *testing.T) {
 		"another place only":                 {"git push all", strings.Replace(pushedIt, "https://github.com", "ssh://backup.example", 1), false},
 		"it only showed a push":              {"cat push.log", pushedIt, false},
 		"it pulled":                          {"git pull", "From https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  fix/one -> origin/fix/one", false},
+		// What somebody else wrote can look like git's own lines, so a command that can show it proves nothing.
+		"it pushed, and read a comment": {"git push && gh pr view 77 --comments", pushedIt, false},
+		"it put away, and read the log": {"git stash push -u && git log", pushedIt, false},
+		"its message speaks of a push":  {"git commit -m 'fix push retry' && git log", pushedIt, false},
+		"it looked for the words":       {"grep 'gh pr create' notes.md", link, false},
+		"it looked first":               {"gh pr view --json url --jq .url || gh pr create --fill", link, false},
+		"what it ran in between":        {"git push origin \"$(cat branch.txt)\" && gh pr create", link, false},
+		"a file's name in a list":       {"git push; git checkout x", "To https://github.com/ana-example/gadget\nerror: would be overwritten:\n\t * [new branch] x -> fix/one", false},
+		"it pushed, then fetched":       {"git push && git fetch origin fix/one:fix/one", "To https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main\nFrom https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  fix/one -> fix/one", false},
+		"it made a commit and pushed":   {"git add -A && git commit -m \"Push; it's (done)\" && \\\n  GIT_LFS_SKIP_PUSH=1 git -C /x/y push origin HEAD:fix/one 2>&1 | tail -5", pushedIt, true},
+		"with a long text":              {"git push -u origin HEAD && gh pr create --title x --body \"$(cat <<'EOF'\nIt's `so` $(and) so\nEOF\n)\"", "Creating pull request\n" + link, true},
 	} {
 		m := newMac(t)
 		m.did(1, c.command, c.out)
@@ -105,6 +116,23 @@ func TestEachCommandHasItsOwnResult(t *testing.T) {
 	m.saves(1, wrote(0, 1, "x"), calls(1, 2, "gh pr view 12", "gh pr create --fill"), came(2, 3, "x"), came(3, 3, link))
 	if s, err := m.SessionFor(bg, ours); s == nil || err != nil {
 		t.Errorf("%v, %v", s, err)
+	}
+}
+
+func TestWhatACommandProves(t *testing.T) {
+	for command, want := range map[string]string{
+		"git push": "p", "gh pr create": "c", "git push&&gh pr create": "pc", "A=b git push >/dev/null 2>&1": "p", "git push > git.log; true": "p",
+		"cd '/a b' && git -c x=y -C \"$D\" --no-pager push": "p", "echo done; git push; echo $?": "p", "git push | tail -n 3": "p", "": "", "git": "", "git -C": "",
+		"git push | tail log": "", "git push < x": "", "(git push)": "", "{ git push; }": "", "if git push; then true; fi": "", "git push `x`": "", "git push $(x)": "",
+		"git push 'x": "", "git push \\": "", "git push # gh pr create": "", "./push.sh && git push": "", "git status && git push": "", "gh pr view": "", "gh": "",
+		"echo 'To https://github.com/a/b' && git push": "", "git 'push'": "p", "'git push'": "", "git push &>x": "p", "git push $'x'": "",
+		"gh pr create --body \"$(cat <<'EOF'\nno end\n": "",
+	} {
+		pushes, creates := proves(command)
+		got := map[bool]string{true: "p"}[pushes] + map[bool]string{true: "c"}[creates]
+		if got != want {
+			t.Errorf("%q proves %q, want %q", command, got, want)
+		}
 	}
 }
 
@@ -244,11 +272,15 @@ func (oneComment) Get(context.Context, string) (json.RawMessage, error) {
 
 // The watcher, this app and its helper together, with real saved sessions.
 func TestACommentReachesTheSessionThatHasThePullRequest(t *testing.T) {
-	const text = `{format: 1, name: one, apps: {github: antigravity}, prompts: {wake: "Answer {link}.", read: "Read {link}."}, events: [
+	const text = `{format: 1, name: one, apps: {github: APP}, prompts: {wake: "Answer {link}.", read: "Read {link}."}, events: [
 		{name: said, kind: github, find: comments-on-my-pull-requests, wake: {prompt: wake}, start: {prompt: read, name: "On {number}", read_only: true}}]}`
-	l, err := eventwatch.ReadList([]byte(text), []string{"claude", "antigravity"})
-	if err != nil {
-		t.Fatal(err)
+	lists := map[string]*eventwatch.List{}
+	for _, app := range []string{"claude", "antigravity"} {
+		l, err := eventwatch.ReadList([]byte(strings.Replace(text, "APP", app, 1)), []string{"claude", "antigravity"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lists[app] = l
 	}
 	early, late := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), time.Date(2026, 3, 1, 11, 0, 0, 0, time.UTC)
 	inClaude := func(t time.Time) *eventwatch.Session { return &eventwatch.Session{ID: "c", LastUsed: t} }
@@ -257,7 +289,10 @@ func TestACommentReachesTheSessionThatHasThePullRequest(t *testing.T) {
 		claude               *eventwatch.Session
 		here, spoilt, off    bool
 		wakesHere, wakesThat int
-		starts               int // always in the other app: it only reads
+		starts               int    // always in the other app: it only reads
+		list                 string // "" for one that names Antigravity
+		closed, ranOnce      bool
+		spoiltUnsaid         bool // and nothing says so, since Antigravity isn't in use
 		says                 string
 	}{
 		"in Claude":                            {stands: "OWNER", claude: inClaude(early), wakesThat: 1},
@@ -269,7 +304,15 @@ func TestACommentReachesTheSessionThatHasThePullRequest(t *testing.T) {
 		"here, and by someone who once helped": {stands: "CONTRIBUTOR", here: true, starts: 1},
 		"somewhere that can't be read":         {stands: "OWNER", spoilt: true, starts: 1, says: "Antigravity's saved sessions can't be read: they have another form than this version knows."},
 		"here, and the helper is off":          {stands: "OWNER", here: true, off: true, says: "AgentM Watch is off in Antigravity"},
-		"in Claude with the helper off":        {stands: "OWNER", claude: inClaude(early), off: true, wakesThat: 1},
+		// With a list that names Claude, the helper may never have been switched on.
+		"a list for Claude, helper on":                 {stands: "OWNER", here: true, list: "claude", wakesHere: 1},
+		"a list for Claude, helper off":                {stands: "OWNER", here: true, list: "claude", off: true, starts: 1},
+		"a list for Claude, switched off again":        {stands: "OWNER", here: true, list: "claude", off: true, ranOnce: true, starts: 1},
+		"a list for Claude, helper off, both have it":  {stands: "OWNER", claude: inClaude(early), here: true, list: "claude", off: true, wakesThat: 1},
+		"a list for Claude, closed and never on":       {stands: "OWNER", here: true, list: "claude", off: true, closed: true, starts: 1},
+		"a list for Claude, closed with the helper on": {stands: "OWNER", here: true, list: "claude", off: true, closed: true, ranOnce: true, says: "the Antigravity app isn't open"},
+		"a list for Claude, helper off, can't be read": {stands: "OWNER", list: "claude", off: true, spoiltUnsaid: true, starts: 1},
+		"in Claude with the helper off":                {stands: "OWNER", claude: inClaude(early), off: true, wakesThat: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMac(t)
@@ -277,17 +320,25 @@ func TestACommentReachesTheSessionThatHasThePullRequest(t *testing.T) {
 			if c.here {
 				m.did(1, "gh pr create --fill", link)
 			}
-			if c.spoilt {
+			if c.spoilt || c.spoiltUnsaid {
 				m.put(m.talks(id(9), "logs", "transcript_full.jsonl"), "{}\n")
+			}
+			if c.ranOnce {
+				m.helps()()
 			}
 			if !c.off {
 				m.helps()
+			}
+			m.open = !c.closed
+			if c.list == "" {
+				c.list = "antigravity"
 			}
 			other := &claude{has: c.claude}
 			now := time.Date(2026, 3, 10, 17, 30, 0, 0, time.UTC)
 			said := ""
 			for range 3 { // the first only begins to look, and the last finds nothing new
-				r, err := eventwatch.Check(bg, eventwatch.Options{Home: m.home, Lists: []*eventwatch.List{l}, Ask: oneComment(c.stands),
+				m.away = nil // each check is a new process
+				r, err := eventwatch.Check(bg, eventwatch.Options{Home: m.home, Lists: []*eventwatch.List{lists[c.list]}, Ask: oneComment(c.stands),
 					Apps: map[string]eventwatch.App{"claude": other, "antigravity": m}, Now: now})
 				if err != nil {
 					t.Fatal(err)

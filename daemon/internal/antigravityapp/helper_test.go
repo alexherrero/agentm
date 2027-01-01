@@ -47,6 +47,28 @@ func TestTheHelperOnlyRunsInsideTheApp(t *testing.T) {
 	}
 }
 
+func TestACommandThatIsNotThereIsARefusal(t *testing.T) {
+	m := newMac(t)
+	m.put(own(m.home, "orders", job(1).ID+".json"), `{"session":"`+id(3)+`","prompt":"x"}`)
+	ctx, cancel := withTimeout(20 * time.Second)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if left, _ := filepath.Glob(filepath.Join(m.home, "fate", job(1).ID+".*")); len(left) > 0 {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	env := map[string]string{"ANTIGRAVITY_LS_ADDRESS": "x", "ANTIGRAVITY_AGENTAPI_EXE": filepath.Join(m.user, "gone", "language_server")}
+	if err := Help(ctx, hookrt.Env{Getenv: func(k string) string { return env[k] }}, m.home); err != nil {
+		t.Fatal(err)
+	}
+	if took, err := m.Took(bg, job(1).ID); took || err != nil {
+		t.Errorf("Took says %v, %v", took, err)
+	}
+}
+
 // The app starts it again after it ends, which is how it becomes a new version.
 func TestTheHelperEndsWhenItIsOver(t *testing.T) {
 	m := newMac(t)

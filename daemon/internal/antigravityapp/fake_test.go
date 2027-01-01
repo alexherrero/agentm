@@ -95,12 +95,14 @@ func (m *mac) clones(dir, name string) string {
 	git(m.T, dir, "add", ".")
 	git(m.T, dir, "commit", "--quiet", "-m", "One")
 	git(m.T, dir, "remote", "add", "origin", "https://github.com/"+name+".git")
+	git(m.T, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(m.T, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	return dir
 }
 
 func (m *mac) program(ctx context.Context, program string, args ...string) (string, error) {
 	if program == "git" {
-		if slices.Contains(args, "fetch") {
+		if slices.Contains(args, "fetch") || slices.Contains(args, "set-head") {
 			return "", errors.New("offline")
 		}
 		return run(ctx, program, args...)

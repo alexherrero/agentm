@@ -56,7 +56,8 @@ func (a *App) give(ctx context.Context, job string, o order) error {
 			if mine, err := f.Claim(job, handoff.Dropped); err != nil {
 				return eventwatch.Unsure("its order couldn't be taken back")
 			} else if mine {
-				return errors.New("AgentM Watch is on in Antigravity, and didn't take it")
+				a.stuck = errors.New("AgentM Watch is on in Antigravity, and didn't take it")
+				return a.stuck
 			}
 		}
 		switch fate, err := f.Of(job); {

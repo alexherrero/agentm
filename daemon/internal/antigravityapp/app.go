@@ -29,7 +29,7 @@ import (
 // App is Antigravity, as the watcher sees it. In the watcher's folder it keeps
 // fate/<job> (see handoff.Fates), and in the folder antigravity there:
 //
-//	alive             the helper writes it every few seconds while it runs
+//	alive             the helper writes it every few seconds while it runs, and leaves it
 //	orders/<job>.json what the helper is to do
 //	copies/<owner>_<name>/ a copy of a repository that has none on this Mac
 //	told              a notification was shown since the helper last ran
@@ -46,10 +46,13 @@ type App struct {
 
 	waiting []string // the jobs of this check that the helper wasn't there for
 	closed  bool     // because the app is closed
+	away    error    // why it isn't there: a check waits for it once, not for each job
+	stuck   error    // it is there and takes nothing
 }
 
 var _ eventwatch.App = (*App)(nil)
 var _ eventwatch.Unlimited = (*App)(nil)
+var _ eventwatch.Optional = (*App)(nil)
 
 // New is Antigravity on this machine, for the watcher whose folder is home.
 func New(env hookrt.Env, home string) *App {
@@ -87,7 +90,8 @@ func run(ctx context.Context, program string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0") // nobody is there to answer
+	// Nobody is there to answer a question, and git looks for its helpers on PATH too.
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "PATH="+os.Getenv("PATH")+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	return out.String(), err
@@ -117,8 +121,23 @@ func (a *App) ready(ctx context.Context, job eventwatch.Job) error {
 	if !a.installed() {
 		return errors.New("Antigravity isn't installed")
 	}
+	err := a.reach(ctx)
+	if errors.Is(err, errClosed) || errors.Is(err, errOff) {
+		a.waiting, a.closed = append(a.waiting, job.Name), errors.Is(err, errClosed)
+	}
+	return err
+}
+
+// reach says why the helper isn't there, if it isn't.
+func (a *App) reach(ctx context.Context) error {
+	if a.stuck != nil {
+		return a.stuck
+	}
 	open := false
 	for i := 0; !a.beats(); i++ { // a Mac that just woke up has an old file for a moment
+		if a.away != nil {
+			return a.away
+		}
 		if i == 0 {
 			var err error
 			if open, err = a.isOpen(ctx); err != nil {
@@ -126,11 +145,10 @@ func (a *App) ready(ctx context.Context, job eventwatch.Job) error {
 			}
 		}
 		if !open || i == 12 {
-			a.waiting, a.closed = append(a.waiting, job.Name), !open
-			if !open {
-				return errClosed
+			if a.away = errOff; !open {
+				a.away = errClosed
 			}
-			return errOff
+			return a.away
 		}
 		if err := a.pause(ctx); err != nil {
 			return err
@@ -138,6 +156,16 @@ func (a *App) ready(ctx context.Context, job eventwatch.Job) error {
 	}
 	_ = os.Remove(own(a.home, "told"))
 	return nil
+}
+
+// InUse says whether the person has switched the helper on (eventwatch.Optional). With
+// the app closed that is known only from its having run.
+func (a *App) InUse(ctx context.Context) bool {
+	if !a.isMac || !a.installed() {
+		return false
+	}
+	err := a.reach(ctx)
+	return err == nil || !errors.Is(err, errOff) && hookrt.Exists(own(a.home, "alive"))
 }
 
 func (a *App) isOpen(ctx context.Context) (bool, error) {
@@ -177,6 +205,8 @@ func (a *App) Tell(ctx context.Context) error {
 	if a.closed {
 		title = "Open Antigravity to start this"
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // also when the check's time is over
+	defer cancel()
 	// The text is handed to the script as an argument, and is never part of it.
 	_, err := a.run(ctx, "osascript", "-e", "on run argv", "-e",
 		"display notification (item 1 of argv) with title (item 2 of argv)", "-e", "end run",
@@ -224,7 +254,8 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 		Opening: "Your own copy of " + job.Repository + " is the folder " + tree + ", a git worktree on a branch of its own. Work only in there. Answer only: ready."})
 	var unsure eventwatch.Unsure
 	if err != nil && !errors.As(err, &unsure) {
-		if fate, _ := fates(a.home).Of(job.ID); fate != handoff.Sending { // or a session may be in it
+		// A session may be in it, unless it is known that none got the job.
+		if fate, err := fates(a.home).Of(job.ID); err == nil && fate != handoff.Sending && fate != handoff.WentOut {
 			a.fell(ctx, dir, job.ID)
 		}
 	}

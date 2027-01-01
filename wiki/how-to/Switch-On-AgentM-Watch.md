@@ -3,7 +3,7 @@
 
 > [!NOTE]
 > **Goal:** Let AgentM's event watcher start and wake sessions in the Antigravity app, and switch that off again.
-> **Prereqs:** A Mac with the Antigravity app, AgentM installed from a release, and the event watcher running. You also need an installed list that names `antigravity` as its app. Lists that name only `claude` don't need any of this.
+> **Prereqs:** A Mac with the Antigravity app, AgentM installed from a release, and the event watcher running. You also need an installed list that names `antigravity` as its app. Lists that name only `claude` work without it. With it on, they can also wake the Antigravity session that made a pull request.
 
 AgentM's event watcher looks at GitHub every 30 minutes and starts a session when something needs one. It can't start sessions in Antigravity from outside the app. AgentM Watch is a small helper that runs inside the app and does that part.
 
@@ -42,7 +42,7 @@ To stop sending jobs to Antigravity at all, use a list that names `claude`.
 - It looks for a job in the watcher's folder every few seconds. It starts or wakes that session, and writes down how it went.
 - It never asks GitHub anything, and calls no model itself. The sessions it starts use your Antigravity plan.
 - A new session works in a git worktree of its own, so your copy of the repository stays as it is.
-- Sessions that may only read always open in Claude, because Antigravity can't hold a session to reading.
+- Sessions that may only read always open in Claude, because Antigravity can't hold a session to reading. So do jobs in a repository that isn't yours.
 
 A session it starts can do what your Antigravity settings allow without asking. Antigravity refuses the rest, because nobody is there to approve it. If a session stops for that reason, allow the command in Antigravity's settings.
 

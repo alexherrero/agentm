@@ -1,7 +1,9 @@
 package antigravityapp
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,6 +148,137 @@ func TestAnUnusableRepositoryOrAReadOnlyJobStartsNothing(t *testing.T) {
 	}
 }
 
+// A folder nobody told Claude Code to trust can bring settings that run a program.
+func TestAFolderWhoseSettingsRunSomethingIsNotUsed(t *testing.T) {
+	for key, used := range map[string]bool{"core.sshCommand": false, "filter.x.smudge": false, "core.fsmonitor": false, "include.path": false,
+		"url.ext::sh.insteadOf": false, "remote.origin.uploadpack": false, "core.worktree": false,
+		"core.hooksPath": true, "branch.main.remote": true, "lfs.url": true} {
+		for _, trusted := range []bool{false, true} {
+			m := newMac(t)
+			dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+			m.made(1, "", dir)
+			git(t, dir, "config", key, "echo")
+			if trusted {
+				m.put(m.trusted, `{"projects":{"`+dir+`":{"hasTrustDialogAccepted":true}}}`)
+			}
+			got, err := m.folder(bg, repo)
+			if err != nil || (got == dir) != (used || trusted) {
+				t.Errorf("%s, trusted %v: used %s, %v", key, trusted, got, err)
+			}
+		}
+	}
+}
+
+func TestAWorktreeStaysInsideAndStartsAtTheDefaultBranch(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	git(t, dir, "checkout", "--quiet", "-b", "theirs") // somebody else's pull request
+	m.put(filepath.Join(dir, "AGENTS.md"), "x")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "--quiet", "-m", "Theirs")
+	tree, err := m.tree(bg, dir, job(1).ID)
+	if err != nil || hookrt.Exists(filepath.Join(tree, "AGENTS.md")) || !hookrt.Exists(filepath.Join(tree, "README.md")) {
+		t.Errorf("%s, %v", tree, err)
+	}
+	git(t, dir, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+	if tree, err := m.tree(bg, dir, job(2).ID); err == nil {
+		t.Errorf("with no default branch known it made %s", tree)
+	}
+	for n, link := range []string{".claude", filepath.Join(".claude", "worktrees")} {
+		dir, out := m.clones(filepath.Join(m.user, link, "gadget"), repo), t.TempDir()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, link)), 0o755), os.Symlink(out, filepath.Join(dir, link))); err != nil {
+			t.Fatal(err)
+		}
+		_, err := m.tree(bg, dir, job(3+n).ID)
+		if left, _ := os.ReadDir(out); err == nil || len(left) != 0 {
+			t.Errorf("%s is a link: %v, and it wrote %v", link, err, left)
+		}
+	}
+}
+
+func TestACheckoutThatFailsLeavesNoBranch(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	m.put(filepath.Join(dir, ".gitattributes"), "*.md filter=big\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "--quiet", "-m", "Two")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(t, dir, "config", "filter.big.smudge", "no-such-program")
+	git(t, dir, "config", "filter.big.required", "true")
+	if _, err := m.tree(bg, dir, job(1).ID); err == nil {
+		t.Fatal("it was made")
+	}
+	if left := git(t, dir, "branch", "--list", "watch-*") + git(t, dir, "worktree", "list"); strings.Contains(left, "watch-") {
+		t.Errorf("left %s", left)
+	}
+}
+
+// The helper is done in the moment in which the check is stopped.
+func TestAStoppedCheckKeepsTheCopyOfAJobThatWentOut(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	m.made(1, "", dir)
+	m.put(own(m.home, "alive"), "")
+	f := fates(m.home)
+	if mine, err := f.Claim(job(1).ID, handoff.Sending); !mine || err != nil {
+		t.Fatal(mine, err)
+	}
+	m.tick = time.Minute // it looks once, and is then between two looks
+	ctx, cancel := context.WithCancel(bg)
+	go func() {
+		for !hookrt.Exists(own(m.home, "orders", job(1).ID+".json")) {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(200 * time.Millisecond)
+		_ = f.Mark(job(1).ID, handoff.WentOut, "")
+		cancel()
+	}()
+	err := m.Start(ctx, job(1))
+	if took, _ := m.Took(bg, job(1).ID); err == nil || !took || !strings.Contains(git(t, dir, "worktree", "list"), "watch-") {
+		t.Errorf("%v, took %v, and its copy is gone", err, took)
+	}
+}
+
+func TestAHelperThatIsNotThereIsWaitedForOnce(t *testing.T) {
+	m := newMac(t)
+	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
+	ctx, cancel := context.WithCancel(bg)
+	for n := range 50 {
+		if err := m.Wake(ctx, eventwatch.Session{ID: id(3)}, job(n)); !errors.Is(err, errOff) {
+			t.Fatal(err)
+		}
+	}
+	if m.count("ps") != 1 || len(m.waiting) != 50 {
+		t.Errorf("looked %d times, %d wait", m.count("ps"), len(m.waiting))
+	}
+	was := m.run
+	m.run = func(ctx ctxt, program string, args ...string) (string, error) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return was(ctx, program, args...)
+	}
+	cancel() // the check's time is over, and the person still hears of it
+	if err := m.Tell(ctx); err != nil || m.count("osascript") != 1 {
+		t.Errorf("%v, told %d times", err, m.count("osascript"))
+	}
+
+	m = newMac(t) // it is on, and takes nothing
+	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
+	m.put(own(m.home, "alive"), "")
+	first := time.Now()
+	_ = m.Wake(bg, eventwatch.Session{ID: id(3)}, job(1))
+	one := time.Since(first)
+	for n := range 20 {
+		if err := m.Wake(bg, eventwatch.Session{ID: id(3)}, job(2+n)); err == nil || isUnsure(err) || !strings.Contains(err.Error(), "didn't take it") {
+			t.Errorf("said %v", err)
+		}
+	}
+	if all := time.Since(first); all > 5*one {
+		t.Errorf("one took %s, and all %s", one, all)
+	}
+}
+
 func TestACopyThatFailsLeavesNothing(t *testing.T) {
 	m := newMac(t)
 	m.helps()
@@ -189,7 +322,7 @@ func TestHowAStartWentIsSaidInTheHelpersOwnWords(t *testing.T) {
 		"no id": {"new-conversation", func() (string, error) {
 			return `{"response":{"newConversation":{"conversationId":"` + secret + `"}}}`, nil
 		}, true, 0},
-		"opened, and then no job": {"send-message", fails("rpc error: code = PermissionDenied desc = " + secret), true, 5},
+		"opened, and then no job": {"send-message", fails("rpc error: code = PermissionDenied desc = " + secret), false, 5},
 		"opened, and then unsure": {"send-message", fails("rpc error: code = DeadlineExceeded desc = " + secret), true, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -251,7 +384,7 @@ func TestOneNotificationHoweverManyChecks(t *testing.T) {
 	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
 	check := func(jobs int) {
 		t.Helper()
-		m.waiting = nil // each check is a new process
+		m.waiting, m.away = nil, nil // each check is a new process
 		_ = m.Tidy(bg)
 		for n := range jobs {
 			err := m.Wake(bg, eventwatch.Session{ID: id(3)}, job(n))

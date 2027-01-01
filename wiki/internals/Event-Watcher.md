@@ -206,7 +206,7 @@ Only an open session can use the app's tools, so the watcher leaves a request in
 
 ## How a session is found and woken
 
-The watcher looks in both apps, whichever one the list names. If both have a session for the pull request, the one used last is woken, in its own app. The table below is about Claude; [Antigravity](#sessions-in-antigravity) has its own way.
+The watcher looks in both apps, whichever one the list names. Antigravity's sessions count for a list that names `claude` only while AgentM Watch is switched on. If both have a session for the pull request, the one used last is woken, in its own app. The table below is about Claude; [Antigravity](#sessions-in-antigravity) has its own way.
 
 In Claude, the session for a pull request is the one whose own create command returned its link. Failing that, it is one that pushed to its branch, if the push went to the pull request's repository or Claude Code itself ties the session to the pull request. A session that only mentions the link is never picked. Where Auto-fix is on for the pull request, the app already tells the session, so the watcher sends it nothing. [Who can wake a session](#who-can-wake-a-session) says whose comments get this far.
 
@@ -225,23 +225,24 @@ In Claude, the session for a pull request is the one whose own create command re
 
 Only a program that the Antigravity app runs itself can start or wake the app's sessions. So the watcher leaves an order in `antigravity/orders/`, and the helper AgentM Watch carries it out with the app's own `agentapi` command. The helper is `agentmwatch sidecar`, the same program. [Switch on AgentM Watch](Switch-On-AgentM-Watch) says how to turn it on and off.
 
-**What opens there.** A list with `github: antigravity` sends its events there, with the same prompts. What only reads opens in Claude instead, and the log says so. Antigravity has no mode that holds a session to reading, and it lets a change through if the hook that should stop it breaks.
+**What opens there.** A list with `github: antigravity` sends its events there, with the same prompts. What only reads opens in Claude instead, and the log says so. Antigravity has no mode that holds a session to reading, and it lets a change through if the hook that should stop it breaks. A job in a repository that isn't yours opens in Claude too, because its own files would speak to a session that nothing limits.
 
 **How a session starts.**
 
-1. The watcher picks the repository's folder: the one that Antigravity has a project for, or else one that Claude Code trusts. With neither, it makes one copy in `antigravity/copies/` and keeps it for later jobs.
+1. The watcher picks the repository's folder: the one that Antigravity has a project for, or else one that Claude Code trusts. It passes over a folder whose own git settings can run a program, unless Claude Code trusts it. With neither, it makes one copy in `antigravity/copies/` and keeps it for later jobs.
 2. It uses Antigravity's project for that folder. Where there is none, it writes one in `~/.gemini/config/projects/`, in the form that `agy --new-project` writes.
-3. It makes the job a git worktree in the folder, at `.claude/worktrees/watch-<job>`, from the newest commit on the default branch.
+3. It makes the job a git worktree in the folder, at `.claude/worktrees/watch-<job>`, from the newest commit on the default branch. If `.claude` or `.claude/worktrees` is a link, it makes none and the job waits.
 4. AgentM Watch starts the session with a first message that names the worktree and asks for nothing. Then it sends the real prompt, unchanged.
 
 If the app refused to start the session, the worktree is removed and the job waits.
 
-**How a session is found.** As in Claude, it's the one whose own command created the pull request, or else one that pushed to its branch in that repository. What a sub-agent did counts for the session that started it. One that only mentions the pull request is never picked. The saved sessions are in `~/.gemini/antigravity/brain/`.
+**How a session is found.** As in Claude, it's the one whose own command created the pull request, or else one that pushed to its branch in that repository. What a sub-agent did counts for the session that started it. One that only mentions the pull request is never picked. Somebody else's text can look like git's own output, so a command counts only when nothing else in it can print such text. A push in one command with a script, `gh pr view` or `git log` proves nothing, and then a new session starts. The saved sessions are in `~/.gemini/antigravity/brain/`.
 
 **What a session may do.** It runs with your own Antigravity permissions. Antigravity refuses a command you haven't allowed, because nobody is there to approve it.
 
 | What happened | What the watcher does |
 |---|---|
+| A list names `claude`, and AgentM Watch is off | Claude gets the job, as it would without Antigravity |
 | Antigravity is closed, or AgentM Watch is off | The job waits. You get one notification, and no other until AgentM Watch has run again |
 | AgentM Watch is on and doesn't take the order within a minute | The watcher takes the order back, and the job waits |
 | It took the order and didn't say how it went | The job counts as sent, and the log names it |
@@ -278,7 +279,7 @@ After your message, the session can do what you ask, such as merge the pull requ
 | `outbox/`, `fate/` | Messages for open sessions, and what became of each job |
 | `sessions/` | Sessions to show in the app once they finish |
 | `now/` | Sessions to move to Now, and which of those were dealt with |
-| `antigravity/` | The orders for AgentM Watch, when it last looked (`alive`), and copies of repositories |
+| `antigravity/` | The orders for AgentM Watch, when it last ran (`alive`), and copies of repositories |
 
 Don't delete `held/`: a session it lists would no longer be held.
 
