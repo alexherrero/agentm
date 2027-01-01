@@ -109,7 +109,7 @@ func (d Dir) tell(c *hookrt.Context) hookrt.Result {
 	if err != nil || !held {
 		return hookrt.Result{} // a prompt is never stopped for this, and the calls are judged anyway
 	}
-	if free, err := told(saved, ""); err != nil || free {
+	if free, err := told(saved, ""); err != nil || free || !begun(saved) {
 		return hookrt.Result{}
 	}
 	note, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": hookrt.UserPromptSubmit, "additionalContext": "AgentM's event watcher opened this session to read only. " +

@@ -717,9 +717,9 @@ func TestTheFirstMessageInTheAppSaysTheLimitMayBeOver(t *testing.T) {
 		return tells(session, in, saved(t, rows...), os.TempDir())
 	}
 	for name, got := range map[string]string{
-		"a held session": said(held, "claude-desktop", `{"type":"mode"}`),
-		"a copy":         said(copied, "claude-desktop", from(copied, held)),
-		"one in a room":  tells(other, "claude-desktop", "", room),
+		"a held session": said(held, "claude-desktop", `{"type":"mode"}`, first(t)),
+		"a copy":         said(copied, "claude-desktop", from(copied, held), first(t)),
+		"one in a room":  tells(other, "claude-desktop", saved(t, first(t)), room),
 	} {
 		if !strings.Contains(got, "that limit is over") {
 			t.Errorf("%s: the first message in the app said %q", name, got)
@@ -731,9 +731,11 @@ func TestTheFirstMessageInTheAppSaysTheLimitMayBeOver(t *testing.T) {
 		}
 	}
 	for name, got := range map[string]string{
-		"a prompt from the claude command": said(held, "cli", `{"type":"mode"}`),
+		"a prompt from the claude command": said(held, "cli", `{"type":"mode"}`, first(t)),
+		"the first prompt of a copy":       said(copied, "claude-desktop", from(copied, held)),
+		"the first prompt in a room":       tells(other, "claude-desktop", "", room),
 		"a second message":                 said(held, "claude-desktop", first(t), wrote(t, "merge it", nil)),
-		"a session that isn't held":        said(other, "claude-desktop", `{"type":"mode"}`),
+		"a session that isn't held":        said(other, "claude-desktop", `{"type":"mode"}`, first(t)),
 	} {
 		if got != "" {
 			t.Errorf("%s said %q", name, got)

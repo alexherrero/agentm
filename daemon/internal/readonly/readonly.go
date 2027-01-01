@@ -238,6 +238,24 @@ func told(saved, agent string) (bool, error) {
 	}
 }
 
+// begun says whether a session has had a prompt yet. The first never counts.
+func begun(saved string) bool {
+	f, err := os.Open(saved)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	for lines := bufio.NewReader(f); ; {
+		line, err := lines.ReadBytes('\n')
+		if prompts(line) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+	}
+}
+
 // prompts says whether a saved row is a prompt, whoever wrote it.
 func prompts(line []byte) bool {
 	var row struct {
