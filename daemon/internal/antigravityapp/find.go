@@ -215,8 +215,9 @@ func (a *App) came(s *saved, id, command, text string, pr eventwatch.PullRequest
 		l = strings.TrimRight(l, " \t")
 		link = link || strings.EqualFold(l, pr.Link)
 		if at, ok := strings.CutPrefix(l, "To "); ok {
-			to = handoff.OnGitHub(at)
-			places++
+			if to = handoff.OnGitHub(at); to != "" { // one push can go to a mirror too
+				places++
+			}
 		} else if strings.HasPrefix(l, "From ") { // a fetch's lines look the same
 			to = ""
 		}

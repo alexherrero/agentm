@@ -78,7 +78,9 @@ type Unlimited interface{ CannotLimit() string }
 
 // Optional is an app that the person may never have switched on. Where a list names
 // another, its sessions count only if InUse says that it is.
-type Optional interface{ InUse(ctx context.Context) bool }
+type Optional interface {
+	InUse(ctx context.Context) bool
+}
 
 // Unsure is a hand-over that may have worked.
 type Unsure string

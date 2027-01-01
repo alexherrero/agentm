@@ -111,12 +111,12 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 	return filepath.EvalSymlinks(copied)
 }
 
-// plainly are the settings of a repository that make git run nothing and send nothing
-// to a place of their own.
+// plainly are the settings of a repository that make git run nothing. One can
+// name other places to push to, such as a mirror: nothing here pushes.
 var plainly = regexp.MustCompile(`^(?:` + strings.Join([]string{
 	`core\.(?:abbrev|autocrlf|bare|eol|filemode|hookspath|ignorecase|logallrefupdates|longpaths|precomposeunicode|quotepath|repositoryformatversion|safecrlf|symlinks|untrackedcache)`,
 	`(?:branch|extensions|init|pull|push|user)\..+`, `remote\.pushdefault`,
-	`remote\..+\.(?:fetch|gh-resolved|mirror|partialclonefilter|promisor|prune|push|tagopt|url)`,
+	`remote\..+\.(?:fetch|gh-resolved|mirror|partialclonefilter|promisor|prune|push|pushurl|tagopt|url)`,
 	`submodule\..+\.(?:active|url)`, `lfs\.(?:locksverify|repositoryformatversion|sshtransfer|url)`, `lfs\..+\.(?:access|locksverify)`,
 }, "|") + `)$`)
 

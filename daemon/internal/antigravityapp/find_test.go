@@ -79,7 +79,7 @@ func TestWhoseSessionAPullRequestIs(t *testing.T) {
 		"a tag of that name":                 {"git push --tags", "To https://github.com/ana-example/gadget\n * [new tag]         fix/one -> fix/one", false},
 		"another branch":                     {"git push", strings.Replace(pushedIt, "-> fix/one", "-> fix/one-more", 1), false},
 		"another repository":                 {"git push", strings.Replace(pushedIt, "gadget", "engine", 1), false},
-		"another place, then GitHub":         {"git push all", strings.Replace(pushedIt, "https://github.com", "ssh://backup.example", 1) + "\n" + pushedIt, false}, // two places and one push: one could be made up
+		"another place, then GitHub":         {"git push all", strings.Replace(pushedIt, "https://github.com", "ssh://backup.example", 1) + "\n" + pushedIt, true},
 		"another place only":                 {"git push all", strings.Replace(pushedIt, "https://github.com", "ssh://backup.example", 1), false},
 		"it only showed a push":              {"cat push.log", pushedIt, false},
 		"it pulled":                          {"git pull", "From https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  fix/one -> origin/fix/one", false},
