@@ -30,8 +30,9 @@ _DATA = _REPO / "daemon" / "internal" / "eventwatch" / "testdata"
 
 class TestPlainEnglish(unittest.TestCase):
     def test_every_kind_of_log_line_is_plain(self) -> None:
-        lines = (_DATA / "log-lines.txt").read_text(encoding="utf-8").splitlines()
-        self.assertGreater(len(lines), 10)
+        lines = [line for f in ("log-lines.txt", "log-lines-both-apps.txt")
+                 for line in (_DATA / f).read_text(encoding="utf-8").splitlines()]
+        self.assertGreater(len(lines), 13)
         for line in lines:
             # Sentence by sentence: the check reads only the first of a text.
             for sentence in line.replace(". ", ".\n").splitlines():

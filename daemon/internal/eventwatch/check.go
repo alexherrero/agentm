@@ -366,6 +366,24 @@ func (c *check) job(g *group, prompt string) Job {
 		Name: oneLine(fill(name, parts), 100), Prompt: fill(text, parts), ReadOnly: *e.Start.ReadOnly, Repository: f.repo, PR: pr}
 }
 
+// starts is a job for a new session, in the app its list sets. One that must only read
+// goes to another where that app can't see to it.
+func (c *check) starts(g *group) Job {
+	job := c.job(g, g.items[0].event.Start.Prompt)
+	set, cannot := c.Apps[job.App].(Unlimited)
+	if !cannot || !job.ReadOnly {
+		return job
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Apps)) {
+		if _, cannot := c.Apps[name].(Unlimited); !cannot {
+			c.problem(set.CannotLimit() + ", so what only reads opens in " + strings.ToUpper(name[:1]) + name[1:] + " instead")
+			job.App = name
+			break
+		}
+	}
+	return job // with no such app, its own refuses it, and it waits
+}
+
 // message is a job for a session that is there already, which stays as it is.
 func (c *check) message(g *group) Job {
 	job := c.job(g, g.items[0].event.Wake.Prompt)
@@ -399,7 +417,7 @@ func (c *check) handOver(ctx context.Context, g *group) (others *group, err erro
 			}
 		}
 	}
-	start := c.job(g, e.Start.Prompt)
+	start := c.starts(g)
 	return nil, c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
 }
 
@@ -422,7 +440,7 @@ func (c *check) plan(g *group) {
 	const has, none = "a session has this pull request", "no session has this pull request"
 	e := g.items[0].event
 	start := func(g *group, when string) {
-		c.report.Planned = append(c.report.Planned, Planned{Do: "start", If: when, Job: c.job(g, e.Start.Prompt)})
+		c.report.Planned = append(c.report.Planned, Planned{Do: "start", If: when, Job: c.starts(g)})
 	}
 	inside, others := g.part(true), g.part(false)
 	if e.Wake == nil || inside == nil {

@@ -1152,6 +1152,23 @@ if [[ $_CUSTOM_INSTALL_PREFIX -eq 0 && -d "$HOME/.gemini" ]] && command -v agy >
   unset _agy_stage _agy_rc
 fi
 
+# AgentM Watch, the event watcher's helper inside the Antigravity app, where the app
+# looks for the programs it can run. The app starts a new one switched off, and only the
+# person switches it on, on its Automations page. It works on a Mac, and runs the
+# agentmwatch this installer built. `agentmd update` does the same for a release.
+if [[ $_CUSTOM_INSTALL_PREFIX -eq 0 && "$(uname -s)" == "Darwin" && -d "$HOME/.gemini/config" && -x "$HOME/.local/bin/agentmwatch" ]]; then
+  _watch_src="$HARNESS_ROOT/templates/antigravity/agentm-watch/sidecar.json"
+  _watch_at="$HOME/.gemini/config/sidecars/agentm-watch/sidecar.json"
+  if ! cmp -s "$_watch_src" "$_watch_at"; then
+    if mkdir -p "$(dirname "$_watch_at")" && cp "$_watch_src" "$_watch_at"; then
+      echo "    Antigravity: AgentM Watch is on its Automations page, switched off until you switch it on"
+    else
+      echo "    WARN: could not put AgentM Watch in Antigravity (continuing)" >&2
+    fi
+  fi
+  unset _watch_src _watch_at
+fi
+
 # ── done ────────────────────────────────────────────────────────────────────
 
 echo ""

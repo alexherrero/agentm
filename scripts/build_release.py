@@ -45,7 +45,7 @@ INCLUDE = (
     "harness/hooks/*", "harness/skills/*", "harness/watch/wake.ts",
     "adapters/antigravity/*", "adapters/claude-code/*", "adapters/gemini/settings.json",
     "opinions/*",
-    "templates/agentmemory-context.md", "templates/inbox-card-prompt.md", "templates/jobs/*",
+    "templates/agentmemory-context.md", "templates/antigravity/*", "templates/inbox-card-prompt.md", "templates/jobs/*",
     "templates/standards/*",
     "templates/services/*", "templates/triggers/*", "templates/vault-verify.*", "templates/verify.*",
     # ── engine ──

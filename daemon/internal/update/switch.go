@@ -85,6 +85,7 @@ func (u *updater) activate(name, folder string) error {
 	}
 	step("the runner", u.moveRunner(runner))
 	step("Antigravity's rules", u.geminiRules())
+	step("AgentM Watch in Antigravity", u.agyHelper())
 	step("the vault's save-time check", u.vaultCheck())
 	u.registerTools()
 	step("older releases", u.prune())

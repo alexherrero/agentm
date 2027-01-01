@@ -1,8 +1,9 @@
-// agentmwatch is the event watcher: it runs one check and exits.
+// agentmwatch is the event watcher: it runs one check and exits. Inside the Antigravity
+// app it is also the helper AgentM Watch, which runs until the app closes.
 //
 // A check asks GitHub, through the gh command, the questions that installed lists
-// name, and hands over a job for each new answer: to a new Claude Code session, or
-// to the one that has the pull request. AgentM's background runner starts it
+// name, and hands over a job for each new answer: to a new session, or to the one that
+// has the pull request. AgentM's background runner starts it
 // (templates/jobs/agentmwatch.yaml, which ships switched off).
 package main
 
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/alexherrero/agentm/daemon/internal/antigravityapp"
 	"github.com/alexherrero/agentm/daemon/internal/buildinfo"
 	"github.com/alexherrero/agentm/daemon/internal/claudeapp"
 	"github.com/alexherrero/agentm/daemon/internal/eventwatch"
@@ -35,6 +37,7 @@ const usage = `agentmwatch — the agentm event watcher (one check, then exit)
                         with it, -list FILE tries a list that isn't installed, and
                         -since 2026-01-31T00:00:00Z counts what happened from then on as new
   agentmwatch status    what the last check found and what is waiting; -json for a program to read
+  agentmwatch sidecar   the helper AgentM Watch, which only the Antigravity app can start
   agentmwatch version
 
 A check that can't read GitHub, or was stopped, exits 75, which asks the runner to try again at its next cycle.
@@ -45,7 +48,7 @@ A check that can't read GitHub, or was stopped, exits 75, which asks the runner 
 const askAgain = 75
 
 // apps are the ones a list may name.
-var apps = []string{"claude"}
+var apps = []string{"claude", "antigravity"}
 
 // desk is an app that can also tell the person what waits for it.
 type desk interface {
@@ -56,6 +59,9 @@ type desk interface {
 // open gives an app by its name. A test puts something else here: the real one
 // starts real sessions.
 var open = func(_ string, env hookrt.Env, home string) desk { return claudeapp.New(env, home) }
+
+// antigravity is the other one, which starts nothing by itself: its helper does.
+var antigravity = func(env hookrt.Env, home string) desk { return antigravityapp.New(env, home) }
 
 func main() {
 	os.Exit(run(os.Args[1:], hookrt.OSEnv(), os.Stdout, os.Stderr))
@@ -71,6 +77,8 @@ func run(args []string, env hookrt.Env, out, errs io.Writer) int {
 		return check(args[1:], env, out, errs)
 	case "status":
 		return status(args[1:], env, out, errs)
+	case "sidecar":
+		return sidecar(args[1:], env, errs)
 	case "version", "-v", "--version":
 		b := buildinfo.Read()
 		fmt.Fprintf(out, "agentmwatch %s (%s, %s)\n", version, b.Short(), b.Stamp)
@@ -106,7 +114,13 @@ func check(args []string, env hookrt.Env, out, errs io.Writer) int {
 	o := eventwatch.Options{Home: home, Ask: eventwatch.GH{Dir: os.TempDir()}, Apps: map[string]eventwatch.App{}, Now: env.Now(), DryRun: *dry}
 	var desks []desk
 	for _, name := range apps {
-		d := open(name, env, home)
+		var d desk
+		switch name {
+		case "antigravity":
+			d = antigravity(env, home)
+		default:
+			d = open(name, env, home)
+		}
 		desks, o.Apps[name] = append(desks, d), d
 	}
 	if *since != "" {
@@ -166,6 +180,25 @@ func check(args []string, env hookrt.Env, out, errs io.Writer) int {
 		return fail(1, err)
 	case report.CannotRead != "":
 		return askAgain
+	}
+	return 0
+}
+
+// sidecar is the helper. The app shows what it says in the helper's log.
+func sidecar(args []string, env hookrt.Env, errs io.Writer) int {
+	if len(args) > 0 {
+		fmt.Fprintln(errs, "agentmwatch: sidecar takes no argument")
+		return 2
+	}
+	home, err := eventwatch.Home(env)
+	if err == nil {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		err = antigravityapp.Help(ctx, env, home)
+	}
+	if err != nil {
+		fmt.Fprintln(errs, "agentmwatch:", err)
+		return 1
 	}
 	return 0
 }

@@ -1,12 +1,10 @@
 package claudeapp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/eventwatch"
+	"github.com/alexherrero/agentm/daemon/internal/handoff"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 )
 
@@ -146,38 +145,6 @@ func (a *App) saved() (files [][2]string, err error) {
 	return files, nil
 }
 
-// eachLine gives a saved file's lines, which can be very long. They are only good
-// until the next one.
-func eachLine(ctx context.Context, path string, do func(line []byte)) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	r := bufio.NewReaderSize(f, 1<<18)
-	var long []byte
-	for ctx.Err() == nil {
-		part, err := r.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			long = append(long, part...)
-			continue
-		}
-		if len(long) > 0 {
-			long = append(long, part...)
-			part = long
-		}
-		do(part)
-		long = long[:0]
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return ctx.Err()
-}
-
 // row is the part of a saved line that is read.
 type row struct {
 	Type           string    `json:"type"`
@@ -212,7 +179,7 @@ func look(ctx context.Context, path string, pr eventwatch.PullRequest) (e eviden
 		link = link[i:] // the names before it can be written in any case
 	}
 	creating := map[string]bool{} // the session's commands that open a pull request
-	err = eachLine(ctx, path, func(line []byte) {
+	err = handoff.EachLine(ctx, path, func(line []byte) {
 		hasLink := bytes.Contains(line, link)
 		did := bytes.Contains(line, []byte(`"gitOperation"`))
 		opens := bytes.Contains(line, []byte("create")) && bytes.Contains(line, []byte(`"tool_use"`))
@@ -283,12 +250,12 @@ func (e *evidence) did(result json.RawMessage, pr eventwatch.PullRequest) {
 			continue
 		}
 		said = true
-		m := origin.FindStringSubmatch(to)
+		repo := handoff.OnGitHub(to)
 		// A name without a dot is one the person gave GitHub in their ssh settings.
-		isAlias := m == nil && !strings.Contains(to, "://") && !strings.Contains(strings.SplitN(to, ":", 2)[0], ".")
+		isAlias := repo == "" && !strings.Contains(to, "://") && !strings.Contains(strings.SplitN(to, ":", 2)[0], ".")
 		its := to[strings.LastIndexAny(to, "/:")+1:]
-		could = could || (m != nil || isAlias) && strings.EqualFold(strings.TrimSuffix(its, ".git"), name)
-		e.there = e.there || m != nil && strings.EqualFold(m[1], pr.Repository)
+		could = could || (repo != "" || isAlias) && strings.EqualFold(strings.TrimSuffix(its, ".git"), name)
+		e.there = e.there || strings.EqualFold(repo, pr.Repository)
 	}
 	e.pushed = e.pushed || could || !said
 }
@@ -330,7 +297,7 @@ type kept struct {
 func about(path string) (kept, error) {
 	k := kept{id: strings.TrimSuffix(filepath.Base(path), ".jsonl")}
 	first := ""
-	err := eachLine(context.Background(), path, func(line []byte) {
+	err := handoff.EachLine(context.Background(), path, func(line []byte) {
 		var r row
 		if json.Unmarshal(line, &r) != nil {
 			return

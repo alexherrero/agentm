@@ -72,6 +72,10 @@ type App interface {
 	Tidy(ctx context.Context) error
 }
 
+// Unlimited is an app that can't hold a session to reading, and CannotLimit says so. A
+// read-only job that a list sets to it opens in another app instead.
+type Unlimited interface{ CannotLimit() string }
+
 // Unsure is a hand-over that may have worked.
 type Unsure string
 
