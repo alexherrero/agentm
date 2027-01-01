@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.41.0] - 2027-01-01
+
+Three of the pages AgentM writes about itself were wrong or wasteful. The weekly page left out most of what you spent, the night page left out finished tasks, and the memory graph was saved again every night.
+
+### Changed
+
+- **The weekly page shows everything you spent.** "Spend this week" counted only AgentM's nightly jobs. It now adds your own sessions, at list prices, and shows the two parts.
+- **The memory graph is redrawn once a week.** The picture is over a megabyte, and a vault kept in git keeps every version. The counts beside it are still from last night.
+- **Fixed dollar limits hold Claude, not the weekly share.** `dreaming.quota_week_pct` now applies to Antigravity only. Claude's share could only be worked out from the terminal's status line, so for many people it never took effect, and it could have switched itself on later. To hold Claude to the share as well, set `dreaming.claude_share` to `true`. Nightly jobs still leave the last 10% of a Claude week alone when the status line has recorded it.
+
+### Fixed
+
+- **The night page names every move.** It left out finished tasks and projects filed under `completed/`, and notes moved to the folder for their kind. A night that moved only those said it had done nothing.
+
 ## [10.40.0] - 2027-01-01
 
 The event watcher opens some sessions to read only, because what they look at was written by other people. Until now nothing ended that, not even your own orders. Now your first message does (crickets task 123).

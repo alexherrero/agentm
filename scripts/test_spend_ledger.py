@@ -301,6 +301,7 @@ class QuotaMode(unittest.TestCase):
         self.dir = root / "runner-state"
         self.snaps = root / "rate-limits.jsonl"
         (root / "prefix").mkdir()
+        (root / "prefix" / ".agentm-config.json").write_text('{"dreaming.claude_share": true}', encoding="utf-8")
         env = mock.patch.dict(os.environ, {
             "AGENTM_STATE_DIR": str(root / "engine"), "AGENTM_RATE_LIMITS_LOG": str(self.snaps),
             "AGENTM_INSTALL_PREFIX": str(root / "prefix"), "AGENTM_RUNNER_HOME": str(root / "runner")})

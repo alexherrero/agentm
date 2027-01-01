@@ -288,7 +288,34 @@ class TestObserve(unittest.TestCase):
         self.assertEqual(kept["2026-12-10"]["pct"], 0.7)
 
 
+class TestClaudeShareIsOffByDefault(Scratch):
+    """The operator's decision of 2027-01-01: fixed dollar limits hold Claude, not the share."""
+
+    def priced(self):
+        return [snap(NOW - 10 * HOUR + i * 600, 10.0 + i, 1.0 + i * 2.0) for i in range(5)]
+
+    def test_a_week_that_could_be_priced_still_keeps_the_dollar_limits(self):
+        st = db.claude_status(NOW, nights={}, snaps=self.priced())
+        self.assertEqual((st["mode"], st["allowance_usd"]), ("fallback", None))
+        self.assertIn("fixed dollar limits do", st["note"])
+        rep = db.report(NOW, nights={}, snaps=self.priced())
+        self.assertEqual((rep["mode"], rep["claude_share"]), ("fallback", False))
+
+    def test_only_a_literal_true_turns_it_on(self):
+        for v, want in ((True, True), (False, False), ("yes", False), (1, False), (None, False)):
+            self.config(**{db.CLAUDE_SHARE_KEY: v})
+            self.assertIs(db.claude_share(), want, v)
+
+    def test_the_floor_holds_all_the_same(self):
+        st = db.claude_status(NOW, nights={}, snaps=[snap(NOW - HOUR, 92.0, 1.0)])
+        self.assertTrue(st["floor_hit"])
+
+
 class TestClaudeStatus(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.config(**{db.CLAUDE_SHARE_KEY: True})
+
     def priced(self, price=2.0, n=4):
         return [snap(NOW - 10 * HOUR + i * 600, 10.0 + i, 1.0 + i * price) for i in range(n + 1)]
 
@@ -313,7 +340,7 @@ class TestClaudeStatus(Scratch):
         self.assertEqual(st["allowance_usd"], 0.0)
 
     def test_the_share_comes_from_config(self):
-        self.config(**{db.CONFIG_KEY: 5})
+        self.config(**{db.CONFIG_KEY: 5, db.CLAUDE_SHARE_KEY: True})
         st = db.claude_status(NOW, nights={}, snaps=self.priced(2.0))
         self.assertAlmostEqual(st["allowance_usd"], 10.0)
 
@@ -378,6 +405,10 @@ class TestBehind(unittest.TestCase):
 
 
 class TestReport(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.config(**{db.CLAUDE_SHARE_KEY: True})
+
     def test_shares_per_quota_and_mark_claude_an_estimate(self):
         nights = {"2026-12-10": {"spent_usd": 3.0}, "2026-12-09": {"spent_usd": 1.0}}
         snaps = [snap(NOW - 10 * HOUR + i * 600, 10.0 + i, 1.0 + i * 2.0) for i in range(5)]
@@ -440,6 +471,7 @@ class TestFloor(Scratch):
         self.assertFalse(b.agy_room(self.HYDROGEN))
 
     def test_claude_allowance_never_plans_past_the_floor(self):
+        self.config(**{db.CLAUDE_SHARE_KEY: True})
         st = db.claude_status(NOW, nights={}, snaps=self.priced(86.0))  # 14% of the week left
         self.assertEqual(st["mode"], "quota")
         self.assertAlmostEqual(st["remaining_pct"], 14.0)

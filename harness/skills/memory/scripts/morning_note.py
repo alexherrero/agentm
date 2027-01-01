@@ -330,6 +330,24 @@ def session_spend(rollup: Path, now: float) -> Optional[tuple]:
     return cost, events
 
 
+def session_spend_days(rollup: Path, first: str, last: str) -> Optional[float]:
+    """What your sessions cost from day `first` to day `last` (`YYYY-MM-DD`,
+    both counted), by the rollup's `by_day`; None when it cannot be read."""
+    p = Path(rollup)
+    if not p.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        try:
+            row = conn.execute("SELECT SUM(cost_usd) FROM by_day WHERE day BETWEEN ? AND ?",
+                               (first, last)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    return float(row[0] or 0)
+
+
 def price_note_lines(rollup: Path, now: float) -> list:
     """Why the last day's session spend is higher than what was first recorded
     (task 241), from the rollup's `price_notes`; [] when it has none. The
@@ -1337,7 +1355,8 @@ def per_job(night: Night) -> list:
 def quota_lines(night: Night) -> list:
     """The dreaming run's share of each weekly quota, last night and over seven
     days, against the budget (task 227). The Claude figure is an estimate until
-    the status line has seen the week move across a night; a quota the run has
+    the status line has seen the week move across a night, and there is none
+    while fixed dollar limits hold Claude (`dreaming.claude_share` off); a quota the run has
     not used this week is left out (the Claude week is shown once it is priced,
     even at zero)."""
     q = night.quota
@@ -1352,7 +1371,7 @@ def quota_lines(night: Night) -> list:
         if quota == dreaming_budget.CLAUDE:
             if q.get("mode") != "quota":
                 spent = float(q.get("night_spent_usd") or 0)
-                if not spent:
+                if not spent or not q.get("claude_share"):
                     continue
                 out.append(f"- Dreaming's Claude share: not priced yet (the status line has not recorded "
                            f"enough weekly snapshots), so the dollar limits apply; ${spent:,.2f} last night")

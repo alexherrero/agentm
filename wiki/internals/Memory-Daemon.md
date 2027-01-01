@@ -872,10 +872,11 @@ processed; see [Usage, printed and recorded](#usage-printed-and-recorded).
 
 ### The dreaming budget, asked before every call
 
-The nightly run may use 10% of each weekly quota over any seven days, and
-never the last 10% of a week (`dreaming.quota_week_pct`,
-`dreaming.quota_floor_pct`). The spend ledger,
-`scripts/health/spend_ledger.py`, keeps that share in dollars. Since task
+The nightly run may use 10% of each Antigravity weekly quota over any seven
+days (`dreaming.quota_week_pct`). Fixed dollar limits hold Claude, unless you
+set `dreaming.claude_share` to `true`, which holds it to the same share. No
+nightly call uses the last 10% of a week (`dreaming.quota_floor_pct`). The
+spend ledger, `scripts/health/spend_ledger.py`, keeps the night's dollars. Since task
 229 every model call the daemon makes spends from it: enrichment and its
 faithfulness judge, crystallize and its recheck, judge-ideas, restated and
 the tier audit.
@@ -887,10 +888,11 @@ gives its hold back. The gate is a client: `cmd/agentmd/spend_gate.go` runs
 `python3 spend_ledger.py ask|settle|release`, so the ledger and the
 allowance stay in one Python module.
 
-- **Quota mode** (the Claude week has a price): a call holds up to $0.75 of
-  the night's share and is refused when less than $0.05 is left.
-- **Fallback** (no price yet): the call runs under the token line and call
-  guard above, and the ledger books what it cost.
+- **Quota mode** (`dreaming.claude_share` is on and the Claude week has a
+  price): a call holds up to $0.75 of the night's share and is refused when
+  less than $0.05 is left.
+- **Fallback** (the default, or no price yet): the call runs under the token
+  line and call guard above, and the ledger books what it cost.
 - **The floor**: when the Claude week has 10% or less left, every call is
   refused, and the reason says floor.
 - **A ledger that cannot answer** refuses the call, and the reason names

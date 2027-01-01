@@ -19,7 +19,12 @@ every one; a fall in the model's weekly bucket is that call's use, a rise (the
 week reset) counts as zero, and each call is a dated line in `agy-ledger.jsonl`
 in the `dreaming-budget/` folder of agentm's state directory.
 
-# Claude is estimated, then corrected
+# Claude keeps fixed dollar limits, unless you ask for the share
+
+The share does not hold Claude: `dreaming.claude_share` is off by default, the
+mode is `fallback`, and the fixed dollar limits apply. The floor still holds
+whenever the status line has recorded the week. With `dreaming.claude_share`
+true, the share is worked out as follows.
 
 Nothing a script can call reads the Claude subscription quota; only the
 interactive status line carries `rate_limits`. crickets' `tokens` status-line
@@ -62,6 +67,8 @@ if str(_HERE) not in sys.path:
 import engine_state  # noqa: E402
 
 CONFIG_KEY = "dreaming.quota_week_pct"
+# Whether the share holds Claude too. Off: fixed dollar limits do.
+CLAUDE_SHARE_KEY = "dreaming.claude_share"
 DEFAULT_PCT = 10.0
 # The floor: dreaming stops on a quota whose week has less than this share left,
 # whatever its budget still allows, so the operator's own use keeps the rest.
@@ -145,6 +152,12 @@ def budget_pct(prefix: Optional[Path] = None) -> float:
     """The weekly share, from config, else 10. A value that is not a finite
     number from 0 to 100 is ignored: a typo must not lift the budget."""
     return _config_pct(CONFIG_KEY, DEFAULT_PCT, prefix)
+
+
+def claude_share(prefix: Optional[Path] = None) -> bool:
+    """Whether the weekly share holds Claude too; only a literal `true` turns it on."""
+    data = _read_json((prefix or install_prefix()) / ".agentm-config.json", {})
+    return isinstance(data, dict) and data.get(CLAUDE_SHARE_KEY) is True
 
 
 def floor_pct(prefix: Optional[Path] = None) -> float:
@@ -464,7 +477,8 @@ def claude_status(now: Optional[float] = None, *, nights: Optional[dict] = None,
     pct = budget_pct(prefix)
     nights = read_ledger_nights() if nights is None else nights
     snaps = read_snapshots() if snaps is None else snaps
-    dpp, pairs = calibrate(snaps, now)
+    share = claude_share(prefix)
+    dpp, pairs = calibrate(snaps, now) if share else (None, 0)
     path = state_dir() / OBSERVED
     observed = _read_json(path, {})
     observed = observed if isinstance(observed, dict) else {}
@@ -488,7 +502,8 @@ def claude_status(now: Optional[float] = None, *, nights: Optional[dict] = None,
     if not dpp:
         st.update(allowance_usd=None, allowance_pct=None, used_pct=None, estimated=True,
                   note=(f"the Claude week is not priced yet ({pairs} of {MIN_PAIRS} snapshot pairs): "
-                        "the old dollar limits apply"))
+                        "the old dollar limits apply") if share else
+                       "the weekly share does not hold Claude: fixed dollar limits do")
         return st
     before = claude_week(nights, now, dpp, seen, exclude_tonight=True)
     left = max(0.0, pct - (before["pct"] or 0.0))
@@ -648,7 +663,8 @@ def report(now: Optional[float] = None, *, nights: Optional[dict] = None, snaps:
     pct = budget_pct(prefix)
     nights = read_ledger_nights() if nights is None else nights
     snaps = read_snapshots() if snaps is None else snaps
-    dpp, pairs = calibrate(snaps, now)
+    share = claude_share(prefix)
+    dpp, pairs = calibrate(snaps, now) if share else (None, 0)
     state = Path(state) if state is not None else state_dir()
     observed = _read_json(state / OBSERVED, {})
     observed = observe_nights(nights, snaps, observed if isinstance(observed, dict) else {})
@@ -670,7 +686,7 @@ def report(now: Optional[float] = None, *, nights: Optional[dict] = None, snaps:
         week[q] = {"pct": agy_week_pct(q, now, path=ledger),
                    "night_pct": agy_since_pct(q, ns, ns + 86400, path=ledger), "estimated": False}
     return {"budget_pct": pct, "week": week, "mode": "quota" if dpp else "fallback",
-            "dollars_per_pct": dpp, "pairs": pairs, "night": last_key, "night_spent_usd": round(spent, 4)}
+            "claude_share": share, "dollars_per_pct": dpp, "pairs": pairs, "night": last_key, "night_spent_usd": round(spent, 4)}
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────

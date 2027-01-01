@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -144,7 +145,8 @@ class WeeklyFixture(unittest.TestCase):
         cfg = self.config if config is None else config
         return w.Sources(vault=self.mem, vault_root=self.root, engine_dir=self.engine, runner_dir=self.runner,
                          link=w.Links(cfg.get("link_base")), config=cfg,
-                         ask=ask or (lambda a: {"health": {"level": "ok", "alerts": []}}), gh=self.gh)
+                         ask=ask or (lambda a: {"health": {"level": "ok", "alerts": []}}), gh=self.gh,
+                         rollup=self.tmp / "rollup.db")
 
     def week(self, **kw) -> w.Week:
         return w.collect(self.sources(**kw), now=NOW, fetch=lambda url, tok: STATUS_REPORT)
@@ -198,7 +200,7 @@ class TheWeek(WeeklyFixture):
         backup = next(t for t in card.tiles if t.name == "Backup")
         self.assertTrue(backup.emailed and backup.emailed.startswith("Emailed you Thu 5 Nov"), backup.emailed)
         self.assertEqual(card.status, w.LOOK)
-        self.assertEqual(card.footer[0], "$15 this week")
+        self.assertEqual(card.footer[0], "$15 on nightly jobs")
 
     def test_a_lapsed_login_is_red_and_tops_needs_you(self):
         runs = self.engine / "enrich-runs.jsonl"
@@ -453,7 +455,21 @@ class TheTruth(WeeklyFixture):
     def test_spend_counts_what_the_lesson_compile_spent(self):
         _write(self.engine / w.morning_note.lesson_compile.STATE_SUBDIR / "runs.jsonl",
                json.dumps({"at": "2026-11-07T10:00:00Z", "spent": 2.0, "projects": []}) + "\n")
-        self.assertEqual(self.card(self.week(), "agent-health").footer[0], "$17 this week")
+        self.assertEqual(self.card(self.week(), "agent-health").footer[0], "$17 on nightly jobs")
+
+    def test_spend_adds_your_sessions_and_says_which_is_which(self):
+        conn = sqlite3.connect(self.tmp / "rollup.db")
+        conn.execute("CREATE TABLE by_day (day TEXT, kind TEXT, cost_usd REAL, event_count INTEGER)")
+        conn.executemany("INSERT INTO by_day VALUES (?, ?, ?, 1)", [
+            ("2026-11-01", "main", 900.0),                                  # the Sunday before: not this week
+            ("2026-11-02", "main", 60.0), ("2026-11-08", "main", 30.0), ("2026-11-08", "subagent", 10.0),
+            ("2026-11-09", "main", 900.0)])                                 # the Monday after
+        conn.commit()
+        conn.close()
+        card = self.card(self.week(), "agent-health")
+        self.assertEqual(card.footer[0], "$115 this week")
+        (line,) = [d for d in card.detail if "Spend this week" in d]
+        self.assertIn("your sessions $100.00, AgentM's nightly jobs $15", line)
 
     def test_the_writes_meter_says_it_is_one_night(self):
         meter = self.card(self.week(), "agent-health").meters[1]

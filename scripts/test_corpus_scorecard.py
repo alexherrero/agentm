@@ -11,6 +11,7 @@ to say and reading what it says anyway.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -831,6 +832,34 @@ class RetrievalTests(unittest.TestCase):
         rendered = self.section("{ not json", LIVE_RUN)
         self.assertEqual(row(rendered, "gold-set R@5")[1], "0.6032")
         self.assertIn("pinned baseline unreadable", rendered)
+
+
+class TheGraphIsRedrawnOnceAWeek(unittest.TestCase):
+    """The picture is over a megabyte and the vault keeps every version of it."""
+
+    def draw(self, out: Path, now: float) -> bool:
+        """One night; True when it replaced the picture."""
+        def fake(args):
+            Path(args[args.index("--render") + 1]).write_text("<svg/>", encoding="utf-8")
+            return {"nodes": 30, "edges": 44}
+
+        svg = out / "memory-graph.svg"
+        before = svg.read_text(encoding="utf-8") if svg.is_file() else None
+        with mock.patch.object(sc, "_agentmd", side_effect=fake):
+            s = sc.section_graph(out, out, now=now)
+        self.assertEqual([r.value for r in s.readings], [30, 44], "the counts are read every night")
+        return svg.read_text(encoding="utf-8") != before
+
+    def test_drawn_when_missing_then_after_a_week(self):
+        with tempfile.TemporaryDirectory() as d:
+            out, day = Path(d), 86400
+            self.assertTrue(self.draw(out, 0.0))
+            svg = out / "memory-graph.svg"
+            svg.write_text("old", encoding="utf-8")
+            os.utime(svg, (1_000_000, 1_000_000))
+            self.assertFalse(self.draw(out, 1_000_000 + 6 * day))
+            self.assertEqual(svg.read_text(encoding="utf-8"), "old")
+            self.assertTrue(self.draw(out, 1_000_000 + 7 * day - 600))
 
 
 if __name__ == "__main__":

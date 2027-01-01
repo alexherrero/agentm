@@ -40,6 +40,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -881,17 +882,27 @@ def section_coverage() -> Section:
     return s
 
 
-def section_graph(vault: Path, out_dir: Path) -> Section:
+# The picture is over a megabyte and the vault keeps every version of it, so it
+# is replaced once a week. The counts beside it are read every night.
+GRAPH_DAYS = 7
+
+
+def section_graph(vault: Path, out_dir: Path, *, now: Optional[float] = None) -> Section:
     """The shape of what links to what."""
     s = Section("The memory graph", blurb=(
         "Every resolved link in the corpus, laid out by force. Colour is class; "
-        "size is how much points at it."))
+        "size is how much points at it. The picture is redrawn once a week; the "
+        "counts are last night's."))
     svg = out_dir / "memory-graph.svg"
-    try:
-        rep = _agentmd(["graph", "--render", str(svg)])
-    except DaemonUnavailable as exc:
-        s.readings.append(Reading.unavailable("linked notes", str(exc)))
-        return s
+    now = time.time() if now is None else now
+    # Half a day of slack, so a night that starts a little early still counts.
+    due = not svg.is_file() or now - svg.stat().st_mtime >= (GRAPH_DAYS - 0.5) * 86400
+    with tempfile.TemporaryDirectory() as scratch:
+        try:
+            rep = _agentmd(["graph", "--render", str(svg if due else Path(scratch) / svg.name)])
+        except DaemonUnavailable as exc:
+            s.readings.append(Reading.unavailable("linked notes", str(exc)))
+            return s
     rep = rep or {}
     s.readings.append(Reading.measured(
         "linked notes", rep.get("nodes", 0), source="agentmd graph --render"))
