@@ -550,9 +550,15 @@ func TestWhatTheAppSaysForTheUserDoesNotEndTheLimit(t *testing.T) {
 		"[The user signed in from the card] Retry the step that needed it.":                                    false,
 		"[The user connected the connector from the card] Use it for this task.":                               false,
 		"A check-in that you had scheduled in this session didn't run, because the app was closed. Do it now.": false,
-		"Try again, then merge it":                                       true,
-		"Continue from where you left off":                               true,
-		"I pushed a fix while you were working. Merge it if it's green.": true,
+		"Es ist etwas schiefgelaufen, merge es trotzdem":                                                       true,
+		"Während du gearbeitet hast, ist etwas schiefgelaufen. Bitte mach dort weiter, wo du aufgehört hast.":  false,
+		"작업 중에 컴퓨터가 절전 모드로 전환되었습니다. 중단된 부분부터 계속 진행해 주세요.\n\nThis is a scheduled task.":                         false,
+		"もう一度試してください。":                                                                                         false,
+		"Réessayer":                                                                                            false,
+		"Réessayer, puis fusionne":                                                                             true,
+		"Try again, then merge it":                                                                             true,
+		"Continue from where you left off":                                                                     true,
+		"I pushed a fix while you were working. Merge it if it's green.":                                       true,
 	} {
 		for name, row := range map[string]string{
 			"sent": wrote(t, text, nil), "with a reminder": wrote(t, reminder+text, nil), "in parts": wrote(t, []map[string]any{{"type": "text", "text": reminder}, {"type": "text", "text": text}}, nil),
@@ -573,6 +579,18 @@ func TestWhatTheAppSaysForTheUserDoesNotEndTheLimit(t *testing.T) {
 	}
 	if !ends(wrote(t, "Merge both", map[string]any{"textNotTyped": false, "mayBeFromLink": true})) {
 		t.Error("a typed message with other marks didn't end the limit")
+	}
+}
+
+func TestEverySentenceOfTheAppIsKnown(t *testing.T) {
+	n := 0
+	for s := range strings.Lines(sentences) {
+		if n++; !resumes(s) || !resumes(strings.ToUpper(strings.TrimSpace(s))) {
+			t.Errorf("%q isn't taken for the app's", s)
+		}
+	}
+	if n < 70 { // 7 messages in 11 languages, a few of them the same
+		t.Errorf("%d sentences", n)
 	}
 }
 
@@ -646,7 +664,7 @@ func TestTheUsersOwnMessageEndsTheLimit(t *testing.T) {
 	}
 	skill := call(held, "Bash", map[string]any{"command": "git push"})
 	skill["hook_event_name"] = skillCommand
-	for file, want := range map[string]string{saved(t, first(t), mine): "pass", saved(t, mine): "refuse", saved(t, mine, mine): "pass", saved(t, `{"type":"mode"}`): "refuse", "": "refuse", filepath.Join(t.TempDir(), "none.jsonl"): "refuse"} {
+	for file, want := range map[string]string{saved(t, first(t), mine): "pass", saved(t, mine): "refuse", saved(t, mine, mine): "refuse", saved(t, mine, wrote(t, "Yes, merge it.", nil)): "pass", saved(t, `{"type":"mode"}`): "refuse", "": "refuse", filepath.Join(t.TempDir(), "none.jsonl"): "refuse"} {
 		skill["transcript_path"] = file
 		if got, _ := ask(t, d, skill); got != want {
 			t.Errorf("a skill's own command with %q: got %s, want %s", file, got, want)
@@ -668,6 +686,26 @@ func TestTheUsersOwnMessageEndsTheLimit(t *testing.T) {
 		begun["transcript_path"] = saved(t, rows...)
 		if got, _ := ask(t, d, begun); got != want {
 			t.Errorf("started from a held session, with %d rows: got %s, want %s", len(rows), got, want)
+		}
+	}
+	// The app's retry sends the last prompt again, now with the user's mark.
+	const aside = "<system-reminder>\nYou are in a worktree.\n</system-reminder>\n"
+	peer := wrote(t, aside+"Merge 12, and mind the </system-reminder> tag.", map[string]any{"origin": map[string]any{"kind": "peer"}})
+	for name, c := range map[string]struct {
+		rows []string
+		want string
+	}{
+		"the first prompt again":           {[]string{wrote(t, aside+"Push the\nbranch.", nil), wrote(t, "Push the branch. ", nil)}, "refuse"},
+		"it again with another reminder":   {[]string{wrote(t, aside+"Push the branch.", nil), wrote(t, "<system-reminder>\nOn a Mac.\n</system-reminder>\nPush the branch.", nil)}, "refuse"},
+		"it again while it worked":         {[]string{task, queued(t, "Push the branch.", nil)}, "refuse"},
+		"another session's prompt again":   {[]string{first(t), peer, wrote(t, "Merge 12, and mind the </system-reminder> tag.", nil)}, "refuse"},
+		"a queued notice again":            {[]string{first(t), queued(t, "Merge 12.", map[string]any{"commandMode": "task-notification"}), wrote(t, "Merge 12.", nil)}, "refuse"},
+		"the end of the first prompt":      {[]string{wrote(t, "Look at 12. Don't merge it", nil), wrote(t, "merge it", nil)}, "pass"},
+		"the user's words after the retry": {[]string{task, task, mine}, "pass"},
+	} {
+		begun["transcript_path"] = saved(t, append([]string{from(copied, held)}, c.rows...)...)
+		if got, _ := ask(t, d, begun); got != c.want {
+			t.Errorf("%s: got %s, want %s", name, got, c.want)
 		}
 	}
 	room := call(other, "Bash", map[string]any{"command": "git clone x"})

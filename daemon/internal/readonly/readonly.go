@@ -6,6 +6,7 @@ package readonly
 import (
 	"bufio"
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -189,7 +190,8 @@ const inApp = "claude-desktop"
 // plugins and notices carry other marks. A scheduled task carries this one, but its
 // text, like a slash command's, begins with a tag.
 //
-// The prompt a session begins with never counts. Here it is the watcher's, and a
+// The prompt a session begins with never counts, nor does one that says the same as a
+// prompt that didn't count: the app's retry sends the last one again. Here it is the watcher's, and a
 // session started from a held one can begin with an agent's words that carry the
 // user's mark: those of a task the user clicked on.
 //
@@ -217,13 +219,18 @@ func told(saved, agent string) (bool, error) {
 	}
 	defer f.Close()
 	lines := bufio.NewReader(f)
-	for begun, free := false, false; ; {
+	var earlier []string // the prompts that weren't the user's own, the first included
+	for free := false; ; {
 		line, err := lines.ReadBytes('\n')
-		if !begun {
-			begun = prompts(line)
-		} else if !free && bytes.Contains(line, []byte(`"`+inApp+`"`)) && bytes.Contains(line, []byte(`"human"`)) && typed(line) {
-			if free = true; start == "" {
-				return true, nil
+		if !free && (bytes.Contains(line, []byte(`"promptSource"`)) || bytes.Contains(line, []byte(`"queued_command"`))) {
+			all, words := prompt(line)
+			if len(earlier) > 0 && words != "" && !repeats(words, earlier) {
+				if free = true; start == "" {
+					return true, nil
+				}
+			}
+			if all != "" || prompts(line) {
+				earlier = append(earlier, all)
 			}
 		}
 		if start != "" && bytes.Contains(line, []byte(start)) && calls(line, start) {
@@ -317,15 +324,49 @@ var tagged = regexp.MustCompile(`^<(!|[A-Za-z][A-Za-z0-9_-]*[\s/>])`)
 // resumed is what the app itself says to set a session going again after an error, a
 // sleep, a usage limit, a restart or a sign-in, or when the user presses a button for
 // it. Some are sent on a timer, with nobody there, and are saved as the user's with
-// nothing to tell them apart but the words. Those on a timer are in English whatever
-// the app's language is.
+// nothing to tell them apart but the words.
 var resumed = regexp.MustCompile(`(?i)^(` +
 	`[^\n]{0,200}while you were working\b[^\n]{0,600}continue from where you left off` +
-	`|try again[\s.!?]*$` +
-	`|I signed in\. Please retry the step that needed it` +
-	`|I connected it\. Please use it for this task` +
 	`|\[The user (signed in|connected)` +
 	`|A check-in that you had scheduled in this session didn't run)`)
+
+// sentences are those of them that the app's window sends, in each language it has.
+//
+//go:embed resumed.txt
+var sentences string
+
+// resumes says whether the words are the app's, to set a session going again. More may
+// follow a whole sentence. The short ones, such as "Try again", count alone.
+func resumes(text string) bool {
+	if resumed.MatchString(text) {
+		return true
+	}
+	text = plain(text)
+	for s := range strings.Lines(sentences) {
+		s = plain(s)
+		if short := strings.TrimRight(s, ".。।") == s; short && strings.TrimRight(text, " .!?。।！？") == s || !short && strings.HasPrefix(text, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// plain is text with one space between words and no capitals.
+func plain(text string) string {
+	return strings.ToLower(strings.Join(strings.Fields(text), " "))
+}
+
+// repeats says whether the words are those of an earlier prompt that wasn't the user's.
+// The app's retry sends a prompt again, and it is then saved as the user's. The app's
+// reminders may stand before the words the first time and not the second.
+func repeats(text string, earlier []string) bool {
+	text = plain(text)
+	return slices.ContainsFunc(earlier, func(e string) bool {
+		before, found := strings.CutSuffix(plain(e), text)
+		before = strings.TrimSpace(before)
+		return found && (before == "" || strings.HasSuffix(before, reminded))
+	})
+}
 
 // unsaid is what Claude Code saves with words it was told, or has reason to think,
 // the user didn't type: an agent's suggestion that they clicked on, for one.
@@ -336,8 +377,11 @@ type unsaid struct {
 	Connector bool `json:"fromConnector"`
 }
 
-// typed says whether a saved row is words the user typed in the app.
-func typed(line []byte) bool {
+const reminder, reminded = "<system-reminder>", "</system-reminder>"
+
+// prompt reads a saved row as a prompt. It gives all its text, whoever wrote it, and
+// the words the user typed in the app, or none if they didn't.
+func prompt(line []byte) (all, words string) {
 	type origin struct {
 		Kind string `json:"kind"`
 	}
@@ -361,42 +405,49 @@ func typed(line []byte) bool {
 			unsaid
 		} `json:"attachment"`
 	}
-	if json.Unmarshal(line, &row) != nil || row.Entrypoint != inApp || row.Meta || row.Sidechain ||
-		row.unsaid != (unsaid{}) || row.Queued.unsaid != (unsaid{}) {
-		return false
+	if json.Unmarshal(line, &row) != nil {
+		return "", ""
 	}
-	content := row.Message.Content
+	content, yours := row.Message.Content, false
 	switch q := row.Queued; {
-	case row.Type == "user" && row.Source == "sdk" && row.Origin.Kind == "human":
-	case row.Type == "attachment" && q.Type == "queued_command" && q.Mode == "prompt" && q.Origin.Kind == "human" && !q.Meta:
-		content = q.Prompt
+	case row.Type == "user" && row.Source != "":
+		yours = row.Source == "sdk" && row.Origin.Kind == "human"
+	case row.Type == "attachment" && q.Type == "queued_command":
+		content, yours = q.Prompt, q.Mode == "prompt" && q.Origin.Kind == "human" && !q.Meta
 	default:
-		return false
+		return "", ""
 	}
+	yours = yours && row.Entrypoint == inApp && !row.Meta && !row.Sidechain && row.unsaid == (unsaid{}) && row.Queued.unsaid == (unsaid{})
 	var text string
 	if json.Unmarshal(content, &text) != nil {
 		var blocks []block
 		if json.Unmarshal(content, &blocks) != nil {
-			return false
+			return "", ""
 		}
 		for _, b := range blocks {
 			switch b.Type {
 			case "text":
 				text += b.Text + "\n"
 			case "tool_result": // the answer to a call, whatever comes with it
-				return false
+				return "", ""
 			}
 		}
 	}
+	all = text
+	if !yours {
+		return all, ""
+	}
 	// The app puts its own reminders before the user's words.
-	const end = "</system-reminder>"
-	for text = strings.TrimSpace(text); strings.HasPrefix(text, "<system-reminder>"); {
-		_, rest, _ := strings.Cut(text, end)
-		if text = strings.TrimSpace(rest); strings.Contains(text, end) && !strings.HasPrefix(text, "<system-reminder>") {
-			return false // a reminder that quotes its own end: where it stops can't be told
+	for text = strings.TrimSpace(text); strings.HasPrefix(text, reminder); {
+		_, rest, _ := strings.Cut(text, reminded)
+		if text = strings.TrimSpace(rest); strings.Contains(text, reminded) && !strings.HasPrefix(text, reminder) {
+			return all, "" // a reminder that quotes its own end: where it stops can't be told
 		}
 	}
-	return text != "" && !tagged.MatchString(text) && !resumed.MatchString(text)
+	if tagged.MatchString(text) || resumes(text) {
+		return all, ""
+	}
+	return all, text
 }
 
 // inside says whether a path is a folder or in it, by name or once links are followed.

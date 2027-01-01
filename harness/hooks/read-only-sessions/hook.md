@@ -30,13 +30,16 @@ Claude Code saves where each message came from, and the hook reads that before e
 - a message from another session or a plugin, a notice, or a scheduled task
 - a slash command, with or without words after it, and a picture with no words
 - the prompt a session begins with, even if you started it with a click on a suggested task: an agent wrote those words
+- the same words as an earlier prompt that didn't count, because the app's retry sends the last prompt again
 - a later prompt that an agent signed as its own, as AgentM's handoffs are
-- what the app says for you to set a session going again, such as "Something went wrong while you were working. Please continue from where you left off." It sends some of these by itself, after an error or when the Mac wakes. "Try again" alone counts as one too, even if you typed it
+- what the app says for you to set a session going again, such as "Something went wrong while you were working. Please continue from where you left off." It sends some of these by itself, after an error or when the Mac wakes. The hook knows these in every language the app has. "Try again" alone is one too, even if you typed it
 - a suggested reply that you clicked instead of typing, or any other message that Claude Code marks as not typed or as coming through a connector
 - a message typed in a terminal, which looks the same as the watcher's
 - anything a pull request, a comment or a file says
 
 A sub-agent that was already running stays held, with any it starts. So do the agents of a workflow, and any other whose start the hook can't trace. Another session that this one starts is held too, until you write there.
+
+Some buttons in the app send ready-made words, such as one that moves a session out of its worktree. Those can end the limit too, because you pressed them.
 
 **A question ends the limit too, and so does "stop".** To stop a session, press the stop button. The session still has the pull request's text in it, and an older sub-agent can still report to it. After your message, both are held back only by the model's judgment and the permission mode. So if you don't trust a pull request, read the answer and give the order in a new session.
 
