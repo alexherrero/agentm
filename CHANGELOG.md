@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+On the event watcher's first real check, two of its four read-only starts failed, and neither did any harm. Both causes are fixed (crickets task 123).
+
+### Fixed
+
+- **A new session no longer turns into a copy.** The event watcher opens a session, stops it, and resumes it with the real prompt. It waited a fixed 4 seconds in between, and Claude Code sometimes needs longer to let go of a session. The resume then made a copy, and the job was lost. The watcher now waits until Claude Code's own list says the session is free, and the same goes for a session it wakes. If that takes more than half a minute, nothing is sent and the job waits for the next check.
+- **A read-only session that skips its start file is tried once more.** Reading that file is how the watcher sees that the read-only limit works. One session answered without opening it, and the log blamed the limit. Now the watcher removes such a session and tries one new one. If that skips the file too, the job waits, and the log gives the real reason. The first prompt is also harder to skip: only the file has the answer. A session without that proof still gets no work.
+
 ## [10.38.1] - 2026-12-31
 
 A new rule now reaches the projects that use AgentM's rules when you update AgentM. The next crickets change reads them from here.

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/alexherrero/agentm/daemon/internal/eventwatch"
@@ -111,14 +110,12 @@ func (a *App) held(ctx context.Context, session string) (bool, error) {
 		if err != nil {
 			return false, errUnknown
 		}
-		if p.SessionID != session || p.Kind == "bg" || p.Kind == "background" || p.PID <= 0 {
+		if p.SessionID != session || p.Kind == "bg" || p.Kind == "background" {
 			continue
 		}
-		// A process that crashed leaves its note. ps finds none then, and fails.
-		if out, err := a.run(ctx, "", "ps", "-o", "comm=", "-p", strconv.Itoa(p.PID)); err == nil && strings.Contains(out, "claude") {
-			return true, nil
-		} else if ctx.Err() != nil {
-			return false, ctx.Err()
+		// A process that crashed leaves its note.
+		if runs, err := a.runsClaude(ctx, p.PID); runs || err != nil {
+			return runs, err
 		}
 	}
 	return false, nil

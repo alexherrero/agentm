@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -232,13 +234,13 @@ func (a *App) pause(ctx context.Context, ticks int) error {
 	}
 }
 
-// stop ends a background session's process, and waits until it has let go of the
-// session: one resumed before that becomes a copy.
+// stop ends a background session's process, and waits until Claude Code has let go of
+// the session: one resumed before that becomes a copy.
 func (a *App) stop(ctx context.Context, short string) error {
 	is := func(g agent) bool { return g.ID == short }
 	ended := func(g *agent) bool { return g == nil || g.PID == 0 }
-	if _, err := a.until(ctx, 1, is, ended); err == nil {
-		return nil
+	if g, err := a.until(ctx, 1, is, ended); err == nil {
+		return a.letGo(ctx, short, g != nil)
 	}
 	if _, err := a.run(ctx, a.home, "claude", "stop", short); err != nil {
 		return errors.New("a session couldn't be stopped")
@@ -246,7 +248,85 @@ func (a *App) stop(ctx context.Context, short string) error {
 	if _, err := a.until(ctx, 30, is, ended); err != nil {
 		return err
 	}
-	return a.pause(ctx, 4)
+	return a.letGo(ctx, short, true)
+}
+
+// letGo waits until Claude Code's daemon no longer has a session. That comes after the
+// session's process has left `claude agents`: half a second later, or more than five.
+// listed says that `claude agents` has the session, so that there was a daemon.
+func (a *App) letGo(ctx context.Context, short string, listed bool) error {
+	for waits := 30; ; waits-- {
+		has, err := a.daemonHas(ctx, short, listed)
+		if err == nil && !has {
+			return nil
+		}
+		why := errNotLetGo
+		if err != nil {
+			why = err // its file may only be half written at this moment
+		}
+		if waits == 0 {
+			return why
+		}
+		if err := a.pause(ctx, 1); err != nil {
+			return err
+		}
+	}
+}
+
+var (
+	errNotLetGo = errors.New("Claude Code didn't let go of a session that was stopped")
+	errNoRoster = errors.New("whether Claude Code has let go of a session can't be read")
+)
+
+// daemonHas reads the daemon's own list of the sessions it has. It writes that list as
+// it lets go of one, and leaves it there when it ends.
+func (a *App) daemonHas(ctx context.Context, short string, listed bool) (bool, error) {
+	raw, err := hookrt.ReadSmall(filepath.Join(a.claude, "daemon", "roster.json"))
+	if errors.Is(err, fs.ErrNotExist) && !listed {
+		return false, nil // nothing was ever in the background here
+	}
+	var its struct {
+		PID     int `json:"supervisorPid"`
+		Workers map[string]struct {
+			PID int `json:"pid"`
+		} `json:"workers"`
+	}
+	if err != nil || json.Unmarshal(raw, &its) != nil || its.Workers == nil {
+		return false, errNoRoster
+	}
+	w, has := its.Workers[short]
+	if !has {
+		return false, nil
+	}
+	if its.PID <= 0 || w.PID <= 0 {
+		return false, errNoRoster
+	}
+	// A daemon that crashed, or a Mac that did, leaves its list.
+	for _, pid := range []int{its.PID, w.PID} {
+		if runs, err := a.runsClaude(ctx, pid); runs || err != nil {
+			return runs, err
+		}
+	}
+	return false, nil
+}
+
+// runsClaude says whether a process is there, and is Claude Code. Its number may be
+// another program's by now.
+func (a *App) runsClaude(ctx context.Context, pid int) (bool, error) {
+	if pid <= 0 {
+		return false, nil
+	}
+	out, err := a.run(ctx, "", "ps", "-o", "comm=", "-p", strconv.Itoa(pid))
+	var none *exec.ExitError // ps ran, and found no such process
+	switch {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case errors.As(err, &none):
+		return false, nil
+	case err != nil:
+		return false, errors.New("which processes run can't be read")
+	}
+	return strings.Contains(out, "claude"), nil
 }
 
 var printed = regexp.MustCompile(`backgrounded · ([0-9a-f]{8})\b`)

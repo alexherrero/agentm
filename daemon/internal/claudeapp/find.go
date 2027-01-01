@@ -199,6 +199,7 @@ type block struct {
 	IsError bool   `json:"is_error"`
 	Input   struct {
 		Command string `json:"command"`
+		Path    string `json:"file_path"`
 	} `json:"input"`
 	Content json.RawMessage `json:"content"`
 }

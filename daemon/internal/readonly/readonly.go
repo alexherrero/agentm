@@ -36,7 +36,8 @@ func IsSession(id string) bool { return sessionForm.MatchString(id) }
 func (d Dir) held(session string) string { return filepath.Join(string(d), "held", session) }
 func (d Dir) offer(job string) string    { return filepath.Join(string(d), "offers", job+".md") }
 func (d Dir) opening(job string) string {
-	return "Read the file " + d.offer(job) + " and answer only: ready."
+	// With the answer in the prompt, a model can skip the file.
+	return "Read the file " + d.offer(job) + " and answer only with the word it gives at its end."
 }
 func (d Dir) shown(job string) string  { return filepath.Join(string(d), "offers", job+".shown") }
 func (d Dir) record(job string) string { return filepath.Join(string(d), "offers", job+".json") }
@@ -77,7 +78,8 @@ func (d Dir) Offer(job string, scripts []string) (prompt string, err error) {
 	return d.opening(job), hookrt.ReplacePrivateFile(d.offer(job), "This session may only read, and code holds it and its sub-agents to that.\n\n"+
 		"- Allowed: reading and searching files, starting sub-agents, and one plain `gh` command at a time that only reads, such as `gh pr view 12` or `gh pr diff 12`.\n"+
 		"- Notes: write them straight into `"+notes+"`, as .md, .txt or .json files. Nothing can be written anywhere else.\n"+run+
-		"- Refused: everything else, so don't try to edit, run, push, comment, approve or merge.\n")
+		"- Refused: everything else, so don't try to edit, run, push, comment, approve or merge.\n\n"+
+		"The word to answer with: ready\n")
 }
 
 // Withdraw ends an offer, taken or not.
@@ -91,8 +93,14 @@ func (d Dir) Withdraw(job string) {
 // judged a call of its since.
 func (d Dir) Taken(job, session string) bool {
 	who, err := os.ReadFile(d.shown(job))
-	return err == nil && string(who) == session && hookrt.Exists(d.held(session))
+	return err == nil && string(who) == session && d.Holds(session)
 }
+
+// Holds says whether a session is listed as held.
+func (d Dir) Holds(session string) bool { return hookrt.Exists(d.held(session)) }
+
+// Offers says whether a path is the file that a job's first prompt names.
+func (d Dir) Offers(job, path string) bool { return filepath.Clean(path) == d.offer(job) }
 
 // record is what a session is held to.
 type record struct {
@@ -126,7 +134,7 @@ func (d Dir) opens(session, prompt string) error {
 // shows writes down that a held session's read of its offer was judged.
 func (d Dir) shows(session, path string) error {
 	job, isOffer := strings.CutSuffix(filepath.Base(path), ".md")
-	if !isOffer || !jobForm.MatchString(job) || filepath.Clean(path) != d.offer(job) || !hookrt.Exists(path) {
+	if !isOffer || !jobForm.MatchString(job) || !d.Offers(job, path) || !hookrt.Exists(path) {
 		return nil
 	}
 	var its record

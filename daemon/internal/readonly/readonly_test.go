@@ -106,6 +106,21 @@ func TestOnlyTheOffersPromptListsASession(t *testing.T) {
 	}
 }
 
+// A prompt that gives its own answer away lets a model answer without the read.
+func TestTheFirstPromptCantBeAnsweredWithoutTheFile(t *testing.T) {
+	d := Dir(t.TempDir())
+	prompt, err := d.Offer(job, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(d.offer(job))
+	_, word, found := strings.Cut(string(raw), "The word to answer with: ")
+	word = strings.TrimSpace(word)
+	if err != nil || !found || word == "" || strings.Contains(strings.ReplaceAll(prompt, d.offer(job), ""), word) {
+		t.Errorf("the file gives the word %q, and the prompt is %q (%v)", word, prompt, err)
+	}
+}
+
 func TestAHeldSessionOnlyReads(t *testing.T) {
 	d := holding(t)
 	notes := d.Notes(job)

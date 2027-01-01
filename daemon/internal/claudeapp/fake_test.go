@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +27,8 @@ const (
 
 // mac stands in for one Mac: its folders are real, and the programs are not. It
 // does what `claude` was seen to do by hand (2.1.358): a background session keeps its
-// process until it is stopped, and resuming one that something has open makes a copy.
+// process until it is stopped, and is off `claude agents` before its daemon has let go
+// of it. Resuming one that something still has makes a copy.
 type mac struct {
 	t *testing.T
 	*App
@@ -39,12 +42,21 @@ type mac struct {
 	crashed  bool // the process that had a session open is gone, and left its note
 	slow     int  // how often a new session is listed before it has a process
 	copies   bool // something else opens the session just before it is resumed
+	late     int  // how many looks the daemon still has a session for, once it is off the list
+	never    bool // the daemon never lets go
+	skips    int  // how many new sessions answer without opening their start file
+	stuck    bool // no session can be removed
+	noPS     bool // ps can't be run for one process
+	reused   bool // every process that is asked about is another program by now
 
+	made  int // new sessions so far
 	list  []*agent
 	calls []string            // every program run, with its arguments
 	said  map[string][]string // the prompts each session got, by its short id
 	at    map[string]string   // the folder each was started in
 	on    func(call string)   // after each call
+	going []string            // stopped, and not let go of yet
+	dead  []string            // processes that are gone: 7 is the daemon's, 4242 a session's
 }
 
 func newMac(t *testing.T) *mac {
@@ -52,8 +64,9 @@ func newMac(t *testing.T) *mac {
 	user := t.TempDir()
 	env := hookrt.Env{Getenv: func(k string) string { return map[string]string{"HOME": user, "USERPROFILE": user}[k] }}
 	m := &mac{t: t, App: New(env, filepath.Join(user, ".agentm", "watch")), first: "done", said: map[string][]string{}, at: map[string]string{}}
-	m.isMac, m.tick, m.run = true, time.Microsecond, m.program
+	m.isMac, m.tick, m.run, m.look = true, time.Microsecond, m.program, m.passes
 	m.put(filepath.Join(m.claude, "settings.json"), `{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentmd hook read-only-sessions"}]}]}}`)
+	m.has()
 	return m
 }
 
@@ -67,6 +80,36 @@ func (m *mac) put(path, text string) {
 	}
 }
 
+// has writes the daemon's own list of the sessions it has.
+func (m *mac) has(shorts ...string) {
+	workers := map[string]any{}
+	for _, s := range shorts {
+		workers[s] = map[string]any{"pid": 4242, "sessionId": full(s)}
+	}
+	raw, _ := json.Marshal(map[string]any{"proto": 1, "supervisorPid": 7, "workers": workers})
+	m.put(filepath.Join(m.claude, "daemon", "roster.json"), string(raw))
+}
+
+// keeps is the daemon's list after something changed: what runs, and what it was
+// slow to let go of.
+func (m *mac) keeps() {
+	var all []string
+	for _, g := range m.list {
+		if g.PID != 0 || slices.Contains(m.going, g.ID) {
+			all = append(all, g.ID)
+		}
+	}
+	m.has(all...)
+}
+
+// passes is one look's worth of time.
+func (m *mac) passes() {
+	if m.late--; m.late <= 0 && !m.never && len(m.going) > 0 {
+		m.going = nil
+		m.keeps()
+	}
+}
+
 func (m *mac) program(ctx context.Context, dir, program string, args ...string) (out string, err error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -77,9 +120,17 @@ func (m *mac) program(ctx context.Context, dir, program string, args ...string) 
 		defer m.on(call)
 	}
 	switch {
+	case program == "ps" && slices.Contains(args, "-p") && slices.Contains(m.dead, args[len(args)-1]):
+		return "", &exec.ExitError{}
+	case program == "ps" && slices.Contains(args, "-p") && m.reused:
+		return "/usr/sbin/cupsd\n", nil
+	case program == "ps" && slices.Contains(args, "-p") && m.noPS:
+		return "", errors.New("the ps command isn't installed")
+	case program == "ps" && slices.Contains(args, "-p") && args[len(args)-1] == "7":
+		return "/somewhere/bin/claude\n", nil
 	case program == "ps" && slices.Contains(args, "-p"):
 		if m.crashed {
-			return "", errors.New("exit status 1")
+			return "", &exec.ExitError{}
 		}
 		return "/somewhere/claude.app/Contents/MacOS/claude\n", nil
 	case program == "ps" && m.closed:
@@ -101,8 +152,14 @@ func (m *mac) program(ctx context.Context, dir, program string, args ...string) 
 		raw, err := json.Marshal(list)
 		return string(raw) + "\nWarning: this sign-in ends soon.\n", err
 	case args[0] == "stop":
+		if g := m.agent(args[1]); g.PID != 0 && (m.late > 0 || m.never) {
+			m.going = append(m.going, g.ID)
+		}
 		m.agent(args[1]).PID = 0
+		m.keeps()
 		return "stopped", nil
+	case args[0] == "rm" && m.stuck:
+		return "", errors.New("exit status 1")
 	case args[0] == "rm":
 		m.list = slices.DeleteFunc(m.list, func(g *agent) bool { return g.ID == args[1] })
 		return "removed", nil
@@ -120,19 +177,21 @@ func (m *mac) program(ctx context.Context, dir, program string, args ...string) 
 	if len(args) != split+2 {
 		m.t.Errorf("the prompt isn't the one last argument: %q", args)
 	}
-	short := fmt.Sprintf("%08x", len(m.list)+1)
+	short := fmt.Sprintf("%08x", m.made+1)
 	if i := slices.Index(args, "--resume"); i >= 0 {
 		short = args[i+1][:8]
 		isOpen := hookrt.Exists(filepath.Join(m.claude, "sessions", short+".json")) && !m.crashed
-		if g := m.agent(short); m.copies || isOpen || g != nil && g.PID != 0 {
+		if g := m.agent(short); m.copies || isOpen || g != nil && g.PID != 0 || slices.Contains(m.going, short) {
 			short = "c0c0c0c0"
 		} else if g != nil {
 			m.list = slices.DeleteFunc(m.list, func(x *agent) bool { return x == g })
 		}
 	} else {
-		m.hook(fmt.Sprintf(idOf, short), prompt)
+		m.made++
+		m.hook(short, prompt)
 	}
 	m.list = append(m.list, &agent{PID: 4242, ID: short, SessionID: fmt.Sprintf(idOf, short), Kind: "background", Status: "idle", State: m.first})
+	m.keeps()
 	m.said[short], m.at[short] = append(m.said[short], prompt), dir
 	if m.mute {
 		return "", nil
@@ -153,22 +212,36 @@ func (m *mac) agent(short string) *agent {
 	return nil
 }
 
+// offered finds the start file that a first prompt names.
+var offered = regexp.MustCompile(`^Read the file (.+\.md)[ ,]`)
+
 // hook runs the real hook, as Claude Code does for a new session's prompt and for
-// the one read that the prompt asks for.
-func (m *mac) hook(session, prompt string) {
-	path, isOffer := strings.CutPrefix(strings.TrimSuffix(prompt, " and answer only: ready."), "Read the file ")
-	if m.noHook || !isOffer {
+// the one read that the prompt asks for, and saves the session as Claude Code does.
+func (m *mac) hook(short, prompt string) {
+	found := offered.FindStringSubmatch(prompt)
+	if found == nil {
+		return
+	}
+	skips := m.skips > 0
+	m.skips--
+	read := map[string]any{"file_path": found[1]}
+	rows := []string{says(1, "", "dontAsk", prompt)}
+	if !skips {
+		rows = append(rows, line(1, "", "assistant", map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "name": "Read", "input": read}}}}))
+	}
+	m.saves(short, append(rows, line(1, "", "assistant", map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "ready"}}}}))...)
+	if m.noHook {
 		return
 	}
 	env := hookrt.Env{Getenv: func(k string) string { return map[string]string{"AGENTM_WATCH_HOME": m.home, "HOME": m.user}[k] }}
 	run := func(payload map[string]any) {
-		payload["session_id"] = session
+		payload["session_id"] = full(short)
 		raw, _ := json.Marshal(payload)
 		hookrt.Main(readonly.Hook, nil, strings.NewReader(string(raw)), &strings.Builder{}, &strings.Builder{}, env)
 	}
 	run(map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": prompt})
-	if !m.noTools {
-		run(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": map[string]any{"file_path": path}})
+	if !m.noTools && !skips {
+		run(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": read})
 	}
 }
 
@@ -176,7 +249,7 @@ func (m *mac) hook(session, prompt string) {
 func (m *mac) prompts() (all []string) {
 	for _, said := range m.said {
 		for _, p := range said {
-			if !strings.HasSuffix(p, "Answer only: ready.") && !strings.HasSuffix(p, "answer only: ready.") {
+			if !strings.HasSuffix(p, "Answer only: ready.") && !offered.MatchString(p) {
 				all = append(all, p)
 			}
 		}

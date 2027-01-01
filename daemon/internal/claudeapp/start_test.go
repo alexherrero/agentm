@@ -205,8 +205,15 @@ func TestWhatWentWrongDecidesWhetherItIsOfferedAgain(t *testing.T) {
 // A check that was given up may only have slept. Whatever it still does, its job
 // never goes out after Took has said no.
 func TestNoJobGoesOutAfterTookSaidNo(t *testing.T) {
-	for step := range 40 {
+	for _, skips := range []int{0, 1} {
+		noJobGoesOutAfterTookSaidNo(t, skips)
+	}
+}
+
+func noJobGoesOutAfterTookSaidNo(t *testing.T, skips int) {
+	for step := range 80 {
 		m := newMac(t)
+		m.skips, m.late = skips, 2
 		m.trusts("gadget", "https://github.com/ana-example/gadget", true)
 		job := aJob("a", true)
 		var took bool
@@ -234,8 +241,15 @@ func TestNoJobGoesOutAfterTookSaidNo(t *testing.T) {
 }
 
 func TestACutOffStartSendsNothingAndIsClearedLater(t *testing.T) {
-	for step := range 40 {
+	for _, skips := range []int{0, 1} {
+		aCutOffStartSendsNothingAndIsClearedLater(t, skips)
+	}
+}
+
+func aCutOffStartSendsNothingAndIsClearedLater(t *testing.T, skips int) {
+	for step := range 80 {
 		m := newMac(t)
+		m.skips, m.late = skips, 2
 		ctx, cancel := context.WithCancel(bg)
 		job, n, sent := aJob("a", true), 0, false
 		m.on = func(call string) {
