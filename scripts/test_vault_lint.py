@@ -276,6 +276,7 @@ class TestChecks(unittest.TestCase):
                 "day: 2026-11-28",
                 "session: abc-123",
                 "touched: [\"[[agentm]]\"]",
+                "summarized: lesson-compile",
                 "enriched_by: enrich/1+prompt/aaa",
                 "slug: t1",
             ])
@@ -285,6 +286,24 @@ class TestChecks(unittest.TestCase):
             self.assertEqual(len(drift), 1)
             self.assertIn("old.md", drift[0].entry_path)
             self.assertIn("always_load", drift[0].message)
+
+    def test_schema_drift_allows_what_agentm_stamps_on_its_own_pages(self):
+        with _Vault() as v:
+            _write(v, "memory/mocs/fix.md", _clean("fix") + [
+                "type_of_members: fix", "members: 12", "generated_by: agentmdream",
+                "sensitivity: private"])
+            _, findings = _lint(v)
+            self.assertNotIn("schema-drift", _ids(findings, "warn"))
+
+    def test_a_retired_field_is_drift_on_a_card_and_history_on_a_project_note(self):
+        fm = ["always_load: false"]
+        for rel, flagged in (("memory/semantic/old.md", True),
+                             ("desk/projects/thing/old.md", False)):
+            with _Vault() as v:
+                _write(v, rel, _clean("old") + fm)
+                model, findings = _lint(v)
+                self.assertEqual(len(model.entries), 1, rel)
+                self.assertEqual("schema-drift" in _ids(findings, "warn"), flagged, rel)
 
     def test_wikilink_resolution(self):
         with _Vault() as v:

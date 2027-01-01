@@ -41,7 +41,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 # The sibling import needs this directory on the path: run as a script it is
@@ -72,6 +72,10 @@ STABLE_NAME = "latest_health_scorecard.md"
 HISTORY_REPORT = "health-scorecard"
 DATED_GLOB = "????-??-??-health-scorecard.md"
 COMPLETENESS_RESULT_NAME = "latest_completeness.json"
+# A grade older than this is not reported. Nothing schedules the grading pass, so
+# its last result would otherwise be reprinted every night as if it were tonight's;
+# one from 2026-08-27 was, until 2026-12-31.
+COMPLETENESS_MAX_DAYS = 30
 
 # The retrieval harness and the baseline it is guarded against, repo-relative.
 EVAL_SCRIPT = "scripts/health/eval_retrieval_shipped.py"
@@ -421,7 +425,16 @@ def section_corpus(vault: "Path | None" = None, *, today=None, now=None) -> Sect
     return s
 
 
-def section_completeness(out_dir: Path = None) -> Section:
+def _graded_on(data: dict, path: Path, tz=None) -> date:
+    """The day a grading run was made: the one it wrote, or, for a result from
+    before it wrote one, the day the file was last changed."""
+    try:
+        return date.fromisoformat(str(data.get("graded") or "")[:10])
+    except ValueError:
+        return datetime.fromtimestamp(path.stat().st_mtime, tz).date()
+
+
+def section_completeness(out_dir: Path = None, *, today: date = None, tz=None) -> Section:
     """Whether distillation kept what mattered.
 
     Read from the grading pass's last result rather than graded here. The number
@@ -443,6 +456,15 @@ def section_completeness(out_dir: Path = None) -> Section:
         s.readings.append(Reading.unavailable("claim-level coverage", str(exc)))
         return s
 
+    graded = _graded_on(data, path, tz)
+    age = ((today or date.today()) - graded).days
+    if age > COMPLETENESS_MAX_DAYS:
+        s.readings.append(Reading.unavailable(
+            "claim-level coverage",
+            f"last graded {graded.isoformat()}, {age} days ago, and a grade is shown "
+            f"for {COMPLETENESS_MAX_DAYS} — `completeness_grade.py` writes a new one"))
+        return s
+
     summary = data.get("summary") or {}
     if summary.get("coverage") is None:
         s.readings.append(Reading.unavailable(
@@ -454,7 +476,8 @@ def section_completeness(out_dir: Path = None) -> Section:
     s.readings.append(Reading.measured(
         "claim-level coverage", summary["coverage"], source=path.name,
         note=f"{scored} of {notes} sampled note(s), "
-             f"{summary.get('replicates', 1)} replicate(s) each"))
+             f"{summary.get('replicates', 1)} replicate(s) each · "
+             f"graded {graded.isoformat()}"))
     if summary.get("ungraded"):
         # Said out loud rather than folded into the average, because a run the
         # judge could not answer is a different fact from a corpus that lost
@@ -988,8 +1011,8 @@ def render(sections: list, *, now: datetime, vault: Path, tz=None) -> str:
         "",
         f"# Corpus health — {stamp}",
         "",
-        "What the memory *is*. What last night's run *did* is the dreaming "
-        "scorecard, beside this one.",
+        "What the memory *is*. What last night's run *did* is in the morning "
+        "note: [[latest_morning_note]].",
         "",
         "Every row is either a number with the command that produced it, or a "
         "dash with the reason there is no number. Nothing here is defaulted.",
@@ -1025,7 +1048,7 @@ def build(vault: Path, repo: Path, *, now: datetime, rel: Path = None,
     sections = [
         section_corpus(vault, today=now.date(), now=now),
         section_front_pages(vault, today=now.astimezone(tz).date()),
-        section_completeness(out_dir),
+        section_completeness(out_dir, today=now.astimezone(tz).date(), tz=tz),
         section_meters(),
         _with_trend(_with_gate(section_retrieval(repo), out_dir), out_dir,
                     now.astimezone(tz).strftime("%Y-%m-%d")),

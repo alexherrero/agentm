@@ -109,7 +109,7 @@ _VAULT_ROOT: "Path | None | bool" = False  # False = not resolved yet
 
 def _vault_root() -> "Path | None":
     """The vault root the eval's paths are relative to, from the memory root
-    the same way `_migration_table` resolves it (`$MEMORY_ROOT` wins). Cached
+    with `$MEMORY_ROOT` winning when it is set. Cached
     for the process; a test isolates it by setting `_VAULT_ROOT`."""
     global _VAULT_ROOT
     if _VAULT_ROOT is False:
@@ -581,72 +581,52 @@ def _remap_casing(path: str, spellings: "dict | None" = None) -> str:
 # Filing-v2 part 3 (2026-09-03): the corpus migration routed every memory out
 # of the inbox, the legacy type-named dirs, the 2026/ month buckets, _archive
 # and _opinions into the six class directories. The gold set keeps its pinned
-# pre-migration paths, so an expectation is translated through the migration's
-# own disposition reports — `<memory root>/diagnostics/migrations/
-# corpus-migration-3/<run>/dispositions.csv`, one row per note with the exact
-# destination it took, later runs overriding earlier ones. Exact, per note:
-# a basename fold would call two different notes that shared a name in
-# different month buckets the same note, and score a wrong hit as a right one
-# (the pre-tag review's finding). A path no report names compares as it is —
-# on a machine with no vault or no reports, the eval is the pre-migration one.
-_REPORTS_REL = Path("diagnostics") / "migrations" / "corpus-migration-3"
-_MIGRATION_TABLE: "dict | None" = None
-
-
-def _disposition_map(memory_root: "Path | None") -> dict:
-    """`{pre-migration memory-root-relative path: destination}` from every
-    run's dispositions.csv under the memory root, later runs overriding
-    earlier. Keys are spelled as the reports spell them (`memory/...`); the
-    vault-relative prefix the daemon adds (`agent/`) is matched by suffix in
-    `_migrated`, so nothing here has to know how the vault is laid out."""
-    table: dict = {}
-    if memory_root is None:
-        return table
-    reports = Path(memory_root) / _REPORTS_REL
-    if not reports.is_dir():
-        return table
-    import csv
-    for run in sorted(p for p in reports.iterdir() if p.is_dir()):
-        f = run / "dispositions.csv"
-        if not f.is_file():
-            continue
-        try:
-            with f.open(encoding="utf-8", newline="") as fh:
-                for row in csv.DictReader(fh):
-                    if row.get("disposition") == "route" and row.get("dest"):
-                        table[row["path"]] = row["dest"]
-        except OSError:
-            continue
-    return table
-
-
-def _migration_table() -> dict:
-    """The reports of the memory root this process is pointed at. `$MEMORY_ROOT`
-    wins when set — the per-invocation override every hermetic harness uses, so
-    a test vault never reads the operator's live reports — else the configured
-    root. Cached for the process; a test isolates it by setting `_MIGRATION_TABLE`."""
-    global _MIGRATION_TABLE
-    if _MIGRATION_TABLE is None:
-        import os
-        env = (os.environ.get("MEMORY_ROOT") or os.environ.get("MEMORY_VAULT_PATH", "")).strip()
-        root = Path(env) if env else None
-        if root is None:
-            try:
-                sys.path.insert(0, str(_REPO / "scripts"))
-                import harness_memory  # noqa: E402
-                root = harness_memory.memory_root()
-            except Exception:
-                root = None
-        _MIGRATION_TABLE = _disposition_map(root)
-    return _MIGRATION_TABLE
+# pre-migration paths, so an expectation is translated to where its note went.
+# The migration's own reports named 1,839 moves; these 21 are the ones a gold
+# set or the canary pins, and every one of them went to `memory/semantic/`
+# under its own name. They were read from the reports until 2026-12-31, when
+# the vault stopped keeping them. Exact, per note: a basename fold would call
+# two different notes that shared a name in different month buckets the same
+# note, and score a wrong hit as a right one (the pre-tag review's finding).
+_MIGRATED_TO_SEMANTIC = {
+    "memory/2026/05": (
+        "agent-m-crickets-branding.md",
+        "home-server.md",
+        "homelab-domain.md",
+        "nas-unraid.md",
+        "network-topology.md",
+        "vault-as-canonical-context.md",
+        "worktrees-never-auto.md",
+    ),
+    "memory/2026/06": (
+        "trusted-security-sources.md",
+    ),
+    "memory/2026/08": (
+        "aliases-carry-concept-recall-unanticipated-vocabulary-still-misses-entir.md",
+        "always-on-memory-agent-stack-and-operational-shape.md",
+        "desk-documents-outrank-memory-notes-for-memory-questions.md",
+        "eval-canary.md",
+        "google-cloud-ships-a-memory-agent-with-no-vector-db-and-no-embeddings.md",
+        "ingest-extracts-summary-entities-topics-and-an-importance-score-at-write.md",
+        "its-query-agent-cites-the-memory-ids-it-used-as-sources.md",
+        "read-all-versus-search-is-a-corpus-size-decision-not-a-quality-one.md",
+        "the-always-on-agent-reads-up-to-50-recent-memories-per-query-which-is-it.md",
+        "the-always-on-agent-s-consolidation-loop-is-dreaming-under-a-different-n.md",
+        "the-stated-case-against-rag-here-is-passivity-not-accuracy.md",
+        "three-specialist-sub-agents-under-an-orchestrator-ingest-consolidate-que.md",
+        "vault-git-directory-sits-outside-the-drive-sync-set.md",
+    ),
+}
+_MIGRATION_TABLE = {f"{folder}/{name}": f"memory/semantic/{name}"
+                    for folder, names in _MIGRATED_TO_SEMANTIC.items() for name in names}
 
 
 def _migrated(path: str, table: "dict | None" = None) -> str:
-    """Where a pinned pre-migration path lives now, per the reports; the path
-    itself when no report moved it. A report key is memory-root-relative and
-    the eval's paths are vault-relative, so the key is matched as a suffix
-    on a path boundary and the prefix in front of it is kept."""
-    table = _migration_table() if table is None else table
+    """Where a pinned pre-migration path lives now; the path itself when the
+    migration didn't move it. A table key is memory-root-relative and the
+    eval's paths are vault-relative, so the key is matched as a suffix on a
+    path boundary and the prefix in front of it is kept."""
+    table = _MIGRATION_TABLE if table is None else table
     if not table:
         return path
     key = path

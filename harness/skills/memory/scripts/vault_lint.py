@@ -522,18 +522,31 @@ def check_placeholder_values(entry: Entry, model: VaultModel) -> list:
     return out
 
 
-_TRACE_SCHEMA_KEYS = ("day", "session", "touched")
+_TRACE_SCHEMA_KEYS = ("day", "session", "touched", "summarized")
+# What agentm's own writers stamp on the pages they generate (the maps, the
+# rollups, the night's log), and the marking a project's trackers carry over
+# from its `project.yaml`. Flagging these told the reader to undo agentm's own
+# work, and buried the findings that needed a person.
+_GENERATED_SCHEMA_KEYS = ("generated_by", "members", "type_of_members", "sensitivity")
 _KNOWN_SCHEMA_KEYS = (
     frozenset(save.FRONTMATTER_FIELD_ORDER)
     | frozenset(card_shape.READ_ORDER)
     | frozenset(card_shape.MACHINE_ORDER)
     | frozenset(_TRACE_SCHEMA_KEYS)
+    | frozenset(_GENERATED_SCHEMA_KEYS)
 )
+# A field agentm once wrote on every note and has since retired. On a memory
+# card it is drift, and the card-shape gate refuses it. On a project's document
+# nothing reads it and nothing rewrites the document, so it is history.
+_RETIRED_IN_PROJECTS = frozenset({"always_load"})
 
 
 def check_schema_drift(entry: Entry, model: VaultModel) -> list:
     out = []
+    in_projects = "projects" in Path(entry.rel).parts
     for k in entry.fm_keys:
+        if in_projects and k in _RETIRED_IN_PROJECTS:
+            continue
         if k not in _KNOWN_SCHEMA_KEYS:
             out.append(Finding(
                 "schema-drift", "warn", entry.rel,

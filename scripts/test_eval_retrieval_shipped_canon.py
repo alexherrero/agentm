@@ -10,6 +10,7 @@ Run: python3 scripts/test_eval_retrieval_shipped_canon.py
 """
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -24,62 +25,30 @@ for p in (_HERE, _HERE / "health"):
 import eval_retrieval_shipped as ev  # noqa: E402
 
 
-def _report(root: Path, run: str, rows: list) -> None:
-    d = root / "diagnostics" / "migrations" / "corpus-migration-3" / run
-    d.mkdir(parents=True)
-    lines = ["path,population,disposition,dest"] + [",".join(r) for r in rows]
-    (d / "dispositions.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
 class MigratedPaths(unittest.TestCase):
-    def _root(self, td: Path) -> Path:
-        vault = td / "Vault"
-        (vault / ".obsidian").mkdir(parents=True)
-        root = vault / "agent"
-        root.mkdir()
-        return root
-
-    def test_a_pinned_path_translates_to_the_destination_the_report_names(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = self._root(Path(td))
-            _report(root, "20260903T1200-route", [
-                ("memory/2026/08/eval-canary.md", "dated", "route", "memory/semantic/eval-canary.md"),
-                ("memory/_inbox/workflow-bash-13.md", "inbox", "route", "memory/procedural/workflow-bash-13.md"),
-            ])
-            table = ev._disposition_map(root)
-            self.assertEqual(ev._migrated("agent/memory/2026/08/eval-canary.md", table), "agent/memory/semantic/eval-canary.md")
-            self.assertEqual(ev._migrated("agent/memory/_inbox/workflow-bash-13.md", table), "agent/memory/procedural/workflow-bash-13.md")
+    def test_a_pinned_path_translates_to_where_its_note_went(self):
+        self.assertEqual(ev._migrated(ev.CANARY_PATH), "agent/memory/semantic/eval-canary.md")
+        self.assertEqual(ev._migrated("Agent/memory/2026/05/nas-unraid.md"),  # root-casing: the gold set's spelling
+                         "Agent/memory/semantic/nas-unraid.md")  # root-casing: the gold set's spelling
 
     def test_two_notes_that_shared_a_basename_stay_two_notes(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = self._root(Path(td))
-            _report(root, "20260903T1200-route", [
-                ("memory/2026/08/meeting-notes.md", "dated", "route", "memory/semantic/meeting-notes.md"),
-                ("memory/2026/03/meeting-notes.md", "dated", "route", "memory/semantic/meeting-notes~dup.md"),
-            ])
-            table = ev._disposition_map(root)
-            a = ev._migrated("agent/memory/2026/08/meeting-notes.md", table)
-            b = ev._migrated("agent/memory/2026/03/meeting-notes.md", table)
-            self.assertNotEqual(a, b)
-            self.assertEqual(b, "agent/memory/semantic/meeting-notes~dup.md")
+        self.assertEqual(ev._migrated("agent/memory/2026/03/nas-unraid.md"),
+                         "agent/memory/2026/03/nas-unraid.md")
 
-    def test_a_later_run_overrides_an_earlier_one(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = self._root(Path(td))
-            _report(root, "20260903T1200-route", [("memory/_inbox/x.md", "inbox", "route", "memory/semantic/x.md")])
-            _report(root, "20260903T1500-route", [("memory/_inbox/x.md", "inbox", "route", "memory/semantic/x~dup.md")])
-            table = ev._disposition_map(root)
-            self.assertEqual(ev._migrated("agent/memory/_inbox/x.md", table), "agent/memory/semantic/x~dup.md")
+    def test_no_gold_path_is_left_in_a_month_bucket_the_migration_emptied(self):
+        """The table stands in for the migration's reports, which the vault no
+        longer keeps, so a question added with an old path must add its row."""
+        for name in ("gold-set.json", "gold-set-v2.json", "gold-set-v3.json"):
+            gold = json.loads((ev.GOLD_SET.parent / name).read_text(encoding="utf-8"))["entries"]
+            for entry in gold:
+                for path in entry.get(ev.EXPECTED_FIELD) or []:
+                    now = ev._migrated(ev._remap_trims(ev._remap_merged(path)))
+                    self.assertNotRegex(now, r"(?i)^agent/memory/(\d{4}/|_inbox/)", f"{name} {entry.get('id')}")
 
-    def test_paths_no_report_moved_compare_as_they_are(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = self._root(Path(td))
-            table = ev._disposition_map(root)  # no reports at all
-            self.assertEqual(table, {})
-            for path in ("projects/agentm/_harness/PLAN.md", "agent/memory/semantic/a.md",
-                         "agent/memory/2026/03/meeting-notes.md", ev.CANARY_PATH):
-                self.assertEqual(ev._migrated(path, table), path)
-            self.assertEqual(ev._migrated("anything", {}), "anything")
+    def test_paths_the_migration_did_not_move_compare_as_they_are(self):
+        for path in ("projects/agentm/_harness/PLAN.md", "agent/memory/semantic/a.md",
+                     "agent/memory/2026/03/meeting-notes.md", "anything"):
+            self.assertEqual(ev._migrated(path), path)
 
     def test_the_report_key_matches_as_a_suffix_on_a_path_boundary(self):
         table = {"memory/2026/08/x.md": "memory/semantic/x.md"}
@@ -260,13 +229,6 @@ class MigratedPaths(unittest.TestCase):
                         mock.patch.object(ev, "_ROOT_SPELLINGS", None):
                     self.assertEqual(ev.resolve_expected({ev.EXPECTED_FIELD: [gold]}),
                                      ([f"projects/agentm/completed/skill-discovery-2026-12/{name}"], []), name)
-
-    def test_purged_and_held_rows_do_not_enter_the_table(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = self._root(Path(td))
-            _report(root, "20260903T1200-purge", [("memory/_inbox/junk.md", "inbox", "purge", ""),
-                                                  ("memory/trusted-sources.md", "stray", "hold", "")])
-            self.assertEqual(ev._disposition_map(root), {})
 
 
 if __name__ == "__main__":
