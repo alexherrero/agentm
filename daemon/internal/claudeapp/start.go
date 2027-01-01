@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +24,8 @@ type opened struct {
 	Short   string `json:"short"`
 	Session string `json:"session"`
 	Woken   bool   `json:"woken,omitempty"` // it was there before, so it is never removed
+	// Since when the app shows it, or was asked to, for one that still has to go to Now.
+	Shown time.Time `json:"shown,omitzero"`
 }
 
 func (a *App) keep(job string, o opened) error {
@@ -358,7 +361,8 @@ func originOf(config string) string {
 }
 
 // Tidy puts away what earlier checks opened: a session that has finished is stopped
-// and shown in the app, and one whose job was given up is removed.
+// and shown in the app, and one whose job was given up is removed. One that got its job
+// goes to Now, as soon as the app has it.
 func (a *App) Tidy(ctx context.Context) error {
 	if !a.isMac {
 		return nil
@@ -380,6 +384,7 @@ func (a *App) Tidy(ctx context.Context) error {
 		return err
 	}
 	var failed error
+	onTheWay := map[string]string{} // the sessions the app was asked to show, by their jobs
 	for _, e := range entries {
 		job := e.Name()
 		raw, err := hookrt.ReadSmall(a.in("sessions", job))
@@ -396,6 +401,13 @@ func (a *App) Tidy(ctx context.Context) error {
 		}
 		if fate == dropped || fate == refused {
 			a.remove(ctx, job, o)
+			continue
+		}
+		moves := fate != wentOut || a.toNow(job, o.Session)
+		if !o.Shown.IsZero() {
+			if moves || time.Since(o.Shown) > 24*time.Hour {
+				_ = os.Remove(a.in("sessions", job))
+			}
 			continue
 		}
 		if i := slices.IndexFunc(all, func(g agent) bool { return g.ID == o.Short }); i >= 0 {
@@ -421,17 +433,34 @@ func (a *App) Tidy(ctx context.Context) error {
 			}
 			a.shown = append(a.shown, o.Session)
 		}
+		o.Shown = time.Now()
+		if !moves && a.keep(job, o) == nil {
+			onTheWay[job] = o.Session
+			continue
+		}
 		_ = os.Remove(a.in("sessions", job))
+	}
+	// The app needs a moment. What takes longer is looked at again by the next checks.
+	for i := 0; i < 30 && len(onTheWay) > 0 && a.pause(ctx, 1) == nil; i++ {
+		maps.DeleteFunc(onTheWay, func(job, session string) bool {
+			moves := a.toNow(job, session)
+			if moves {
+				_ = os.Remove(a.in("sessions", job))
+			}
+			return moves
+		})
 	}
 	return failed
 }
 
 // forget drops what was decided about jobs long gone. A job's id is never used twice.
 func (a *App) forget() {
-	entries, _ := os.ReadDir(filepath.Join(a.home, "fate"))
-	for _, e := range entries {
-		if i, err := e.Info(); err == nil && time.Since(i.ModTime()) > 90*24*time.Hour {
-			_ = os.Remove(a.in("fate", e.Name()))
+	for _, kind := range []string{"fate", "now"} {
+		entries, _ := os.ReadDir(filepath.Join(a.home, kind))
+		for _, e := range entries {
+			if i, err := e.Info(); err == nil && time.Since(i.ModTime()) > 90*24*time.Hour {
+				_ = os.Remove(a.in(kind, e.Name()))
+			}
 		}
 	}
 }

@@ -52,8 +52,6 @@ A list can start sessions, so it is never looked for anywhere else. A repository
 ```yaml
 format: 1
 name: harbour-lights
-limits:
-  new_sessions_a_day: 2
 apps:
   github: claude
 ending: |
@@ -91,7 +89,7 @@ events:
 |---|---|
 | `format` | `1` |
 | `name` | The list's own name, in small letters, digits and hyphens. Changing it, or an event's name, makes the watcher forget what it handled |
-| `limits.new_sessions_a_day` | From 1 to 3, and 3 when left out. The count is one for the whole machine, across every list |
+| `limits.new_sessions_a_day` | Ignored. Lists for AgentM 10.38.2 and earlier could set it, so it's still accepted. Any other key under `limits` refuses the list |
 | `apps` | The app that each kind of event opens in. `github` is the only kind, and `claude` the only app |
 | `scripts` | Scripts that its read-only sessions may run, each as `<plugin>@<marketplace>/<path>`. The plugin must be installed for you and switched on. A session can give a script any arguments, so name only ones that change nothing |
 | `ending` | Text added after a blank line to the end of every prompt |
@@ -141,7 +139,7 @@ GitHub says how each person stands to the repository. `OWNER`, `MEMBER` (of the 
 | Both, in one check | It is woken about the first, and one new read-only session gets the second | One new read-only session gets the second | One new read-only session gets both |
 
 - The app only passes on comments from people who can push, so Auto-fix doesn't silence anyone else here.
-- The read-only session counts towards the daily limit. If one of the two has to wait, the other still goes.
+- If one of the two has to wait, the other still goes.
 - Comments and reviews are read newest first, back to the last check, so a flood doesn't hide what someone else said. Two gaps are left. By a rough estimate, about 60,000 comments on one pull request would use up the 10 minutes a check may take, and then nothing is handed over. And a review that was sent more than 30 days after it was started can be missed, if over 100 newer ones came after it.
 - How someone stands is read again at every check, so a comment that waits goes by the latest answer.
 
@@ -157,7 +155,9 @@ GitHub says how each person stands to the repository. `OWNER`, `MEMBER` (of the 
 | A pull request that waited | A check on it failed, and it is clear again for the whole time |
 
 - Something that happened counts only from when its event was first looked for. A failing workflow or pull request counts whenever it is found.
-- A job over the daily limit, or one whose app can't take it, waits. The longest waiting goes first. Waking a session doesn't count towards the limit.
+- There's no limit on how many sessions start in a day.
+- A job whose app can't take it waits, and the longest waiting goes first.
+- A check may take 10 minutes. Jobs it doesn't get to wait for the next check, and the log and `status` name them.
 - However many comments a pull request gets, one check sends at most one message about it and starts at most one session.
 - A job is written down before it is handed over. After a check that was cut off, the app is asked whether it got the job. If it can't say, the job isn't sent again, and the log names it.
 - Two checks can't run at once: the second does nothing.
@@ -169,7 +169,7 @@ GitHub says how each person stands to the repository. `OWNER`, `MEMBER` (of the 
 2. The watcher stops the session's process, and waits until Claude Code has let go of the session. A session resumed before that becomes a copy. It usually takes about a second. After half a minute the watcher gives up: nothing is sent and the job waits.
 3. For a read-only job, the watcher checks that the hook holds the session. The first prompt asks it to read its start file, and the hook's answer to that read is the proof. Without the proof the session is removed and gets no work.
 4. The real prompt goes in.
-5. Once the session has finished, the next check shows it in the Claude app.
+5. Once the session has finished, the next check shows it in the Claude app, and it [goes to Now](#how-its-sessions-get-to-now).
 
 No session is opened to read in a folder whose own settings turn hooks off or set environment variables.
 
@@ -189,6 +189,19 @@ It opens in one of these folders:
 | Has none | An empty folder in `rooms/` | A fresh copy in `copies/` |
 
 A session that changes code starts in the permission mode you set for new sessions.
+
+## How its sessions get to Now
+
+If your sidebar in the Claude app has a section named Now, the sessions the watcher starts go there. So do the ones it wakes with the `claude` command. Without that section, nothing moves.
+
+Only an open session can use the app's tools, so the watcher leaves a request in `now/`. The [module that passes on messages](#how-a-session-is-found-and-woken) looks there every 15 seconds, in every open session, and the first one to claim the request moves the session.
+
+- **It moves once for each start or wake.** If you then drag the session somewhere else, it stays there.
+- **It only moves from no section, Soon, Later or Whenever.** In any other section it stays. So does a session that is pinned, nested under another one, a side chat or archived.
+- **A new session moves once the app lists it.** The app can't list it while it runs in the background. The next check after it finishes shows it in the app, so that can be 30 minutes after the start, or longer for a long job.
+- **It waits for what is missing.** If the app doesn't list the session yet, or no open session has the app's tools, the request stays for a day. After that it's ignored.
+- **A session that was already open gets no request.** Its message goes in from inside the app.
+- A move that fails changes nothing about the job, and isn't tried again. No model is called.
 
 ## How a session is found and woken
 
@@ -222,13 +235,14 @@ The hook `read-only-sessions` holds them, with their sub-agents and any copies, 
 | File | Contents |
 |---|---|
 | `watch.log` | One line for each check: what it found, started or woke, and what is waiting. Past a megabyte, the older half goes |
-| `state.json` | What was handled, what is waiting, today's count, and the last check's status. If it can't be read, nothing starts |
+| `state.json` | What was handled, what is waiting, and the last check's status. If it can't be read, nothing starts |
 | `lock` | Held while a check runs |
 | `held/`, `offers/` | The sessions held to reading, and the start file each one reads first |
 | `rooms/`, `copies/` | Folders for repositories that have none on this Mac |
 | `notes/` | What read-only sessions wrote |
 | `outbox/`, `fate/` | Messages for open sessions, and what became of each job |
 | `sessions/` | Sessions to show in the app once they finish |
+| `now/` | Sessions to move to Now, and which of those were dealt with |
 
 Don't delete `held/`: a session it lists would no longer be held.
 

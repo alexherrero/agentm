@@ -2,7 +2,7 @@
 # one ships with the project it belongs to.
 format: 1
 name: made-up-watch
-limits:
+limits: # as lists written for 10.38.2 and earlier have it: read, and ignored
   new_sessions_a_day: 3
 apps:
   github: claude

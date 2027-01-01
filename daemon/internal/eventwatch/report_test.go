@@ -19,7 +19,7 @@ func TestEveryKindOfLogLine(t *testing.T) {
 		checked(Report{}),
 		checked(Report{New: 3, Started: []string{"gadget: 2 updates waiting"}}),
 		checked(Report{New: 1, Woke: []string{"engine: bo-example commented on a pull request"}}),
-		checked(Report{New: 4, Started: []string{nightly}, Waiting: []Waiting{{Name: "engine: bo-example tagged me on a pull request", Why: "3 new sessions have started today, and no more may"}}}),
+		checked(Report{New: 4, Started: []string{nightly}, Waiting: []Waiting{{Name: "engine: bo-example tagged me on a pull request", Why: "the check was stopped first"}}}),
 		checked(Report{New: 1, Waiting: []Waiting{{Name: "gadget: bo-example opened a pull request", Why: "Claude is closed"}}}),
 		checked(Report{New: 1, Followed: 1}),
 		checked(Report{New: 1, Waiting: []Waiting{{Name: nightly, Why: "the Claude app isn't open"}}}),

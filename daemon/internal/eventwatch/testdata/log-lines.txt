@@ -2,7 +2,7 @@ No list of events is installed, so there was nothing to check.
 Checked 18 repositories and found nothing new.
 Checked 18 repositories and found 3 new things. Started 1 session: gadget: 2 updates waiting.
 Checked 18 repositories and found 1 new thing. Woke 1 session: engine: bo-example commented on a pull request.
-Checked 18 repositories and found 4 new things. Started 1 session: gadget: Nightly build failed on main. 1 job is waiting, because 3 new sessions have started today, and no more may: engine: bo-example tagged me on a pull request.
+Checked 18 repositories and found 4 new things. Started 1 session: gadget: Nightly build failed on main. 1 job is waiting, because the check was stopped first: engine: bo-example tagged me on a pull request.
 Checked 18 repositories and found 1 new thing. 1 job is waiting, because Claude is closed: gadget: bo-example opened a pull request.
 Checked 18 repositories and found 1 new thing. Left 1 pull request to the app, which follows it already.
 Checked 18 repositories and found 1 new thing. 1 job is waiting, because the Claude app isn't open: gadget: Nightly build failed on main.

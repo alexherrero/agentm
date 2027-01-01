@@ -47,6 +47,7 @@ type mac struct {
 	stuck    bool  // no session can be removed
 	reused   bool  // every process that is asked about is another program by now
 	noPS     error // what ps fails with when it is asked about one process
+	lists    int   // how many looks the app needs to have a record of what it is asked to show, 0 for never
 
 	made  int // new sessions so far
 	list  []*agent
@@ -56,6 +57,7 @@ type mac struct {
 	on    func(call string)   // after each call
 	going []string            // stopped, and not let go of yet
 	dead  []string            // processes that are gone: 7 is the daemon's, 4242 a session's
+	shows map[string]int      // the sessions the app was asked to show, and the looks left until it has them
 }
 
 // exits is a program that ended with an error, by its exit code.
@@ -68,7 +70,7 @@ func newMac(t *testing.T) *mac {
 	t.Helper()
 	user := t.TempDir()
 	env := hookrt.Env{Getenv: func(k string) string { return map[string]string{"HOME": user, "USERPROFILE": user}[k] }}
-	m := &mac{t: t, App: New(env, filepath.Join(user, ".agentm", "watch")), first: "done", said: map[string][]string{}, at: map[string]string{}}
+	m := &mac{t: t, App: New(env, filepath.Join(user, ".agentm", "watch")), first: "done", said: map[string][]string{}, at: map[string]string{}, shows: map[string]int{}}
 	m.isMac, m.tick, m.run, m.look = true, time.Microsecond, m.program, m.passes
 	m.put(filepath.Join(m.claude, "settings.json"), `{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentmd hook read-only-sessions"}]}]}}`)
 	m.has()
@@ -113,6 +115,11 @@ func (m *mac) passes() {
 		m.going = nil
 		m.keeps()
 	}
+	for short := range m.shows {
+		if m.shows[short]--; m.shows[short] == 0 {
+			m.appHas(short, "local_"+short, false, false, "OPEN")
+		}
+	}
 }
 
 func (m *mac) program(ctx context.Context, dir, program string, args ...string) (out string, err error) {
@@ -142,7 +149,10 @@ func (m *mac) program(ctx context.Context, dir, program string, args ...string) 
 		return "/sbin/launchd\n/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper\n", nil
 	case program == "ps":
 		return "/sbin/launchd\n/Applications/Claude.app/Contents/MacOS/Claude\n", nil
-	case program == "open", program == "osascript":
+	case program == "open":
+		m.shows[strings.TrimPrefix(args[1], "claude://resume?session=")[:8]] = m.lists
+		return "", nil
+	case program == "osascript":
 		return "", nil
 	case program == "gh":
 		return "", os.MkdirAll(args[3], 0o700)
