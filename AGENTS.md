@@ -88,7 +88,7 @@ These entrypoints are provided by the crickets **development-lifecycle** plugin 
 
 ## Personal customizations
 
-Skills, sub-agents, hooks, MCP servers, slash commands, bundles, etc. live in the sibling [`crickets`](https://github.com/alexherrero/crickets) repo (since v2.0.0); since the V5 unbundling the phase loop lives there too. Install both repos as siblings (e.g. `~/Antigravity/agentm/`, `~/Antigravity/crickets/`) to get the full set. The development-lifecycle `/release` and `/work` phases reference `ship-release` (also from crickets) as a graceful-skip suggestion — neither requires the other to exist.
+Skills, sub-agents, hooks, MCP servers, slash commands, bundles, etc. live in the sibling [`crickets`](https://github.com/alexherrero/crickets) repo (since v2.0.0); since the V5 unbundling the phase loop lives there too. Install both to get the full set; each installs from its own releases, so neither needs a clone. The development-lifecycle `/release` and `/work` phases reference `ship-release` (also from crickets) as a graceful-skip suggestion — neither requires the other to exist.
 
 ## Git and worktree doctrine (moved from the global CLAUDE.md, 2026-12-11)
 
@@ -128,7 +128,7 @@ This applies in agentm and crickets (crickets imports this file). The global `~/
 
 `development-lifecycle`'s `doctor_worktrees.py` reports a linked worktree holding the integration branch as `stranded-on-main`, and `worktree_shepherd.py` detaches a clean one.
 
-**Why the primary clone does not stop this.** `~/Antigravity/agentm` is deliberately kept detached at `origin/main` — release commits are made there detached and pushed `HEAD:main` — so local `main` is never held anywhere and is always free for a worktree to take. That is fine: a stolen ref never blocks the primary. It just means the guard has to be the rule above, not a failing checkout.
+**Why the primary clone does not stop this.** agentm's primary clone is deliberately kept detached at `origin/main` — release commits are made there detached and pushed `HEAD:main` — so local `main` is never held anywhere and is always free for a worktree to take. That is fine: a stolen ref never blocks the primary. It just means the guard has to be the rule above, not a failing checkout.
 
 ### Background-task chip sessions
 

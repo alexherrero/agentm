@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.38.1] - 2026-12-31
+
+A new rule now reaches the projects that use AgentM's rules when you update AgentM. The next crickets change reads them from here.
+
+### Fixed
+
+- **The rules file is part of the release.** `AGENTS.md`, which says what an agent may do, wasn't in the package. A project that uses AgentM's rules, such as crickets, had to read them from a clone of this repository, so a new rule did nothing until someone updated that clone. It can now import `~/.local/share/agentm/current/AGENTS.md`, which each update replaces.
+
 ## [10.38.0] - 2026-12-31
 
 AgentM gets ready for two changes in the next crickets release: new names for two commands, and a sub-agent that can do one task's writing (crickets task 124). `/build-it` becomes `/developer-workflow`, and `/create-it` becomes `/creative-workflow`. You can't use the new names or the writer until you also have that crickets release, which ships after this AgentM release. Updating only AgentM doesn't add them. A crickets older than the rename still has the old names.
