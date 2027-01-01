@@ -10,6 +10,7 @@ package antigravityapp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -160,13 +161,30 @@ func (a *App) reach(ctx context.Context) error {
 }
 
 // InUse says whether the person has switched the helper on (eventwatch.Optional). With
-// the app closed that is known only from its having run.
+// the app closed, it is known from the helper's having run, unless the app's own
+// settings say that it was switched off since.
 func (a *App) InUse(ctx context.Context) bool {
 	if !a.isMac || !a.installed() {
 		return false
 	}
 	err := a.reach(ctx)
-	return err == nil || !errors.Is(err, errOff) && hookrt.Exists(own(a.home, "alive"))
+	return err == nil || !errors.Is(err, errOff) && hookrt.Exists(own(a.home, "alive")) && !a.isSwitchedOff()
+}
+
+// isSwitchedOff says whether the app's settings have the helper as off. Settings that
+// can't be read, or don't have it, say nothing.
+func (a *App) isSwitchedOff() bool {
+	raw, err := hookrt.ReadSmall(filepath.Join(a.gemini, "config", "config.json"))
+	var settings struct {
+		Sidecars map[string]struct {
+			Enabled bool `json:"enabled"`
+		} `json:"sidecars"`
+	}
+	if err != nil || json.Unmarshal(raw, &settings) != nil {
+		return false
+	}
+	helper, is := settings.Sidecars["agentm-watch"]
+	return is && !helper.Enabled
 }
 
 func (a *App) isOpen(ctx context.Context) (bool, error) {

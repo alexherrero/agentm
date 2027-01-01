@@ -91,6 +91,11 @@ func TestWhoseSessionAPullRequestIs(t *testing.T) {
 		"a made-up place before the real one":     {"git checkout x && git push", pushedIt + "\nTo https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main", false},
 		"two pushes":                              {"git push origin main; git push origin HEAD:fix/one", "To https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main\n" + pushedIt, true},
 		"another session's log":                   {"git checkout main && git push", "HEAD is now at 1a2b3c4 task id: " + id(1) + "/task-9\nTo https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main", false},
+		"a file's name under the real place":      {"git push origin main:other && git add .", "To https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  main -> other\nerror: unable to create file a\n * [new branch] x -> fix/one\nzzz: File name too long", false},
+		"it checked out a strange name":           {"git checkout -b try-77 FETCH_HEAD; git push -u origin try-77", "error: unable to create file a\n" + pushedIt + "\nzzz: File name too long\nEverything up-to-date", false},
+		"it switched to one":                      {"git switch theirs && git push", "error: unable to create file a\n" + pushedIt, false},
+		"a push that says nothing":                {"git add -A && git commit -q -m x && git push -q", "warning: x\n" + pushedIt, false},
+		"a warning about line ends":               {"git add -A && git push", "warning: in the working copy of 'a\n" + pushedIt + "\n', LF will be replaced by CRLF", false},
 		"it only tried a push":                    {"git push --dry-run origin HEAD:fix/one", pushedIt, false},
 		"it only tried one, in short":             {"git push -nu origin HEAD:fix/one", pushedIt, false},
 		"it only tried to open one":               {"gh pr create --dry-run", link, false},
@@ -132,6 +137,8 @@ func TestWhatACommandProves(t *testing.T) {
 		"cd '/a b' && git -c x=y -C \"$D\" --no-pager push": "p", "echo done; git push; echo $?": "p", "git push | tail -n 3": "p", "": "", "git": "", "git -C": "",
 		"git push | tail log": "", "git push < x": "", "(git push)": "", "{ git push; }": "", "if git push; then true; fi": "", "git push `x`": "", "git push $(x)": "",
 		"git push 'x": "", "git push \\": "", "git push # gh pr create": "", "./push.sh && git push": "", "git status && git push": "", "gh pr view": "", "gh": "",
+		"git checkout -b x && git push": "", "git switch x; git push": "", "git push -q": "", "git push --quiet": "", "echo \"$B\"; git push": "", "git push; echo \"exit $?\"": "p",
+		"B=\"$(cat <<'EOF'\nx\nEOF\n)\"; echo \"$B\"; git push": "",
 		"git pull && git push": "", "git rebase -x 'cat y' && git push": "", "git commit --dry-run -v; git push": "", "git commit -av; git push": "", "git commit -am 'x -v'; git push": "p",
 		"git push --dry": "", "git push -n": "", "gh pr create --fill --dry-run=true": "", "tail x; git push": "", "git push | tail 3": "", "git push | tail -5": "p", "git push | head": "p",
 		"echo \"$(cat <<EOF\nTo https://github.com/a/b\nEOF\n)\" && git push": "", "git add -v . && git push": "", "git add -A . && git commit --amend --no-edit && git push -f": "p",
@@ -306,7 +313,8 @@ func TestACommentReachesTheSessionThatHasThePullRequest(t *testing.T) {
 		starts               int    // always in the other app: it only reads
 		list                 string // "" for one that names Antigravity
 		closed, ranOnce      bool
-		spoiltUnsaid         bool // and nothing says so, since Antigravity isn't in use
+		settings             string // the app's own
+		spoiltUnsaid         bool   // and nothing says so, since Antigravity isn't in use
 		says                 string
 	}{
 		"in Claude":                            {stands: "OWNER", claude: inClaude(early), wakesThat: 1},
@@ -325,6 +333,9 @@ func TestACommentReachesTheSessionThatHasThePullRequest(t *testing.T) {
 		"a list for Claude, helper off, both have it":  {stands: "OWNER", claude: inClaude(early), here: true, list: "claude", off: true, wakesThat: 1},
 		"a list for Claude, closed and never on":       {stands: "OWNER", here: true, list: "claude", off: true, closed: true, starts: 1},
 		"a list for Claude, closed with the helper on": {stands: "OWNER", here: true, list: "claude", off: true, closed: true, ranOnce: true, says: "the Antigravity app isn't open"},
+		"a list for Claude, closed and switched off":   {stands: "OWNER", here: true, list: "claude", off: true, closed: true, ranOnce: true, settings: `{"sidecars":{"agentm-watch":{"enabled":false}}}`, starts: 1},
+		"a list for Claude, closed and switched on":    {stands: "OWNER", here: true, list: "claude", off: true, closed: true, ranOnce: true, settings: `{"sidecars":{"agentm-watch":{"enabled":true}}}`, says: "the Antigravity app isn't open"},
+		"a list for Claude, closed, settings are odd":  {stands: "OWNER", here: true, list: "claude", off: true, closed: true, ranOnce: true, settings: `{"sidecars":[]}`, says: "the Antigravity app isn't open"},
 		"a list for Claude, helper off, can't be read": {stands: "OWNER", list: "claude", off: true, spoiltUnsaid: true, starts: 1},
 		"in Claude with the helper off":                {stands: "OWNER", claude: inClaude(early), off: true, wakesThat: 1},
 	} {
@@ -344,6 +355,9 @@ func TestACommentReachesTheSessionThatHasThePullRequest(t *testing.T) {
 				m.helps()
 			}
 			m.open = !c.closed
+			if c.settings != "" {
+				m.put(filepath.Join(m.gemini, "config", "config.json"), c.settings)
+			}
 			if c.list == "" {
 				c.list = "antigravity"
 			}

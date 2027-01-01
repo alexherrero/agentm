@@ -3,7 +3,7 @@
 
 > [!NOTE]
 > **Goal:** Let AgentM's event watcher start and wake sessions in the Antigravity app, and switch that off again.
-> **Prereqs:** A Mac with the Antigravity app, AgentM installed from a release, and the event watcher running. You also need an installed list that names `antigravity` as its app. Lists that name only `claude` work without it. With it on, they can also wake the Antigravity session that made a pull request.
+> **Prereqs:** A Mac with the Antigravity app, AgentM installed from a release, and a Claude Code plugin that gives [the event watcher](Event-Watcher) its list of what to look for. The list also says which app a job opens in. If yours says Claude, you don't need this page, though with AgentM Watch on, a comment can also wake the Antigravity session that made a pull request.
 
 AgentM's event watcher looks at GitHub every 30 minutes and starts a session when something needs one. It can't start sessions in Antigravity from outside the app. AgentM Watch is a small helper that runs inside the app and does that part.
 
@@ -29,22 +29,22 @@ After the next check, this says what was started and what is waiting:
 agentmwatch status
 ```
 
-With AgentM Watch on, no job waits with the reason "AgentM Watch is off in Antigravity".
+If a job is waiting because "AgentM Watch is off in Antigravity", it isn't on yet. If no job is meant for Antigravity, this says nothing either way: AgentM Watch's own row on the Automations page shows that it's on.
 
 ### 3. Switch it off
 
 On the **Automations** page, switch **AgentM Watch** off. Jobs for Antigravity then wait, and you get one notification. Nothing about Claude changes.
 
-To stop sending jobs to Antigravity at all, use a list that names `claude`.
+Which app a job opens in is set by the plugin that the list came with. To stop jobs for Antigravity from waiting, switch that plugin off in Claude Code, or install a version that says Claude.
 
 ## What it does
 
-- It looks for a job in the watcher's folder every few seconds. It starts or wakes that session, and writes down how it went.
+- It looks for a job in the watcher's folder every few seconds. For each one it starts a new session or wakes the one that made the pull request, and writes down how it went.
 - It never asks GitHub anything, and calls no model itself. The sessions it starts use your Antigravity plan.
-- A new session works in a git worktree of its own, so your copy of the repository stays as it is.
+- A new session works in a separate copy of the files, so your own copy of the repository stays as it is.
 - Sessions that may only read always open in Claude, because Antigravity can't hold a session to reading. So do jobs in a repository that isn't yours.
 
-A session it starts can do what your Antigravity settings allow without asking. Antigravity refuses the rest, because nobody is there to approve it. If a session stops for that reason, allow the command in Antigravity's settings.
+A session it starts can do what your Antigravity settings allow without asking. Antigravity's guide says it refuses the rest when nobody is there to approve it. If a session stops for that reason, allow the command in Antigravity's settings.
 
 ## Troubleshooting
 

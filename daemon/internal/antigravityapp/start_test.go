@@ -151,7 +151,7 @@ func TestAnUnusableRepositoryOrAReadOnlyJobStartsNothing(t *testing.T) {
 // A folder nobody told Claude Code to trust can bring settings that run a program.
 func TestAFolderWhoseSettingsRunSomethingIsNotUsed(t *testing.T) {
 	for key, used := range map[string]bool{"core.sshCommand": false, "filter.x.smudge": false, "core.fsmonitor": false, "include.path": false,
-		"url.ext::sh.insteadOf": false, "remote.origin.uploadpack": false, "core.worktree": false, "remote.origin.url": false,
+		"url.ext::sh.insteadOf": false, "remote.origin.uploadpack": false, "core.worktree": false, "remote.pushDefault": false, "remote.origin.url": false,
 		"core.hooksPath": true, "remote.origin.pushurl": true, "branch.main.remote": true, "lfs.url": true} {
 		for _, trusted := range []bool{false, true} {
 			m := newMac(t)
@@ -536,13 +536,15 @@ func TestEachJobGoesOutOnce(t *testing.T) {
 	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
 	m.tick = 20 * time.Millisecond
 	m.helps()
+	var again sync.WaitGroup
+	t.Cleanup(again.Wait) // before its folder goes
 	for range 3 {
 		stop := m.helps()
-		go func() {
+		again.Go(func() {
 			time.Sleep(3 * time.Millisecond)
 			stop()
 			_ = m.helper().work(t.Context(), func() bool { return false })
-		}()
+		})
 	}
 	const jobs = 40
 	var all sync.WaitGroup

@@ -115,7 +115,7 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 // name other places to push to, such as a mirror: nothing here pushes.
 var plainly = regexp.MustCompile(`^(?:` + strings.Join([]string{
 	`core\.(?:abbrev|autocrlf|bare|eol|filemode|hookspath|ignorecase|logallrefupdates|longpaths|precomposeunicode|quotepath|repositoryformatversion|safecrlf|symlinks|untrackedcache)`,
-	`(?:branch|extensions|init|pull|push|user)\..+`, `remote\.pushdefault`,
+	`(?:branch|extensions|init|pull|push|user)\..+`,
 	`remote\..+\.(?:fetch|gh-resolved|mirror|partialclonefilter|promisor|prune|push|pushurl|tagopt|url)`,
 	`submodule\..+\.(?:active|url)`, `lfs\.(?:locksverify|repositoryformatversion|sshtransfer|url)`, `lfs\..+\.(?:access|locksverify)`,
 }, "|") + `)$`)

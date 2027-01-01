@@ -7,16 +7,15 @@ import (
 )
 
 // gitQuietly are git's commands whose output can't pass for a push's, each with the
-// options that keep it so. One that merges isn't here: it prints a file's name as it
-// is, and a name can hold whole lines. Nor is an option that only tries a push.
+// options that keep it so. One that merges or checks out isn't here: it can print a
+// file's name as it is, and a name can hold whole lines. Nor is an option that only
+// tries a push, or that keeps one from saying where it went.
 var gitQuietly = map[string]*regexp.Regexp{
 	"add":       options(`A|u|f|N|-all|-update|-force|-intent-to-add`),
-	"checkout":  options(`b|B|f|q|t|-track|-no-track|-quiet|-force|-detach`),
 	"commit":    options(`m|a|am|q|s|n|F|-message(=.*)?|-all|-amend|-no-edit|-quiet|-no-verify|-signoff|-allow-empty|-file(=.*)?`),
 	"fetch":     options(`p|q|t|-all|-prune|-quiet|-tags|-no-tags`),
-	"push":      options(`u|f|q|v|d|uf|fu|-set-upstream|-force|-force-with-lease(=.*)?|-force-if-includes|-quiet|-verbose|-delete|-all|-tags|-follow-tags|-no-verify|-atomic|-progress`),
+	"push":      options(`u|f|v|d|uf|fu|-set-upstream|-force|-force-with-lease(=.*)?|-force-if-includes|-verbose|-delete|-all|-tags|-follow-tags|-no-verify|-atomic|-progress`),
 	"rev-parse": options(`-verify|-short(=\d+)?|-abbrev-ref|q|-quiet|-show-toplevel`),
-	"switch":    options(`c|C|q|-quiet|-create|-detach`),
 }
 
 // options fits every word of a command that is one of these options, or no option.
@@ -49,7 +48,8 @@ func proves(command string) (pushes int, creates bool) {
 		switch args := words[1:]; words[0] {
 		case "cd", "true", "set", "sleep":
 		case "echo":
-			if strings.Contains(strings.Join(args, " "), "github.com") {
+			said := strings.ReplaceAll(strings.Join(args, " "), "$?", "")
+			if strings.Contains(said, "github.com") || strings.Contains(said, "$") { // what a name stands for isn't known
 				return 0, false
 			}
 		case "head", "tail": // of what came before it, and of no file

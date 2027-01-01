@@ -218,14 +218,16 @@ func (a *App) came(s *saved, id, command, text string, pr eventwatch.PullRequest
 			if to = handoff.OnGitHub(at); to != "" { // one push can go to a mirror too
 				places++
 			}
-		} else if strings.HasPrefix(l, "From ") { // a fetch's lines look the same
+		} else if !strings.HasPrefix(l, " ") { // a push's lines come right after its place
 			to = ""
 		}
 		if m := pushedTo.FindStringSubmatch(l); m != nil && pr.Branch != "" && m[1] == pr.Branch && strings.EqualFold(to, pr.Repository) {
 			pushed = true
 		}
 	}
-	s.isIts = s.isIts || pushed && places <= pushes // more of them than pushes, and one may be made up
+	// More places than pushes, and one may be made up. Git's warning about line ends
+	// gives a file's name as it is, and that can hold whole lines.
+	s.isIts = s.isIts || pushed && places <= pushes && !strings.Contains(text, "in the working copy of")
 	// gh gives the link of one that was there before, too.
 	s.isIts = s.isIts || link && !old && creates
 }

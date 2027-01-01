@@ -206,7 +206,7 @@ Only an open session can use the app's tools, so the watcher leaves a request in
 
 ## How a session is found and woken
 
-The watcher looks in both apps, whichever one the list names. Antigravity's sessions count for a list that names `claude` only while AgentM Watch is switched on. If both have a session for the pull request, the one used last is woken, in its own app. The table below is about Claude; [Antigravity](#sessions-in-antigravity) has its own way.
+The watcher looks in both apps, whichever one the list names. Antigravity's sessions count for a list that names `claude` only if AgentM Watch is switched on. With the app closed, the watcher goes by the choice that Antigravity saved. If both have a session for the pull request, the one used last is woken, in its own app. The table below is about Claude; [Antigravity](#sessions-in-antigravity) has its own way.
 
 In Claude, the session for a pull request is the one whose own create command returned its link. Failing that, it is one that pushed to its branch, if the push went to the pull request's repository or Claude Code itself ties the session to the pull request. A session that only mentions the link is never picked. Where Auto-fix is on for the pull request, the app already tells the session, so the watcher sends it nothing. [Who can wake a session](#who-can-wake-a-session) says whose comments get this far.
 
@@ -236,9 +236,9 @@ Only a program that the Antigravity app runs itself can start or wake the app's 
 
 If the app refused to start the session, the worktree is removed and the job waits.
 
-**How a session is found.** As in Claude, it's the one whose own command created the pull request, or else one that pushed to its branch in that repository. What a sub-agent did counts for the session that started it. One that only mentions the pull request is never picked. Somebody else's text can look like git's own output, so a command counts only when nothing else in it can print such text. A push in one command with a script, `git pull`, `git merge` or `git log` proves nothing, and then a new session starts. The saved sessions are in `~/.gemini/antigravity/brain/`.
+**How a session is found.** It's one whose own command created the pull request or pushed to its branch in that repository. If several did, it's the one used last. What a sub-agent did counts for the session that started it. One that only mentions the pull request is never picked. Somebody else's text can look like git's own output, so a command counts only when nothing else in it can print such text. A push in one command with a script, `git pull`, `git checkout` or `git log` proves nothing, and neither does a quiet push. Then a new session starts. The saved sessions are in `~/.gemini/antigravity/brain/`.
 
-**What a session may do.** It runs with your own Antigravity permissions. Antigravity refuses a command you haven't allowed, because nobody is there to approve it.
+**What a session may do.** It runs with your own Antigravity permissions. Antigravity's guide says that it refuses a command you haven't allowed when nobody is there to approve it.
 
 | What happened | What the watcher does |
 |---|---|
