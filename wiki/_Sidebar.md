@@ -3,6 +3,7 @@
 ### 🔧 [How-to](How-To)
 - [Setup guide](Setup-Guide)
 - [Run the background jobs](Run-The-Background-Jobs)
+- [Switch on AgentM Watch](Switch-On-AgentM-Watch)
 - [See memory work across two sessions](See-Memory-Across-Two-Sessions)
 - [Troubleshooting](Troubleshooting)
 ### 📖 [Reference](Reference)

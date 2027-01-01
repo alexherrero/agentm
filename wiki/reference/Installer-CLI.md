@@ -62,6 +62,7 @@ Every install, update and rollback then does the same things, and a second run c
 
 - It sets a vault folder where none is set.
 - It adds the plugin to Claude Code and to Antigravity, whichever is there.
+- On a Mac with Antigravity, it puts [AgentM Watch](Switch-On-AgentM-Watch) in the app, switched off. An update never changes whether it's on.
 - It writes the memory service's login service where there is none: a launchd agent on macOS, a systemd user unit on Linux. One already there is left as it is.
 - It starts the memory service if it isn't running, and restarts it when its program changed.
 - It waits up to 45 seconds for the service to answer, then connects the memory tools to Claude Code and to `agy`.
@@ -167,6 +168,7 @@ Four older flags now stop with a message that names what replaced them: `--scope
 | `<prefix>/settings.json` | Hook entries. Yours are kept |
 | `<prefix>/.agentm-config.json` | AgentM's settings |
 | `~/.gemini/GEMINI.md` | A managed section telling Antigravity how to use the vault, when `~/.gemini/` exists |
+| `~/.gemini/config/sidecars/agentm-watch/` | [AgentM Watch](Switch-On-AgentM-Watch), on a Mac where `~/.gemini/config/` exists. The app starts it switched off |
 
 ### What a re-run touches
 

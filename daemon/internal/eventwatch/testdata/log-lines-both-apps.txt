@@ -1,0 +1,3 @@
+Checked 18 repositories and found 1 new thing. 1 job is waiting, because AgentM Watch is off in Antigravity: gadget: Nightly build failed on main.
+Checked 18 repositories and found 1 new thing. 1 job is waiting, because the Antigravity app isn't open: gadget: Nightly build failed on main.
+Checked 18 repositories and found 1 new thing. Started 1 session: gadget: bo-example opened a pull request. Antigravity can't hold a session to reading, so what only reads opens in Claude instead.

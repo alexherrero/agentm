@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexherrero/agentm/daemon/internal/antigravityapp"
 	"github.com/alexherrero/agentm/daemon/internal/claudeapp"
 	"github.com/alexherrero/agentm/daemon/internal/eventwatch"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
@@ -181,6 +182,37 @@ func TestTheAppItOpensIsClaude(t *testing.T) {
 	}
 	if code, _, _ := m.run("check"); code != 0 || told != 1 {
 		t.Errorf("a check: exit %d, told %d times", code, told)
+	}
+}
+
+func TestAListMayNameAntigravity(t *testing.T) {
+	if _, is := antigravity(hookrt.Env{Getenv: func(string) string { return "" }}, t.TempDir()).(*antigravityapp.App); !is {
+		t.Error("the program as it ships opens something else")
+	}
+	was := antigravity
+	defer func() { antigravity = was }()
+	antigravity = func(_ hookrt.Env, home string) desk {
+		return recorded{eventwatch.Recorder{Path: filepath.Join(home, "there.jsonl")}}
+	}
+	m := newMachine(t, strings.NewReplacer("github: claude", "github: antigravity", "read_only: true", "read_only: false").Replace(aList))
+	if code, out, errs := m.run("check"); code != 0 || errs != "" || len(m.jobs()) != 0 {
+		t.Fatalf("exit %d, said %q, %q, and Claude got %d jobs", code, out, errs, len(m.jobs()))
+	}
+	if raw, err := os.ReadFile(filepath.Join(m.home, ".agentm", "watch", "there.jsonl")); err != nil || strings.Count(string(raw), "\n") != 1 {
+		t.Errorf("Antigravity got %q, %v", raw, err)
+	}
+}
+
+func TestTheHelperRunsOnlyInsideAntigravity(t *testing.T) {
+	m := newMachine(t, "")
+	if code, _, errs := m.run("sidecar"); code != 1 || !strings.Contains(errs, "Antigravity") {
+		t.Errorf("outside the app: exit %d, said %q", code, errs)
+	}
+	if code, _, errs := m.run("sidecar", "now"); code != 2 || errs == "" {
+		t.Errorf("with an argument: exit %d, said %q", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, ".agentm")); !os.IsNotExist(err) {
+		t.Errorf("it wrote something: %v", err)
 	}
 }
 

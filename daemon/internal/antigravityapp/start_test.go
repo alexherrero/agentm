@@ -1,0 +1,650 @@
+package antigravityapp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/alexherrero/agentm/daemon/internal/eventwatch"
+	"github.com/alexherrero/agentm/daemon/internal/handoff"
+	"github.com/alexherrero/agentm/daemon/internal/hookrt"
+)
+
+func TestAStartOpensInTheRepositorysFolderAndThenGivesTheJob(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "code here", "gadget"), repo)
+	m.clones(filepath.Join(m.user, "engine"), "ana-example/engine")
+	m.made(1, "", filepath.Join(m.user, "engine"))
+	its := m.made(2, "", dir)
+	m.helps()
+	j := job(1)
+	if err := m.Start(bg, j); err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.Join(dir, ".claude", "worktrees", "watch-"+j.ID)
+	if len(m.asked) != 2 {
+		t.Fatalf("Antigravity was asked %q", m.asked)
+	}
+	first, then := m.asked[0], m.asked[1]
+	if first.project != its || !slices.Equal(first.args[:4], []string{"new-conversation", "--model=pro", "--title=" + j.Name, "--"}) ||
+		len(first.args) != 5 || !strings.Contains(first.args[4], tree) || !strings.HasSuffix(first.args[4], "Answer only: ready.") {
+		t.Errorf("it was opened with %q", first)
+	}
+	// The job's own prompt is passed on to the letter.
+	if then.project != "" || !slices.Equal(then.args, []string{"send-message", "--as-user", "--", id(7001), j.Prompt}) {
+		t.Errorf("it was given %q", then)
+	}
+	if on := git(t, tree, "branch", "--show-current"); on != "watch-"+j.ID {
+		t.Errorf("its copy is on %q", on)
+	}
+	if on := git(t, dir, "branch", "--show-current"); on != "main" {
+		t.Errorf("the person's own copy is on %q", on)
+	}
+	if left, _ := filepath.Glob(own(m.home, "orders", "*")); len(left) != 0 {
+		t.Errorf("orders left: %q", left)
+	}
+	if took, err := m.Took(bg, j.ID); !took || err != nil {
+		t.Errorf("Took says %v, %v", took, err)
+	}
+	if len(m.projectFiles()) != 2 || m.count("gh") != 0 {
+		t.Errorf("%d projects, and ran %q", len(m.projectFiles()), m.ran)
+	}
+}
+
+func TestWhichFolderAndProjectAJobOpensIn(t *testing.T) {
+	trusts := func(m *mac, dirs ...string) {
+		all := map[string]any{}
+		for _, d := range dirs {
+			all[d] = map[string]bool{"hasTrustDialogAccepted": true}
+		}
+		raw, _ := json.Marshal(map[string]any{"projects": all})
+		m.put(m.trusted, string(raw))
+	}
+	for name, c := range map[string]struct {
+		set  func(m *mac, a, b string) (project string) // "" for a new one
+		want string                                     // which of the folders, "copy" for neither
+	}{
+		"a project comes before a trusted folder": {func(m *mac, a, b string) string { trusts(m, a); return m.made(1, "", b) }, "b"},
+		"a trusted folder with no project":        {func(m *mac, a, b string) string { trusts(m, a); return "" }, "a"},
+		"a project of its own comes first":        {func(m *mac, a, b string) string { m.made(1, "", a, b); return m.made(2, "", a) }, "a"},
+		"a project that has it first":             {func(m *mac, a, b string) string { return m.made(1, "", a, b) }, "a"},
+		"a git folder": {func(m *mac, a, b string) string {
+			m.put(filepath.Join(m.gemini, "config", "projects", id(3)+".json"), `{"id":"`+id(3)+`","projectResources":{"resources":[{"gitFolder":{"folderUri":"file://`+a+`","defaultBranch":"main"}}]}}`)
+			return id(3)
+		}, "a"},
+		"a sidecar's own project is none": {func(m *mac, a, b string) string { m.made(1, `,"sidecar":{"id":"x"}`, a); return "" }, "copy"},
+		"a broken project is none": {func(m *mac, a, b string) string {
+			m.put(filepath.Join(m.gemini, "config", "projects", "x.json"), "{")
+			return ""
+		}, "copy"},
+		"a trust file that can't be read": {func(m *mac, a, b string) string { m.put(m.trusted, "{"); return "" }, "copy"},
+		"a folder that isn't on this Mac": {func(m *mac, a, b string) string { trusts(m, a+"-gone"); m.made(1, "", b+"-gone"); return "" }, "copy"},
+		"a worktree of Claude's isn't a copy": {func(m *mac, a, b string) string {
+			trusts(m, m.clones(filepath.Join(m.user, "z", ".claude", "worktrees", "one"), repo))
+			return ""
+		}, "copy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMac(t)
+			real, err := filepath.EvalSymlinks(m.user) // a new project gets this, not a link to it
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := map[string]string{"a": m.clones(filepath.Join(m.user, "a", "gadget"), repo), "b": m.clones(filepath.Join(m.user, "b", "gadget"), repo), "copy": own(filepath.Join(real, ".agentm", "watch"), "copies", "ana-example_gadget")}
+			its := c.set(m, at["a"], at["b"])
+			before := len(m.projectFiles())
+			m.helps()
+			for n := 1; n <= 2; n++ { // the second job finds what the first made
+				if err := m.Start(bg, job(n)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(m.asked) != 4 || !strings.Contains(m.asked[0].args[4], filepath.Join(at[c.want], ".claude")) || !strings.Contains(m.asked[2].args[4], filepath.Join(at[c.want], ".claude")) {
+				t.Fatalf("asked %q, want it in %s", m.asked, at[c.want])
+			}
+			used, made := m.asked[0].project, len(m.projectFiles())-before
+			if m.asked[2].project != used || its != "" && (used != its || made != 0) || its == "" && made != 1 {
+				t.Errorf("used the projects %s and %s, want %q; %d new", used, m.asked[2].project, its, made)
+			}
+			if its == "" {
+				raw, err := os.ReadFile(filepath.Join(m.gemini, "config", "projects", used+".json"))
+				want := `{"id":"` + used + `","name":"gadget","projectResources":{"resources":[{"folderUri":"file://` + at[c.want] + `"}]}}`
+				if err != nil || string(raw) != want || !uuid.MatchString(used) {
+					t.Errorf("the new project is %s (%v), want %s", raw, err, want)
+				}
+			}
+			if copied := m.count("gh"); (c.want == "copy") != (copied == 1) || copied > 1 {
+				t.Errorf("copied it %d times", copied)
+			}
+		})
+	}
+}
+
+func TestAnUnusableRepositoryOrAReadOnlyJobStartsNothing(t *testing.T) {
+	m := newMac(t)
+	m.helps()
+	for _, name := range []string{"", "gadget", "a/b/c", "-x/y", "a/..", "a/.", "a b/c", "a/$(id)", "../a"} {
+		j := job(1)
+		j.Repository = name
+		if err := m.Start(bg, j); err == nil || isUnsure(err) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	j := job(2)
+	j.ReadOnly = true
+	if err := m.Start(bg, j); err == nil || isUnsure(err) || err.Error() != m.CannotLimit() {
+		t.Errorf("a read-only job: %v", err)
+	}
+	if len(m.asked) != 0 || len(m.ran) != 0 || len(m.projectFiles()) != 0 {
+		t.Errorf("asked %q and ran %q", m.asked, m.ran)
+	}
+}
+
+// A folder nobody told Claude Code to trust can bring settings that run a program.
+func TestAFolderWhoseSettingsRunSomethingIsNotUsed(t *testing.T) {
+	for key, used := range map[string]bool{"core.sshCommand": false, "filter.x.smudge": false, "core.fsmonitor": false, "include.path": false,
+		"url.ext::sh.insteadOf": false, "remote.origin.uploadpack": false, "core.worktree": false, "remote.pushDefault": false, "remote.origin.url": false,
+		"core.hooksPath": true, "remote.origin.pushurl": true, "branch.main.remote": true, "lfs.url": true} {
+		for _, trusted := range []bool{false, true} {
+			m := newMac(t)
+			dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+			m.made(1, "", dir)
+			git(t, dir, "config", "--add", key, "echo")
+			if trusted {
+				m.put(m.trusted, `{"projects":{"`+dir+`":{"hasTrustDialogAccepted":true}}}`)
+			}
+			got, err := m.folder(bg, repo)
+			if err != nil || (got == dir) != (used || trusted) {
+				t.Errorf("%s, trusted %v: used %s, %v", key, trusted, got, err)
+			}
+		}
+	}
+}
+
+func TestAWorktreeStaysInsideAndStartsAtTheDefaultBranch(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	git(t, dir, "checkout", "--quiet", "-b", "theirs") // somebody else's pull request
+	m.put(filepath.Join(dir, "AGENTS.md"), "x")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "--quiet", "-m", "Theirs")
+	tree, err := m.tree(bg, dir, job(1).ID)
+	if err != nil || hookrt.Exists(filepath.Join(tree, "AGENTS.md")) || !hookrt.Exists(filepath.Join(tree, "README.md")) {
+		t.Errorf("%s, %v", tree, err)
+	}
+	git(t, dir, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+	git(t, dir, "update-ref", "refs/heads/origin/HEAD", "theirs")
+	if tree, err := m.tree(bg, dir, job(2).ID); err == nil {
+		t.Errorf("with no default branch known it made %s", tree)
+	}
+	for n, link := range []string{".claude", filepath.Join(".claude", "worktrees")} {
+		dir, out := m.clones(filepath.Join(m.user, link, "gadget"), repo), t.TempDir()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, link)), 0o755), os.Symlink(out, filepath.Join(dir, link))); err != nil {
+			t.Fatal(err)
+		}
+		_, err := m.tree(bg, dir, job(3+n).ID)
+		if left, _ := os.ReadDir(out); err == nil || len(left) != 0 {
+			t.Errorf("%s is a link: %v, and it wrote %v", link, err, left)
+		}
+	}
+}
+
+func TestACheckoutThatFailsLeavesNoBranch(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	m.put(filepath.Join(dir, ".gitattributes"), "*.md filter=big\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "--quiet", "-m", "Two")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(t, dir, "config", "filter.big.smudge", "no-such-program")
+	git(t, dir, "config", "filter.big.required", "true")
+	if _, err := m.tree(bg, dir, job(1).ID); err == nil {
+		t.Fatal("it was made")
+	}
+	if left := git(t, dir, "branch", "--list", "watch-*") + git(t, dir, "worktree", "list"); strings.Contains(left, "watch-") {
+		t.Errorf("left %s", left)
+	}
+}
+
+func TestACheckoutThatIsCutOffLeavesNothing(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	path, branch := treeOf(dir, job(1).ID)
+	git(t, dir, "worktree", "add", "--quiet", "--lock", "--reason", "initializing", "-b", branch, path) // as git leaves it
+	m.fell(bg, dir, job(1).ID)
+	if left := git(t, dir, "branch", "--list", "watch-*") + git(t, dir, "worktree", "list"); strings.Contains(left, "watch-") || hookrt.Exists(path) {
+		t.Errorf("left %s", left)
+	}
+}
+
+// Each try leaves an empty session in the app, so they are hours apart.
+func TestAJobThatANewSessionIsRefusedIsNotTriedAtEveryCheck(t *testing.T) {
+	m := newMac(t)
+	m.made(1, "", m.clones(filepath.Join(m.user, "gadget"), repo))
+	m.says["send-message"] = func() (string, error) {
+		return `{"error":"rpc error: code = PermissionDenied"}`, &exec.ExitError{}
+	}
+	m.helps()
+	opened := func() (n int) {
+		for _, c := range m.asked {
+			if c.args[0] == "new-conversation" {
+				n++
+			}
+		}
+		return n
+	}
+	for n := range 4 {
+		if err := m.Start(bg, job(n)); err == nil || isUnsure(err) || err.Error() != noJob {
+			t.Errorf("said %v", err)
+		}
+	}
+	if opened() != 1 {
+		t.Errorf("opened %d sessions", opened())
+	}
+	old := time.Now().Add(-7 * time.Hour)
+	if err := os.Chtimes(own(m.home, "refused"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	delete(m.says, "send-message")
+	for n := range 2 {
+		if err := m.Start(bg, job(5+n)); err != nil {
+			t.Error(err)
+		}
+	}
+	if opened() != 3 {
+		t.Errorf("opened %d sessions", opened())
+	}
+}
+
+func TestACopyWhoseSettingsWereChangedIsNotUsed(t *testing.T) {
+	m := newMac(t)
+	dir, err := m.folder(bg, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := m.folder(bg, repo); again != dir || err != nil {
+		t.Errorf("%s, then %s, %v", dir, again, err)
+	}
+	git(t, dir, "config", "core.sshCommand", "echo")
+	if _, err := m.folder(bg, repo); err == nil {
+		t.Error("it is still used")
+	}
+}
+
+// The helper is done in the moment in which the check is stopped.
+func TestAStoppedCheckKeepsTheCopyOfAJobThatWentOut(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	m.made(1, "", dir)
+	m.put(own(m.home, "alive"), "")
+	f := fates(m.home)
+	if mine, err := f.Claim(job(1).ID, handoff.Sending); !mine || err != nil {
+		t.Fatal(mine, err)
+	}
+	m.tick = time.Minute // it looks once, and is then between two looks
+	ctx, cancel := context.WithCancel(bg)
+	go func() {
+		for !hookrt.Exists(own(m.home, "orders", job(1).ID+".json")) {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(200 * time.Millisecond)
+		_ = f.Mark(job(1).ID, handoff.WentOut, "")
+		cancel()
+	}()
+	err := m.Start(ctx, job(1))
+	if took, _ := m.Took(bg, job(1).ID); err == nil || !took || !strings.Contains(git(t, dir, "worktree", "list"), "watch-") {
+		t.Errorf("%v, took %v, and its copy is gone", err, took)
+	}
+}
+
+func TestAHelperThatIsNotThereIsWaitedForOnce(t *testing.T) {
+	m := newMac(t)
+	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
+	ctx, cancel := context.WithCancel(bg)
+	for n := range 50 {
+		if err := m.Wake(ctx, eventwatch.Session{ID: id(3)}, job(n)); !errors.Is(err, errOff) {
+			t.Fatal(err)
+		}
+	}
+	if m.count("ps") != 1 || len(m.waiting) != 50 {
+		t.Errorf("looked %d times, %d wait", m.count("ps"), len(m.waiting))
+	}
+	was := m.run
+	m.run = func(ctx ctxt, program string, args ...string) (string, error) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return was(ctx, program, args...)
+	}
+	cancel() // the check's time is over, and the person still hears of it
+	if err := m.Tell(ctx); err != nil || m.count("osascript") != 1 {
+		t.Errorf("%v, told %d times", err, m.count("osascript"))
+	}
+
+	m = newMac(t) // it is on, and takes nothing
+	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
+	m.put(own(m.home, "alive"), "")
+	first := time.Now()
+	_ = m.Wake(bg, eventwatch.Session{ID: id(3)}, job(1))
+	one := time.Since(first)
+	for n := range 20 {
+		if err := m.Wake(bg, eventwatch.Session{ID: id(3)}, job(2+n)); err == nil || isUnsure(err) || !strings.Contains(err.Error(), "didn't take it") {
+			t.Errorf("said %v", err)
+		}
+	}
+	if all := time.Since(first); all > 5*one {
+		t.Errorf("one took %s, and all %s", one, all)
+	}
+}
+
+func TestACopyThatFailsLeavesNothing(t *testing.T) {
+	m := newMac(t)
+	m.helps()
+	was := m.run
+	m.run = func(ctx ctxt, program string, args ...string) (string, error) {
+		if program == "gh" {
+			m.put(filepath.Join(args[3], "half"), "")
+			return "", os.ErrPermission
+		}
+		return was(ctx, program, args...)
+	}
+	if err := m.Start(bg, job(1)); err == nil || isUnsure(err) || !strings.Contains(err.Error(), "couldn't be copied") {
+		t.Errorf("said %v", err)
+	}
+	if left, _ := os.ReadDir(own(m.home, "copies")); len(left) != 0 || len(m.asked) != 0 {
+		t.Errorf("left %v, asked %q", left, m.asked)
+	}
+}
+
+// What Antigravity answers can hold anything, so none of it is ever repeated.
+func TestHowAStartWentIsSaidInTheHelpersOwnWords(t *testing.T) {
+	fails := func(text string) func() (string, error) {
+		return func() (string, error) {
+			raw, _ := json.Marshal(map[string]any{"response": map[string]any{}, "error": text})
+			return string(raw), &exec.ExitError{}
+		}
+	}
+	const secret = "SECRET-TEXT"
+	for name, c := range map[string]struct {
+		command string
+		say     func() (string, error)
+		unsure  bool
+		sends   int
+	}{
+		"not reached":         {"new-conversation", fails(secret + " rpc error: code = Unavailable desc = transport: Error while dialing: dial tcp"), false, 0},
+		"out of quota":        {"new-conversation", fails("rpc error: code = ResourceExhausted desc = " + secret), false, 0},
+		"no such project":     {"new-conversation", fails("rpc error: code = NotFound desc = " + secret), false, 0},
+		"its command is gone": {"new-conversation", func() (string, error) { return "", &exec.Error{Name: "agentapi", Err: exec.ErrNotFound} }, false, 0},
+		"cut off":             {"new-conversation", fails("rpc error: code = Unavailable desc = EOF " + secret), true, 0},
+		"no answer":           {"new-conversation", func() (string, error) { return secret, &exec.ExitError{} }, true, 0},
+		"no id": {"new-conversation", func() (string, error) {
+			return `{"response":{"newConversation":{"conversationId":"` + secret + `"}}}`, nil
+		}, true, 0},
+		"opened, and then no job": {"send-message", fails("rpc error: code = PermissionDenied desc = " + secret), false, 5},
+		"opened, and then unsure": {"send-message", fails("rpc error: code = DeadlineExceeded desc = " + secret), true, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMac(t)
+			dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+			m.made(1, "", dir)
+			m.says[c.command] = c.say
+			m.helps()
+			err := m.Start(bg, job(1))
+			if err == nil || isUnsure(err) != c.unsure || strings.Contains(err.Error(), secret) || err.Error() == "" {
+				t.Errorf("said %v, unsure %v; want unsure %v", err, isUnsure(err), c.unsure)
+			}
+			sends := 0
+			for _, a := range m.asked {
+				if a.args[0] == "send-message" {
+					sends++
+				}
+			}
+			if sends != c.sends {
+				t.Errorf("sent it %d times, want %d", sends, c.sends)
+			}
+			// Without a session, the copy made for it goes, and its branch.
+			trees, branches := git(t, dir, "worktree", "list"), git(t, dir, "branch")
+			if kept := strings.Contains(trees, "watch-"); kept != c.unsure || strings.Contains(branches, "watch-") != c.unsure {
+				t.Errorf("its worktree is there: %v\n%s\n%s", kept, trees, branches)
+			}
+			took, err := m.Took(bg, job(1).ID)
+			if took || (err != nil) != c.unsure {
+				t.Errorf("Took says %v, %v", took, err)
+			}
+		})
+	}
+}
+
+func TestAWakeIsThePersonsOwnNextMessage(t *testing.T) {
+	m := newMac(t)
+	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
+	m.helps()
+	j := job(1)
+	if err := m.Wake(bg, eventwatch.Session{ID: id(3)}, j); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.asked) != 1 || !slices.Equal(m.asked[0].args, []string{"send-message", "--as-user", "--", id(3), j.Prompt}) || m.asked[0].project != "" {
+		t.Errorf("asked %q", m.asked)
+	}
+	for _, odd := range []string{id(4), "--help", "../x", "", strings.ToUpper("abcdef00-0000-4000-8000-000000000000")} {
+		if err := m.Wake(bg, eventwatch.Session{ID: odd}, job(2)); err == nil || isUnsure(err) {
+			t.Errorf("%q: %v", odd, err)
+		}
+	}
+	if len(m.asked) != 1 {
+		t.Errorf("asked %q", m.asked)
+	}
+}
+
+// With the app closed or the helper off, the jobs wait, and the person hears of it once.
+func TestOneNotificationHoweverManyChecks(t *testing.T) {
+	m := newMac(t)
+	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
+	check := func(jobs int) {
+		t.Helper()
+		m.waiting, m.away = nil, nil // each check is a new process
+		_ = m.Tidy(bg)
+		for n := range jobs {
+			err := m.Wake(bg, eventwatch.Session{ID: id(3)}, job(n))
+			if err == nil || isUnsure(err) {
+				t.Errorf("said %v", err)
+			}
+		}
+		if err := m.Tell(bg); err != nil {
+			t.Error(err)
+		}
+	}
+	m.open = false
+	for range 4 {
+		check(3)
+	}
+	if m.count("osascript") != 1 || !strings.Contains(m.ran[len(m.ran)-1]+strings.Join(m.ran, "\n"), "Waiting: gadget: Tests failed on main, and 2 more Open Antigravity to start this") {
+		t.Errorf("ran %q", m.ran)
+	}
+	m.open = true // and the helper is off
+	check(1)
+	if m.count("osascript") != 1 {
+		t.Errorf("told again without the helper having run: %q", m.ran)
+	}
+	stop := m.helps()
+	if err := m.Wake(bg, eventwatch.Session{ID: id(3)}, job(9)); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if m.beats() {
+		t.Error("a helper that stopped still looks alive")
+	}
+	check(1)
+	check(1)
+	if m.count("osascript") != 2 || !strings.Contains(strings.Join(m.ran, "\n"), "Switch on AgentM Watch in Antigravity") {
+		t.Errorf("ran %q", m.ran)
+	}
+	check(0)
+	if m.count("osascript") != 2 || len(m.asked) != 1 {
+		t.Errorf("ran %q, asked %q", m.ran, m.asked)
+	}
+}
+
+func TestWithoutAntigravityNothingHappens(t *testing.T) {
+	m := newMac(t)
+	m.apps, m.open = nil, false
+	m.did(1, "gh pr create --fill", link) // left from when it was there
+	if s, err := m.SessionFor(bg, ours); s != nil || err != nil {
+		t.Errorf("found %v, %v", s, err)
+	}
+	if err := m.Start(bg, job(1)); err == nil || isUnsure(err) || err.Error() != "Antigravity isn't installed" {
+		t.Errorf("said %v", err)
+	}
+	if err := m.Tell(bg); err != nil || len(m.ran) != 0 {
+		t.Errorf("%v, ran %q", err, m.ran)
+	}
+	if err := m.Tidy(bg); err != nil || hookrt.Exists(own(m.home)) {
+		t.Errorf("tidying: %v", err)
+	}
+}
+
+// A Mac that just woke up has a helper whose last sign of life is old for a moment.
+func TestAHelperThatIsOnlyLateIsWaitedFor(t *testing.T) {
+	m := newMac(t)
+	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
+	m.put(own(m.home, "alive"), "")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(own(m.home, "alive"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	m.tick = 20 * time.Millisecond
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = m.helper().work(t.Context(), func() bool { return false })
+	}()
+	if err := m.Wake(bg, eventwatch.Session{ID: id(3)}, job(1)); err != nil || len(m.waiting) != 0 {
+		t.Errorf("said %v, waiting %q", err, m.waiting)
+	}
+}
+
+// Several helpers, and some that stop and start again, hand each job over once.
+func TestEachJobGoesOutOnce(t *testing.T) {
+	m := newMac(t)
+	m.put(filepath.Join(m.gemini, "antigravity", "conversations", id(3)+".db"), "")
+	m.tick = 20 * time.Millisecond
+	m.helps()
+	var again sync.WaitGroup
+	t.Cleanup(again.Wait) // before its folder goes
+	for range 3 {
+		stop := m.helps()
+		again.Go(func() {
+			time.Sleep(3 * time.Millisecond)
+			stop()
+			_ = m.helper().work(t.Context(), func() bool { return false })
+		})
+	}
+	const jobs = 40
+	var all sync.WaitGroup
+	for n := range jobs {
+		all.Go(func() {
+			if err := m.give(bg, job(n).ID, order{Session: id(3), Prompt: job(n).ID}); err != nil {
+				t.Errorf("job %d: %v", n, err)
+			}
+		})
+	}
+	all.Wait()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	times := map[string]int{}
+	for _, a := range m.asked {
+		times[a.args[4]]++
+	}
+	if len(times) != jobs || len(m.asked) != jobs {
+		t.Errorf("%d jobs went out %d times", len(times), len(m.asked))
+	}
+}
+
+// An order that the watcher took back is never done, however late the helper is. And
+// one the helper has begun is never offered again.
+func TestTheWatcherAndTheHelperNeverBothDecide(t *testing.T) {
+	m := newMac(t)
+	m.put(own(m.home, "alive"), "") // alive, and busy with something else
+	m.tick = time.Millisecond
+	j := job(1)
+	err := m.give(bg, j.ID, order{Session: id(3), Prompt: "x"})
+	if err == nil || isUnsure(err) || !strings.Contains(err.Error(), "didn't take it") {
+		t.Errorf("said %v", err)
+	}
+	path := own(m.home, "orders", j.ID+".json")
+	m.put(path, `{"session":"`+id(3)+`","prompt":"x"}`)
+	m.helper().take(bg, path)
+	if len(m.asked) != 0 {
+		t.Errorf("it was done all the same: %q", m.asked)
+	}
+	if took, err := m.Took(bg, j.ID); took || err != nil {
+		t.Errorf("Took says %v, %v", took, err)
+	}
+
+	j = job(2) // the helper ends in the middle of this one
+	if mine, err := fates(m.home).Claim(j.ID, handoff.Sending); !mine || err != nil {
+		t.Fatal(mine, err)
+	}
+	if err := m.give(bg, j.ID, order{Session: id(3), Prompt: "x"}); !isUnsure(err) {
+		t.Errorf("said %v", err)
+	}
+	if took, err := m.Took(bg, j.ID); took || err == nil {
+		t.Errorf("Took says %v, %v", took, err)
+	}
+
+	m.put(own(m.home, "orders", job(3).ID+".json"), `{"session":"`+id(3)+`","prompt":"x"}`) // a check that was cut off
+	if err := m.Tidy(bg); err != nil {
+		t.Fatal(err)
+	}
+	m.put(path, `{"session":"`+id(3)+`","prompt":"x"}`)
+	m.helper().take(bg, own(m.home, "orders", job(3).ID+".json"))
+	if left, _ := filepath.Glob(own(m.home, "orders", job(3).ID+"*")); len(left) != 0 || len(m.asked) != 0 {
+		t.Errorf("left %q, asked %q", left, m.asked)
+	}
+}
+
+func TestACheckThatIsStoppedTakesItsOrderBack(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	m.made(1, "", dir)
+	m.put(own(m.home, "alive"), "")
+	ctx, cancel := withTimeout(300 * time.Millisecond)
+	defer cancel()
+	m.tick = 10 * time.Second
+	if err := m.Start(ctx, job(1)); err == nil || ctx.Err() == nil {
+		t.Errorf("said %v", err)
+	}
+	if fate, _ := fates(m.home).Of(job(1).ID); fate != handoff.Dropped {
+		t.Errorf("its fate is %q", fate)
+	}
+	if strings.Contains(git(t, dir, "worktree", "list"), "watch-") {
+		t.Error("its worktree is still there")
+	}
+}
+
+// Once the helper has begun, a session may be in the copy made for it, so it stays.
+func TestACheckThatIsStoppedLateLeavesTheCopy(t *testing.T) {
+	m := newMac(t)
+	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+	m.made(1, "", dir)
+	m.put(own(m.home, "alive"), "")
+	if mine, err := fates(m.home).Claim(job(1).ID, handoff.Sending); !mine || err != nil {
+		t.Fatal(mine, err)
+	}
+	ctx, cancel := withTimeout(300 * time.Millisecond)
+	defer cancel()
+	m.tick = 10 * time.Second
+	if err := m.Start(ctx, job(1)); err == nil || ctx.Err() == nil {
+		t.Errorf("said %v", err)
+	}
+	if !strings.Contains(git(t, dir, "worktree", "list"), "watch-") {
+		t.Error("its worktree is gone")
+	}
+}

@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -192,6 +194,40 @@ func (u *updater) geminiRules() error {
 		return nil
 	}
 	return put(strings.NewReader(now), path, modeOf(path, 0o644))
+}
+
+// agyHelper puts AgentM Watch, the event watcher's helper, where the Antigravity app
+// looks for the programs it can run. The app starts a new one switched off, and only
+// the person switches it on. It works on a Mac.
+func (u *updater) agyHelper() error {
+	dir := u.gemini("config", "sidecars", "agentm-watch")
+	body, err := os.ReadFile(filepath.Join(u.current(), "templates", "antigravity", "agentm-watch", "sidecar.json"))
+	if errors.Is(err, fs.ErrNotExist) { // a release from before it, whose program has no such helper
+		u.removeAgyHelper()
+		return nil
+	}
+	if err != nil || runtime.GOOS != "darwin" || !hookrt.IsDir(u.gemini("config")) {
+		return err
+	}
+	path := filepath.Join(dir, "sidecar.json")
+	if old, err := hookrt.ReadSmall(path); err == nil && bytes.Equal(old, body) {
+		return nil
+	}
+	if err := put(bytes.NewReader(body), path, 0o644); err != nil {
+		return err
+	}
+	u.say("Antigravity: AgentM Watch is on its Automations page, switched off until you switch it on")
+	return nil
+}
+
+func (u *updater) removeAgyHelper() {
+	dir := u.gemini("config", "sidecars", "agentm-watch")
+	path := filepath.Join(dir, "sidecar.json")
+	if !there(path) {
+		return
+	}
+	u.removeFile(path)
+	_ = os.Remove(dir) // only once it is empty
 }
 
 // ── the vault's own check ────────────────────────────────────────────────────

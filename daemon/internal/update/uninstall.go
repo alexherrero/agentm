@@ -38,6 +38,7 @@ func Uninstall(purge bool, env hookrt.Env, out io.Writer) (problems []string, er
 	u.unregisterTools()
 	u.removeClaudePlugin()
 	u.removeAgyPlugin()
+	u.removeAgyHelper()
 	before := len(u.problems)
 	u.removeService()
 	u.removeRunner()

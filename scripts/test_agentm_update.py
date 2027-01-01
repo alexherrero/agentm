@@ -1590,6 +1590,46 @@ class TestAnEarlierRelease(_Case):
         self.assertEqual(rules.stat().st_mtime, 1, "rules that say the same are not written again")
 
 
+@unittest.skipUnless(sys.platform == "darwin", "AgentM Watch works on a Mac")
+class TestAgentMWatchInAntigravity(_Case):
+    """The event watcher's helper, as a file the app reads. Nothing here switches it on."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.config = self.home / ".gemini" / "config"
+        self.helper = self.config / "sidecars" / "agentm-watch" / "sidecar.json"
+
+    def test_it_comes_with_the_release_and_goes_with_it(self) -> None:
+        self.config.mkdir(parents=True)
+        mine = self.config / "sidecars" / "mine" / "sidecar.json"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("{}")
+        settings = self.config / "config.json"
+        settings.write_text('{"sidecars":{}}')
+        self.assertIn("AgentM Watch", self.ok("--version", _V2))
+        its = json.loads(self.helper.read_text())
+        self.assertEqual(its["display_name"], "AgentM Watch")
+        self.assertNotIn("agent_permissions", its)
+        os.utime(self.helper, (1, 1))
+        self.assertNotIn("AgentM Watch", self.ok("--version", _V3))
+        self.assertEqual(self.helper.stat().st_mtime, 1, "one that says the same is not written again")
+
+        self.repack(_V2, lambda top: shutil.rmtree(top / "templates" / "antigravity"))
+        shutil.rmtree(self.share / "releases" / _V2, ignore_errors=True)
+        self.ok("--version", _V2)  # back to a release whose program has no helper
+        self.assertFalse(self.helper.parent.exists())
+        self.ok("--version", _V3)
+        self.assertTrue(self.helper.is_file())
+        self.ok("--uninstall")
+        self.assertFalse(self.helper.parent.exists())
+        self.assertEqual(mine.read_text(), "{}")
+        self.assertEqual(settings.read_text(), '{"sidecars":{}}', "only the person switches it on")
+
+    def test_without_antigravity_there_is_none(self) -> None:
+        self.ok()
+        self.assertFalse((self.home / ".gemini").exists())
+
+
 class TestTheVaultsCheck(_Case):
     def test_a_link_to_nowhere_is_not_written_through(self) -> None:
         self.ok()

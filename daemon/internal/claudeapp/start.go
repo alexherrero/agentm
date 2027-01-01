@@ -9,12 +9,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/eventwatch"
+	"github.com/alexherrero/agentm/daemon/internal/handoff"
 	"github.com/alexherrero/agentm/daemon/internal/hookrt"
 	"github.com/alexherrero/agentm/daemon/internal/readonly"
 )
@@ -39,8 +39,6 @@ func (a *App) keep(job string, o opened) error {
 	return hookrt.ReplacePrivateFile(a.in("sessions", job), string(raw)+"\n")
 }
 
-var repoForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
-
 // Start opens a session with a first prompt that asks for nothing, and sends the
 // job's own once the session is known: to be held to reading, if it must be. A
 // session that shows nothing about that, because it skipped its start file, is
@@ -49,7 +47,7 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 	if err := a.ready(ctx, job); err != nil {
 		return err
 	}
-	if !repoForm.MatchString(job.Repository) || strings.HasSuffix(job.Repository, "/.") || strings.HasSuffix(job.Repository, "/..") {
+	if !handoff.IsRepository(job.Repository) {
 		return errors.New("its repository has an odd name")
 	}
 	for try := 1; ; try++ {
@@ -151,7 +149,7 @@ func (a *App) proven(ctx context.Context, job, session string) error {
 	}
 	asked := false // it called for the file, and the hook didn't say so
 	whole := true
-	err := eachLine(ctx, found[0], func(line []byte) {
+	err := handoff.EachLine(ctx, found[0], func(line []byte) {
 		if len(line) == 0 {
 			return // the file ends with a line's end
 		}
@@ -286,79 +284,15 @@ func (a *App) remove(ctx context.Context, job string, o opened) {
 	_ = os.Remove(a.in("sessions", job))
 }
 
-var origin = regexp.MustCompile(`(?i)^(?:[a-z+]+://)?(?:[^/@]*@)?github\.com[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$`)
-
 // folderOf is the repository's own folder on this Mac: one that Claude Code
-// already trusts, since only the person can say so of another. "" for none.
+// already trusts, since only the person can say so of another. "" for none. A copy
+// made for one job is no other job's.
 func (a *App) folderOf(repository string) (string, error) {
-	raw, err := hookrt.ReadSmall(a.trusted)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	var known struct { // the file holds more, which is not looked at
-		Projects map[string]struct {
-			Trusted bool `json:"hasTrustDialogAccepted"`
-		} `json:"projects"`
-	}
-	if err == nil {
-		err = json.Unmarshal(raw, &known)
-	}
-	if err != nil {
-		return "", errors.New("the folders that Claude Code trusts can't be read")
-	}
-	var found []string
-	for dir, p := range known.Projects {
-		if !p.Trusted || !filepath.IsAbs(dir) || strings.Contains(filepath.ToSlash(dir), "/.claude/worktrees/") {
-			continue
-		}
-		if strings.HasPrefix(dir, a.home+string(filepath.Separator)) {
-			continue // a copy made for one job is no other job's
-		}
-		config, err := hookrt.ReadText(filepath.Join(dir, ".git", "config")) // a linked worktree has none there
-		if err == nil && strings.EqualFold(originOf(config), repository) {
-			found = append(found, dir)
-		}
-	}
-	_, name, _ := strings.Cut(repository, "/")
-	slices.SortFunc(found, func(x, y string) int { // the one named like it, then the plainest path
-		named := func(p string) int {
-			if strings.EqualFold(filepath.Base(p), name) {
-				return 0
-			}
-			return 1
-		}
-		if d := named(x) - named(y); d != 0 {
-			return d
-		}
-		if d := len(x) - len(y); d != 0 {
-			return d
-		}
-		return strings.Compare(x, y)
-	})
-	if len(found) == 0 {
-		return "", nil
-	}
-	return found[0], nil
+	dirs, err := handoff.Trusted(a.trusted)
+	return handoff.Own(dirs, repository, a.home), err
 }
 
-// originOf is the owner/name of a git config's origin on GitHub.
-func originOf(config string) string {
-	in := false
-	for line := range strings.Lines(config) {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			in = line == `[remote "origin"]`
-			continue
-		}
-		key, url, _ := strings.Cut(line, "=")
-		if in && strings.TrimSpace(key) == "url" {
-			if m := origin.FindStringSubmatch(strings.TrimSpace(url)); m != nil {
-				return m[1]
-			}
-		}
-	}
-	return ""
-}
+func originOf(config string) string { return handoff.OriginOf(config) }
 
 // Tidy puts away what earlier checks opened: a session that has finished is stopped
 // and shown in the app, and one whose job was given up is removed. One that got its job
@@ -453,14 +387,9 @@ func (a *App) Tidy(ctx context.Context) error {
 	return failed
 }
 
-// forget drops what was decided about jobs long gone. A job's id is never used twice.
+// forget drops what was decided about jobs long gone.
 func (a *App) forget() {
 	for _, kind := range []string{"fate", "now"} {
-		entries, _ := os.ReadDir(filepath.Join(a.home, kind))
-		for _, e := range entries {
-			if i, err := e.Info(); err == nil && time.Since(i.ModTime()) > 90*24*time.Hour {
-				_ = os.Remove(a.in(kind, e.Name()))
-			}
-		}
+		handoff.Forget(filepath.Join(a.home, kind))
 	}
 }

@@ -63,6 +63,7 @@ type check struct {
 	Options
 	*state
 	report Report
+	login  string // the account that gh is signed in to
 	failed string // why an app could not take a job
 	unread string // whose saved sessions could not be read, and why
 	read   bool   // whether an app's could
@@ -132,7 +133,7 @@ func (c *check) run(ctx context.Context) (err error) {
 		c.report.CannotRead = err.Error()
 		return nil
 	}
-	c.report.Repositories = len(r.repos)
+	c.report.Repositories, c.login = len(r.repos), r.login
 
 	var jobs []*group
 	for _, l := range c.Lists {
@@ -366,6 +367,30 @@ func (c *check) job(g *group, prompt string) Job {
 		Name: oneLine(fill(name, parts), 100), Prompt: fill(text, parts), ReadOnly: *e.Start.ReadOnly, Repository: f.repo, PR: pr}
 }
 
+// starts is a job for a new session, in the app its list sets. One that must only read
+// goes to another where that app can't see to it. So does one in a repository that
+// isn't the account's own: its files would speak to a session that nothing limits.
+func (c *check) starts(g *group) Job {
+	job := c.job(g, g.items[0].event.Start.Prompt)
+	set, cannot := c.Apps[job.App].(Unlimited)
+	owner, _, _ := strings.Cut(job.Repository, "/")
+	if !cannot || !job.ReadOnly && strings.EqualFold(owner, c.login) {
+		return job
+	}
+	why := set.CannotLimit() + ", so what only reads"
+	if !job.ReadOnly {
+		why = "A job in somebody else's repository"
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Apps)) {
+		if _, cannot := c.Apps[name].(Unlimited); !cannot {
+			c.problem(why + " opens in " + strings.ToUpper(name[:1]) + name[1:] + " instead")
+			job.App = name
+			break
+		}
+	}
+	return job // with no such app, its own refuses it, and it waits
+}
+
 // message is a job for a session that is there already, which stays as it is.
 func (c *check) message(g *group) Job {
 	job := c.job(g, g.items[0].event.Wake.Prompt)
@@ -390,7 +415,7 @@ func (c *check) handOver(ctx context.Context, g *group) (others *group, err erro
 		if inside == nil {
 			g = others
 		} else {
-			s := c.session(ctx, *g.items[0].pr)
+			s := c.session(ctx, *g.items[0].pr, e.list.Apps[e.Kind])
 			if ctx.Err() != nil {
 				return nil, ErrStopped // one may have it that was not found
 			}
@@ -399,7 +424,7 @@ func (c *check) handOver(ctx context.Context, g *group) (others *group, err erro
 			}
 		}
 	}
-	start := c.job(g, e.Start.Prompt)
+	start := c.starts(g)
 	return nil, c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
 }
 
@@ -422,7 +447,7 @@ func (c *check) plan(g *group) {
 	const has, none = "a session has this pull request", "no session has this pull request"
 	e := g.items[0].event
 	start := func(g *group, when string) {
-		c.report.Planned = append(c.report.Planned, Planned{Do: "start", If: when, Job: c.job(g, e.Start.Prompt)})
+		c.report.Planned = append(c.report.Planned, Planned{Do: "start", If: when, Job: c.starts(g)})
 	}
 	inside, others := g.part(true), g.part(false)
 	if e.Wake == nil || inside == nil {
@@ -440,8 +465,11 @@ func (c *check) plan(g *group) {
 // whose app follows the pull request itself comes before any other: whoever else
 // has it, the comments are being answered. An app whose sessions can't be read is
 // named, and the others still count.
-func (c *check) session(ctx context.Context, pr PullRequest) (last *Session) {
+func (c *check) session(ctx context.Context, pr PullRequest, set string) (last *Session) {
 	for _, name := range slices.Sorted(maps.Keys(c.Apps)) {
+		if app, is := c.Apps[name].(Optional); is && name != set && !app.InUse(ctx) {
+			continue
+		}
 		s, err := c.Apps[name].SessionFor(ctx, pr)
 		if ctx.Err() != nil {
 			return nil

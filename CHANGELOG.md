@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The event watcher could only open sessions in Claude. Now it can use Antigravity too (crickets task 123).
+
+### Added
+
+- **The event watcher starts and wakes sessions in Antigravity.** A list can name `antigravity` as the app for its events, and the same prompts open there. When someone with access comments on your pull request, the session that made it is woken, in whichever app that is. If both apps have one, the one you used last is woken. Sessions that may only read still open in Claude, because Antigravity can't hold a session to reading. So do jobs in a repository that isn't yours.
+- **AgentM Watch, a helper inside the Antigravity app.** Only a program the app runs itself can wake its sessions. An install or update on a Mac puts AgentM Watch on the app's Automations page, switched off. To use it, click Enable there, once. Until then jobs for Antigravity wait, with one notification. Nothing changes for Claude until you switch it on. [How to switch on AgentM Watch](https://github.com/alexherrero/agentm/wiki/Switch-On-AgentM-Watch) has the steps.
+
 ## [10.41.0] - 2027-01-01
 
 Three of the pages AgentM writes about itself were wrong or wasteful. The weekly page left out most of what you spent, the night page left out finished tasks, and the memory graph was saved again every night.

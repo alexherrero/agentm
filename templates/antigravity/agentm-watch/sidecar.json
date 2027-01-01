@@ -1,0 +1,7 @@
+{
+  "command": "/bin/sh",
+  "args": ["-c", "exec \"$HOME/.local/bin/agentmwatch\" sidecar"],
+  "restart_policy": "always",
+  "display_name": "AgentM Watch",
+  "description": "Starts and wakes Antigravity sessions for AgentM's event watcher. It looks for a job every few seconds while the app is open. It doesn't read GitHub and calls no model itself."
+}
