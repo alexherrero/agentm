@@ -3,8 +3,8 @@
 // runs. (internal/watch is something else: it watches the vault's files.)
 //
 // What to look for, which app a kind of event opens in and every word of a prompt
-// come from a list. The code knows only how to ask GitHub, what it has handled,
-// and the limits. It calls no model.
+// come from a list. The code knows only how to ask GitHub and what it has handled.
+// It calls no model.
 //
 // The list format is in wiki/internals/Event-Watcher.md.
 package eventwatch
@@ -23,15 +23,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// MostNewSessionsADay is how many sessions may start in a day on one machine,
-// whichever lists asked for them. A list may ask for fewer. Waking one is free.
-const MostNewSessionsADay = 3
-
 // List is one installed list.
 type List struct {
 	Format  int               `yaml:"format"`
 	Name    string            `yaml:"name"`
-	Limits  Limits            `yaml:"limits"`
+	Limits  oldLimits         `yaml:"limits"`
 	Apps    map[string]string `yaml:"apps"`    // the app each kind of event opens in
 	Ending  string            `yaml:"ending"`  // put at the end of every prompt
 	Prompts map[string]string `yaml:"prompts"` // by name
@@ -44,9 +40,10 @@ type List struct {
 	scripts []string // where those are on this machine
 }
 
-// Limits are a list's own, at or under the watcher's.
-type Limits struct {
-	NewSessionsADay *int `yaml:"new_sessions_a_day"`
+// oldLimits is what a list from an older release may still say. It is read, so that
+// the list is, and nothing heeds it.
+type oldLimits struct {
+	NewSessionsADay int `yaml:"new_sessions_a_day"`
 }
 
 // Event is one thing to look for, and what to do about it.
@@ -85,14 +82,6 @@ type Start struct {
 	Name     string `yaml:"name"`
 	NameOne  string `yaml:"name_for_one"` // when a grouped job holds only one
 	ReadOnly *bool  `yaml:"read_only"`
-}
-
-// limit is how many sessions may have started today for this list to start one.
-func (l *List) limit() int {
-	if l.Limits.NewSessionsADay == nil {
-		return MostNewSessionsADay
-	}
-	return *l.Limits.NewSessionsADay
 }
 
 // question is one general thing the watcher can ask GitHub.
@@ -160,9 +149,6 @@ func ReadList(raw []byte, apps []string) (*List, error) {
 	}
 	if !plainName.MatchString(l.Name) {
 		return nil, fmt.Errorf("its name %q must be small letters, digits and hyphens", l.Name)
-	}
-	if n := l.limit(); n < 1 || n > MostNewSessionsADay {
-		return nil, fmt.Errorf("it asks for %d new sessions a day; it can ask for 1 to %d", n, MostNewSessionsADay)
 	}
 	for _, kind := range slices.Sorted(maps.Keys(l.Apps)) {
 		if kind != kindGitHub {

@@ -39,10 +39,9 @@ type Options struct {
 
 // Planned is a job a dry run would hand over.
 type Planned struct {
-	Do    string `json:"do"`              // start or wake
-	If    string `json:"if,omitempty"`    // what decides between the two
-	Waits string `json:"waits,omitempty"` // why it would not go yet
-	Job   Job    `json:"job"`
+	Do  string `json:"do"`           // start or wake
+	If  string `json:"if,omitempty"` // what decides between the two
+	Job Job    `json:"job"`
 }
 
 // Report is what one check did.
@@ -67,6 +66,7 @@ type check struct {
 	failed string // why an app could not take a job
 	unread string // whose saved sessions could not be read, and why
 	read   bool   // whether an app's could
+	cut    bool   // it was stopped, or out of time, with jobs left
 }
 
 // problem is told once a check, however many questions met it.
@@ -101,9 +101,10 @@ func Check(ctx context.Context, o Options) (Report, error) {
 	if o.DryRun {
 		return c.report, err
 	}
-	if c.state != nil && err == nil {
-		if err = c.finish(c.report.Line()); err != nil {
-			c.problem(err.Error())
+	if c.state != nil && (err == nil || c.cut) {
+		if ended := c.finish(c.report.Line()); ended != nil {
+			c.problem(ended.Error())
+			err = errors.Join(err, ended)
 		}
 	}
 	return c.report, errors.Join(err, writeLog(o.Home, o.Now, c.report.Line()))
@@ -112,12 +113,6 @@ func Check(ctx context.Context, o Options) (Report, error) {
 func (c *check) run(ctx context.Context) (err error) {
 	if c.state, err = readState(c.Home); err != nil {
 		return err
-	}
-	// Yesterday comes back when the Mac flies west, and is no new day. A later one
-	// than tomorrow was a wrong clock.
-	today, tomorrow := c.Now.Local().Format(time.DateOnly), c.Now.Local().AddDate(0, 0, 1).Format(time.DateOnly)
-	if today > c.Day || c.Day > tomorrow {
-		c.Day, c.Started = today, 0
 	}
 	if !c.DryRun {
 		if err := c.settle(ctx); err != nil {
@@ -165,6 +160,7 @@ func (c *check) run(ctx context.Context) (err error) {
 	}
 	for i := 0; i < len(jobs); i++ {
 		if ctx.Err() != nil {
+			c.leave(jobs[i:])
 			if c.report.CannotRead != "" { // it ran out of time asking, and that is what to say
 				return nil
 			}
@@ -172,6 +168,16 @@ func (c *check) run(ctx context.Context) (err error) {
 		}
 		others, err := c.handOver(ctx, jobs[i])
 		if err != nil {
+			if errors.Is(err, ErrStopped) {
+				left := jobs[i:]
+				if c.Handing != nil { // on its way, and send said so
+					left = left[1:]
+				}
+				if others != nil {
+					left = append([]*group{others}, left...)
+				}
+				c.leave(left)
+			}
 			return err
 		}
 		if others != nil {
@@ -180,6 +186,14 @@ func (c *check) run(ctx context.Context) (err error) {
 		}
 	}
 	return nil
+}
+
+// leave says of the jobs a check didn't get to that they wait for the next one.
+func (c *check) leave(jobs []*group) {
+	c.cut = true
+	for _, g := range jobs {
+		c.waits(g, c.job(g, g.items[0].event.Start.Prompt), "the check was stopped first")
+	}
 }
 
 // news is what an event's question found that has not been handled.
@@ -367,12 +381,8 @@ func (c *check) message(g *group) Job {
 // got the first, others is the second, still to be handed over.
 func (c *check) handOver(ctx context.Context, g *group) (others *group, err error) {
 	e := g.items[0].event
-	full := ""
-	if c.Started >= e.list.limit() {
-		full = fmt.Sprintf("%s started today, and no more may", counted(c.Started, "new session has", "new sessions have"))
-	}
 	if c.DryRun {
-		c.plan(g, full)
+		c.plan(g)
 		return nil, nil
 	}
 	if e.Wake != nil {
@@ -390,10 +400,6 @@ func (c *check) handOver(ctx context.Context, g *group) (others *group, err erro
 		}
 	}
 	start := c.job(g, e.Start.Prompt)
-	if full != "" {
-		c.waits(g, start, full)
-		return nil, nil
-	}
 	return nil, c.send(ctx, g, start, true, func(a App) error { return a.Start(ctx, start) })
 }
 
@@ -411,13 +417,12 @@ func (c *check) tell(ctx context.Context, g *group, s Session) error {
 }
 
 // plan is what handOver would do. No app is asked, so it holds both what happens if a
-// session has the pull request and what happens if none has. Either way at most one
-// new session starts.
-func (c *check) plan(g *group, full string) {
+// session has the pull request and what happens if none has.
+func (c *check) plan(g *group) {
 	const has, none = "a session has this pull request", "no session has this pull request"
 	e := g.items[0].event
 	start := func(g *group, when string) {
-		c.report.Planned = append(c.report.Planned, Planned{Do: "start", If: when, Waits: full, Job: c.job(g, e.Start.Prompt)})
+		c.report.Planned = append(c.report.Planned, Planned{Do: "start", If: when, Job: c.job(g, e.Start.Prompt)})
 	}
 	inside, others := g.part(true), g.part(false)
 	if e.Wake == nil || inside == nil {
@@ -428,9 +433,6 @@ func (c *check) plan(g *group, full string) {
 			start(others, has)
 		}
 		start(g, none)
-	}
-	if full == "" {
-		c.Started++
 	}
 }
 
@@ -464,10 +466,7 @@ func (c *check) session(ctx context.Context, pr PullRequest) (last *Session) {
 // that went.
 func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give func(App) error) error {
 	items := c.items(g)
-	c.Handing = &handing{Job: job, Started: isNew, Items: items}
-	if isNew {
-		c.Started++
-	}
+	c.Handing = &handing{Job: job, Items: items}
 	if err := c.write(c.Home); err != nil {
 		return err
 	}
@@ -477,7 +476,9 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 	}
 	var unsure Unsure
 	if err != nil && !errors.As(err, &unsure) && ctx.Err() != nil {
-		return ErrStopped // it stays written down as on its way, and the next check asks the app about it
+		// It stays written down as on its way, and the next check asks the app about it.
+		c.waits(g, job, "the check was stopped while handing it over")
+		return ErrStopped
 	}
 	c.Handing = nil
 	switch {
@@ -491,9 +492,6 @@ func (c *check) send(ctx context.Context, g *group, job Job, isNew bool, give fu
 			c.report.Woke = append(c.report.Woke, job.Name)
 		}
 	default:
-		if isNew {
-			c.Started--
-		}
 		c.failed = oneLine(err.Error(), 200)
 		c.waits(g, job, c.failed)
 	}
@@ -584,8 +582,6 @@ func (c *check) settle(ctx context.Context) error {
 	}
 	if took {
 		c.handled(h.Items, c.Now)
-	} else if h.Started && c.Started > 0 {
-		c.Started--
 	}
 	c.Handing = nil
 	return c.write(c.Home)
@@ -594,15 +590,15 @@ func (c *check) settle(ctx context.Context) error {
 // finish leaves the status for other programs, and saves what is remembered.
 func (c *check) finish(line string) error {
 	was := c.Status
-	c.Status = Status{LastCheck: c.Now, LastLine: line, Lists: []string{}, Refused: c.report.Refused, Waiting: c.waiting(), StartedToday: c.Started}
+	c.Status = Status{LastCheck: c.Now, LastLine: line, Lists: []string{}, Refused: c.report.Refused, Waiting: c.waiting()}
 	for _, l := range c.Lists {
 		c.Status.Lists = append(c.Status.Lists, l.Name)
 	}
 	if c.report.CannotRead != "" {
 		c.Status.CannotRead = still(was.CannotRead, c.Now, c.report.CannotRead)
-		if len(c.report.Started)+len(c.report.Woke) == 0 {
-			c.Status.CannotStart = was.CannotStart
-		}
+	}
+	if (c.report.CannotRead != "" || c.cut) && len(c.report.Started)+len(c.report.Woke) == 0 {
+		c.Status.CannotStart = was.CannotStart
 	}
 	if c.failed != "" {
 		c.Status.CannotStart = still(was.CannotStart, c.Now, c.failed)

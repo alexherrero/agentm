@@ -44,8 +44,6 @@ type state struct {
 	Format  int                `json:"format"`
 	Writes  int                `json:"writes"` // counts up, so a check can tell another one wrote
 	Events  map[string]*memory `json:"events"` // by "<list>/<event>"
-	Day     string             `json:"day"`    // the local day Started counts
-	Started int                `json:"started"`
 	Handing *handing           `json:"handing,omitempty"`
 	Status  Status             `json:"status"`
 }
@@ -77,19 +75,17 @@ type waitedItem struct {
 // handing is a job on its way to an app, written down before it goes, so that a
 // check cut off in the middle leaves word of it.
 type handing struct {
-	Job     Job              `json:"job"`
-	Started bool             `json:"started"` // it was counted as a new session
-	Items   map[string]int64 `json:"items"`   // "<list>/<event>\n<key>", and its run
+	Job   Job              `json:"job"`
+	Items map[string]int64 `json:"items"` // "<list>/<event>\n<key>", and its run
 }
 
 // Status is what the last check left for other programs to read.
 type Status struct {
-	LastCheck    time.Time `json:"last_check,omitzero"`
-	LastLine     string    `json:"last_line,omitempty"`
-	Lists        []string  `json:"lists"`
-	Refused      []Refused `json:"refused_lists,omitempty"`
-	Waiting      []Waiting `json:"waiting,omitempty"`
-	StartedToday int       `json:"started_today"`
+	LastCheck time.Time `json:"last_check,omitzero"`
+	LastLine  string    `json:"last_line,omitempty"`
+	Lists     []string  `json:"lists"`
+	Refused   []Refused `json:"refused_lists,omitempty"`
+	Waiting   []Waiting `json:"waiting,omitempty"`
 	// Since when GitHub can't be read, or no session can be started or woken, and why.
 	CannotRead  *Trouble `json:"cannot_read_github,omitempty"`
 	CannotStart *Trouble `json:"cannot_start_sessions,omitempty"`

@@ -28,8 +28,7 @@ func TestAListThatAsksForWhatIsntKnownIsRefusedWhole(t *testing.T) {
 		{swap("format: 1", "format: 2"), "format is 2"},
 		{swap("name: one", "name: One List"), "name"},
 		{swap("events:", "colour: red\nevents:"), "doesn't read as a list"},
-		{swap("events:", "limits: {new_sessions_a_day: 4}\nevents:"), "4 new sessions a day"},
-		{swap("events:", "limits: {new_sessions_a_day: 0}\nevents:"), "0 new sessions a day"},
+		{swap("events:", "limits: {colour: red}\nevents:"), "doesn't read as a list"},
 		{swap("github: claude", "github: notepad"), `app "notepad"`},
 		{swap("github: claude", "github: claude, mail: claude"), `kind "mail"`},
 		{swap("kind: github", "kind: mail"), `kind "mail"`},
@@ -206,7 +205,7 @@ func TestTheDocumentedListIsRead(t *testing.T) {
 		t.Fatal("the page has no example list")
 	}
 	l := readList(t, example)
-	if l.limit() != 2 || len(l.Events) != 2 {
+	if len(l.Events) != 2 {
 		t.Errorf("read %+v", l)
 	}
 	for name, q := range questions {

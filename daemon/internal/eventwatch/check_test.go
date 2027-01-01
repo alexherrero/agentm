@@ -509,8 +509,8 @@ func TestBothKindsInOneCheckAreAMessageAndAReadOnlySession(t *testing.T) {
 	w.later(soon)
 	w.later(soon)
 	w.want("a session has it", bo, zed)
-	if s, _ := ReadStatus(w.o.Home); !w.started[0].ReadOnly || s.StartedToday != 1 {
-		t.Errorf("started %+v, counted as %d", w.started, s.StartedToday)
+	if !w.started[0].ReadOnly {
+		t.Errorf("started %+v", w.started)
 	}
 
 	w = twoKinds(t)
@@ -531,16 +531,17 @@ func TestBothKindsInOneCheckAreAMessageAndAReadOnlySession(t *testing.T) {
 
 func TestOneKindThatWaitsLeavesTheOtherAlone(t *testing.T) {
 	w := twoKinds(t)
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3)
+	w.startErr = errors.New("Claude is closed")
 	w.later(soon)
 	w.later(soon)
-	w.want("at the daily limit", bo, []string{"red 1", "red 2", "red 3"})
-	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 || s.Waiting[0].Name != zed[0] || !strings.Contains(s.Waiting[0].Why, "no more may") {
+	w.want("no session can start", bo, nil)
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 || s.Waiting[0].Name != zed[0] || s.Waiting[0].Why != "Claude is closed" {
 		t.Errorf("waiting: %+v", s.Waiting)
 	}
-	w.later(24 * time.Hour)
+	w.startErr = nil
 	w.later(soon)
-	w.want("the next day", bo, append([]string{"red 1", "red 2", "red 3"}, zed...))
+	w.later(soon)
+	w.want("once one can", bo, zed)
 
 	w = twoKinds(t)
 	w.wakeErr = errors.New("Claude is closed")
@@ -596,9 +597,6 @@ func TestACheckCutOffBetweenTheTwoKinds(t *testing.T) {
 			w.later(soon)
 			w.later(soon)
 			w.want(fmt.Sprintf("killed in hand-over %d, had it: %v", at, had), bo, zed)
-			if s, _ := ReadStatus(w.o.Home); s.StartedToday != 1 {
-				t.Errorf("%d counted as started today, want 1", s.StartedToday)
-			}
 		}
 	}
 
@@ -610,9 +608,33 @@ func TestACheckCutOffBetweenTheTwoKinds(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 	w.want("stopped after the message", bo, nil)
+	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 || s.Waiting[0].Name != zed[0] {
+		t.Errorf("waiting: %+v", s.Waiting)
+	}
 	w.during = nil
 	w.later(soon)
 	w.want("the next check", bo, zed)
+
+	// Stopped in the middle of the message, both are said to wait.
+	w = twoKinds(t)
+	w.o.Now = w.o.Now.Add(soon)
+	ctx, stop = context.WithCancel(context.Background())
+	w.during, w.wakeErr = func(Job) { stop() }, context.Canceled
+	r, err := Check(ctx, w.o)
+	if !errors.Is(err, ErrStopped) {
+		t.Errorf("error %v", err)
+	}
+	why := map[string]int{}
+	s, _ := ReadStatus(w.o.Home)
+	for _, one := range s.Waiting {
+		why[one.Why]++
+	}
+	if len(s.Waiting) != 2 || why["the check was stopped first"] != 1 || why["the check was stopped while handing it over"] != 1 || !strings.Contains(r.Line(), "because the check was stopped first: "+zed[0]) {
+		t.Errorf("waiting: %+v, said %q", s.Waiting, r.Line())
+	}
+	w.during, w.wakeErr = nil, nil
+	w.later(soon)
+	w.want("the check after that", bo, zed)
 }
 
 // Somebody who comments a hundred times and more hides nobody else's comment.
@@ -685,12 +707,12 @@ func TestAStrangerTakesNobodysPlace(t *testing.T) {
 	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-2*time.Minute))))
 	w.wakeErr = errors.New("Claude is closed")
 	w.later(soon)
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
+	w.answers["pulls "+gadget], w.startErr = redPullsNumbered(1, 2, 3, 4), errors.New("Claude is closed")
 	w.later(soon)
-	w.wakeErr = nil
+	w.wakeErr, w.startErr = nil, nil
 	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-2*time.Minute)), strange("z", human("zed-example"), ago(-50*time.Minute))))
-	w.later(24 * time.Hour)
-	w.want("the next day", bo, append([]string{"red 1", "red 2", "red 3", "red 4"}, zed...))
+	w.later(soon)
+	w.want("once the app is open", bo, append([]string{"red 1", "red 2", "red 3", "red 4"}, zed...))
 
 	// Nor does it lose its own place to what came after it.
 	w = twoKinds(t)
@@ -704,7 +726,7 @@ func TestAStrangerTakesNobodysPlace(t *testing.T) {
 	w.later(soon)
 	w.wakeErr, w.startErr = nil, nil
 	w.later(soon)
-	w.want("the first three", bo, append(slices.Clone(zed), "red 1", "red 2"))
+	w.want("once both can go", bo, append(slices.Clone(zed), "red 1", "red 2", "red 3", "red 4"))
 }
 
 // What waits goes by how its writer stands when it goes, not when it was found. Cy has
@@ -746,14 +768,14 @@ func TestADryRunTellsTheTwoKindsApart(t *testing.T) {
 		{[]any{a}, []string{"wake bo-example on 1, if " + has, "start bo-example on 1, if " + none}},
 		{[]any{a, z}, []string{"wake bo-example on 1, if " + has, "start zed-example on 1, if " + has, "start zed-example and bo-example on 1, if " + none}},
 	} {
-		w := newWatcher(t, strings.Replace(oneEvent("one", saidOnMine+openedPulls), "apps:", "limits: {new_sessions_a_day: 2}\napps:", 1))
+		w := newWatcher(t, oneEvent("one", saidOnMine+openedPulls))
 		w.answers[mineSearch] = results(elsewhere(1, human(me), c.said...))
 		w.answers["pulls "+gadget] = pulls(with(pull(7, human("bo-example")), m{"createdAt": ago(time.Minute)}))
 		w.o.DryRun, w.o.Since = true, noon.Add(-time.Hour)
 		var got []string
 		for _, p := range w.check().Planned {
 			got = append(got, p.Do+" "+p.Job.Name+", if "+p.If)
-			if p.Waits != "" || p.Job.ReadOnly != (p.Do == "start") {
+			if p.Job.ReadOnly != (p.Do == "start") {
 				t.Errorf("planned %+v", p)
 			}
 		}
@@ -854,9 +876,6 @@ func TestACheckCutOffInAHandOver(t *testing.T) {
 		w.later(soon)
 		w.later(soon)
 		w.wantStarted("Tests in gadget")
-		if s, _ := ReadStatus(w.o.Home); s.StartedToday != 1 {
-			t.Errorf("%d counted as started today, want 1", s.StartedToday)
-		}
 	})
 	t.Run("after the app had it", func(t *testing.T) {
 		w := redWatcher(t)
@@ -866,9 +885,6 @@ func TestACheckCutOffInAHandOver(t *testing.T) {
 		w.wantStarted("Tests in gadget")
 		if !strings.Contains(r.Line(), "cut off just after it handed this over: Tests in gadget.") {
 			t.Errorf("said %q", r.Line())
-		}
-		if s, _ := ReadStatus(w.o.Home); s.StartedToday != 1 {
-			t.Errorf("%d counted as started today, want 1", s.StartedToday)
 		}
 	})
 	t.Run("and the next one is stopped too", func(t *testing.T) {
@@ -963,7 +979,7 @@ func TestACheckThatIsStoppedHandsOverNoMore(t *testing.T) {
 		if got := slices.Sorted(slices.Values(w.names())); !slices.Equal(got, []string{"One in gadget", "Two in gadget"}) {
 			t.Errorf("took it %v: started %q in all", took, got)
 		}
-		if s, _ := ReadStatus(w.o.Home); s.CannotStart != nil || s.StartedToday != 2 {
+		if s, _ := ReadStatus(w.o.Home); s.CannotStart != nil {
 			t.Errorf("the status is %+v", s)
 		}
 	}
@@ -1047,7 +1063,7 @@ func TestARecordThatCantBeSavedAtTheEndIsSaid(t *testing.T) {
 	}
 }
 
-// ── the limit ────────────────────────────────────────────────────────────────
+// ── many at once ─────────────────────────────────────────────────────────────
 
 func redPullsNumbered(n ...int) m {
 	var all []any
@@ -1055,54 +1071,6 @@ func redPullsNumbered(n ...int) m {
 		all = append(all, with(pull(i, human("bo-example"), checkRun("t", "FAILURE")), m{"createdAt": ago(time.Duration(100-i) * time.Hour)}))
 	}
 	return pulls(all...)
-}
-
-func TestTheFourthWaitsUntilTheNextDay(t *testing.T) {
-	w := newWatcher(t, oneEvent("one", redPulls+saidOnMine))
-	w.check()
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
-	r := w.later(soon)
-	w.wantStarted("red 1", "red 2", "red 3")
-	if len(r.Waiting) != 1 || r.Waiting[0].Name != "red 4" || !strings.Contains(r.Line(), "1 job is waiting, because 3 new sessions have started today, and no more may: red 4.") {
-		t.Errorf("said %q", r.Line())
-	}
-
-	// Waking one is free.
-	w.sessions["https://github.com/some-team/engine/pull/1"] = &Session{ID: "s1", LastUsed: noon}
-	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("a", human("cy-example"), ago(-40*time.Minute))))
-	w.later(soon)
-	if len(w.woke) != 1 {
-		t.Errorf("woke %d, want 1", len(w.woke))
-	}
-	w.wantStarted("red 1", "red 2", "red 3")
-
-	// The next day the one that waited goes before what is new, however old that is.
-	all := redPullsNumbered(1, 2, 3, 4)
-	in := all["repository"].(m)["pullRequests"].(m)
-	in["nodes"] = append([]any{with(pull(9, human("bo-example"), checkRun("t", "FAILURE")), m{"createdAt": ago(900 * time.Hour)})}, in["nodes"].([]any)...)
-	w.answers["pulls "+gadget] = all
-	w.later(24 * time.Hour)
-	w.wantStarted("red 1", "red 2", "red 3", "red 4", "red 9")
-}
-
-// Flying west can bring yesterday back. A clock that was far ahead is put right.
-func TestADayThatComesTwiceIsOneDay(t *testing.T) {
-	w := newWatcher(t, oneEvent("one", redPulls))
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3)
-	w.check()
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
-	w.later(-24 * time.Hour)
-	w.wantStarted("red 1", "red 2", "red 3")
-	w.later(24 * time.Hour)
-	w.wantStarted("red 1", "red 2", "red 3")
-
-	w = newWatcher(t, oneEvent("one", redPulls))
-	w.o.Now = noon.Add(20 * 24 * time.Hour)
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3)
-	w.check()
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
-	w.later(-20 * 24 * time.Hour)
-	w.wantStarted("red 1", "red 2", "red 3", "red 4")
 }
 
 func TestABranchWithAnOddNameIsLeftOut(t *testing.T) {
@@ -1119,26 +1087,172 @@ func TestABranchWithAnOddNameIsLeftOut(t *testing.T) {
 	}
 }
 
-func TestTheLimitIsOneForTheMachine(t *testing.T) {
-	w := newWatcher(t, oneEvent("one", redPulls), strings.Replace(oneEvent("two", redPulls), "apps:", "limits: {new_sessions_a_day: 2}\napps:", 1))
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2)
-	w.check()
-	// Two lists that want the same are two jobs each. The second stops at two for
-	// the day, whoever started them.
-	if w.wantStarted("red 1", "red 2"); w.started[0].List != "one" || w.started[1].List != "one" {
-		t.Errorf("started %+v", w.started)
+func TestTenEventsInADayStartTenSessions(t *testing.T) {
+	var all, want []string
+	for n := 1; n <= 10; n++ {
+		want = append(want, fmt.Sprint("red ", n))
 	}
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3)
+	w := newWatcher(t, oneEvent("one", redPulls)) // at once
+	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+	if r := w.check(); len(r.Waiting) != 0 {
+		t.Errorf("waiting %+v", r.Waiting)
+	}
 	w.later(soon)
-	w.wantStarted("red 1", "red 2", "red 3")
+	w.wantStarted(want...)
+
+	w = newWatcher(t, oneEvent("one", redPulls)) // one after another
+	w.check()
+	for n := range 10 {
+		all = append(all, want[n])
+		numbers := make([]int, n+1)
+		for i := range numbers {
+			numbers[i] = i + 1
+		}
+		w.answers["pulls "+gadget] = redPullsNumbered(numbers...)
+		w.later(soon)
+		w.wantStarted(all...)
+	}
+}
+
+// A list from an older release names a limit, and the record it left holds the day's
+// count and what waited for the next day. All of it is read, and none of it heeded.
+func TestALimitFromAnOlderReleaseIsIgnored(t *testing.T) {
+	old := strings.Replace(oneEvent("one", redPulls), "apps:", "limits: {new_sessions_a_day: 3}\napps:", 1)
+	w := newWatcher(t, old)
+	w.answers["pulls "+gadget], w.startErr = redPullsNumbered(4, 5), errors.New("Claude is closed")
+	w.check()
+	record := readFile(t, statePath(w.o.Home))
+	for _, change := range [][2]string{
+		{`"Claude is closed"`, `"3 new sessions have started today, and no more may"`},
+		{`"format": 1,`, fmt.Sprintf(`"format": 1, "day": %q, "started": 3,`, noon.Local().Format(time.DateOnly))},
+		{`"status": {`, `"status": {"started_today": 3,`},
+	} {
+		if !strings.Contains(record, change[0]) {
+			t.Fatalf("the record has no %s: %s", change[0], record)
+		}
+		record = strings.ReplaceAll(record, change[0], change[1])
+	}
+	if err := os.WriteFile(statePath(w.o.Home), []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.answers["pulls "+gadget], w.startErr = redPullsNumbered(1, 2, 3, 4, 5), nil
+	if s, err := ReadStatus(w.o.Home); err != nil || len(s.Waiting) != 2 {
+		t.Fatalf("the old status reads as %+v, %v", s, err)
+	}
+	r := w.later(soon)
+	w.wantStarted("red 4", "red 5", "red 1", "red 2", "red 3") // what waited goes first
+	if r.New != 3 || len(r.Waiting) != 0 || strings.Contains(r.Line(), "no more may") {
+		t.Errorf("said %q", r.Line())
+	}
+	w.later(2 * soon)
+	if s, _ := ReadStatus(w.o.Home); len(w.started) != 5 || len(s.Waiting) != 0 {
+		t.Errorf("started %q, waiting %+v", w.names(), s.Waiting)
+	}
+	if text := readFile(t, statePath(w.o.Home)); strings.Contains(text, `"day"`) || strings.Contains(text, "started_today") {
+		t.Errorf("the count is kept: %s", text)
+	}
+}
+
+// What has waited goes before what is new, however old that is.
+func TestWhatHasWaitedLongestGoesFirst(t *testing.T) {
+	w := newWatcher(t, oneEvent("one", redPulls))
+	all := redPullsNumbered(1, 2)
+	w.answers["pulls "+gadget], w.startErr = all, errors.New("Claude is closed")
+	w.check()
+	in := all["repository"].(m)["pullRequests"].(m)
+	in["nodes"] = append([]any{with(pull(9, human("bo-example"), checkRun("t", "FAILURE")), m{"createdAt": ago(900 * time.Hour)})}, in["nodes"].([]any)...)
+	w.startErr = nil
+	w.later(soon)
+	w.wantStarted("red 1", "red 2", "red 9")
+}
+
+// A check has ten minutes, and starts one session after another. What doesn't fit goes
+// at the next check: nothing is lost or started twice, and the log and the status say
+// what is so.
+func TestWhatDoesntFitInACheckGoesAtTheNext(t *testing.T) {
+	const fit = 4
+	for _, c := range []struct {
+		name   string
+		end    func(w *watcher, j Job) error // what the app says of the start the time ran out in
+		starts []int                         // in each check
+	}{
+		{"the last start was finished", func(w *watcher, j Job) error { w.started = append(w.started, j); return nil }, []int{4, 4, 2}},
+		{"the last start was cut off, and the app has it", func(w *watcher, j Job) error { w.started = append(w.started, j); return context.DeadlineExceeded }, []int{4, 4, 2}},
+		{"the last start was cut off, and the app doesn't have it", func(*watcher, Job) error { return context.DeadlineExceeded }, []int{3, 3, 3, 1}},
+	} {
+		w := newWatcher(t, oneEvent("one", redPulls))
+		w.answers["pulls "+gadget], w.startErr = redPullsNumbered(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), errors.New("Claude is closed")
+		w.check() // so that the status says that no session can start, until one does
+		w.startErr = nil
+		had := 0
+		for i, want := range c.starts {
+			ctx, stop := context.WithCancel(context.Background())
+			app := &slow{desk: w.desk, left: fit, last: func(j Job) error { stop(); return c.end(w, j) }}
+			o := w.o
+			o.Now, o.Apps = noon.Add(time.Duration(i+1)*soon), map[string]App{"claude": app}
+			r, err := Check(ctx, o)
+			stop()
+			isLast := i == len(c.starts)-1
+			if isLast && err != nil || !isLast && !errors.Is(err, ErrStopped) {
+				t.Fatalf("%s: check %d gave %v", c.name, i+1, err)
+			}
+			if got := len(w.started) - had; got != want {
+				t.Fatalf("%s: check %d started %d, want %d", c.name, i+1, got, want)
+			}
+			had = len(w.started)
+			s, err := ReadStatus(w.o.Home)
+			if err != nil || s.CannotStart != nil || !s.LastCheck.Equal(o.Now) {
+				t.Errorf("%s: after check %d the status is %+v, %v", c.name, i+1, s, err)
+			}
+			// Each of the ten is done, or is said to wait: the one the time ran out in waits
+			// until the app was asked about it.
+			inDoubt := 0
+			for _, one := range s.Waiting {
+				if one.Why == "the check was stopped while handing it over" {
+					inDoubt++
+				} else if one.Why != "the check was stopped first" || slices.Contains(w.names(), one.Name) {
+					t.Errorf("%s: after check %d: %+v waits, and %q were started", c.name, i+1, one, w.names())
+				}
+			}
+			known := had
+			if strings.HasSuffix(c.name, "the app has it") && !isLast {
+				known--
+			}
+			if cut := !isLast && !strings.HasSuffix(c.name, "finished"); known+len(s.Waiting) != 10 || (inDoubt == 1) != cut {
+				t.Errorf("%s: after check %d, %d are done and %d wait, %d of them in doubt", c.name, i+1, known, len(s.Waiting), inDoubt)
+			}
+			if len(s.Waiting) > inDoubt && !strings.Contains(r.Line(), "waiting, because the check was stopped first: red ") {
+				t.Errorf("%s: check %d said %q", c.name, i+1, r.Line())
+			}
+		}
+		if got := slices.Sorted(slices.Values(w.names())); len(slices.Compact(got)) != 10 || len(w.started) != 10 {
+			t.Errorf("%s: started %q in all", c.name, w.names())
+		}
+	}
+}
+
+// slow is an app with time for so many starts in a check.
+type slow struct {
+	*desk
+	left int
+	last func(Job) error
+}
+
+func (s *slow) Start(ctx context.Context, j Job) error {
+	if s.left--; s.left == 0 {
+		return s.last(j)
+	}
+	return s.desk.Start(ctx, j)
 }
 
 func TestWhatNoLongerIsStopsWaiting(t *testing.T) {
 	w := newWatcher(t, oneEvent("one", redPulls))
-	w.answers["pulls "+gadget] = redPullsNumbered(1, 2, 3, 4)
-	w.check()
-	w.answers["pulls "+gadget] = pulls()
-	if r := w.later(24 * time.Hour); len(r.Waiting) != 0 || len(w.started) != 3 {
+	w.answers["pulls "+gadget], w.startErr = redPullsNumbered(1, 2, 3, 4), errors.New("Claude is closed")
+	if r := w.check(); len(r.Waiting) != 4 {
+		t.Errorf("waiting %+v", r.Waiting)
+	}
+	w.answers["pulls "+gadget], w.startErr = pulls(), nil
+	if r := w.later(soon); len(r.Waiting) != 0 || len(w.started) != 0 {
 		t.Errorf("waiting %+v, started %q", r.Waiting, w.names())
 	}
 }
@@ -1161,7 +1275,7 @@ func TestAJobWaitsForItsApp(t *testing.T) {
 		t.Errorf("what waits was counted as new again")
 	}
 	s, err := ReadStatus(w.o.Home)
-	if err != nil || s.CannotStart == nil || !s.CannotStart.Since.Equal(noon.Add(soon)) || len(s.Waiting) != 1 || !s.Waiting[0].Since.Equal(noon.Add(soon)) || s.StartedToday != 0 {
+	if err != nil || s.CannotStart == nil || !s.CannotStart.Since.Equal(noon.Add(soon)) || len(s.Waiting) != 1 || !s.Waiting[0].Since.Equal(noon.Add(soon)) {
 		t.Errorf("the status is %+v, %v", s, err)
 	}
 	w.startErr = nil
@@ -1197,8 +1311,8 @@ func TestAMessageWaitsForItsAppToo(t *testing.T) {
 	w.wakeErr = nil
 	w.later(soon)
 	w.later(soon)
-	if s, _ := ReadStatus(w.o.Home); len(w.woke) != 1 || len(w.started) != 0 || s.StartedToday != 0 {
-		t.Errorf("sent %d messages and started %d, counted as %d", len(w.woke), len(w.started), s.StartedToday)
+	if len(w.woke) != 1 || len(w.started) != 0 {
+		t.Errorf("sent %d messages and started %d", len(w.woke), len(w.started))
 	}
 
 	w.answers[mineSearch] = results(elsewhere(1, human(me), comment("b", human("bo-example"), ago(-100*time.Minute))))
@@ -1242,7 +1356,6 @@ func TestTheStatusSaysWhenSavedSessionsCantBeRead(t *testing.T) {
 	if got := said("c", soon); got != nil {
 		t.Errorf("once they could be read: %+v", got)
 	}
-	w.later(24 * time.Hour) // three were started today, and a fourth would wait
 	w.findErr = errors.New("the file is odd")
 	said("d", soon)
 	if got := said("", 25*time.Hour); got != nil {
@@ -1339,20 +1452,23 @@ func TestAJobThatAChangedListMakesTwoOf(t *testing.T) {
 	last := changed.Events[slices.IndexFunc(changed.Events, func(e *Event) bool { return e.Find == requestsForMe })]
 	other := !*last.Start.ReadOnly
 	last.Start.ReadOnly = &other
-	one := 1
-	changed.Limits.NewSessionsADay = &one
-	w.o.Lists, w.startErr = []*List{changed}, nil
-	w.later(soon)
+	w.o.Lists, w.startErr, w.o.Now = []*List{changed}, nil, w.o.Now.Add(soon)
+	ctx, stop := context.WithCancel(context.Background())
+	w.during = func(Job) { stop() } // there is time for one of them
+	if _, err := Check(ctx, w.o); !errors.Is(err, ErrStopped) {
+		t.Errorf("error %v", err)
+	}
+	w.during = nil
 	w.wantStarted("gadget: bo-example opened a pull request")
 	if s, _ := ReadStatus(w.o.Home); len(s.Waiting) != 1 {
 		t.Errorf("waiting %+v", s.Waiting)
 	}
-	w.later(24 * time.Hour)
+	w.later(soon)
 	w.wantStarted("gadget: bo-example opened a pull request", "gadget: bo-example asked for my review on a pull request")
 }
 
 // Whatever goes wrong and in whatever order, each pull request here is told of once
-// by each job it is part of, nothing is lost, and no day has more than three starts.
+// by each job it is part of, and nothing is lost.
 func TestNothingIsLostOrSentTwiceInAnyOrder(t *testing.T) {
 	list := readFile(t, "testdata/watch.yaml")
 	const asked = "search is:pr is:open review-requested:" + me
@@ -1389,7 +1505,6 @@ func TestNothingIsLostOrSentTwiceInAnyOrder(t *testing.T) {
 			w.o.Lists, least, most = []*List{two}, 2, 2
 		}
 
-		days := map[string]int{}
 		var history []string
 		step := func(by time.Duration, trouble bool) {
 			w.fail, w.startErr, w.tookErr, w.during = map[string]error{}, nil, nil, nil
@@ -1424,13 +1539,9 @@ func TestNothingIsLostOrSentTwiceInAnyOrder(t *testing.T) {
 				}
 			}
 			history = append(history, what)
-			had := len(w.started)
 			defer func() {
 				if p := recover(); p != nil && p != "killed" {
 					t.Fatalf("seed %d: %v after %q", seed, p, history)
-				}
-				if days[w.o.Now.Local().Format(time.DateOnly)] += len(w.started) - had; days[w.o.Now.Local().Format(time.DateOnly)] > 3 {
-					t.Fatalf("seed %d: %d started in a day after %q", seed, days[w.o.Now.Local().Format(time.DateOnly)], history)
 				}
 			}()
 			if _, err := Check(ctx, w.o); err != nil && !errors.Is(err, ErrStopped) {

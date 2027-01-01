@@ -71,14 +71,15 @@ func (a *App) Wake(ctx context.Context, s eventwatch.Session, job eventwatch.Job
 	if err := a.stop(ctx, short); err != nil {
 		return err
 	}
-	err = a.send(ctx, job, short, was.dir, args...)
-	var unsure eventwatch.Unsure
-	if err == nil || errors.As(err, &unsure) {
-		if kept := a.keep(job.ID, opened{Short: short, Session: s.ID, Woken: true}); kept != nil && err == nil {
-			err = eventwatch.Unsure("it was woken, and that couldn't be written down")
-		}
+	// Written down first, so that a check that is cut off here leaves word of it.
+	if err := a.keep(job.ID, opened{Short: short, Session: s.ID, Woken: true}); err != nil {
+		return err
 	}
-	return err
+	if err := a.send(ctx, job, short, was.dir, args...); err != nil {
+		return err
+	}
+	a.toNow(job.ID, s.ID) // or Tidy does, once the app has the session
+	return nil
 }
 
 // held says whether the app or a terminal has a session open. The app keeps a

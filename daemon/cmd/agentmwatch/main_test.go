@@ -162,7 +162,7 @@ func TestTheStatusBeforeAnyCheck(t *testing.T) {
 	}
 	var s eventwatch.Status
 	code, out, errs := m.run("status", "-json")
-	if err := json.Unmarshal([]byte(out), &s); code != 0 || err != nil || errs != "" || !s.LastCheck.IsZero() || s.StartedToday != 0 {
+	if err := json.Unmarshal([]byte(out), &s); code != 0 || err != nil || errs != "" || !s.LastCheck.IsZero() {
 		t.Errorf("exit %d, said %q, %q (%v)", code, out, errs, err)
 	}
 	if _, err := os.Stat(filepath.Join(m.home, ".agentm")); !os.IsNotExist(err) {
@@ -201,7 +201,7 @@ func TestCheckWritesAJobDownOnce(t *testing.T) {
 	}
 	code, out, _ = m.run("status", "-json")
 	var s eventwatch.Status
-	if err := json.Unmarshal([]byte(out), &s); code != 0 || err != nil || s.StartedToday != 1 || len(s.Lists) != 1 || s.Lists[0] != "made-up" {
+	if err := json.Unmarshal([]byte(out), &s); code != 0 || err != nil || len(s.Lists) != 1 || s.Lists[0] != "made-up" {
 		t.Errorf("status -json: exit %d, %v, %s", code, err, out)
 	}
 }

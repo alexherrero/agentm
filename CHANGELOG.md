@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Two changes to the event watcher, both asked for after its first day (crickets task 123).
+
+### Changed
+
+- **The event watcher has no daily limit any more.** It started at most 3 new sessions a day, and the rest waited for the next day. Now each new event starts its session at the next check. What waited because of the limit starts at the first check after the update. A list that still names a limit works as before, and the limit is ignored.
+- **The sessions it starts or wakes go to Now.** If your sidebar in the Claude app has a section named Now, each one moves there once, from no section, Soon, Later or Whenever. A session that is pinned, nested or in a section of your own stays where it is, and one you drag away stays away. The app lists a new session only after it has finished its work and the next check has run, so the move can take half an hour or more.
+
+### Fixed
+
+- **A check that runs out of time says what is left.** A check may take 10 minutes. The jobs it didn't get to always waited for the next check, but the log and the status didn't name them. Now they do.
+
 ## [10.38.2] - 2026-12-31
 
 On the event watcher's first real check, two of its four read-only starts failed, and neither did any harm. Both causes are fixed (crickets task 123).

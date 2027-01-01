@@ -31,6 +31,7 @@ import (
 //	fate/<job>       who has the last word on a job (see claim)
 //	sessions/<job>   a session it opened or woke, until it is put away (see Tidy)
 //	outbox/<job>     a message for a session that is open (see Wake)
+//	now/<job>        a session to move to the sidebar's section Now (see toNow)
 //	copies/<job>/    a fresh copy of a repository that has none on this Mac
 //	told             a notification was shown since the app was last open
 type App struct {
