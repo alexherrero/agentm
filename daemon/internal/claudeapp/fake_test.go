@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -37,17 +36,17 @@ type mac struct {
 	noHook   bool // the hook doesn't run in new sessions
 	noTools  bool // the hook runs for prompts only
 	first    string
-	mute     bool // claude prints nothing it can be known by
-	fails    bool // claude ends with an error
-	crashed  bool // the process that had a session open is gone, and left its note
-	slow     int  // how often a new session is listed before it has a process
-	copies   bool // something else opens the session just before it is resumed
-	late     int  // how many looks the daemon still has a session for, once it is off the list
-	never    bool // the daemon never lets go
-	skips    int  // how many new sessions answer without opening their start file
-	stuck    bool // no session can be removed
-	noPS     bool // ps can't be run for one process
-	reused   bool // every process that is asked about is another program by now
+	mute     bool  // claude prints nothing it can be known by
+	fails    bool  // claude ends with an error
+	crashed  bool  // the process that had a session open is gone, and left its note
+	slow     int   // how often a new session is listed before it has a process
+	copies   bool  // something else opens the session just before it is resumed
+	late     int   // how many looks the daemon still has a session for, once it is off the list
+	never    bool  // the daemon never lets go
+	skips    int   // how many new sessions answer without opening their start file
+	stuck    bool  // no session can be removed
+	reused   bool  // every process that is asked about is another program by now
+	noPS     error // what ps fails with when it is asked about one process
 
 	made  int // new sessions so far
 	list  []*agent
@@ -58,6 +57,12 @@ type mac struct {
 	going []string            // stopped, and not let go of yet
 	dead  []string            // processes that are gone: 7 is the daemon's, 4242 a session's
 }
+
+// exits is a program that ended with an error, by its exit code.
+type exits int
+
+func (e exits) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exits) ExitCode() int { return int(e) }
 
 func newMac(t *testing.T) *mac {
 	t.Helper()
@@ -121,16 +126,16 @@ func (m *mac) program(ctx context.Context, dir, program string, args ...string) 
 	}
 	switch {
 	case program == "ps" && slices.Contains(args, "-p") && slices.Contains(m.dead, args[len(args)-1]):
-		return "", &exec.ExitError{}
+		return "", exits(1)
 	case program == "ps" && slices.Contains(args, "-p") && m.reused:
 		return "/usr/sbin/cupsd\n", nil
-	case program == "ps" && slices.Contains(args, "-p") && m.noPS:
-		return "", errors.New("the ps command isn't installed")
+	case program == "ps" && slices.Contains(args, "-p") && m.noPS != nil:
+		return "", m.noPS
 	case program == "ps" && slices.Contains(args, "-p") && args[len(args)-1] == "7":
 		return "/somewhere/bin/claude\n", nil
 	case program == "ps" && slices.Contains(args, "-p"):
 		if m.crashed {
-			return "", &exec.ExitError{}
+			return "", exits(1)
 		}
 		return "/somewhere/claude.app/Contents/MacOS/claude\n", nil
 	case program == "ps" && m.closed:

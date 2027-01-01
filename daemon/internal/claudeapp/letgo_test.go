@@ -128,20 +128,23 @@ func TestWhatTheDaemonsOwnListIsWorth(t *testing.T) {
 	if err := m.wakes("aaaaaaaa", "a"); err != nil || len(m.prompts()) != 1 {
 		t.Errorf("no list at all: said %v, sent %q", err, m.prompts())
 	}
-	// Without ps, nobody knows whether the daemon is gone.
-	m = newMac(t)
-	m.idles("aaaaaaaa").PID = 0
-	m.has("aaaaaaaa")
-	m.noPS = true
-	if err := m.wakes("aaaaaaaa", "a"); err == nil || isUnsure(err) || len(m.prompts()) != 0 {
-		t.Errorf("without ps: said %v, sent %q", err, m.prompts())
-	}
-	m = newMac(t)
-	m.saves("aaaaaaaa", says(1, t.TempDir(), "default", "hi"))
-	m.opens("aaaaaaaa")
-	m.noPS = true
-	if err := m.wakes("aaaaaaaa", "a"); err == nil || isUnsure(err) || len(m.prompts()) != 0 {
-		t.Errorf("without ps, one that may be open: said %v, sent %q", err, m.prompts())
+	// When ps can't tell, nobody knows whether the daemon is gone, or whether a session
+	// is open: it isn't there, or it was killed (-1).
+	for _, failed := range []error{errors.New("the ps command isn't installed"), exits(-1), exits(2)} {
+		for name, open := range map[string]func(*mac){
+			"the daemon may have it": func(m *mac) { m.idles("aaaaaaaa").PID = 0; m.has("aaaaaaaa") },
+			"the app may have it": func(m *mac) {
+				m.saves("aaaaaaaa", says(1, t.TempDir(), "default", "hi"))
+				m.opens("aaaaaaaa")
+			},
+		} {
+			m = newMac(t)
+			open(m)
+			m.noPS = failed
+			if err := m.wakes("aaaaaaaa", "a"); err == nil || isUnsure(err) || len(m.prompts()) != 0 || !strings.Contains(err.Error(), "can't be read") {
+				t.Errorf("%s, and ps said %v: said %v, sent %q", name, failed, err, m.prompts())
+			}
+		}
 	}
 	// A process's number can be another program's by now.
 	m = newMac(t)

@@ -317,12 +317,12 @@ func (a *App) runsClaude(ctx context.Context, pid int) (bool, error) {
 		return false, nil
 	}
 	out, err := a.run(ctx, "", "ps", "-o", "comm=", "-p", strconv.Itoa(pid))
-	var none *exec.ExitError // ps ran, and found no such process
+	var ended interface{ ExitCode() int }
 	switch {
 	case ctx.Err() != nil:
 		return false, ctx.Err()
-	case errors.As(err, &none):
-		return false, nil
+	case errors.As(err, &ended) && ended.ExitCode() == 1 && strings.TrimSpace(out) == "":
+		return false, nil // ps ran, and found no such process
 	case err != nil:
 		return false, errors.New("which processes run can't be read")
 	}
