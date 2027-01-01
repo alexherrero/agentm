@@ -110,6 +110,11 @@ class TestContents(_Package):
             self.assertEqual((m.uid, m.gid, m.uname, m.gname, m.mtime), (0, 0, "", "", 0))
             self.assertIn(m.mode, (0o644, 0o755))
 
+    def test_the_rules_file_is_the_repositorys(self) -> None:
+        """Projects that run on agentm import it from the installed release."""
+        self.assertIn("AGENTS.md", self.names)
+        self.assertEqual((self.tree / "AGENTS.md").read_bytes(), (_REPO / "AGENTS.md").read_bytes())
+
     def test_no_test_no_config_no_developer_files(self) -> None:
         for n in self.names:
             base = PurePosixPath(n).name

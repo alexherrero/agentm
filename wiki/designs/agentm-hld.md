@@ -160,7 +160,7 @@ One rule holds across all four: the dependency arrow points one way. The pillars
 
 ## How it is installed
 
-agentm runs from a released package, never from the clone it was built in. A release is one archive, checked against its checksum and unpacked to `~/.local/share/agentm/releases/<version>/`. `current` is a link to the release in use, and everything reads through it:
+agentm runs from a released package, never from the clone it was built in. A release is one archive, checked against its checksum and unpacked to `~/.local/share/agentm/releases/<version>/`. The package also carries `AGENTS.md`, the rules an agent works under, so a project that runs on agentm imports them from `current`, where an update reaches them. `current` is a link to the release in use, and everything reads through it:
 
 - **Hooks, skills and jobs** find the engine with one lookup: `AGENTM_HOME`, then `current`. The hooks run in `agentmd`, which has the rule in Go. The skills, the jobs and crickets' plugins use `harness/hooks/lib/locate-agentm.sh` or its Python and PowerShell twins. One set of cases holds all four. An `AGENTM_HOME` that is wrong is an error, and there is no third place: the installer records no clone, and nothing looks for one.
 - **Claude Code** reads the `agentm` plugin from a directory marketplace at `current/claude`. The plugin holds the hooks, the skills and the agent, and no engine code. Pointing `current` at another release moves all of them together.
@@ -214,6 +214,8 @@ The component-level sources now live in each pillar's child design (linked above
 - **V8 — Collective memory, multi-agent concurrency (speculative tail):** a multi-agent dispatcher over one shared vault (queue/lease coordination, briefing/unblock flows, worktree-per-claim).
 
 ## Amendment log
+
+**2026-12-31 — the package carries the rules file (crickets task 124).** crickets read agentm's `AGENTS.md` from a development clone, the one place task 211 missed, so a released rule did nothing until that clone moved. *Why not keep the clone current at each release:* that is a second thing to update, and it is how this went unnoticed. *Re-audit trigger:* another file that projects read isn't in the package.
 
 **2026-12-23 — a call to Python fails CI (task 214 step 15).** `scripts/verify-no-python.sh --strict` runs in the battery and in the clone-free workflow, on macOS and Linux. Both plugin builders refuse a hook whose command is not exactly `agentmd hook <name>`, so a release whose hooks start something else cannot be built. The body says which of the lookup's four forms each caller uses, and that reflection runs at night: it still named the idle hook, which retired on 2026-12-12. *Why the shell and Python lookups stay:* the skills and jobs are Python and shell, and crickets reads the Python one. *Why the census counts calls by name only:* a stand-in on `PATH` cannot see a full path; the builders' refusal covers the hooks. Re-audit when a skill a session runs on its own needs Python.
 
