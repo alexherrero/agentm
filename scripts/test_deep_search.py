@@ -124,6 +124,20 @@ class TheManifests(_Vault):
         rep = ds.search(self.root, self.vault, "widget")
         self.assertIn("20260901T000000Z", rep["deleted"][0]["manifest"])
 
+    def test_records_at_the_folders_old_name_are_still_read(self):
+        """A vault that hasn't moved the folder keeps its older records there, and
+        newest first holds across the two."""
+        for base, stamp in ((ds.LEGACY_PURGE_DIR, "20260101T000000Z"),
+                            (ds.PURGE_DIR, "20260601T000000Z"),
+                            (ds.LEGACY_PURGE_DIR, "20260901T000000Z")):
+            d = self.root / base / stamp
+            d.mkdir(parents=True)
+            (d / "manifest.json").write_text(json.dumps({
+                "rows": [{"rel": f"memory/semantic/{stamp}.md", "title": "widget"}]}), encoding="utf-8")
+        rep = ds.search(self.root, self.vault, "widget")
+        self.assertEqual([Path(r["rel"]).stem for r in rep["deleted"]],
+                         ["20260901T000000Z", "20260601T000000Z", "20260101T000000Z"])
+
 
 class TheGitHistory(_Vault):
     """The plan's own bar: the deep search names the commit a deleted note

@@ -39,6 +39,7 @@ func TestRetentionRemovesItsOwnPaperAndNothingElse(t *testing.T) {
 	writeFile(t, root, "diagnostics/digests/20260101-digest-weekly.md", "a week\n")
 	oldMorning := writeFile(t, root, "diagnostics/morning/2026-01-01.md", "a morning\n")
 	// The record of what moved and what was forgotten. Nothing prunes it.
+	writeFile(t, root, "diagnostics/deletions/20200101T000000Z/manifest.json", "{}\n")
 	writeFile(t, root, "diagnostics/migrations/purge/20200101T000000Z/manifest.json", "{}\n")
 	writeFile(t, root, "diagnostics/migrations/20200101-something.md", "a migration record\n")
 	// A memory is not the night's paper.
@@ -169,6 +170,27 @@ func TestRetentionHoldsItsFirstDeletionUntilTheOperatorApproves(t *testing.T) {
 	}
 	if kept, _ := os.ReadFile(gate); string(kept) != approved {
 		t.Errorf("the approved gate note changed; it is the record of the approval")
+	}
+}
+
+// The deletion records moved from `migrations/purge/` to `deletions/` on
+// 2026-12-31. A vault that has not moved the folder keeps its answer: an approval
+// given at the old path lets the sweep delete, and one still withheld holds it,
+// without a second note at the new path.
+func TestRetentionReadsAnApprovalAtTheFoldersOldName(t *testing.T) {
+	const old = "diagnostics/migrations/purge/retention-first-deletion.md"
+	held := []RetainRow{{Rel: "diagnostics/digests/20260711-digest-daily.md", What: "daily digest", Days: 91, Keep: 90}}
+	now := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	for _, approved := range []bool{true, false} {
+		root := t.TempDir()
+		writeFile(t, root, old, fmt.Sprintf("---\nkind: report\napproved: %v\n---\n\nThe list.\n", approved))
+		got, gate, err := RetentionApproved(root, held, now)
+		if err != nil || got != approved || gate != old {
+			t.Errorf("approved: %v at the old path reads %v at %q: %v", approved, got, gate, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(RetentionGateRel))); !os.IsNotExist(err) {
+			t.Errorf("approved: %v: a second gate note was written at the new path", approved)
+		}
 	}
 }
 

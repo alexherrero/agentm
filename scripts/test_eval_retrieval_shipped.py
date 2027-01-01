@@ -30,10 +30,12 @@ sys.path.insert(0, str(_REPO / "harness" / "skills" / "memory" / "scripts"))
 
 import eval_retrieval_shipped as ev  # noqa: E402
 
-# The eval translates pinned gold paths through the live corpus migration's
-# reports (filing-v2 part 3). These tests stub the daemon with pre-migration
-# paths, so the translation table is pinned empty for the module — a stubbed
-# instrument must never consult the operator's live reports.
+# The eval translates pinned gold paths to where the corpus migration moved
+# their notes (filing-v2 part 3). These tests stub the daemon with
+# pre-migration paths, so the translation table is emptied for the module.
+_TABLE = ev._MIGRATION_TABLE
+
+
 def setUpModule():
     ev._MIGRATION_TABLE = {}
     # The same for the root casing's fold: the stubs spell the roots lowercase,
@@ -49,7 +51,7 @@ def setUpModule():
 
 
 def tearDownModule():
-    ev._MIGRATION_TABLE = None
+    ev._MIGRATION_TABLE = _TABLE
     ev._ROOT_SPELLINGS = None
     ev._VAULT_ROOT = False
 
@@ -944,7 +946,7 @@ class EveryExpectationResolves(unittest.TestCase):
         """
         saved_root, saved_table, saved_spell = (
             ev._VAULT_ROOT, ev._MIGRATION_TABLE, ev._ROOT_SPELLINGS)
-        ev._VAULT_ROOT, ev._MIGRATION_TABLE, ev._ROOT_SPELLINGS = False, None, None
+        ev._VAULT_ROOT, ev._MIGRATION_TABLE, ev._ROOT_SPELLINGS = False, _TABLE, None
         try:
             if ev._vault_root() is None:
                 self.skipTest("no vault on this machine")

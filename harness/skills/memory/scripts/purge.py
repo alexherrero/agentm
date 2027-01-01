@@ -154,7 +154,7 @@ def write_manifest(vault: "Path | str", rows: list, *, criteria: dict, out_dir: 
                    now: "str | None" = None) -> Path:
     vault = Path(vault)
     stamp = (now or _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
-    out = Path(out_dir) if out_dir else vault / "diagnostics" / "migrations" / "purge" / stamp
+    out = Path(out_dir) if out_dir else vault / "diagnostics" / "deletions" / stamp
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"written": stamp, "vault": str(vault), "criteria": criteria, "count": len(rows), "rows": rows,
                 "inbound_links": inbound_links(vault, [r["rel"] for r in rows])}
@@ -203,7 +203,7 @@ def main(argv=None) -> int:
                         "(# comments allowed); needs --expect-count")
     s.add_argument("--expect-count", type=int,
                    help="the ruled count; select exits 4 and refuses when today's count differs")
-    s.add_argument("--report-dir", help="where the manifest goes (default: <vault>/diagnostics/migrations/purge/<ts>)")
+    s.add_argument("--report-dir", help="where the manifest goes (default: <vault>/diagnostics/deletions/<ts>)")
     a_ = sub.add_parser("apply", help="delete exactly what a manifest lists, on a matching confirmed count")
     a_.add_argument("--manifest", required=True)
     a_.add_argument("--confirm-count", type=int, required=True, help="the manifest's row count, typed by the operator")

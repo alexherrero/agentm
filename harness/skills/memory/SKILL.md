@@ -467,7 +467,7 @@ python3 "$AGENTM/harness/skills/memory/scripts/deep_search.py" "<query>" --vault
 ```
 
 1. **The archive** — `archive/memory/<class>/<slug>.md`, where the night moves a note past the contract's `archive_after_days`. Still a file, still readable; it left everyday search and nothing else.
-2. **The deletion manifests** — `diagnostics/migrations/purge/<stamp>/manifest.json`, the row the night writes *before* it deletes anything, carrying the path, the title, how many silent days it had and the SHA-256 of what went. Every deletion has its manifest first; this reads that rule back.
+2. **The deletion manifests** — `diagnostics/deletions/<stamp>/manifest.json`, the row the night writes *before* it deletes anything, carrying the path, the title, how many silent days it had and the SHA-256 of what went. Every deletion has its manifest first; this reads that rule back.
 3. **The vault's git history** — for a note the manifests name, the commit that deleted it and the exact `git show` that prints the file as it last stood. The manifest says the note existed; git is where it still does.
 
 A query that finds nothing in all three is a real answer: the note was never in this vault under that name. Deep search matches on *all* the words you give it and does not rank — "where did it go" is not a relevance question.

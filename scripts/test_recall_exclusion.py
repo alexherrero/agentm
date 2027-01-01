@@ -463,7 +463,7 @@ class DeepSearch(_Hooks):
         self.write("agent/archive/memory/semantic/port-old.md",
                    "---\ntitle: old\nproject: port\n---\nzoning floodplain\n")
         self.write("agent/archive/memory/semantic/kept-old.md", "---\ntitle: kept\n---\nzoning floodplain\n")
-        self.write("agent/diagnostics/migrations/purge/1/manifest.json", json.dumps({"rows": [
+        self.write("agent/diagnostics/deletions/1/manifest.json", json.dumps({"rows": [
             {"rel": "../projects/port/gone.md", "title": "zoning floodplain"},
             {"rel": "memory/semantic/gone.md", "title": "zoning floodplain"}]}))
 

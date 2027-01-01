@@ -148,7 +148,7 @@ def apply(vault: Path, rows: list, *, confirm_count) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--vault", required=True, help="the memory root (the directory holding memory/)")
-    ap.add_argument("--report-dir", help="where the manifest goes (default: <vault>/diagnostics/migrations/tool-stub-purge/<ts>)")
+    ap.add_argument("--report-dir", help="where the manifest goes (default: <vault>/diagnostics/deletions/<ts>-tool-stubs)")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--confirm-count", type=int)
     args = ap.parse_args(sys.argv[1:] if argv is None else argv)
@@ -159,7 +159,7 @@ def main(argv=None) -> int:
     rows = find_stubs(vault)
     links = inbound_links(vault, {Path(r["path"]).stem for r in rows})
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-    out_dir = Path(args.report_dir) if args.report_dir else vault / "diagnostics" / "migrations" / "tool-stub-purge" / f"{ts}-{'apply' if args.apply else 'dry'}"
+    out_dir = Path(args.report_dir) if args.report_dir else vault / "diagnostics" / "deletions" / f"{ts}-tool-stubs-{'apply' if args.apply else 'dry'}"
     manifest = write_manifest(rows, links, out_dir)
     print(f"stubs: {len(rows)} · inbound links: {len(links)} · manifest {manifest}")
     if not args.apply:

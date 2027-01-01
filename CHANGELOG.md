@@ -7,15 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Two changes to the event watcher, both asked for after its first day (crickets task 123).
+## [10.39.0] - 2026-12-31
+
+The vault's `agent/diagnostics/migrations/` folder mixed the record of what AgentM deleted with the leftovers of finished one-time jobs. The record now has a folder of its own, and the leftovers stay out of the vault.
+
+The event watcher also changes in two ways, both asked for after its first day (crickets task 123).
 
 ### Changed
 
+- **Deletion records are in `agent/diagnostics/deletions/`.** This folder holds a list of each thing AgentM deleted, and the note where you approve its automatic cleanup. AgentM still reads the old place, `agent/diagnostics/migrations/purge/`, so an approval you gave there still counts. To move an existing folder, rename it and change the path in your vault's `standards/storage-rules.md`.
+- **One-time jobs keep their records in AgentM's own state folder,** not in your vault.
+- **The search check carries its own list of moved notes.** It read one finished job's report every night to learn where 21 notes had gone. Its score is the same without that report.
 - **The event watcher has no daily limit any more.** It started at most 3 new sessions a day, and the rest waited for the next day. Now each new event starts its session at the next check. What waited because of the limit starts at the first check after the update. A list that still names a limit works as before, and the limit is ignored.
 - **The sessions it starts or wakes go to Now.** If your sidebar in the Claude app has a section named Now, each one moves there once, from no section, Soon, Later or Whenever. A session that is pinned, nested or in a section of your own stays where it is, and one you drag away stays away. The app lists a new session only after it has finished its work and the next check has run, so the move can take half an hour or more.
 
 ### Fixed
 
+- **The health scorecard no longer repeats an old completeness score as if it were new.** The score now shows the day it was graded, and after 30 days the scorecard says when it was last measured instead. The link to last night's run now goes to the morning note.
+- **The vault check no longer flags fields AgentM writes itself.** It reported `summarized`, `generated_by`, `members`, `type_of_members` and `sensitivity` as unknown. It also reported the retired `always_load` field on old project notes, where nothing reads it. A memory card that still has `always_load` is flagged as before.
 - **A check that runs out of time says what is left.** A check may take 10 minutes. The jobs it didn't get to always waited for the next check, but the log and the status didn't name them. Now they do.
 
 ## [10.38.2] - 2026-12-31

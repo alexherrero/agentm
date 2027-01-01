@@ -36,6 +36,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -225,7 +226,8 @@ def main(argv: list = None) -> int:
     summary["replicates"] = args.replicates
 
     if args.json:
-        print(json.dumps({"summary": summary, "notes": rows},
+        print(json.dumps({"graded": date.today().isoformat(),
+                          "summary": summary, "notes": rows},
                          indent=2, sort_keys=True))
         return 0
 

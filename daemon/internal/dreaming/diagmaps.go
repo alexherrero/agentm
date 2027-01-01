@@ -39,7 +39,7 @@ const (
 
 // diagFamilyOrder is the families in the order the page lists them, after
 // the reports. A folder not named here follows them, by name.
-var diagFamilyOrder = []string{"digests", "morning", "health", "lint", "dreaming", "migrations"}
+var diagFamilyOrder = []string{"digests", "morning", "health", "lint", "dreaming", "deletions"}
 
 type diagNote struct {
 	Rel  string // vault-relative; orders notes of one date

@@ -223,6 +223,44 @@ class ScorecardTests(unittest.TestCase):
         self.assertIn("notes the judge could not grade", body,
                       "a note nobody could grade vanished from the report")
 
+    def _completeness(self, days_old, **extra):
+        import tempfile
+        from datetime import date, timedelta
+
+        today = date(2026, 12, 31)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / sc.COMPLETENESS_RESULT_NAME).write_text(json.dumps({
+                "graded": (today - timedelta(days=days_old)).isoformat(),
+                "summary": {"notes": 5, "scored": 5, "coverage": 0.9333,
+                            "replicates": 3, "by_class": {}}, **extra}), encoding="utf-8")
+            return sc.section_completeness(Path(d), today=today).render()
+
+    def test_a_grade_carries_its_date(self):
+        body = self._completeness(sc.COMPLETENESS_MAX_DAYS)
+        self.assertIn("| claim-level coverage | 0.9333 |", body)
+        self.assertIn("graded 2026-12-01", body)
+
+    def test_an_old_grade_is_not_shown_as_tonights(self):
+        """One graded on 2026-08-27 was reprinted every night for four months."""
+        body = self._completeness(sc.COMPLETENESS_MAX_DAYS + 1)
+        self.assertNotIn("0.9333", body)
+        self.assertIn("not measured: last graded 2026-11-30, 31 days ago", body)
+
+    def test_a_result_with_no_date_is_dated_by_its_file(self):
+        import os
+        import tempfile
+        from datetime import date, datetime
+
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / sc.COMPLETENESS_RESULT_NAME
+            f.write_text(json.dumps({"summary": {"notes": 5, "scored": 5, "coverage": 0.9333}}),
+                         encoding="utf-8")
+            then = datetime(2026, 8, 27, 12).timestamp()
+            os.utime(f, (then, then))
+            body = sc.section_completeness(Path(d), today=date(2026, 12, 31)).render()
+        self.assertNotIn("0.9333", body)
+        self.assertIn("last graded 2026-08-27, 126 days ago", body)
+
     def test_a_run_that_graded_nothing_is_not_zero_coverage(self):
         # The whole point of the file this lives in: an outage and a corpus that
         # lost its content must not render the same.
