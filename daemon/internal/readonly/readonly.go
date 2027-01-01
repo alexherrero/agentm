@@ -296,6 +296,28 @@ func calls(line []byte, id string) bool {
 // or with a comment, by which an agent says that it wrote a prompt.
 var tagged = regexp.MustCompile(`^<(!|[A-Za-z][A-Za-z0-9_-]*[\s/>])`)
 
+// resumed is what the app itself says to set a session going again after an error, a
+// sleep, a usage limit, a restart or a sign-in, or when the user presses a button for
+// it. Some are sent on a timer, with nobody there, and are saved as the user's with
+// nothing to tell them apart but the words. Those on a timer are in English whatever
+// the app's language is.
+var resumed = regexp.MustCompile(`(?i)^(` +
+	`[^\n]{0,200}while you were working\b[^\n]{0,600}continue from where you left off` +
+	`|try again[\s.!?]*$` +
+	`|I signed in\. Please retry the step that needed it` +
+	`|I connected it\. Please use it for this task` +
+	`|\[The user (signed in|connected)` +
+	`|A check-in that you had scheduled in this session didn't run)`)
+
+// unsaid is what Claude Code saves with words it was told, or has reason to think,
+// the user didn't type: an agent's suggestion that they clicked on, for one.
+type unsaid struct {
+	Text      bool `json:"textNotTyped"`
+	Host      bool `json:"hostSaysNotTyped"`
+	Maybe     bool `json:"mayNotBeTyped"`
+	Connector bool `json:"fromConnector"`
+}
+
 // typed says whether a saved row is words the user typed in the app.
 func typed(line []byte) bool {
 	type origin struct {
@@ -308,7 +330,8 @@ func typed(line []byte) bool {
 		Meta       bool   `json:"isMeta"`
 		Sidechain  bool   `json:"isSidechain"`
 		Origin     origin `json:"origin"`
-		Message    struct {
+		unsaid
+		Message struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 		Queued struct { // a message typed while the session was at work
@@ -317,9 +340,11 @@ func typed(line []byte) bool {
 			Meta   bool            `json:"isMeta"`
 			Origin origin          `json:"origin"`
 			Prompt json.RawMessage `json:"prompt"`
+			unsaid
 		} `json:"attachment"`
 	}
-	if json.Unmarshal(line, &row) != nil || row.Entrypoint != inApp || row.Meta || row.Sidechain {
+	if json.Unmarshal(line, &row) != nil || row.Entrypoint != inApp || row.Meta || row.Sidechain ||
+		row.unsaid != (unsaid{}) || row.Queued.unsaid != (unsaid{}) {
 		return false
 	}
 	content := row.Message.Content
@@ -353,7 +378,7 @@ func typed(line []byte) bool {
 			return false // a reminder that quotes its own end: where it stops can't be told
 		}
 	}
-	return text != "" && !tagged.MatchString(text)
+	return text != "" && !tagged.MatchString(text) && !resumed.MatchString(text)
 }
 
 // inside says whether a path is a folder or in it, by name or once links are followed.

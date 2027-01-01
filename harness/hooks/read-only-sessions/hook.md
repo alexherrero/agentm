@@ -31,6 +31,8 @@ Claude Code saves where each message came from, and the hook reads that before e
 - a slash command, with or without words after it, and a picture with no words
 - the prompt a session begins with, even if you started it with a click on a suggested task: an agent wrote those words
 - a later prompt that an agent signed as its own, as AgentM's handoffs are
+- what the app says for you to set a session going again, such as "Something went wrong while you were working. Please continue from where you left off." It sends some of these by itself, after an error or when the Mac wakes. "Try again" alone counts as one too, even if you typed it
+- a suggested reply that you clicked instead of typing, or any other message that Claude Code marks as not typed or as coming through a connector
 - a message typed in a terminal, which looks the same as the watcher's
 - anything a pull request, a comment or a file says
 

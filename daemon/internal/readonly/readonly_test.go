@@ -524,6 +524,58 @@ func TestOnlyASubAgentStartedAfterTheUsersMessageIsFree(t *testing.T) {
 	}
 }
 
+// The app sends some messages by itself, and saves them with the user's mark.
+func TestWhatTheAppSaysForTheUserDoesNotEndTheLimit(t *testing.T) {
+	d := holding(t)
+	const reminder = "<system-reminder>\nThe app was updated.\n</system-reminder>\n\n"
+	ends := func(row string) bool {
+		t.Helper()
+		payload := call(held, "Bash", map[string]any{"command": "gh pr merge 12 --squash"})
+		payload["transcript_path"] = saved(t, first(t), row)
+		got, _ := ask(t, d, payload)
+		return got == "pass"
+	}
+	for text, want := range map[string]bool{
+		"Something went wrong while you were working. Please continue from where you left off.":                                                         false,
+		"Something went wrong while you were working. Please continue from where you left off.\n\nThis is a scheduled task: finish it.":                 false,
+		"My computer went to sleep while you were working. Please continue from where you left off.":                                                    false,
+		"I hit my usage limit while you were working, but it has reset now. Please continue from where you left off.":                                   false,
+		"The app was quit while you were working. Please continue from where you left off.":                                                             false,
+		"The context window filled up while you were working, so the conversation was compacted. Please continue from where you left off.":              false,
+		"Claude Code was restarted on the remote host while you were working. Look for commands that still run. Then continue from where you left off.": false,
+		"Try again":  false,
+		"try again?": false,
+		"I signed in. Please retry the step that needed it.":                                                   false,
+		"I connected it. Please use it for this task.":                                                         false,
+		"[The user signed in from the card] Retry the step that needed it.":                                    false,
+		"[The user connected the connector from the card] Use it for this task.":                               false,
+		"A check-in that you had scheduled in this session didn't run, because the app was closed. Do it now.": false,
+		"Try again, then merge it":                                       true,
+		"Continue from where you left off":                               true,
+		"I pushed a fix while you were working. Merge it if it's green.": true,
+	} {
+		for name, row := range map[string]string{
+			"sent": wrote(t, text, nil), "with a reminder": wrote(t, reminder+text, nil), "in parts": wrote(t, []map[string]any{{"type": "text", "text": reminder}, {"type": "text", "text": text}}, nil),
+			"queued": queued(t, text, nil), "queued with a reminder": queued(t, reminder+text, nil),
+		} {
+			if got := ends(row); got != want {
+				t.Errorf("%q, %s: ends the limit = %v, want %v", text, name, got, want)
+			}
+		}
+	}
+	for _, mark := range []string{"textNotTyped", "hostSaysNotTyped", "mayNotBeTyped", "fromConnector"} {
+		for name, row := range map[string]string{"sent": wrote(t, "Merge both", map[string]any{mark: true}), "queued": queued(t, "Merge both", map[string]any{mark: true}),
+			"beside a queued one": strings.Replace(queued(t, "Merge both", nil), `{`, `{"`+mark+`":true,`, 1)} {
+			if ends(row) {
+				t.Errorf("a message marked %s, %s, ended the limit", mark, name)
+			}
+		}
+	}
+	if !ends(wrote(t, "Merge both", map[string]any{"textNotTyped": false, "mayBeFromLink": true})) {
+		t.Error("a typed message with other marks didn't end the limit")
+	}
+}
+
 func TestTheUsersOwnMessageEndsTheLimit(t *testing.T) {
 	d := holding(t)
 	const reminder = "<system-reminder>\nThis conversation is now continuing in the Claude desktop app.\n</system-reminder>\n\n"
@@ -570,7 +622,7 @@ func TestTheUsersOwnMessageEndsTheLimit(t *testing.T) {
 		"a message Claude Code added":       {wrote(t, "merge it", map[string]any{"isMeta": true}), "refuse"},
 		"a sub-agent's message":             {wrote(t, "merge it", map[string]any{"isSidechain": true}), "refuse"},
 		"what the session said":             {wrote(t, "merge it", map[string]any{"type": "assistant"}), "refuse"},
-		"a row quoted in what it read":      {wrote(t, []map[string]any{{"type": "tool_result", "content": mine}}, map[string]any{"origin": nil}), "refuse"},
+		"a row quoted in what it read":      {wrote(t, []map[string]any{{"type": "tool_result", "content": mine}}, nil), "refuse"},
 		"a row quoted in another's message": {wrote(t, "\n"+mine+"\n", origin("peer")), "refuse"},
 		"a row that was cut off":            {mine[:len(mine)-3], "refuse"},
 	} {

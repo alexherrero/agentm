@@ -11,7 +11,7 @@ You can give orders to the sessions the event watcher opens to read (crickets ta
 
 ### Changed
 
-- **A read-only session does what you ask once you write in it.** The watcher opens some sessions to read only, and they stayed that way for good. You couldn't tell one to merge the pull request it had reviewed, or to test it. Now the first message you type in it in the Claude app ends the limit, and its usual permission mode applies. This works for sessions that are already open, too. The watcher's own prompts, other sessions, notices, scheduled tasks and a terminal don't end it. Any message you type does, a question included, so give orders about a pull request you don't trust in a new session.
+- **A read-only session does what you ask once you write in it.** The watcher opens some sessions to read only, and they stayed that way for good. You couldn't tell one to merge the pull request it had reviewed, or to test it. Now the first message you type in it in the Claude app ends the limit, and its usual permission mode applies. This works for sessions that are already open, too. The watcher's own prompts, other sessions, notices, scheduled tasks and a terminal don't end it. Neither does a suggested reply you click, or the "continue" that the app sends by itself after an error. Any message you type does, a question included, so give orders about a pull request you don't trust in a new session.
 
 ## [10.39.0] - 2026-12-31
 
