@@ -92,6 +92,9 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 	// An owner's name has no _, so no two repositories share a folder.
 	copied := own(a.home, "copies", strings.ToLower(strings.Replace(repository, "/", "_", 1)))
 	if hookrt.Exists(copied) {
+		if !a.isPlain(ctx, copied) { // an earlier session can have changed them
+			return "", errors.New("the copy made for its repository has git settings that could run a program")
+		}
 		return filepath.EvalSymlinks(copied) // a project keeps the folder's real name
 	}
 	half := own(a.home, "copies", ".half") // one check at a time
@@ -108,11 +111,12 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 	return filepath.EvalSymlinks(copied)
 }
 
-// plainly are the settings of a repository that make git run nothing.
+// plainly are the settings of a repository that make git run nothing and send nothing
+// to a place of their own.
 var plainly = regexp.MustCompile(`^(?:` + strings.Join([]string{
 	`core\.(?:abbrev|autocrlf|bare|eol|filemode|hookspath|ignorecase|logallrefupdates|longpaths|precomposeunicode|quotepath|repositoryformatversion|safecrlf|symlinks|untrackedcache)`,
 	`(?:branch|extensions|init|pull|push|user)\..+`, `remote\.pushdefault`,
-	`remote\..+\.(?:fetch|gh-resolved|mirror|partialclonefilter|promisor|prune|push|pushurl|tagopt|url)`,
+	`remote\..+\.(?:fetch|gh-resolved|mirror|partialclonefilter|promisor|prune|push|tagopt|url)`,
 	`submodule\..+\.(?:active|url)`, `lfs\.(?:locksverify|repositoryformatversion|sshtransfer|url)`, `lfs\..+\.(?:access|locksverify)`,
 }, "|") + `)$`)
 
@@ -124,13 +128,17 @@ func (a *App) isPlain(ctx context.Context, dir string) bool {
 	if err != nil {
 		return false
 	}
+	from := 0
 	for line := range strings.Lines(out) {
 		scope, key, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if key == "remote.origin.url" {
+			from++
+		}
 		if (scope == "local" || scope == "worktree") && !plainly.MatchString(strings.ToLower(key)) {
 			return false
 		}
 	}
-	return true
+	return from == 1 // git fetches from the first, whichever one is on GitHub
 }
 
 // project is the id of Antigravity's project for a folder: one with only that folder,
@@ -193,14 +201,15 @@ func (a *App) tree(ctx context.Context, dir, job string) (string, error) {
 			return "", errors.New("the repository's folder .claude/worktrees leads somewhere else")
 		}
 	}
+	const head = "refs/remotes/origin/HEAD" // whole, since a branch can be called origin/HEAD
 	fetching, cancel := context.WithTimeout(ctx, time.Minute)
 	_ = a.git(fetching, dir, "fetch", "--quiet", "origin") // offline, what is here will do
-	if a.git(ctx, dir, "rev-parse", "--verify", "--quiet", "origin/HEAD") != nil {
+	if a.git(ctx, dir, "rev-parse", "--verify", "--quiet", head) != nil {
 		_ = a.git(fetching, dir, "remote", "set-head", "origin", "--auto")
 	}
 	cancel()
 	// Never from what is checked out, which can be somebody else's pull request.
-	if a.git(ctx, dir, "worktree", "add", "--quiet", "--no-track", "-b", branch, path, "origin/HEAD") == nil {
+	if a.git(ctx, dir, "worktree", "add", "--quiet", "--no-track", "-b", branch, path, head) == nil {
 		return path, nil
 	}
 	a.fell(ctx, dir, job) // git leaves the branch

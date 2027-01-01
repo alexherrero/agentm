@@ -92,7 +92,7 @@ func run(ctx context.Context, program string, args ...string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	// Nobody is there to answer a question, and git looks for its helpers on PATH too.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "PATH="+os.Getenv("PATH")+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "PATH="+strings.TrimPrefix(os.Getenv("PATH")+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", ":"))
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	return out.String(), err

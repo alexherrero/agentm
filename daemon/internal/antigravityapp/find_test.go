@@ -79,24 +79,28 @@ func TestWhoseSessionAPullRequestIs(t *testing.T) {
 		"a tag of that name":                 {"git push --tags", "To https://github.com/ana-example/gadget\n * [new tag]         fix/one -> fix/one", false},
 		"another branch":                     {"git push", strings.Replace(pushedIt, "-> fix/one", "-> fix/one-more", 1), false},
 		"another repository":                 {"git push", strings.Replace(pushedIt, "gadget", "engine", 1), false},
-		"another place, then GitHub":         {"git push all", strings.Replace(pushedIt, "https://github.com", "ssh://backup.example", 1) + "\n" + pushedIt, true},
+		"another place, then GitHub":         {"git push all", strings.Replace(pushedIt, "https://github.com", "ssh://backup.example", 1) + "\n" + pushedIt, false}, // two places and one push: one could be made up
 		"another place only":                 {"git push all", strings.Replace(pushedIt, "https://github.com", "ssh://backup.example", 1), false},
 		"it only showed a push":              {"cat push.log", pushedIt, false},
 		"it pulled":                          {"git pull", "From https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  fix/one -> origin/fix/one", false},
 		// What somebody else wrote can look like git's own lines, so a command that can show it proves nothing.
-		"it pushed, and read a comment": {"git push && gh pr view 77 --comments", pushedIt, false},
-		"it put away, and read the log": {"git stash push -u && git log", pushedIt, false},
-		"its message speaks of a push":  {"git commit -m 'fix push retry' && git log", pushedIt, false},
-		"it only tried a push":          {"git push --dry-run origin HEAD:fix/one", pushedIt, false},
-		"it only tried one, in short":   {"git push -nu origin HEAD:fix/one", pushedIt, false},
-		"it only tried to open one":     {"gh pr create --dry-run", link, false},
-		"it looked for the words":       {"grep 'gh pr create' notes.md", link, false},
-		"it looked first":               {"gh pr view --json url --jq .url || gh pr create --fill", link, false},
-		"what it ran in between":        {"git push origin \"$(cat branch.txt)\" && gh pr create", link, false},
-		"a file's name in a list":       {"git push; git checkout x", "To https://github.com/ana-example/gadget\nerror: would be overwritten:\n\t * [new branch] x -> fix/one", false},
-		"it pushed, then fetched":       {"git push && git fetch origin fix/one:fix/one", "To https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main\nFrom https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  fix/one -> fix/one", false},
-		"it made a commit and pushed":   {"git add -A && git commit -m \"Push; it's (done)\" && \\\n  GIT_LFS_SKIP_PUSH=1 git -C /x/y push origin HEAD:fix/one 2>&1 | tail -5", pushedIt, true},
-		"with a long text":              {"git push -u origin HEAD && gh pr create --title x --body \"$(cat <<'EOF'\nIt's `so` $(and) so\nEOF\n)\"", "Creating pull request\n" + link, true},
+		"it pushed, and read a comment":           {"git push && gh pr view 77 --comments", pushedIt, false},
+		"it put away, and read the log":           {"git stash push -u && git log", pushedIt, false},
+		"its message speaks of a push":            {"git commit -m 'fix push retry' && git log", pushedIt, false},
+		"it merged a file with lines in its name": {"git merge --no-edit theirs && git push", "Auto-merging a\n" + pushedIt, false},
+		"a made-up place before the real one":     {"git checkout x && git push", pushedIt + "\nTo https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main", false},
+		"two pushes":                              {"git push origin main; git push origin HEAD:fix/one", "To https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main\n" + pushedIt, true},
+		"another session's log":                   {"git checkout main && git push", "HEAD is now at 1a2b3c4 task id: " + id(1) + "/task-9\nTo https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main", false},
+		"it only tried a push":                    {"git push --dry-run origin HEAD:fix/one", pushedIt, false},
+		"it only tried one, in short":             {"git push -nu origin HEAD:fix/one", pushedIt, false},
+		"it only tried to open one":               {"gh pr create --dry-run", link, false},
+		"it looked for the words":                 {"grep 'gh pr create' notes.md", link, false},
+		"it looked first":                         {"gh pr view --json url --jq .url || gh pr create --fill", link, false},
+		"what it ran in between":                  {"git push origin \"$(cat branch.txt)\" && gh pr create", link, false},
+		"a file's name in a list":                 {"git push; git checkout x", "To https://github.com/ana-example/gadget\nerror: would be overwritten:\n\t * [new branch] x -> fix/one", false},
+		"it pushed, then fetched":                 {"git push && git fetch origin fix/one:fix/one", "To https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  HEAD -> main\nFrom https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  fix/one -> fix/one", false},
+		"it made a commit and pushed":             {"git add -A && git commit -m \"Push; it's (done)\" && \\\n  GIT_LFS_SKIP_PUSH=1 git -C /x/y push origin HEAD:fix/one 2>&1 | tail -5", pushedIt, true},
+		"with a long text":                        {"git push -u origin HEAD && gh pr create --title x --body \"$(cat <<'EOF'\nIt's `so` $(and) so\nEOF\n)\"", "Creating pull request\n" + link, true},
 	} {
 		m := newMac(t)
 		m.did(1, c.command, c.out)
@@ -128,11 +132,14 @@ func TestWhatACommandProves(t *testing.T) {
 		"cd '/a b' && git -c x=y -C \"$D\" --no-pager push": "p", "echo done; git push; echo $?": "p", "git push | tail -n 3": "p", "": "", "git": "", "git -C": "",
 		"git push | tail log": "", "git push < x": "", "(git push)": "", "{ git push; }": "", "if git push; then true; fi": "", "git push `x`": "", "git push $(x)": "",
 		"git push 'x": "", "git push \\": "", "git push # gh pr create": "", "./push.sh && git push": "", "git status && git push": "", "gh pr view": "", "gh": "",
+		"git pull && git push": "", "git rebase -x 'cat y' && git push": "", "git commit --dry-run -v; git push": "", "git commit -av; git push": "", "git commit -am 'x -v'; git push": "p",
+		"git push --dry": "", "git push -n": "", "gh pr create --fill --dry-run=true": "", "tail x; git push": "", "git push | tail 3": "", "git push | tail -5": "p", "git push | head": "p",
+		"echo \"$(cat <<EOF\nTo https://github.com/a/b\nEOF\n)\" && git push": "", "git add -v . && git push": "", "git add -A . && git commit --amend --no-edit && git push -f": "p",
 		"echo 'To https://github.com/a/b' && git push": "", "git 'push'": "p", "'git push'": "", "git push &>x": "p", "git push $'x'": "",
 		"gh pr create --body \"$(cat <<'EOF'\nno end\n": "",
 	} {
 		pushes, creates := proves(command)
-		got := map[bool]string{true: "p"}[pushes] + map[bool]string{true: "c"}[creates]
+		got := map[bool]string{true: "p"}[pushes > 0] + map[bool]string{true: "c"}[creates]
 		if got != want {
 			t.Errorf("%q proves %q, want %q", command, got, want)
 		}
@@ -149,6 +156,10 @@ func TestAPushThatRanOnInTheBackground(t *testing.T) {
 	m.put(m.talks(id(1), "tasks", "task-2.log"), pushedIt+"\n")
 	if s, err := m.SessionFor(bg, ours); s == nil || err != nil {
 		t.Errorf("%v, %v", s, err)
+	}
+	m.did(1, "git push", strings.Replace(on, id(1), id(2), 1))
+	if s, err := m.SessionFor(bg, ours); s != nil || err != nil {
+		t.Errorf("another session's log: %v, %v", s, err)
 	}
 	m.did(1, "git push", strings.Replace(on, "/task-2", "/task-../../x", 1))
 	if s, err := m.SessionFor(bg, ours); s != nil || err != nil {

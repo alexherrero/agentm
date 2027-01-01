@@ -6,14 +6,27 @@ import (
 	"strings"
 )
 
-// gitQuietly are git's commands whose output can't pass for a push's: where they show
-// a name or a message that somebody else chose, git puts words of its own before it.
-var gitQuietly = strings.Fields("add checkout commit fetch init ls-remote merge pull push rebase rev-parse switch")
+// gitQuietly are git's commands whose output can't pass for a push's, each with the
+// options that keep it so. One that merges isn't here: it prints a file's name as it
+// is, and a name can hold whole lines. Nor is an option that only tries a push.
+var gitQuietly = map[string]*regexp.Regexp{
+	"add":       options(`A|u|f|N|-all|-update|-force|-intent-to-add`),
+	"checkout":  options(`b|B|f|q|t|-track|-no-track|-quiet|-force|-detach`),
+	"commit":    options(`m|a|am|q|s|n|F|-message(=.*)?|-all|-amend|-no-edit|-quiet|-no-verify|-signoff|-allow-empty|-file(=.*)?`),
+	"fetch":     options(`p|q|t|-all|-prune|-quiet|-tags|-no-tags`),
+	"push":      options(`u|f|q|v|d|uf|fu|-set-upstream|-force|-force-with-lease(=.*)?|-force-if-includes|-quiet|-verbose|-delete|-all|-tags|-follow-tags|-no-verify|-atomic|-progress`),
+	"rev-parse": options(`-verify|-short(=\d+)?|-abbrev-ref|q|-quiet|-show-toplevel`),
+	"switch":    options(`c|C|q|-quiet|-create|-detach`),
+}
+
+// options fits every word of a command that is one of these options, or no option.
+func options(of string) *regexp.Regexp {
+	return regexp.MustCompile(`(?s)^(?:-(?:` + of + `)?|--|[^-].*|)$`)
+}
 
 var (
 	assigns  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-	onlyTry  = regexp.MustCompile(`^(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)$`) // git shows the same lines, and pushes nothing
-	howMany  = regexp.MustCompile(`^-?[a-z]?[0-9]*$`)
+	howMany  = regexp.MustCompile(`^(?:-n ?[0-9]+|-[0-9]+)?$`)
 	document = regexp.MustCompile(`\$\(cat <<-?[ \t]*['"]?([A-Za-z_]+)['"]?[ \t]*\n`)
 )
 
@@ -21,10 +34,10 @@ var (
 // back can show which. It does only when nothing else in the command can print what
 // other people wrote: a comment can hold a line that looks like git's own. Anything
 // not known here makes it prove nothing, and then a new session starts.
-func proves(command string) (pushes, creates bool) {
+func proves(command string) (pushes int, creates bool) {
 	parts, ok := split(command)
 	if !ok {
-		return false, false
+		return 0, false
 	}
 	for _, words := range parts {
 		for len(words) > 0 && assigns.MatchString(words[0]) {
@@ -37,15 +50,15 @@ func proves(command string) (pushes, creates bool) {
 		case "cd", "true", "set", "sleep":
 		case "echo":
 			if strings.Contains(strings.Join(args, " "), "github.com") {
-				return false, false
+				return 0, false
 			}
 		case "head", "tail": // of what came before it, and of no file
-			if slices.ContainsFunc(args, func(s string) bool { return !howMany.MatchString(s) }) {
-				return false, false
+			if !howMany.MatchString(strings.Join(args, " ")) {
+				return 0, false
 			}
 		case "gh":
-			if len(args) < 2 || args[0] != "pr" || args[1] != "create" || slices.Contains(args, "--dry-run") {
-				return false, false
+			if len(args) < 2 || args[0] != "pr" || args[1] != "create" || strings.Contains(strings.Join(args, " "), "--dry-run") {
+				return 0, false
 			}
 			creates = true
 		case "git":
@@ -55,12 +68,14 @@ func proves(command string) (pushes, creates bool) {
 				}
 				args = args[min(1, len(args)):]
 			}
-			if len(args) == 0 || !slices.Contains(gitQuietly, args[0]) || args[0] == "push" && slices.ContainsFunc(args, onlyTry.MatchString) {
-				return false, false
+			if len(args) == 0 || gitQuietly[args[0]] == nil || slices.ContainsFunc(args, func(s string) bool { return !gitQuietly[args[0]].MatchString(s) }) {
+				return 0, false
 			}
-			pushes = pushes || args[0] == "push"
+			if args[0] == "push" {
+				pushes++
+			}
 		default:
-			return false, false
+			return 0, false
 		}
 	}
 	return pushes, creates
@@ -79,7 +94,7 @@ func split(line string) (parts [][]string, ok bool) {
 		if end == nil {
 			return nil, false
 		}
-		line = line[:at[0]] + "text" + text[end[1]:]
+		line = line[:at[0]] + "github.com" + text[end[1]:] // it can hold anything, so no echo may show it
 	}
 	var words []string
 	var word strings.Builder

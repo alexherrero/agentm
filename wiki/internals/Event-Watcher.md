@@ -236,7 +236,7 @@ Only a program that the Antigravity app runs itself can start or wake the app's 
 
 If the app refused to start the session, the worktree is removed and the job waits.
 
-**How a session is found.** As in Claude, it's the one whose own command created the pull request, or else one that pushed to its branch in that repository. What a sub-agent did counts for the session that started it. One that only mentions the pull request is never picked. Somebody else's text can look like git's own output, so a command counts only when nothing else in it can print such text. A push in one command with a script, `gh pr view` or `git log` proves nothing, and then a new session starts. The saved sessions are in `~/.gemini/antigravity/brain/`.
+**How a session is found.** As in Claude, it's the one whose own command created the pull request, or else one that pushed to its branch in that repository. What a sub-agent did counts for the session that started it. One that only mentions the pull request is never picked. Somebody else's text can look like git's own output, so a command counts only when nothing else in it can print such text. A push in one command with a script, `git pull`, `git merge` or `git log` proves nothing, and then a new session starts. The saved sessions are in `~/.gemini/antigravity/brain/`.
 
 **What a session may do.** It runs with your own Antigravity permissions. Antigravity refuses a command you haven't allowed, because nobody is there to approve it.
 

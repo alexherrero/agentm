@@ -143,10 +143,10 @@ var (
 	// A sub-agent's id, in what came back from starting it.
 	began = regexp.MustCompile(`"conversationId":\s*"([0-9a-f-]{36})"`)
 	// Where a command that runs on in the background writes.
-	onward = regexp.MustCompile(`task id: [0-9a-f-]{36}/(task-[0-9]+)\b`)
+	onward = regexp.MustCompile(`(?m)^Tool is running as a background task with task id: ([0-9a-f-]{36})/(task-[0-9]+)\b`)
 	// What git says of a branch that it pushed, with the spaces it begins with: a file's
 	// name in a list has a tab there. One that was refused or deleted has another sign.
-	pushed = regexp.MustCompile(`^ (?:\* \[new branch\]|[ +] [0-9a-f]+\.\.\.?[0-9a-f]+) +\S+ +-> +(\S+)(?: \(forced update\))?$`)
+	pushedTo = regexp.MustCompile(`^ (?:\* \[new branch\]|[ +] [0-9a-f]+\.\.\.?[0-9a-f]+) +\S+ +-> +(\S+)(?: \(forced update\))?$`)
 )
 
 // look reads one saved conversation. The result of a row's first command is the row
@@ -184,7 +184,7 @@ func (a *App) look(ctx context.Context, id string, pr eventwatch.PullRequest) (s
 			case c.Args.Command == nil:
 				odd = errOther
 			default:
-				if pushes, creates := proves(*c.Args.Command); pushes || creates {
+				if pushes, creates := proves(*c.Args.Command); pushes > 0 || creates {
 					waits[*r.Step+i+1] = *c.Args.Command
 				}
 			}
@@ -204,25 +204,27 @@ func (a *App) came(s *saved, id, command, text string, pr eventwatch.PullRequest
 		}
 		return
 	}
-	if m := onward.FindStringSubmatch(text); m != nil {
-		raw, _ := hookrt.ReadSmall(a.talks(id, "tasks", m[1]+".log"))
+	if m := onward.FindStringSubmatch(text); m != nil && m[1] == id {
+		raw, _ := hookrt.ReadSmall(a.talks(id, "tasks", m[2]+".log"))
 		text = string(raw)
 	}
 	lines := strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' })
 	pushes, creates := proves(command)
-	link, old, to := false, strings.Contains(text, "already exists"), ""
+	link, old, to, pushed, places := false, strings.Contains(text, "already exists"), "", false, 0
 	for _, l := range lines {
 		l = strings.TrimRight(l, " \t")
 		link = link || strings.EqualFold(l, pr.Link)
 		if at, ok := strings.CutPrefix(l, "To "); ok {
 			to = handoff.OnGitHub(at)
+			places++
 		} else if strings.HasPrefix(l, "From ") { // a fetch's lines look the same
 			to = ""
 		}
-		if m := pushed.FindStringSubmatch(l); pushes && m != nil && pr.Branch != "" && m[1] == pr.Branch && strings.EqualFold(to, pr.Repository) {
-			s.isIts = true
+		if m := pushedTo.FindStringSubmatch(l); m != nil && pr.Branch != "" && m[1] == pr.Branch && strings.EqualFold(to, pr.Repository) {
+			pushed = true
 		}
 	}
+	s.isIts = s.isIts || pushed && places <= pushes // more of them than pushes, and one may be made up
 	// gh gives the link of one that was there before, too.
 	s.isIts = s.isIts || link && !old && creates
 }
