@@ -20,6 +20,7 @@ Three of the pages AgentM writes about itself were wrong or wasteful. The weekly
 ### Fixed
 
 - **The night page names every move.** It left out finished tasks and projects filed under `completed/`, and notes moved to the folder for their kind. A night that moved only those said it had done nothing.
+- **The vault check finds pictures.** It reported a link to a picture or a PDF as broken when the file was there.
 
 ## [10.40.0] - 2027-01-01
 

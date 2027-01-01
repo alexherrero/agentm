@@ -337,9 +337,12 @@ def _index_link_targets(vault: Path, model: VaultModel) -> None:
         # Skip Obsidian's config dir; not a note source.
         dirnames[:] = [d for d in dirnames if d != ".obsidian"]
         for fn in filenames:
-            if not fn.endswith(".md"):
-                continue
             p = Path(dirpath) / fn
+            if not fn.endswith(".md"):
+                # A picture or a PDF is linked by its whole name, extension
+                # included (`![[floor-plan.png]]`).
+                model.link_stems.add(fn)
+                continue
             model.link_stems.add(p.stem)
             try:
                 model.link_paths.add(p.relative_to(root).with_suffix("").as_posix())

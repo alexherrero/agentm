@@ -347,6 +347,19 @@ class TestChecks(unittest.TestCase):
             self.assertEqual(len(wl), 1)  # path to _idea-incubator resolves; nope/missing doesn't
             self.assertIn("nope/missing", wl[0].message)
 
+    def test_a_link_to_a_picture_resolves_by_its_whole_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".obsidian").mkdir()
+            (root / "pictures").mkdir()
+            (root / "pictures" / "floor-plan.png").write_bytes(b"png")
+            model = vl.VaultModel(vault=root)
+            vl._index_link_targets(root, model)
+            self.assertTrue(vl._wikilink_resolves("floor-plan.png", model))
+            self.assertTrue(vl._wikilink_resolves("pictures/floor-plan.png", model))
+            self.assertFalse(vl._wikilink_resolves("floor-plan", model), "the name without its extension is a note")
+            self.assertFalse(vl._wikilink_resolves("gone.png", model))
+
     def test_wikilink_resolves_against_obsidian_root(self):
         # Wikilinks resolve against the WHOLE Obsidian vault, not just AgentMemory.
         with tempfile.TemporaryDirectory() as td:
