@@ -1,0 +1,74 @@
+Something went wrong while you were working. Please continue from where you left off.
+Algo deu errado enquanto você trabalhava. Continue de onde parou.
+Algo salió mal mientras trabajabas. Por favor, continúa desde donde te quedaste.
+Se ha producido un error mientras trabajabas. Continúa desde donde lo dejaste.
+Si è verificato un problema mentre stavi lavorando. Continua da dove avevi lasciato.
+Terjadi kesalahan saat Anda sedang bekerja. Silakan lanjutkan dari titik terakhir Anda berhenti.
+Une erreur s’est produite pendant que vous travailliez. Veuillez reprendre là où vous vous étiez arrêté.
+Während du gearbeitet hast, ist etwas schiefgelaufen. Bitte mach dort weiter, wo du aufgehört hast.
+जब आप काम कर रहे थे, तब कुछ गड़बड़ी हो गई। कृपया वहीं से जारी रखें जहां आपने छोड़ा था।
+作業中に問題が発生しました。中断したところから続けてください。
+작업 중에 문제가 발생했습니다. 중단된 지점부터 이어서 계속해 주세요.
+I hit my usage limit while you were working, but it has reset now. Please continue from where you left off.
+Alcancé mi límite de uso mientras trabajabas, pero ya se ha restablecido. Por favor, continúa donde lo dejaste.
+Alcancé mi límite de uso mientras trabajabas, pero ya se restableció. Continúa donde lo dejaste.
+Atingi meu limite de uso enquanto você trabalhava, mas ele já foi reiniciado. Por favor, continue de onde parou.
+Ho raggiunto il mio limite di utilizzo mentre stavi lavorando, ma ora è stato ripristinato. Continua da dove avevi interrotto.
+Ich habe mein Nutzungslimit erreicht, während du gearbeitet hast, aber es wurde inzwischen zurückgesetzt. Bitte mache dort weiter, wo du aufgehört hast.
+J’ai atteint ma limite d’utilisation pendant que vous travailliez, mais elle a été réinitialisée. Veuillez continuer là où vous vous êtes arrêté.
+Saya mencapai batas penggunaan saat Anda sedang bekerja, tetapi batas tersebut sudah direset sekarang. Silakan lanjutkan dari yang terakhir.
+आपके काम करने के दौरान मेरी उपयोग सीमा समाप्त हो गई थी, लेकिन अब यह रीसेट हो गई है। कृपया जहां से आपने छोड़ा था वहीं से जारी रखें।
+作業中に使用量の上限に達しましたが、現在はリセットされています。中断したところから続けてください。
+작업 중에 사용량 제한에 도달했지만 지금은 초기화되었습니다. 중단했던 부분부터 계속 진행해 주세요.
+My computer went to sleep while you were working. Please continue from where you left off.
+Il mio computer è andato in standby mentre lavoravi. Per favore, continua da dove ti eri fermato.
+Komputer saya tertidur saat kamu sedang bekerja. Tolong lanjutkan dari tempat kamu berhenti.
+Mein Computer ist in den Ruhezustand gewechselt, während du gearbeitet hast. Bitte mach dort weiter, wo du aufgehört hast.
+Meu computador entrou em modo de suspensão enquanto você estava trabalhando. Por favor, continue de onde parou.
+Mi computadora entró en suspensión mientras trabajabas. Por favor, continúa desde donde lo dejaste.
+Mi ordenador entró en suspensión mientras trabajabas. Por favor, continúa desde donde lo dejaste.
+Mon ordinateur s’est mis en veille pendant que vous travailliez. Veuillez reprendre là où vous en étiez.
+जब आप काम कर रहे थे तब मेरा कंप्यूटर स्लीप मोड में चला गया। कृपया वहीं से जारी रखें जहाँ आपने छोड़ा था।
+作業中にコンピューターがスリープしました。続きから再開してください。
+작업 중에 컴퓨터가 절전 모드로 전환되었습니다. 중단된 부분부터 계속 진행해 주세요.
+I signed in. Please retry the step that needed it.
+Fiz login. Por favor, tente novamente a etapa que precisava do login.
+He iniciado sesión. Vuelve a intentar el paso que lo necesitaba.
+Ho effettuato l’accesso. Riprova il passaggio che lo richiedeva.
+Ich habe mich angemeldet. Bitte versuch den Schritt, für den die Anmeldung nötig war, noch einmal.
+Je viens de me connecter. Veuillez réessayer l’étape qui nécessitait cette connexion.
+Saya sudah masuk. Tolong coba lagi langkah yang memerlukannya.
+Ya inicié sesión. Por favor, vuelve a intentar el paso que lo requería.
+मैंने साइन इन कर लिया है। कृपया वह चरण फिर से आज़माएं जिसके लिए साइन इन ज़रूरी था।
+サインインしました。サインインが必要だったステップをもう一度実行してください。
+로그인했습니다. 로그인이 필요했던 단계를 다시 시도해 주세요.
+I connected it. Please use it for this task.
+Conectei. Por favor, use-o nesta tarefa.
+Ich habe ihn verbunden. Bitte nutze ihn für diese Aufgabe.
+Je l’ai connecté. Veuillez l’utiliser pour cette tâche.
+Lo he conectado. Úsalo para esta tarea, por favor.
+L’ho connesso. Usalo per questa attività.
+Saya sudah menghubungkannya. Silakan gunakan untuk tugas ini.
+Ya lo conecté. Por favor, úsalo para esta tarea.
+मैंने इसे कनेक्ट कर दिया है। कृपया इस टास्क के लिए इसका इस्तेमाल करें।
+コネクタを接続しました。このタスクで使用してください。
+커넥터를 연결했습니다. 이 작업에 사용해 주세요.
+Try again
+Inténtalo de nuevo
+Riprova
+Réessayez
+Tente novamente
+Tolong coba lagi
+Versuch es noch einmal
+फिर से कोशिश करें
+もう一度試してください
+다시 시도해 주세요
+Coba lagi
+Erneut versuchen
+Intentar de nuevo
+Intentar nuevamente
+Réessayer
+Tentar novamente
+दोबारा कोशिश करें
+もう一度試す
+다시 시도
