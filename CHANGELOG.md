@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.38.2] - 2026-12-31
+
 On the event watcher's first real check, two of its four read-only starts failed, and neither did any harm. Both causes are fixed (crickets task 123).
 
 ### Fixed
