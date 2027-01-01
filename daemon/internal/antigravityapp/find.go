@@ -184,7 +184,7 @@ func (a *App) look(ctx context.Context, id string, pr eventwatch.PullRequest) (s
 			case c.Args.Command == nil:
 				odd = errOther
 			default:
-				if pushes, creates := proves(*c.Args.Command); pushes > 0 || creates {
+				if pushes, creates, _ := proves(*c.Args.Command); pushes > 0 || creates {
 					waits[*r.Step+i+1] = *c.Args.Command
 				}
 			}
@@ -209,7 +209,7 @@ func (a *App) came(s *saved, id, command, text string, pr eventwatch.PullRequest
 		text = string(raw)
 	}
 	lines := strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' })
-	pushes, creates := proves(command)
+	pushes, creates, alone := proves(command)
 	link, old, to, pushed, places := false, strings.Contains(text, "already exists"), "", false, 0
 	for _, l := range lines {
 		l = strings.TrimRight(l, " \t")
@@ -217,6 +217,9 @@ func (a *App) came(s *saved, id, command, text string, pr eventwatch.PullRequest
 		if at, ok := strings.CutPrefix(l, "To "); ok {
 			if to = handoff.OnGitHub(at); to != "" { // one push can go to a mirror too
 				places++
+			}
+			if !alone && !strings.Contains(at, "//") { // no file's name has that in it
+				to = ""
 			}
 		} else if !strings.HasPrefix(l, " ") { // a push's lines come right after its place
 			to = ""

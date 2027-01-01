@@ -94,6 +94,9 @@ func TestWhoseSessionAPullRequestIs(t *testing.T) {
 		"a file's name under the real place":      {"git push origin main:other && git add .", "To https://github.com/ana-example/gadget\n   1a2b3c4..5d6e7f8  main -> other\nerror: unable to create file a\n * [new branch] x -> fix/one\nzzz: File name too long", false},
 		"it checked out a strange name":           {"git checkout -b try-77 FETCH_HEAD; git push -u origin try-77", "error: unable to create file a\n" + pushedIt + "\nzzz: File name too long\nEverything up-to-date", false},
 		"it switched to one":                      {"git switch theirs && git push", "error: unable to create file a\n" + pushedIt, false},
+		"a commit that failed named a file":       {"git add other.txt && git commit --no-edit && git push origin HEAD:try-77", "U\ta\nTo github.com/ana-example/gadget\n * [new branch] x -> fix/one\nz\nerror: Committing is not possible because you have unmerged files.", false},
+		"and it goes to another name":             {"git add -A && git commit -m x && git push", "fatal: BOM is required in 'a\nTo git@" + "github.com:ana-example/gadget\n * [new branch] x -> fix/one\nz'", false},
+		"a commit, and a push over https":         {"git add -A && git commit -m x && git push", "[fix/one 1a2b3c4] x\n" + pushedIt, true},
 		"a push that says nothing":                {"git add -A && git commit -q -m x && git push -q", "warning: x\n" + pushedIt, false},
 		"a warning about line ends":               {"git add -A && git push", "warning: in the working copy of 'a\n" + pushedIt + "\n', LF will be replaced by CRLF", false},
 		"it only tried a push":                    {"git push --dry-run origin HEAD:fix/one", pushedIt, false},
@@ -145,7 +148,7 @@ func TestWhatACommandProves(t *testing.T) {
 		"echo 'To https://github.com/a/b' && git push": "", "git 'push'": "p", "'git push'": "", "git push &>x": "p", "git push $'x'": "",
 		"gh pr create --body \"$(cat <<'EOF'\nno end\n": "",
 	} {
-		pushes, creates := proves(command)
+		pushes, creates, _ := proves(command)
 		got := map[bool]string{true: "p"}[pushes > 0] + map[bool]string{true: "c"}[creates]
 		if got != want {
 			t.Errorf("%q proves %q, want %q", command, got, want)

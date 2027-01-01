@@ -33,10 +33,14 @@ var (
 // back can show which. It does only when nothing else in the command can print what
 // other people wrote: a comment can hold a line that looks like git's own. Anything
 // not known here makes it prove nothing, and then a new session starts.
-func proves(command string) (pushes int, creates bool) {
+//
+// alone says that git did nothing but push. Another of its commands can fail, and then
+// name a file while the push never ran.
+func proves(command string) (pushes int, creates, alone bool) {
+	alone = true
 	parts, ok := split(command)
 	if !ok {
-		return 0, false
+		return 0, false, false
 	}
 	for _, words := range parts {
 		for len(words) > 0 && assigns.MatchString(words[0]) {
@@ -50,15 +54,15 @@ func proves(command string) (pushes int, creates bool) {
 		case "echo":
 			said := strings.ReplaceAll(strings.Join(args, " "), "$?", "")
 			if strings.Contains(said, "github.com") || strings.Contains(said, "$") { // what a name stands for isn't known
-				return 0, false
+				return 0, false, false
 			}
 		case "head", "tail": // of what came before it, and of no file
 			if !howMany.MatchString(strings.Join(args, " ")) {
-				return 0, false
+				return 0, false, false
 			}
 		case "gh":
 			if len(args) < 2 || args[0] != "pr" || args[1] != "create" || strings.Contains(strings.Join(args, " "), "--dry-run") {
-				return 0, false
+				return 0, false, false
 			}
 			creates = true
 		case "git":
@@ -69,16 +73,18 @@ func proves(command string) (pushes int, creates bool) {
 				args = args[min(1, len(args)):]
 			}
 			if len(args) == 0 || gitQuietly[args[0]] == nil || slices.ContainsFunc(args, func(s string) bool { return !gitQuietly[args[0]].MatchString(s) }) {
-				return 0, false
+				return 0, false, false
 			}
 			if args[0] == "push" {
 				pushes++
+			} else {
+				alone = false
 			}
 		default:
-			return 0, false
+			return 0, false, false
 		}
 	}
-	return pushes, creates
+	return pushes, creates, alone
 }
 
 // split takes a command line apart into its commands and their words. It knows the
