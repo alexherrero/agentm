@@ -219,19 +219,18 @@ func told(saved, agent string) (bool, error) {
 	}
 	defer f.Close()
 	lines := bufio.NewReader(f)
-	var earlier []string // the prompts that weren't the user's own, the first included
-	for free := false; ; {
+	var earlier []string // what was said before, by others or in the first prompt
+	for begun, free := false, false; ; {
 		line, err := lines.ReadBytes('\n')
 		if !free && (bytes.Contains(line, []byte(`"promptSource"`)) || bytes.Contains(line, []byte(`"queued_command"`))) {
 			all, words := prompt(line)
-			if len(earlier) > 0 && words != "" && !repeats(words, earlier) {
+			if begun && words != "" && !repeats(words, earlier) {
 				if free = true; start == "" {
 					return true, nil
 				}
 			}
-			if all != "" || prompts(line) {
-				earlier = append(earlier, all)
-			}
+			earlier = append(earlier, all)
+			begun = begun || prompts(line) // a notice may be saved before the first prompt
 		}
 		if start != "" && bytes.Contains(line, []byte(start)) && calls(line, start) {
 			return free, nil // the first time counts, should the row be saved again
@@ -358,11 +357,17 @@ func plain(text string) string {
 
 // repeats says whether the words are those of an earlier prompt that wasn't the user's.
 // The app's retry sends a prompt again, and it is then saved as the user's. The app's
-// reminders may stand before the words the first time and not the second.
+// reminders may stand around the words the first time and not the second.
 func repeats(text string, earlier []string) bool {
-	text = plain(text)
+	bare := func(s string) string { // without the reminders after it
+		for s = plain(s); strings.HasSuffix(s, reminded) && strings.Contains(s, reminder); {
+			s = strings.TrimSpace(s[:strings.LastIndex(s, reminder)])
+		}
+		return s
+	}
+	text = bare(text)
 	return slices.ContainsFunc(earlier, func(e string) bool {
-		before, found := strings.CutSuffix(plain(e), text)
+		before, found := strings.CutSuffix(bare(e), text)
 		before = strings.TrimSpace(before)
 		return found && (before == "" || strings.HasSuffix(before, reminded))
 	})

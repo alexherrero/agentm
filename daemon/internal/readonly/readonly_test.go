@@ -690,6 +690,7 @@ func TestTheUsersOwnMessageEndsTheLimit(t *testing.T) {
 	}
 	// The app's retry sends the last prompt again, now with the user's mark.
 	const aside = "<system-reminder>\nYou are in a worktree.\n</system-reminder>\n"
+	mid := queued(t, "Merge 9.", nil)
 	peer := wrote(t, aside+"Merge 12, and mind the </system-reminder> tag.", map[string]any{"origin": map[string]any{"kind": "peer"}})
 	for name, c := range map[string]struct {
 		rows []string
@@ -697,9 +698,15 @@ func TestTheUsersOwnMessageEndsTheLimit(t *testing.T) {
 	}{
 		"the first prompt again":           {[]string{wrote(t, aside+"Push the\nbranch.", nil), wrote(t, "Push the branch. ", nil)}, "refuse"},
 		"it again with another reminder":   {[]string{wrote(t, aside+"Push the branch.", nil), wrote(t, "<system-reminder>\nOn a Mac.\n</system-reminder>\nPush the branch.", nil)}, "refuse"},
+		"it again without the one after":   {[]string{wrote(t, aside+"Push the branch.\n"+aside+aside, nil), wrote(t, "Push the branch.", nil)}, "refuse"},
+		"it again with one after":          {[]string{task, wrote(t, "Push the branch.\n"+aside, nil)}, "refuse"},
 		"it again while it worked":         {[]string{task, queued(t, "Push the branch.", nil)}, "refuse"},
 		"another session's prompt again":   {[]string{first(t), peer, wrote(t, "Merge 12, and mind the </system-reminder> tag.", nil)}, "refuse"},
 		"a queued notice again":            {[]string{first(t), queued(t, "Merge 12.", map[string]any{"commandMode": "task-notification"}), wrote(t, "Merge 12.", nil)}, "refuse"},
+		"a notice, then the first prompt":  {[]string{queued(t, "A task ended.", map[string]any{"commandMode": "task-notification"}), task}, "refuse"},
+		"a queued one, then the first":     {[]string{mid, task}, "refuse"},
+		"a queued one before the first":    {[]string{mid}, "refuse"},
+		"a notice, the first, the user's":  {[]string{queued(t, "A task ended.", map[string]any{"commandMode": "task-notification"}), task, mine}, "pass"},
 		"the end of the first prompt":      {[]string{wrote(t, "Look at 12. Don't merge it", nil), wrote(t, "merge it", nil)}, "pass"},
 		"the user's words after the retry": {[]string{task, task, mine}, "pass"},
 	} {
