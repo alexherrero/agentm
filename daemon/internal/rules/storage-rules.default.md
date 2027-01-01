@@ -189,7 +189,7 @@ one writes its manifest and its journal line first, is capped at
 - **An inbox card you filed**, once its contents are written where you said.
 
 The retention lines and the calendar's wait for your first approval: until
-`diagnostics/migrations/purge/retention-first-deletion.md` reads
+`diagnostics/deletions/retention-first-deletion.md` reads
 `approved: true`, the sweep lists what it would remove and removes nothing.
 
 Nothing under `projects/`, `personal/`, `standards/`, `resources/` or the root

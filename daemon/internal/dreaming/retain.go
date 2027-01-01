@@ -230,9 +230,24 @@ func RetentionRows(intents []Intent, removed []RetainRow) []DeletionRow {
 }
 
 // RetentionGateRel is the note that holds the sweep's first deletion for the
-// operator, under the memory root. The migrations folder is outside every
+// operator, under the memory root. The deletions folder is outside every
 // retention line, so the note outlives what it approved.
 const RetentionGateRel = PurgeManifestDir + "/retention-first-deletion.md"
+
+// retentionGateRel is the gate note this vault keeps: RetentionGateRel, or the
+// note at the folder's old name while that is the only one there. An approval
+// given before the rename still counts, and a list still waiting is not asked
+// twice.
+func retentionGateRel(root string) string {
+	const old = legacyPurgeManifestDir + "/retention-first-deletion.md"
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(RetentionGateRel))); err == nil {
+		return RetentionGateRel
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(old))); err == nil {
+		return old
+	}
+	return RetentionGateRel
+}
 
 var approvedRe = regexp.MustCompile(`(?m)^approved:[ \t]*true[ \t]*$`)
 
@@ -247,17 +262,18 @@ var approvedRe = regexp.MustCompile(`(?m)^approved:[ \t]*true[ \t]*$`)
 // that holds the same files commits nothing. Once approved, the sweep deletes
 // on the contract's lines from then on, each deletion behind its manifest.
 func RetentionApproved(root string, held []RetainRow, now time.Time) (bool, string, error) {
-	p := filepath.Join(root, filepath.FromSlash(RetentionGateRel))
+	gate := retentionGateRel(root)
+	p := filepath.Join(root, filepath.FromSlash(gate))
 	raw, err := os.ReadFile(p)
 	if err == nil {
 		head := string(raw)
 		if end := strings.Index(head[3:], "\n---"); strings.HasPrefix(head, "---\n") && end >= 0 {
 			if approvedRe.MatchString(head[:end+3]) {
-				return true, RetentionGateRel, nil
+				return true, gate, nil
 			}
 		}
 	} else if !os.IsNotExist(err) {
-		return false, RetentionGateRel, err
+		return false, gate, err
 	}
 	created := now.UTC().Format("2006-01-02")
 	if m := regexp.MustCompile(`(?m)^created:[ \t]*(\S+)`).FindStringSubmatch(string(raw)); m != nil {
@@ -265,14 +281,14 @@ func RetentionApproved(root string, held []RetainRow, now time.Time) (bool, stri
 	}
 	body := retentionGateBody(held, now)
 	if strings.Contains(string(raw), body) {
-		return false, RetentionGateRel, nil
+		return false, gate, nil
 	}
 	note := "---\nkind: report\nstatus: active\ncreated: " + created + "\nupdated: " +
 		now.UTC().Format("2006-01-02") + "\ntags: [retention, purge, first-deletion]\napproved: false\n---\n\n" + body
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return false, RetentionGateRel, err
+		return false, gate, err
 	}
-	return false, RetentionGateRel, os.WriteFile(p, []byte(note), 0o644)
+	return false, gate, os.WriteFile(p, []byte(note), 0o644)
 }
 
 // retentionGateBody lists the held files by the date each crossed its line

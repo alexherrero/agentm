@@ -70,7 +70,7 @@ class WeeklyFixture(unittest.TestCase):
         _write(self.mem / "diagnostics/health/2026-11-08-health-scorecard.md",
                "| gold-set R@5 | 0.58 | 35 of 60 scored |\n"
                "| writes, the last 24 hours | 41 | 41 new card(s) · budget 30 · vault +2 |\n")
-        _write(self.mem / "diagnostics/migrations/purge/retention-first-deletion.md",
+        _write(self.mem / "diagnostics/deletions/retention-first-deletion.md",
                "---\ntitle: Retention\napproved: false\n---\n")
         _tracker(self.root, "pixelton", "014-art", status="active", title="Build the early build",
                  nxt="Two build questions wait on the operator.")

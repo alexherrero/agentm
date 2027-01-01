@@ -43,7 +43,7 @@ func diagnosticsFixture(t *testing.T) (root, vault string) {
 	// migrations nest; a note dated by its folder, and one whose enrichment
 	// stamp must not become its date
 	writeAt(t, vault, d+"migrations/corpus-migration-3/20260904T073713-route/summary.md", "# Corpus migration — part 3 · 20260904T073713-route\n")
-	writeAt(t, vault, d+"migrations/purge/retention-first-deletion.md", "---\ntitle: Retention's first deletion\ncreated: 2026-10-01\nupdated: 2026-10-20\n---\n\nBody.\n")
+	writeAt(t, vault, d+"deletions/retention-first-deletion.md", "---\ntitle: Retention's first deletion\ncreated: 2026-10-01\nupdated: 2026-10-20\n---\n\nBody.\n")
 	// a family the page does not know, and a folder it does not walk
 	writeAt(t, vault, d+"zz-extra/note.md", "---\ntitle: zz note\n---\n\nBody.\n")
 	writeAt(t, vault, d+"_private/hidden.md", "---\ntitle: Hidden\ncreated: 2026-10-30\n---\n\nBody.\n")
@@ -82,8 +82,9 @@ func TestDiagnosticsMapListsEveryFamilyNewestFirst(t *testing.T) {
 		"- [[agent/diagnostics/health/latest_health_scorecard|Corpus health scorecard]]\n\n" +
 		"## dreaming\n\n" +
 		"- [[agent/diagnostics/dreaming/latest_dreaming_scorecard|Dreaming scorecard]]\n\n" +
+		"## deletions\n\n" +
+		"- [[agent/diagnostics/deletions/retention-first-deletion|Retention's first deletion]] · 2026-10-01\n\n" +
 		"## migrations\n\n" +
-		"- [[agent/diagnostics/migrations/purge/retention-first-deletion|Retention's first deletion]] · 2026-10-01\n" +
 		"- [[agent/diagnostics/migrations/corpus-migration-3/20260904T073713-route/summary|Corpus migration — part 3 · 20260904T073713-route]] · 2026-09-04\n\n" +
 		"## zz-extra\n\n" +
 		"- [[agent/diagnostics/zz-extra/note|zz note]]\n"

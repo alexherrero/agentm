@@ -794,10 +794,14 @@ func appendLifecycleLine(p, rel, from, to, reason, runID, actor string, now time
 	return f.Sync()
 }
 
-// PurgeManifestDir is where the record of a deletion goes, beside the manifests
-// every other purge in this vault has written: `diagnostics/migrations/purge/`
+// PurgeManifestDir is where the record of a deletion goes: `diagnostics/deletions/`
 // under the memory root, one directory per run.
-const PurgeManifestDir = "diagnostics/migrations/purge"
+const PurgeManifestDir = "diagnostics/deletions"
+
+// legacyPurgeManifestDir is where those records went until 2026-12-31, among the
+// reports of one-time migrations. A vault that has not moved the folder is still
+// read there; nothing new is written to it.
+const legacyPurgeManifestDir = "diagnostics/migrations/purge"
 
 // DeletionRow is one line of the manifest: enough to know what was deleted and
 // to find it again in the vault's git history.

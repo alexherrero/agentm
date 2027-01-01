@@ -9,7 +9,7 @@ in three places, in the order of how much of the note is left:
 1. **The archive.** `archive/memory/<class>/<slug>.md` — the note moved there by
    the night's lifecycle job. It is still a file; it is still readable; it left
    everyday search and nothing else.
-2. **The deletion manifests.** `diagnostics/migrations/purge/<stamp>/manifest.json`
+2. **The deletion manifests.** `diagnostics/deletions/<stamp>/manifest.json`
    — the row the night wrote *before* it deleted anything, carrying the path,
    the title, how long the note had been silent and the SHA-256 of what was
    removed. Every deletion has its manifest first; that is the rule this reads.
@@ -39,7 +39,10 @@ import recall_exclusion  # noqa: E402
 
 # Where the night writes a manifest before it deletes anything
 # (`dreaming.PurgeManifestDir`). Read, never written, by this module.
-PURGE_DIR = "diagnostics/migrations/purge"
+PURGE_DIR = "diagnostics/deletions"
+# Where it wrote them until 2026-12-31. A vault that hasn't moved the folder keeps
+# its older records there, and they are the only names its deleted notes have.
+LEGACY_PURGE_DIR = "diagnostics/migrations/purge"
 
 # The memory archive (`dreaming.ArchiveDir`), under the memory root.
 ARCHIVE_DIR = "archive"
@@ -125,11 +128,11 @@ def manifest_rows(root: Path, query: str, k: int = DEFAULT_K,
     to it.
     """
     terms = _terms(query)
-    base = Path(root) / PURGE_DIR
+    bases = [Path(root) / d for d in (PURGE_DIR, LEGACY_PURGE_DIR)]
     out: list[dict] = []
-    if not base.is_dir():
-        return out
-    for manifest in sorted(base.rglob("manifest.json"), reverse=True):
+    found = [(m.relative_to(b).as_posix(), m)
+             for b in bases if b.is_dir() for m in b.rglob("manifest.json")]
+    for _, manifest in sorted(found, reverse=True):
         try:
             doc = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, ValueError):

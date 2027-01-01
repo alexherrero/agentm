@@ -380,8 +380,9 @@ def needs_you(src: Sources, week: Week, health: Optional[Card] = None) -> Card:
     items: list = []
     if health is not None and any(t.name == "Login" and t.status == ACT for t in health.tiles):
         items.append(Item("Sign in: run claude, then /login", _morning_link(src), ACT))
-    purge = src.vault / "diagnostics" / "migrations" / "purge"
-    for note in sorted(purge.glob("*.md")) if purge.is_dir() else []:
+    # The second is where deletion records went until 2026-12-31.
+    for note in (n for d in ("deletions", "migrations/purge")
+                 for n in sorted((src.vault / "diagnostics" / d).glob("*.md"))):
         fm = frontmatter(note)
         if fm.get("approved", "").lower() == "false":
             files = fm.get("files") or fm.get("count") or ""

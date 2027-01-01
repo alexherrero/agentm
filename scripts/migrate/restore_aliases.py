@@ -44,6 +44,7 @@ if str(_SKILL) not in sys.path:
     sys.path.insert(0, str(_SKILL))
 
 import card_shape  # noqa: E402
+import engine_state  # noqa: E402
 
 BASELINE = "ebce1f0c7"
 CANARY = "memory/semantic/eval-canary.md"
@@ -158,7 +159,7 @@ def main(argv: "list | None" = None) -> int:
     ap.add_argument("--state-dir", help="the engine state directory holding the 2026-08-08 backfill journal "
                                         "(default: ~/.local/state/agentm)")
     ap.add_argument("--since", default=BASELINE, help=f"the baseline revision (default {BASELINE})")
-    ap.add_argument("--out", help="the manifest file (default: <memory root>/diagnostics/migrations/"
+    ap.add_argument("--out", help="the manifest file (default: <engine state>/migrations/"
                                   "restore-aliases/<today>.json)")
     ap.add_argument("--dry-run", action="store_true", help="print what would change; write nothing")
     a = ap.parse_args(argv)
@@ -173,7 +174,7 @@ def main(argv: "list | None" = None) -> int:
           f"{manifest['skipped_backfill']} backfill alias(es) left out")
     if a.dry_run or not manifest["acts"]:
         return 0
-    out = Path(a.out) if a.out else (Path(root) / "diagnostics" / "migrations" / "restore-aliases"
+    out = Path(a.out) if a.out else (engine_state.engine_state_dir() / "migrations" / "restore-aliases"
                                      / f"{date.today():%Y-%m-%d}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

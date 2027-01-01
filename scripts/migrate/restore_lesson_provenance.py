@@ -43,6 +43,7 @@ if str(_SKILL) not in sys.path:
     sys.path.insert(0, str(_SKILL))
 
 import card_shape  # noqa: E402
+import engine_state  # noqa: E402
 
 LESSONS = "memory/crystallized"
 _LINK = re.compile(r"\[\[([^\]|]+)")
@@ -174,7 +175,7 @@ def _memory_root(arg: "str | None") -> Path:
 def main(argv: "list | None" = None) -> int:
     ap = argparse.ArgumentParser(description="plan the restoration of lesson provenance as a manifest")
     ap.add_argument("--memory-root", help="the memory root (default: the configured one)")
-    ap.add_argument("--out", help="the manifest file (default: <memory root>/diagnostics/migrations/"
+    ap.add_argument("--out", help="the manifest file (default: <engine state>/migrations/"
                                   "crystallize-provenance/<today>-restore.json)")
     ap.add_argument("--dry-run", action="store_true", help="print what would change; write nothing")
     a = ap.parse_args(argv)
@@ -185,7 +186,7 @@ def main(argv: "list | None" = None) -> int:
     print(f"{manifest['job']}: {len(manifest['acts'])} act(s)")
     if a.dry_run or not manifest["acts"]:
         return 0
-    out = Path(a.out) if a.out else (root / "diagnostics" / "migrations" / "crystallize-provenance"
+    out = Path(a.out) if a.out else (engine_state.engine_state_dir() / "migrations" / "crystallize-provenance"
                                      / f"{date.today():%Y-%m-%d}-restore.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

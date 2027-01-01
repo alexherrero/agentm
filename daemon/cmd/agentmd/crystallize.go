@@ -89,6 +89,13 @@ func appendCrystallizeRun(cfg *config.Config, r crystallizeRun) error {
 	return err
 }
 
+// oneTimeDir is where a pass run by hand leaves the manifest `agentmdream apply`
+// reads. It is machine state, which the engine keeps and commits for itself; until
+// 2026-12-31 these filled a folder of the vault nobody read.
+func oneTimeDir(cfg *config.Config) string {
+	return filepath.Join(enrichStateDir(cfg), "migrations")
+}
+
 // crystallizeMemoryRoot is the memory root as an absolute path. The config
 // carries it vault-relative (`agent`), and a phase handed that bare name reads
 // and writes under whatever directory the job happened to start in: it found
@@ -289,7 +296,7 @@ func runRecheck(cfg *config.Config, caller *enrich.Caller, meter *enrich.Meter, 
 			fmt.Fprintf(os.Stderr, "crystallize: writing the run record: %v\n", err)
 		}
 		if len(acts) > 0 {
-			manifest = filepath.Join(root, "diagnostics", "migrations", "crystallize-recheck",
+			manifest = filepath.Join(oneTimeDir(cfg), "crystallize-recheck",
 				now.Format("2006-01-02")+"-recheck.json")
 			if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
 				return err
@@ -367,7 +374,7 @@ func runRestamp(cfg *config.Config, dryRun, asJSON bool, now time.Time) error {
 	}
 	manifest := ""
 	if !dryRun && len(acts) > 0 {
-		manifest = filepath.Join(root, "diagnostics", "migrations", "crystallize-restamp",
+		manifest = filepath.Join(oneTimeDir(cfg), "crystallize-restamp",
 			now.Format("2006-01-02")+"-restamp.json")
 		if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
 			return err

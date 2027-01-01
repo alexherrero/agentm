@@ -719,9 +719,7 @@ def resolve_vault(arg) -> Path:
     raise SystemExit("no vault — pass --vault or set MEMORY_ROOT (the memory root)")
 
 
-def default_report_dir(vault: Path, *, applied: bool) -> Path:
-    if applied:
-        return vault / "diagnostics" / "migrations" / "corpus-migration-3"
+def default_report_dir() -> Path:
     state = os.environ.get("AGENTM_STATE_DIR", "").strip()
     base = Path(state).expanduser() if state else Path.home() / ".local" / "state" / "agentm"
     return base / "migrations" / "corpus-migration-3"
@@ -759,7 +757,7 @@ def main(argv=None) -> int:
     rows = plan(vault, rules, purge_scope=args.purge_scope)
     summary = summarize(rows, purge_scope=args.purge_scope)
     run_id = _dt.datetime.now().strftime("%Y%m%dT%H%M%S") + ("-" + args.phase if args.apply else "-dry")
-    out_dir = Path(args.report_dir).expanduser() if args.report_dir else default_report_dir(vault, applied=args.apply)
+    out_dir = Path(args.report_dir).expanduser() if args.report_dir else default_report_dir()
     out_dir = out_dir / run_id
 
     if args.apply:
