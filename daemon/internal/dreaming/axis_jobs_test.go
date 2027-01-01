@@ -288,6 +288,42 @@ func TestTheFacetNamesEveryActAndTheManifest(t *testing.T) {
 	}
 }
 
+// The mover's folders and the finished records are moves like any other: a night
+// that filed five tasks said "0 act(s)" until this.
+func TestTheFacetNamesTheFinishedTasksItFiled(t *testing.T) {
+	folders := []TaskFolder{
+		{From: "projects/a/tasks/001-x", To: "projects/a/completed/tasks/001-x"},
+		{From: "projects/a/tasks/002-y", To: "projects/a/completed/tasks/002-y"}}
+	rep := &Report{
+		Tasks: TaskMovePlan{Mode: "apply", Folders: folders, Links: 25,
+			Stopped: []HeldTask{{From: "projects/a/tasks/002-y"}}},
+		Projects: ProjectsPlan{Moved: []MoveRow{
+			{From: "../projects/a/tasks/old.md", To: "../projects/a/completed/old.md"},
+			{From: "../projects/a/tasks/edited.md", To: "../projects/a/completed/edited.md"}}},
+		SkippedByHandMove: []string{"../projects/a/tasks/edited.md"},
+	}
+	body, acts := renderNightSections(rep)
+	for _, want := range []string{"## Finished tasks filed", "completed/tasks/001-x", "25 link(s)",
+		"## Finished records and projects filed", "completed/old.md"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the night does not say %q:\n%s", want, body)
+		}
+	}
+	for _, not := range []string{"002-y", "completed/edited.md"} {
+		if strings.Contains(body, not) {
+			t.Errorf("the night claims %q, which did not move:\n%s", not, body)
+		}
+	}
+	if acts != 4 {
+		t.Errorf("%d acts, want the folder, its links, the record and the skipped note", acts)
+	}
+
+	rep = &Report{Tasks: TaskMovePlan{Mode: "report", Folders: folders, Links: 25}}
+	if body, acts := renderNightSections(rep); acts != 0 || body != "" {
+		t.Errorf("a mover that only reports claimed %d act(s):\n%s", acts, body)
+	}
+}
+
 func TestANightThatMovedNothingWritesNoFacet(t *testing.T) {
 	vault := t.TempDir()
 	root := filepath.Join(vault, "agent")

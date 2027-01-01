@@ -336,6 +336,13 @@ func renderNightSections(rep *Report) (string, int) {
 		deleted = append(deleted, "the manifest that recorded them: `"+rep.DeletionManifest+"`")
 	}
 	section("Deleted", deleted)
+	var refiled []string
+	for _, m := range rep.Refile.Moves {
+		refiled = append(refiled, fmt.Sprintf("`%s` — moved to `%s`", m.Rel, m.To))
+	}
+	section("Moved to the folder for its kind", refiled)
+	section("Finished tasks filed", filedTasks(rep.Tasks))
+	section("Finished records and projects filed", filedRecords(rep))
 	section("Moved back into its class by hand", moves(p.Returned, func(Move) string { return "" }))
 	section(leftAloneHeading, moves(p.Touched, func(Move) string { return "" }))
 
@@ -426,6 +433,45 @@ func renderNightSections(rep *Report) (string, int) {
 		return "", 0
 	}
 	return b.String(), acts
+}
+
+// filedTasks names each closed task folder the task mover moved tonight, and how
+// many links it put right. A folder it stopped part-way is not one of them, and
+// a mover that only reports has moved nothing.
+func filedTasks(t TaskMovePlan) []string {
+	if t.Mode != "apply" {
+		return nil
+	}
+	stopped := map[string]bool{}
+	for _, s := range t.Stopped {
+		stopped[s.From] = true
+	}
+	var out []string
+	for _, f := range t.Folders {
+		if !stopped[f.From] {
+			out = append(out, fmt.Sprintf("`%s` — moved to `%s`", f.From, f.To))
+		}
+	}
+	if len(out) > 0 && t.Links > 0 {
+		out = append(out, fmt.Sprintf("%d link(s) to them put right", t.Links))
+	}
+	return out
+}
+
+// filedRecords names each finished record, or whole project, moved into a
+// `completed/` folder tonight. One that changed under the pass stayed put.
+func filedRecords(rep *Report) []string {
+	stayed := map[string]bool{}
+	for _, rel := range rep.SkippedByHandMove {
+		stayed[rel] = true
+	}
+	var out []string
+	for _, m := range rep.Projects.Moved {
+		if !stayed[m.From] {
+			out = append(out, fmt.Sprintf("`%s` — moved to `%s`", m.From, m.To))
+		}
+	}
+	return out
 }
 
 // archivedAt is where an archive move took rel: what the plan recorded, else

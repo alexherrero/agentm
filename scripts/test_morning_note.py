@@ -1279,7 +1279,15 @@ class TheDreamingBudget(_Night):
         return {"day": day, "waiting": waiting, "oldest_days": oldest, "deferred": deferred,
                 "budget_pct": 10.0, "week": {"gemini-weekly": {"pct": 9.6}}, **kw}
 
+    def share_on(self):
+        """Hold Claude to the weekly share, which is off unless asked for."""
+        p = self.root / "prefix" / ".agentm-config.json"
+        p.parent.mkdir(exist_ok=True)
+        cfg = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+        p.write_text(json.dumps({**cfg, "dreaming.claude_share": True}), encoding="utf-8")
+
     def price_the_week(self, spent_last_night=3.0):
+        self.share_on()
         rows = [{"t": NOW - 20 * 3600 + i * 60, "session_id": "s", "cost_usd": 1.0 + i * 3.0,
                  "seven_day": {"pct": 10.0 + i, "resets_at": 1_800_000_000}} for i in range(5)]
         self.snaps.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
@@ -1331,7 +1339,14 @@ class TheDreamingBudget(_Night):
         self.assertIn("- Dreaming's Gemini share: 0.75% last night · 0.75% of the 10% budget over 7 days", text)
         self.assertNotIn("Claude and GPT on Antigravity", text, "a quota the run did not use is left out")
 
+    def test_a_claude_week_held_by_dollars_gets_no_share_line(self):
+        (self.runner / "spend-ledger.json").write_text(json.dumps({"nights": {
+            "2026-09-11": {"spent_usd": 2.5}}}), encoding="utf-8")
+        text, *_ = self.build()
+        self.assertNotIn("Dreaming's Claude share", text)
+
     def test_an_unpriced_claude_week_says_so_and_names_the_dollars(self):
+        self.share_on()
         (self.runner / "spend-ledger.json").write_text(json.dumps({"nights": {
             "2026-09-11": {"spent_usd": 2.5}}}), encoding="utf-8")
         text, *_ = self.build()
@@ -1363,6 +1378,7 @@ class TheDaemonsShareOfTheLedger(_Night):
     """Task 229: the spend section splits the memory daemon's share of the ledger out."""
 
     price_the_week = TheDreamingBudget.price_the_week
+    share_on = TheDreamingBudget.share_on
 
     def ledger(self, night):
         (self.runner / "spend-ledger.json").write_text(json.dumps({"nights": {"2026-09-11": night}}),

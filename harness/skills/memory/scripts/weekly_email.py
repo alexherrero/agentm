@@ -367,6 +367,7 @@ class Sources:
     config: dict
     ask: Callable
     gh: Callable                     # (args) -> parsed JSON, or raises
+    rollup: Path = morning_note.DEFAULT_ROLLUP   # what your sessions cost, by day
 
 
 def _morning_link(src: Sources) -> Optional[str]:
@@ -542,14 +543,24 @@ def agent_health(src: Sources, week: Week, *, now: float) -> Card:
                         if week.start.timestamp() <= r["_at"] <= week.end.timestamp())
         except Exception:
             continue
-    card.footer = (f"${cost:,.0f} this week", report)
+    # The nightly jobs run without the hooks that record a session, so the two
+    # are counted apart and never overlap.
+    sessions = morning_note.session_spend_days(
+        src.rollup, week.start.strftime("%Y-%m-%d"), week.end.strftime("%Y-%m-%d"))
+    if sessions is None:
+        card.footer = (f"${cost:,.0f} on nightly jobs", report)
+        spend = f"- Nightly jobs this week: ${cost:,.2f} (your sessions' spend could not be read)"
+    else:
+        card.footer = (f"${sessions + cost:,.0f} this week", report)
+        spend = (f"- Spend this week, at list prices: ${sessions + cost:,.2f} "
+                 f"(your sessions ${sessions:,.2f}, AgentM's nightly jobs ${cost:,.2f})")
     card.chip = "all OK"
     card.items = card.items[:3]
     card.detail = [f"- {t.name}: {VERDICT[t.status] if t.status != OK else 'OK'}"
                    + (f" ({t.emailed})" if t.emailed else "") for t in card.tiles]
     card.detail += [f"- Nights: {' '.join({'ok': '●', 'act': '■', 'future': '○'}[s] for s in strip)} (Mon to Sun)"]
     card.detail += [f"- {m.label}" + (f" ({m.mark_label})" if m.mark_label else "") for m in card.meters]
-    card.detail += [f"- Spend this week: ${cost:,.2f}"]
+    card.detail += [spend]
     return card
 
 
