@@ -166,9 +166,20 @@ GitHub says how each person stands to the repository. `OWNER`, `MEMBER` (of the 
 ## How a session starts
 
 1. The session opens with a harmless first prompt, so that its ID is known before it has work.
-2. For a read-only job, the watcher checks that the hook holds the session. If it doesn't, the session is removed and the job waits. No session is opened to read in a folder whose own settings turn hooks off or set environment variables.
-3. The real prompt goes in.
-4. Once the session has finished, the next check shows it in the Claude app.
+2. The watcher stops the session's process, and waits until Claude Code has let go of the session. A session resumed before that becomes a copy. It usually takes about a second. After half a minute the watcher gives up: nothing is sent and the job waits.
+3. For a read-only job, the watcher checks that the hook holds the session. The first prompt asks it to read its start file, and the hook's answer to that read is the proof. Without the proof the session is removed and gets no work.
+4. The real prompt goes in.
+5. Once the session has finished, the next check shows it in the Claude app.
+
+No session is opened to read in a folder whose own settings turn hooks off or set environment variables.
+
+When the proof is missing, the log says which of these it was:
+
+| The log says | What happened | What the watcher does |
+|---|---|---|
+| The hook that holds a session to reading isn't working | The hook didn't run, or didn't judge the read | The job waits |
+| A new Claude session answered without opening its start file | The model skipped the file, so the hook had nothing to judge | It tries one more new session in the same check. If that one skips the file too, the job waits |
+| What it did can't be read | The session's saved file is missing or can't be read, so neither can be told | The job waits |
 
 It opens in one of these folders:
 
@@ -191,7 +202,8 @@ The session for a pull request is the one whose own create command returned its 
 
 - The module ships in AgentM's Claude plugin, so an install from a clone doesn't have it. It needs a session that you have used since the app opened.
 - A session's message can't be both given up and sent: whoever writes the job's file in `fate/` first has the last word.
-- If the `claude` command makes a copy of a session, the copy is stopped and the log says so. The job isn't sent again.
+- A session that runs in the background is stopped first, and is resumed only once Claude Code has let go of it, as [for a new one](#how-a-session-starts). If that takes too long, the job waits.
+- If the `claude` command still makes a copy of a session, the copy is stopped and the log says so. The job isn't sent again.
 
 ## Sessions that only read
 

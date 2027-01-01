@@ -39,7 +39,9 @@ func (a *App) keep(job string, o opened) error {
 var repoForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 
 // Start opens a session with a first prompt that asks for nothing, and sends the
-// job's own once the session is known: to be held to reading, if it must be.
+// job's own once the session is known: to be held to reading, if it must be. A
+// session that shows nothing about that, because it skipped its start file, is
+// removed, and one more is tried.
 func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 	if err := a.ready(ctx, job); err != nil {
 		return err
@@ -47,46 +49,62 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 	if !repoForm.MatchString(job.Repository) || strings.HasSuffix(job.Repository, "/.") || strings.HasSuffix(job.Repository, "/..") {
 		return errors.New("its repository has an odd name")
 	}
+	for try := 1; ; try++ {
+		o, err := a.open(ctx, job)
+		var unsure eventwatch.Unsure
+		if err == nil || errors.As(err, &unsure) || o.Short == "" {
+			return err
+		}
+		// Nothing was asked of it, so it goes. What can't be cleared now, Tidy clears.
+		again := try == 1 && errors.Is(err, errSkipped)
+		if !again {
+			_, _ = a.claim(job.ID, dropped)
+		}
+		clearing, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		a.remove(clearing, job.ID, o)
+		cancel()
+		if again && hookrt.Exists(a.in("sessions", job.ID)) {
+			_, _ = a.claim(job.ID, dropped) // the first is still there, so there is no second
+			again = false
+		}
+		if !again {
+			return err
+		}
+	}
+}
+
+// open is one try at a start. With an error, it gives the session that has to go, if
+// there is one.
+func (a *App) open(ctx context.Context, job eventwatch.Job) (o opened, err error) {
 	dir, prompt, args, err := a.place(ctx, job)
 	if err != nil {
-		return err
+		return o, err
 	}
 	args = append(args, "--name="+job.Name)
 	if job.ReadOnly {
 		if err := a.hooked(dir); err != nil {
 			a.clear(job.ID)
-			return err
+			return o, err
 		}
 		if prompt, err = a.limits().Offer(job.ID, job.Scripts); err != nil {
 			a.clear(job.ID)
-			return err
+			return o, err
 		}
 		defer a.limits().Withdraw(job.ID)
 		// dontAsk refuses what would otherwise wait for an answer. The hook is the limit.
 		args = append(args, "--permission-mode", "dontAsk")
 	}
-	short, err := a.background(ctx, dir, append(args, "--", prompt)...)
-	if err != nil {
+	if o.Short, err = a.background(ctx, dir, append(args, "--", prompt)...); err != nil {
 		a.clear(job.ID)
-		return err
+		return o, err
 	}
-	o := opened{Short: short}
-	err = a.keep(job.ID, o)
-	if err == nil {
+	if err = a.keep(job.ID, o); err == nil {
 		err = a.prepare(ctx, job, &o)
 	}
 	if err == nil {
-		err = a.send(ctx, job, short, dir, "--resume", o.Session)
+		err = a.send(ctx, job, o.Short, dir, "--resume", o.Session)
 	}
-	var unsure eventwatch.Unsure
-	if err != nil && !errors.As(err, &unsure) {
-		// Nothing was asked of it, so it goes. What can't be cleared now, Tidy clears.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		_, _ = a.claim(job.ID, dropped)
-		a.remove(ctx, job.ID, o)
-	}
-	return err
+	return o, err
 }
 
 // prepare waits for a new session's first answer, and ends its process.
@@ -102,11 +120,60 @@ func (a *App) prepare(ctx context.Context, job eventwatch.Job, o *opened) error 
 	if g.State != "done" {
 		return errors.New("a new Claude session gave no first answer")
 	}
-	if job.ReadOnly && !a.limits().Taken(job.ID, o.Session) {
-		return errors.New("the hook that holds a session to reading isn't working")
+	if err := a.stop(ctx, o.Short); err != nil || !job.ReadOnly {
+		return err
 	}
-	return a.stop(ctx, o.Short)
+	return a.proven(ctx, job.ID, o.Session)
 }
+
+var (
+	errHookDead = errors.New("the hook that holds a session to reading isn't working")
+	errSkipped  = errors.New("a new Claude session answered without opening its start file, so nothing showed that it only reads")
+)
+
+// proven is nil only when the hook has shown that it holds a new session to reading.
+// Otherwise it says what is wrong: the hook, or a session that gave it nothing to
+// judge. Only its saved file tells those two apart, and that is whole once it stopped.
+func (a *App) proven(ctx context.Context, job, session string) error {
+	d := a.limits()
+	if d.Taken(job, session) {
+		return nil
+	}
+	if !d.Holds(session) {
+		return errHookDead
+	}
+	found, _ := filepath.Glob(filepath.Join(a.claude, "projects", "*", session+".jsonl"))
+	if len(found) == 0 {
+		return errNotSeen
+	}
+	asked := false // it called for the file, and the hook didn't say so
+	whole := true
+	err := eachLine(ctx, found[0], func(line []byte) {
+		if len(line) == 0 {
+			return // the file ends with a line's end
+		}
+		var r row
+		var blocks []block
+		if json.Unmarshal(line, &r) != nil || r.Type == "assistant" && json.Unmarshal(r.Message.Content, &blocks) != nil {
+			whole = false
+			return
+		}
+		for _, b := range blocks {
+			asked = asked || b.Type == "tool_use" && b.Name == "Read" && d.Offers(job, b.Input.Path)
+		}
+	})
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case asked:
+		return errHookDead
+	case err != nil, !whole:
+		return errNotSeen
+	}
+	return errSkipped
+}
+
+var errNotSeen = errors.New("nothing showed that a new session only reads, and what it did can't be read")
 
 // hooked says whether the hook that holds a session to reading is set up for
 // sessions in a folder: in the person's own settings or a plugin they switched on.
