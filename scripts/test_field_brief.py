@@ -1191,6 +1191,22 @@ class LedgerTests(Base):
         self.assertEqual(led.tonight()["calls"], 0)
 
 
+class EmptyDesignFieldTests(unittest.TestCase):
+    def designs(self, *frontmatter):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "one.md").write_text(
+            "---\n" + "\n".join(frontmatter) + "\n---\n\nText.\n", encoding="utf-8")
+        return fb.read_open_designs(Path(tmp.name))
+
+    def test_an_empty_status_is_not_listed(self):
+        self.assertEqual(self.designs("title: A design", "status:", "kind: design"), [])
+
+    def test_an_empty_title_with_an_open_status_is_listed(self):
+        ds = self.designs("title:", "status: proposed")
+        self.assertEqual([(d["title"], d["status"]) for d in ds], [("", "proposed")])
+
+
 # A hand run has no runner to move live state aside, so without this one test
 # here booked a made-up $1.08 of field-brief spend against the night's cap in
 # the machine's own runner spend ledger.

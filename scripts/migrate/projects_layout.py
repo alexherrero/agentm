@@ -89,9 +89,9 @@ STATUS_WORDS = {
 OPEN_STATUSES = ("active", "parked")
 
 _STATUS_LINE = re.compile(
-    r"^\s*(?:\*\*Status:?\*\*|Status:)\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+    r"^\s*(?:\*\*Status:?\*\*|Status:)[ \t]*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 _GOAL = re.compile(r"^##+\s*Goal\s*$(.*?)(?=^##+\s|\Z)", re.IGNORECASE | re.MULTILINE | re.DOTALL)
-_CREATED = re.compile(r"^\s*(?:\*\*Created:?\*\*|Created:)\s*(\d{4}-\d{2}-\d{2})",
+_CREATED = re.compile(r"^\s*(?:\*\*Created:?\*\*|Created:)[ \t]*(\d{4}-\d{2}-\d{2})",
                       re.IGNORECASE | re.MULTILINE)
 # The slug is optional: one archived plan from the first month carries its date
 # and nothing else, and its name has to come from its title like a singleton's.
@@ -152,19 +152,6 @@ def _load(path: Path) -> str:
     read-transform-write moves the bytes out from under the digest and the revert
     then refuses to restore anything (CI, 2026-09-16). Bytes in, bytes out."""
     return path.read_bytes().decode("utf-8")
-
-
-def _parsed_text(path: Path) -> str:
-    """A note's text with its line endings normalised, for parsing.
-
-    Two different jobs were one function and should not have been. Rewriting a
-    file wants its bytes back unchanged, so `_load` decodes and does not
-    translate. *Parsing* one wants line endings out of the way: `tracker.py`
-    refuses a CRLF tracker outright — `no frontmatter block`, because the
-    delimiter line does not match before any heading is reached — and the gate
-    would report a perfectly good tracker as unreadable. A tracker written on a
-    CRLF host is a real tracker; the gate reads it."""
-    return _load(path).replace("\r\n", "\n")
 
 
 def _store(path: Path, text: str) -> bytes:
@@ -899,7 +886,7 @@ def open_tracker_gate(vault: Path, plan: dict) -> list:
                 f"before the move")
             continue
         try:
-            parsed = tk.parse(_parsed_text(vault / src))
+            parsed = tk.parse(_load(vault / src))
         except (OSError, tk.TrackerError) as exc:
             problems.append(f"{src} does not read as a tracker: {exc}")
             continue
@@ -965,7 +952,7 @@ def _stamp_task(vault: Path, t: dict) -> Optional[dict]:
     after digests, or None when the tracker already named it."""
     path = vault / t["path"]
     try:
-        before = _parsed_text(path)
+        before = _load(path)
         parsed = tk.parse(before)
     except (OSError, tk.TrackerError):
         return None
@@ -1189,7 +1176,7 @@ def finish(vault, recorded: dict, out_dir) -> list:
                 problems.append(f"{p.name}/{TASKS}/{t.name} has no tracker.md")
                 continue
             try:
-                parsed = tk.parse(_parsed_text(tracker))
+                parsed = tk.parse(_load(tracker))
             except (OSError, tk.TrackerError) as exc:
                 problems.append(f"{p.name}/{TASKS}/{t.name}/tracker.md does not read: {exc}")
                 continue

@@ -130,7 +130,7 @@ def card_parts(md: str) -> "tuple[str, str, list]":
     m = re.match(r"---\r?\n(.*?)\r?\n---\r?\n?(.*)", md, re.S)
     if m:
         fm, body = m.groups()
-        t = re.search(r"^title:\s*(.*)$", fm, re.M)
+        t = re.search(r"^title:[ \t]*(.*)$", fm, re.M)
         if t:
             title = t.group(1).strip()
             if len(title) >= 2 and title[0] == title[-1] and title[0] in "\"'":

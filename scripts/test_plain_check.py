@@ -275,5 +275,13 @@ class EveryGeneratedSentence(unittest.TestCase):
                 self.assertEqual(pc.check("", ticked), [], ticked)
 
 
+class AnEmptyTitle(unittest.TestCase):
+    def test_the_line_below_is_not_the_title(self) -> None:
+        for ending in ("\n", "\r\n"):
+            with self.subTest(ending=ending):
+                md = ending.join(["---", "title:", "type: fix", "---", "", "Plain text.", ""])
+                self.assertEqual(pc.card_parts(md)[0], "")
+
+
 if __name__ == "__main__":
     unittest.main()
