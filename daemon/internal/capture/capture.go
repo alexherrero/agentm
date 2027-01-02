@@ -591,8 +591,8 @@ func (c *Capturer) Do(req Request) (Result, error) {
 		Tags:             req.Tags,
 		Aliases:          aliases,
 		Source:           strings.TrimSpace(req.Source),
-		SourceID:         strings.TrimSpace(req.SourceID),
-		SourceURL:        strings.TrimSpace(req.SourceURL),
+		SourceID:         strings.TrimSpace(oneLine(req.SourceID)),
+		SourceURL:        strings.TrimSpace(oneLine(req.SourceURL)),
 		SourceHash:       strings.TrimSpace(req.SourceHash),
 		SourceVersion:    strings.TrimSpace(req.SourceVersion),
 		Probe:            req.Probe,
@@ -882,7 +882,7 @@ func cleanList(in []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, s := range in {
-		s = strings.TrimSpace(s)
+		s = strings.TrimSpace(oneLine(s))
 		if s == "" || seen[s] {
 			continue
 		}
@@ -900,7 +900,8 @@ func cleanList(in []string) []string {
 func wikilinks(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, s := range in {
-		s = strings.TrimSpace(s)
+		// Before the brackets go on, so none holds a space a break left.
+		s = strings.TrimSpace(oneLine(s))
 		if s == "" {
 			continue
 		}
@@ -924,15 +925,20 @@ func quoteList(in []string) []string {
 // line: YAML's, and the further ones Python's splitlines knows.
 const lineBreaks = "\n\r\v\f\x1c\x1d\x1e\u0085\u2028\u2029"
 
-// yamlScalar is s as one frontmatter line's value. A value cannot hold a line
-// break, which would start a field of its own.
-func yamlScalar(s string) string {
-	s = strings.Map(func(r rune) rune {
+// oneLine is s with every line break a space. No value a caller fills in may
+// hold one, which would start a field of its own.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
 		if strings.ContainsRune(lineBreaks, r) {
 			return ' '
 		}
 		return r
 	}, s)
+}
+
+// yamlScalar is s as one frontmatter line's value.
+func yamlScalar(s string) string {
+	s = oneLine(s)
 	if strings.ContainsAny(s, `:#[]{}&*!|>'"%@`+"`") || strings.TrimSpace(s) != s {
 		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
 	}

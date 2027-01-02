@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A rule merge you undo stays undone.** If you make both notes active again, no later night merges them, even after you reword them. The needs-review map says you undid it. A merged note also keeps every note it had replaced before, and drops an old summary when the newer note has none. Two rules from the same day, where one has no time, are no longer merged.
 - **A planned set of changes writes only notes in the vault.** It is refused whole if any path leads outside, even through a link, goes through a hidden folder, or is not a `.md` file. One note named twice with different capitals is refused too. After an interruption, running the same list again finishes it.
-- **Saving something again works the same from both sides.** A saved card with no title is now found by its first line, and a capture takes its project from `.harness/project.json`. Adding to an idea card with Windows line endings no longer starts a second heading. An update now records the project and instructions you gave.
+- **Saving something again works the same from both sides.** A saved card with no title is now found by its first line, and a capture takes its project from `.harness/project.json`. Adding to an idea card with Windows line endings no longer starts a second heading. An update now records the project and instructions you gave. A line break in anything you fill in, such as a tag or a link, can no longer add a line to a card's frontmatter.
 
 ## [10.43.0] - 2027-01-01
 

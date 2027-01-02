@@ -314,6 +314,113 @@ class SameSourceUpdatesItsNoteTests(unittest.TestCase):
             self.assertFalse(again.updated, said)
             self.assertEqual(first.path.read_text(encoding="utf-8"), before)
 
+class NoFieldAddsALineTests(unittest.TestCase):
+    """A line break of any kind in a field a caller fills in never adds a line
+    to a card's frontmatter."""
+
+    BREAKS = ("\n", "\r", "\r\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
+    FIELDS = {"why": "alpha", "source": "alpha", "surface": "alpha", "transport": "alpha", "project": "alpha",
+              "instructions": "alpha", "source_url": "https://example.com/alpha", "source_id": "gmail:alpha",
+              "tags": "alpha", "type_hint": "reference", "slug": "alpha"}
+    URL = "https://example.com/p"
+
+    def _cases(self):
+        for field, value in self.FIELDS.items():
+            for brk in self.BREAKS:
+                # (where, what the caller says, the same without the line break)
+                yield field, "middle", value + brk + "planted: yes", value + " planted: yes"
+                yield field, "end", value + brk, value
+                yield field, "twice at the end", value + brk + brk, value
+
+    def _save(self, field, said, *, kind, update):
+        """The card's frontmatter after the save, or None when it is refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kwargs = {"source_url": self.URL, "now": _NOW}
+            given = [said] if field == "tags" else said
+            if update:
+                # The address and the id are what the card is found by, so the
+                # first save carries them too.
+                if field in ("source_url", "source_id"):
+                    kwargs[field] = given
+                first = cap.capture(tmp, "The page\nv1", **kwargs)
+                self.assertTrue(first.success, first.error)
+            kwargs[field] = given
+            result = cap.capture(tmp, "The page\nv2", kind=kind, **kwargs)
+            if not result.success:
+                return None
+            # A transport or type of the caller's own may file a second card.
+            if update and field not in ("type_hint",):
+                self.assertTrue(result.updated, f"{field} {said!r}: the card was not found")
+            return self._front(result.path)
+
+    def _front(self, path):
+        text = path.read_bytes().decode("utf-8")
+        self.assertTrue(text.startswith("---\n"), text)
+        return text[4:].split("\n---\n", 1)[0]
+
+    def _check(self, got, want, label):
+        self.assertEqual(len(got.splitlines()), len(want.splitlines()), f"{label}: {got!r}")
+        for line in got.split("\n") + got.splitlines():
+            self.assertFalse(line.startswith("planted"), f"{label}: {got!r}")
+
+    def _run(self, *, kind, update):
+        for field, where, broken, clean in self._cases():
+            with self.subTest(field=field, said=broken):
+                got = self._save(field, broken, kind=kind, update=update)
+                if got is None:
+                    self.assertIn(field, ("tags", "type_hint"), "only a checked field is refused")
+                    continue
+                want = self._save(field, clean, kind=kind, update=update)
+                if want is None:
+                    want = self._save(field, self.FIELDS[field], kind=kind, update=update)
+                self._check(got, want, f"{field} {where}")
+
+    def test_on_a_new_card(self) -> None:
+        self._run(kind="capture", update=False)
+
+    def test_on_an_updated_card(self) -> None:
+        self._run(kind="capture", update=True)
+
+    def test_on_a_new_idea_card(self) -> None:
+        self._run(kind="idea", update=False)
+
+    def test_in_a_direct_update(self) -> None:
+        for field, where, broken, clean in self._cases():
+            if field not in ("why", "tags", "project", "instructions", "source_url", "source_id"):
+                continue
+            with self.subTest(field=field, said=broken):
+                fronts = []
+                for said in (broken, clean):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        found = {"source_url": self.URL}
+                        if field in ("source_url", "source_id"):
+                            found[field] = said
+                        first = cap.capture(tmp, "The page\nv1", now=_NOW, **found)
+                        self.assertTrue(first.success, first.error)
+                        given = {**found, field: [said] if field == "tags" else said}
+                        path = cap.update_same_source(Path(tmp), "The page\nv2", title="The page", now=_NOW,
+                                                      **given)
+                        self.assertEqual(path, first.path)
+                        fronts.append(self._front(path))
+                self._check(fronts[0], fronts[1], f"{field} {where}")
+
+    def test_project_and_instructions_keep_the_callers_words(self) -> None:
+        import card_shape
+        said = "file it\u2028under\nreading"
+        with tempfile.TemporaryDirectory() as tmp:
+            for text, ends in (("The page\nv1", "\n"), ("The page\nv2", "\r\n\u2028")):
+                result = cap.capture(tmp, text, source_url=self.URL, project=said + ends,
+                                     instructions=said + ends, now=_NOW)
+                entries, _ = card_shape.split_note(result.path.read_text(encoding="utf-8"))
+                for key in ("project", "instructions"):
+                    self.assertEqual(card_shape.scalar(card_shape.raw_value(entries, key)), said)
+
+    def test_a_tag_that_is_not_kebab_case_is_still_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = cap.capture(tmp, "x", tags=["alpha\nbravo"], now=_NOW)
+            self.assertFalse(result.success)
+            self.assertEqual(list(Path(tmp).rglob("*.md")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

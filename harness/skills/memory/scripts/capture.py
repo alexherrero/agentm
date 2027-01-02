@@ -55,6 +55,24 @@ from volume_gate import VolumeCapRefused  # noqa: E402
 
 _KNOWN_KINDS = ("capture", "idea")
 
+# The characters some reader of a card takes as the end of a line: YAML's, and
+# the further ones `str.splitlines` knows. The Go door holds the same list.
+_LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+_TO_SPACES = str.maketrans(dict.fromkeys(_LINE_BREAKS, " "))
+
+
+def _one_line(value: "str | None") -> "str | None":
+    """`value` with every line break a space, so it cannot start a field of its
+    own in a card's frontmatter."""
+    return value.translate(_TO_SPACES) if value else value
+
+
+def _kept_words(value: "str | None") -> "str | None":
+    """`project` or `instructions`, in the caller's words. The card's writer
+    escapes a line break inside them; one at the very end is cut, since the
+    writer's pattern for an unquoted value lets it by."""
+    return value.rstrip(_LINE_BREAKS) if value else value
+
 
 @dataclass(frozen=True)
 class CaptureResult:
@@ -227,6 +245,11 @@ def capture(
         if not vault.is_dir():
             return CaptureResult(success=False, error=f"vault path does not exist: {vault}")
 
+        tags = [_one_line(t) for t in tags] if tags else tags
+        why, source, surface, transport = map(_one_line, (why, source, surface, transport))
+        source_url, source_id = _one_line(source_url), _one_line(source_id)
+        project, instructions = _kept_words(project), _kept_words(instructions)
+
         now = now or datetime.now(timezone.utc)
         resolved_slug = _kebab(slug or _slugify(content, now=now))
         import dedup_guard  # same skill dir
@@ -391,6 +414,9 @@ def update_same_source(vault: Path, content: str, *, title: str, source_id=None,
     `instructions` the capture carries are set; every other field — the operator's `importance`, `created`, the
     enrichment stamps — stays as it was. The card is a candidate again, since
     nothing has judged the new body: `status: unfiled`, `filing_confidence: low`."""
+    source_id, source_url, why = _one_line(source_id), _one_line(source_url), _one_line(why)
+    tags = [_one_line(t) for t in tags] if tags else tags
+    project, instructions = _kept_words(project), _kept_words(instructions)
     field, value = source_key(source_id, source_url)
     if field is None:
         return None

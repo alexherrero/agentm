@@ -32,13 +32,15 @@ import (
 var registryIdentity = regexp.MustCompile(`^[a-z][a-z0-9_.-]*:\S+$`)
 
 // sourceKey is the field and value a capture's outside source is found by:
-// its registry identity when it names one, else the address of its page.
+// its registry identity when it names one, else the address of its page. Both are
+// read as they are written, on one line and then trimmed, so a second save finds
+// the card the first one wrote.
 func sourceKey(id, url string) (field, value string) {
-	id = strings.TrimSpace(id)
+	id = strings.TrimSpace(oneLine(id))
 	if registryIdentity.MatchString(id) && !strings.HasPrefix(strings.ToLower(id), "session:") {
 		return "source_id", id
 	}
-	if u := strings.TrimSpace(url); u != "" {
+	if u := strings.TrimSpace(oneLine(url)); u != "" {
 		return "source_url", u
 	}
 	return "", ""
