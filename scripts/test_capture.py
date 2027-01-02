@@ -428,6 +428,13 @@ class NoFieldAddsALineTests(unittest.TestCase):
             self.assertFalse(result.success)
             self.assertEqual(list(Path(tmp).rglob("*.md")), [])
 
+    def test_a_tag_ending_in_a_newline_is_refused(self) -> None:
+        # On its own: a value holding every break is refused for the others.
+        with tempfile.TemporaryDirectory() as tmp:
+            result = cap.capture(tmp, "x", tags=["alpha\n"], now=_NOW)
+            self.assertFalse(result.success)
+            self.assertEqual(list(Path(tmp).rglob("*.md")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,25 +52,43 @@ var callerFields = map[string]struct {
 	"space":          {"memory", func(r *Request, v string) { r.Space = v }},
 }
 
-// savedFront captures the request, twice when update is set, and returns the card's
-// frontmatter, or false when the capture is refused.
+// checked are the fields held to a fixed list: only these may be refused.
+var checked = map[string]bool{"type": true, "status": true, "space": true}
+
+// foundBy are the fields an update finds its card by, so the first save carries
+// them too. Every other field first appears on the update.
+var foundBy = map[string]bool{"title": true, "source_id": true, "source_url": true}
+
+// savedFront captures the request, then again when update is set, and returns
+// the card's frontmatter, or false when a checked field is refused.
 func savedFront(t *testing.T, field, value string, update bool) (string, bool) {
 	t.Helper()
 	cp := newHarness(t)
 	req := Request{Text: "The first reading.", Title: "The page", Type: "fix", SourceURL: "https://example.com/p"}
+	first := req
+	if !update || foundBy[field] {
+		callerFields[field].set(&first, value)
+	}
 	callerFields[field].set(&req, value)
-	res, err := cp.Do(req)
-	if err != nil {
+	refused := func(err error) (string, bool) {
+		t.Helper()
+		if !checked[field] {
+			t.Fatalf("%q was refused: %v", value, err)
+		}
 		return "", false
+	}
+	res, err := cp.Do(first)
+	if err != nil {
+		return refused(err)
 	}
 	if update {
 		req.Text = "Read again."
 		again, err := cp.Do(req)
 		if err != nil {
-			t.Fatalf("%s %q: the second save: %v", field, value, err)
+			return refused(err)
 		}
 		if !again.Updated || again.Path != res.Path {
-			t.Errorf("%s %q: the second save did not find the card: %+v", field, value, again)
+			t.Errorf("%q: the second save did not find the card: %+v", value, again)
 		}
 		res = again
 	}
@@ -96,7 +114,7 @@ func TestNoFieldACallerFillsInCanAddALineToACard(t *testing.T) {
 				for _, update := range []bool{false, true} {
 					got, ok := savedFront(t, field, c.broken, update)
 					if !ok {
-						continue // refused: nothing was written
+						continue // a checked field refused it, and nothing was written
 					}
 					// A list checked field refuses the planted words, so its
 					// plain value is the card to compare with.
