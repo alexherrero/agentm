@@ -67,6 +67,10 @@ import (
 // nothing on the card saying why. No pass writes either one; the carry is the
 // only thing that touches them.
 //
+// `filed_by` is the operator's mark on a memory card they filed by hand
+// (Stamp.MarkedFiled). The nightly pass never adds it; dropped once, it would
+// hand the card back to the night.
+//
 // `consolidated_into`, `source_hash` and `source_version` were the second
 // audit's finds (task 182, 2026-10-01), and each is another writer's stamp
 // that a rewrite was silently undoing. Crystallize stamps `consolidated_into`
@@ -90,6 +94,7 @@ var carriedFields = []string{
 	"slug", "fingerprint", "occurrences",
 	"probe", "instrument",
 	"area", "dismissed",
+	"filed_by",
 }
 
 // notCarried is every field of the card shape (cardshape.ReadOrder and
@@ -145,6 +150,14 @@ func carryProvenance(previous, next string, defaultLifecycle bool) string {
 	var add strings.Builder
 	for _, key := range carriedFields {
 		if rawFrontmatterValue(next, key) != "" {
+			continue
+		}
+		// The mark travels only as the top-level key it is. The read below would
+		// take an indented or differently-cased line and write it back as one.
+		if key == "filed_by" {
+			if block := fmlist.Block(previous, key); block != "" {
+				fmt.Fprintf(&add, "\n%s", block)
+			}
 			continue
 		}
 		value := rawFrontmatterValue(previous, key)

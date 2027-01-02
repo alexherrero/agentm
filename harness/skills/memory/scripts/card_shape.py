@@ -46,7 +46,7 @@ import re
 # `project` and `task`: the three say whose work a note belongs to.
 READ_ORDER: tuple[str, ...] = (
     "title", "type", "kind", "area", "summary", "why", "importance", "dismissed",
-    "status", "lifecycle", "lifecycle_since", "filing_confidence",
+    "status", "lifecycle", "lifecycle_since", "filing_confidence", "filed_by",
     "source", "source_url", "source_id", "source_fetched", "trust",
     "created", "updated", "tags",
     "related", "supersedes", "superseded_by",

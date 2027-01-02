@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parent.parent
@@ -188,6 +189,40 @@ class CardShape(_Root):
                 self.mark()
                 code, out = self.gate(shape.check, CONTRACT)
                 self.assertEqual(code, 1, f"{label} passed:\n{out}")
+
+    def test_a_card_the_operator_filed_keeps_high_below_the_floor(self):
+        low_score = GOOD.replace("confidence: 0.9", "confidence: 0.10")
+        marked = low_score.replace("filing_confidence: high\n", "filing_confidence: high\nfiled_by: operator\n")
+
+        def run(text):
+            self.clear()
+            self.write("semantic/a-good-card.md", text)
+            self.mark()
+            return self.gate(shape.check, CONTRACT)
+
+        for value in ("operator", '"operator"', "'operator'", "operator # by hand",
+                      "\n  operator", ">-\n  operator", '"oper\\x61tor"'):
+            with self.subTest(value):
+                code, out = run(marked.replace("filed_by: operator", f"filed_by: {value}"))
+                self.assertEqual(code, 0, out)
+        code, out = run(marked.replace("filing_confidence: high", "filing_confidence: low"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("`status: active` at `filing_confidence: low`", out)
+        for line in ("filed_by: model", "filed_by: Operator", "Filed_By: operator", "filed_by: \"operator'",
+                     "filed_by: operator\n  and more", "meta:\n  filed_by: operator",
+                     "filed_by:operator"):
+            with self.subTest(line):
+                code, out = run(marked.replace("filed_by: operator", line))
+                self.assertEqual(code, 1, out)
+                self.assertIn("(the floor is 0.65)", out)
+
+    def test_an_unmarked_card_is_checked_without_pyyaml(self):
+        self.write("semantic/a-good-card.md", GOOD.replace("confidence: 0.9", "confidence: 0.10"))
+        self.mark()
+        with mock.patch.dict(sys.modules, {"yaml": None}):  # `import yaml` now raises
+            code, out = self.gate(shape.check, CONTRACT)
+        self.assertEqual(code, 1, out)
+        self.assertIn("(the floor is 0.65)", out)
 
     def test_an_unjudged_card_may_wait_for_its_title_and_the_probe_names_no_transport(self):
         unjudged = (GOOD.replace("title: A good card\n", "").replace("confidence: 0.9\n", "")

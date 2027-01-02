@@ -16,8 +16,10 @@ the live vault, resolved at runtime, over the class directories other than
                       Its fields are in the card's order; it carries no retired
                       field; `trust` is the contract's tier for its `source`;
                       `filing_confidence` is `high` exactly where `confidence`
-                      is at or above the contract's floor; it is not `active` at
-                      `low`; `lifecycle` is on the contract's axis (`pinned`
+                      is at or above the contract's floor, except on a card
+                      marked `filed_by: operator`, which keeps the operator's
+                      filing whatever the score; it is not `active` at `low`,
+                      marked or not; `lifecycle` is on the contract's axis (`pinned`
                       included); `slug` equals the file name; and the file name
                       is a name, not a counter (the naming rule).
   a record (`kind:`)  keeps the card's order for the fields it shares, carries
@@ -115,6 +117,22 @@ def _has_value(value: str | None) -> bool:
     return value is not None and value.strip().lower() not in ("", "null", "~", "none")
 
 
+def _filed_by_operator(entries) -> bool:
+    """The card says the operator filed it: its top-level `filed_by`, read as
+    YAML, is exactly `operator`, as the daemon reads it (`FiledByOperator`,
+    `daemon/internal/enrich/render.go`)."""
+    block = next(("\n".join(lines) for key, lines in entries if key == "filed_by"), "")
+    if not block:
+        return False
+    import yaml  # only a card carrying the key needs it
+
+    try:
+        fields = yaml.safe_load(block)  # `filed_by:operator` is a string, not a field
+    except yaml.YAMLError:
+        return False
+    return isinstance(fields, dict) and fields.get("filed_by") == "operator"
+
+
 def note_findings(rel: str, text: str, contract: Contract | None) -> list[str]:
     parsed = cs.split_note(text)
     if parsed is None:
@@ -163,7 +181,7 @@ def note_findings(rel: str, text: str, contract: Contract | None) -> list[str]:
                 confidence = float(get("confidence")) if get("confidence") is not None else None
             except ValueError:
                 confidence = None
-            if confidence is not None and tier is not None:
+            if confidence is not None and tier is not None and not _filed_by_operator(entries):
                 want = "high" if confidence >= contract.floor else "low"
                 if tier != want:
                     out.append(f"{rel}: `filing_confidence: {tier}` at `confidence: {confidence}` "
