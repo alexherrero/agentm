@@ -81,6 +81,7 @@ class ProjectYaml(NamedTuple):
     # this project's notes, and why the key cannot be trusted, or None.
     cwd_match: list = []
     cwd_problem: Optional[str] = None
+    repositories: list = []
 
 
 def parse_project_yaml(text: str) -> ProjectYaml:
@@ -89,7 +90,7 @@ def parse_project_yaml(text: str) -> ProjectYaml:
     library."""
     slug, in_list, named, empty = None, None, False, False
     cwd_named, cwd_empty = False, False
-    lists: dict = {"code_paths": [], "recall_excludes": [], "recall_cwd_match": []}
+    lists: dict = {"code_paths": [], "repositories": [], "recall_excludes": [], "recall_cwd_match": []}
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -119,7 +120,7 @@ def parse_project_yaml(text: str) -> ProjectYaml:
         if not frag.strip("/\\ "):
             cwd_problem = f"`recall_cwd_match` entry {frag!r} names no folder"
     return ProjectYaml(slug, lists["code_paths"], lists["recall_excludes"], malformed,
-                       lists["recall_cwd_match"], cwd_problem)
+                       lists["recall_cwd_match"], cwd_problem, lists["repositories"])
 
 
 def _project_yaml(path: Path) -> "tuple[Optional[str], list]":

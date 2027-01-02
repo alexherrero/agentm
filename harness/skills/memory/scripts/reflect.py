@@ -391,6 +391,18 @@ _SCHEDULED_TASK = re.compile(r"<scheduled-task\b[^>]*>.*?(?:</scheduled-task>|\Z
 _COMMAND = re.compile(r"<command-name>\s*/\S+\s*</command-name>")
 
 
+def _may_be_typed(msg: dict) -> bool:
+    """False for a message no operator sent, whatever it says."""
+    return (msg.get("type") == "user" and not msg.get("isSidechain") and not msg.get("isCompactSummary")
+            and not (msg.get("entrypoint") == "sdk-cli" and msg.get("promptSource") == "sdk"))
+
+
+def typed_words(msg: dict) -> str:
+    """What the operator wrote in a turn, or "". A slash command alone is none."""
+    text = _SCHEDULED_TASK.sub(" ", _operator_text(msg)) if _may_be_typed(msg) else ""
+    return text if any(l.strip() and not HOST_LINE.match(l.strip()) for l in text.splitlines()) else ""
+
+
 def is_operator_turn(msg: dict) -> bool:
     """A user message the operator typed.
 
@@ -401,12 +413,9 @@ def is_operator_turn(msg: dict) -> bool:
     scheduled-task wrapper and a headless `claude -p` prompt are not either. A
     slash command typed in the box is: its envelope is nothing to mine, but
     somebody typed it."""
-    if msg.get("type") != "user" or msg.get("isSidechain") or msg.get("isCompactSummary"):
+    if not _may_be_typed(msg):
         return False
-    if msg.get("entrypoint") == "sdk-cli" and msg.get("promptSource") == "sdk":
-        return False
-    text = _SCHEDULED_TASK.sub(" ", _operator_text(msg))
-    if any(l.strip() and not HOST_LINE.match(l.strip()) for l in text.splitlines()):
+    if typed_words(msg):
         return True
     origin = msg.get("origin")
     human = not (isinstance(origin, dict) and origin.get("kind") and origin.get("kind") != "human")

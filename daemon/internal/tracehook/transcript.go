@@ -222,16 +222,32 @@ func hasWords(t chars) bool {
 	return false
 }
 
+// mayBeTyped is false for a message no operator sent, whatever it says.
+func mayBeTyped(m message) bool {
+	return str(m, "type") == "user" && !truthy(m["isSidechain"]) && !truthy(m["isCompactSummary"]) &&
+		!(str(m, "entrypoint") == "sdk-cli" && str(m, "promptSource") == "sdk")
+}
+
+// typedWords is what the operator wrote in a turn, or "". A slash command alone
+// is none.
+func (r *reading) typedWords(m message) string {
+	if !mayBeTyped(m) {
+		return ""
+	}
+	t := r.operatorWords(m).blanked(scheduledTask)
+	if !hasWords(t) {
+		return ""
+	}
+	return string(t.r)
+}
+
 // typed is true for a turn the operator took. A slash command is one, though
 // its envelope holds nothing to read.
 func (r *reading) typed(m message) bool {
-	if str(m, "type") != "user" || truthy(m["isSidechain"]) || truthy(m["isCompactSummary"]) {
+	if !mayBeTyped(m) {
 		return false
 	}
-	if str(m, "entrypoint") == "sdk-cli" && str(m, "promptSource") == "sdk" {
-		return false
-	}
-	if hasWords(r.operatorWords(m).blanked(scheduledTask)) {
+	if r.typedWords(m) != "" {
 		return true
 	}
 	raw := charsOf(textOf(m)).in
@@ -251,22 +267,87 @@ func (r *reading) attended() bool {
 // trialName is a name another session gives one it starts to try something out:
 // `trial-123-gap-0`, `watch-trial-wake-1`, `Trial: a copy to change`. A name that
 // only mentions a trial ("Snooze trial: overnight checks") is not one.
-var trialName = regexp.MustCompile(`^(?:[A-Za-z0-9]+-)*[Tt][Rr][Ii][Aa][Ll]\b`)
+// throwawayName is the other word for it: `Throwaway night C`. Further into a name
+// it is what the work is about (`remove-throwaway-branches`), unless the name ends
+// there (`watch-throwaway-2`).
+var (
+	trialName     = regexp.MustCompile(`^(?:[A-Za-z0-9]+-)*[Tt][Rr][Ii][Aa][Ll]\b`)
+	throwawayName = regexp.MustCompile(`^(?:` + throwaway + `\b|(?:[A-Za-z0-9]+-)+` + throwaway + `(?:-[0-9]+)?\z)`)
+)
+
+const throwaway = `[Tt][Hh][Rr][Oo][Ww][Aa][Ww][Aa][Yy]`
 
 // trial is true for a session started from the command line under a trial's name.
 // Its messages read as typed, but a script sent them. One you open in the app is
-// kept, whatever it is called.
+// kept, whatever it is called, unless it is called a throwaway and you typed no
+// words in it, not even after a command: another session started that one, and its
+// messages are relays.
 func (r *reading) trial() bool {
-	if !trialName.MatchString(r.name) {
+	thrown := throwawayName.MatchString(r.name)
+	if !thrown && !trialName.MatchString(r.name) {
 		return false
 	}
 	for _, m := range r.messages {
 		if str(m, "type") == "user" {
-			return str(m, "entrypoint") == "cli"
+			if str(m, "entrypoint") == "cli" {
+				return true
+			}
+			break
 		}
 	}
-	return false
+	if !thrown {
+		return false
+	}
+	for _, m := range r.messages {
+		if r.typedWords(m) != "" {
+			return false
+		}
+		for _, args := range commandArgs.FindAllStringSubmatch(textOf(m), -1) {
+			if pytext.Strip(args[1]) != "" && r.typed(m) {
+				return false
+			}
+		}
+	}
+	return true
 }
+
+// onlyReady is true for a session started ahead of its work: it was told to read
+// a brief, or nothing, and to answer "ready", and nothing came after. The turn
+// that gives it work writes the trace, and so does one that says anything besides.
+func (r *reading) onlyReady() bool {
+	said := false
+	for _, m := range r.messages {
+		if r.typed(m) {
+			words := r.typedWords(m)
+			if len(strings.FieldsFunc(words, pytext.IsSpace)) > readyAsk || !readyWord.MatchString(words) {
+				return false
+			}
+		}
+		if str(m, "type") != "assistant" {
+			continue
+		}
+		for _, b := range blocks(m) {
+			if str(b, "type") == "tool_use" && str(b, "name") != "Read" {
+				return false
+			}
+		}
+		if s := proseOf(m); s != "" {
+			if pytext.Lower(strings.Trim(s, readyMarks)) != "ready" {
+				return false
+			}
+			said = true
+		}
+	}
+	return said
+}
+
+// readyMarks is what may stand around the one word.
+const readyMarks = ".!*`\"'"
+
+// readyAsk is the longest request that only asks for the word, counted in words.
+const readyAsk = 12
+
+var readyWord = regexp.MustCompile(`(?i)\bready\b`)
 
 // localCommands are the ones the host runs itself. They carry no request.
 var localCommands = func() map[string]bool {

@@ -26,9 +26,15 @@ moves the work to the night (task 199):
     nothing. A new lesson files through `filing_engine` (`source:
     conversation`, `status: unfiled`, so enrichment judges it tonight). An
     augment is prose under the card's `## Added by dreaming` section, below
-    everything already there; the text above it and the frontmatter are never
-    touched. Lessons written earlier in the night are shown to each later
+    everything already there. One that corrects the card is followed by a third
+    call, which changes the sentences above it that are no longer true
+    (`note_corrections`); a card it could not change is named on the night page.
+    Lessons written earlier in the night are shown to each later
     project, so two projects do not file the same lesson twice.
+  * **Releases.** Before anything compiles, the releases your own repositories
+    published since the last check are held against the notes that name what
+    they changed, and against those a search finds. The same call changes what a
+    release made untrue, pinned lessons included.
   * **Projects kept apart.** A project's `project.yaml` can keep another
     project's notes from it, or its own from everyone else
     (`recall_exclusion`). No other project's compile is shown a note such a
@@ -60,6 +66,7 @@ line printed is a JSON object carrying `total_cost_usd`, which the runner reads.
     lesson_compile.py night [--dry-run] [--project P]
     lesson_compile.py collect [--transcript PATH] [--dry-run]
     lesson_compile.py compile [--dry-run] [--project P]
+    lesson_compile.py check-releases [--since YYYY-MM-DD] [--project P] [--dry-run]
     lesson_compile.py note-automemory            # PostToolUse payload on stdin
     lesson_compile.py backfill-automemory [--dry-run] [--project P]
     lesson_compile.py requeue-dropped --since YYYY-MM-DD [--dry-run]
@@ -91,6 +98,7 @@ import claude_call  # noqa: E402
 import dreaming_budget  # noqa: E402
 import engine_state  # noqa: E402
 import markup_gate  # noqa: E402
+import note_corrections  # noqa: E402
 import plain_check  # noqa: E402
 import plain_english  # noqa: E402
 import recall_exclusion  # noqa: E402
@@ -1932,7 +1940,7 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
                     traces: list, project_spent: float = 0.0) -> dict:
     """One project's compile: draft, search, decide, write. Returns its report."""
     rep = {"project": project, "slices": len(slices), "candidates": 0, "new": [], "augmented": [],
-           "corrected": [], "dropped": 0, "cost_usd": 0.0, "error": "", "actions": [], "unplain": []}
+           "corrected": [], "rewritten": [], "dropped": 0, "cost_usd": 0.0, "error": "", "actions": [], "unplain": []}
     if night.kept.problem:
         rep["error"] = f"{RULES_UNREAD}: {night.kept.problem}"
         return rep
@@ -2026,6 +2034,7 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         rep["error"] = "decide: the reply held no JSON"
         return rep
     writes = 0
+    corrections: list = []
     for act in decided.get("actions") or []:
         if not isinstance(act, dict):
             continue
@@ -2061,10 +2070,11 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
             if night.dry_run or augment(night.memory_root, target, added=added, kind=akind, day=night.day):
                 rep["augmented"].append(target)
                 _note_unplain(rep, night, target, "augment", "", added)
-                # An addition cannot change the title or main text above it, so
-                # a corrected card reads against itself until someone rewrites it.
+                # An addition leaves the title and main text above it as they
+                # were, so a corrected card reads against itself until they change.
                 if akind == "correct":
                     rep["corrected"].append(target)
+                    corrections.append((target, added, web))
                 writes += 1
             continue
         title = _cut(str(act.get("title") or ""), 120)
@@ -2098,7 +2108,209 @@ def compile_project(night: Night, project: str, *, slices: list, automemory: lis
         written.append(Written(rel, title, body, "new", project))
         night.written.append(written[-1])
         writes += 1
+    if corrections:
+        try:
+            rewrite_corrected(night, rep, corrections, project_spent + decide.cost_usd)
+        except Exception as e:  # the cards are written: the night keeps them and names these
+            rep["rewrite_error"] = f"{type(e).__name__}: {e}"[:300]
     return rep
+
+
+REWRITE_WORDS = "every new sentence, title and summary"
+
+
+def rewrite_corrected(night, rep: dict, corrections: list, project_spent: float) -> None:
+    """Change what each corrected card says above its correction. `corrected`
+    keeps the cards this could not change, which a person has to. A correction
+    the session knows only from the web stays an addition: what an outside page
+    said may be added to a card and marked, and does not replace what it says."""
+    notes, news = {}, []
+    for rel, added, web in corrections:
+        if web:
+            continue
+        try:
+            text = (Path(night.memory_root) / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        notes[rel] = note_corrections.Note(rel, text)
+        news.append(f"About {rel}: {added}")
+    if not notes or night.left(project_spent) < MIN_CALL_USD:
+        return
+    out = note_corrections.correct(
+        night.memory_root, "\n\n".join(news), list(notes.values()), parse=parse_json_reply, day=night.day,
+        ask=lambda prompt: night.claude(prompt, project_spent), dry_run=night.dry_run,
+        plain_english=plain_english.section(REWRITE_WORDS))
+    night.spent += out["cost_usd"]
+    rep["cost_usd"] += out["cost_usd"]
+    rep["rewritten"] = out["rewritten"]
+    rep["rewrite_refused"] = out["refused"]
+    if out["error"]:
+        rep["rewrite_error"] = out["error"][:300]
+    done = {row["note"] for row in out["rewritten"]}
+    rep["corrected"] = [rel for rel in rep["corrected"] if rel not in done]
+
+
+# ── what a release made untrue ───────────────────────────────────────────────
+
+# How far back a repository's first check looks.
+FIRST_RELEASE_DAYS = 7
+RELEASES = "(releases)"  # what the day's spend books the checks under
+
+
+def releases_path() -> Path:
+    return state_dir() / "releases.json"
+
+
+def releases_by_hand_path() -> Path:
+    """What `check-releases` found when someone ran it, until the next night
+    takes it into its own record, which the morning note reads."""
+    return state_dir() / "releases-by-hand.jsonl"
+
+
+def _own_repositories(night, me: str, only_project: "str | None") -> "tuple[dict, list]":
+    """`({repository: [projects that list it]}, reports of those GitHub would not
+    name)`. A repository that was renamed goes by the name it has now, so one
+    listed under both is read once. Someone else's is left out: it is someone
+    else's word on what is true."""
+    import session_binding
+    listed: dict = {}
+    for y in sorted(night.vault_root.joinpath("projects").glob("*/project.yaml")):
+        try:
+            parsed = session_binding.parse_project_yaml(y.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        slug = parsed.slug or y.parent.name
+        for repo in parsed.repositories if only_project in (None, slug) else []:
+            if repo.split("/", 1)[0].lower() == me:
+                listed.setdefault(repo, []).append(slug)
+    repos, failed = {}, []
+    for repo, projects in listed.items():
+        try:
+            code, name, err = night.runner(["gh", "api", f"repos/{repo}", "--jq", ".full_name"], timeout=30)
+        except Exception as e:
+            code, name, err = 1, "", type(e).__name__
+        name = name.strip()
+        if code != 0 or not name:
+            failed.append(_release_report(projects[0], repo, error=f"GitHub did not answer: {_head(err)}"))
+        elif name.split("/", 1)[0].lower() == me:
+            known = repos.setdefault(name, [])
+            known += [p for p in projects if p not in known]
+    return repos, failed
+
+
+def _release_report(project: str, repo: str, names=(), error: str = "") -> dict:
+    return {"project": project, "repo": repo, "releases": list(names), "shown": 0, "left_out": 0, "rewritten": [],
+            "refused": [], "waiting": False, "cost_usd": 0.0, "error": error}
+
+
+def check_releases(night, *, now: datetime, only_project: "str | None" = None,
+                   since: "datetime | None" = None, spent: float = 0.0) -> list:
+    """Hold what your own repositories published since the last check against the
+    notes of the projects that list them, and change the notes it made untrue.
+    One report per project for each piece of news.
+
+    A repository's bookmark moves only past what was checked in full, so a failed
+    night leaves the rest for the next one. All the checks of a day share what one
+    project may spend (`spent` is what earlier ones did), so a big release cannot
+    cost the night its lessons. With `since` the bookmarks are neither read nor
+    moved, and only the night's own limit holds."""
+    if night.kept.problem or night.stamps:
+        return []
+    if not any(night.vault_root.joinpath("projects").glob("*/project.yaml")):
+        return []
+    try:
+        code, login, err = night.runner(["gh", "api", "user", "--jq", ".login"], timeout=30)
+    except Exception as e:
+        code, login, err = 1, "", type(e).__name__
+    me = login.strip().lower() if code == 0 else ""
+    if not me:
+        return [_release_report("", "", error=f"GitHub did not answer: {_head(err)}")]
+    marks = _read_json(releases_path(), {})
+    marks = marks if isinstance(marks, dict) else {}
+    repos, reports = _own_repositories(night, me, only_project)
+    for repo, projects in repos.items():
+        mark = marks.get(repo) if since is None and isinstance(marks.get(repo), dict) else {}
+        start = since or note_corrections.when(mark.get("at")) or now - timedelta(days=FIRST_RELEASE_DAYS)
+        done = mark.get("parts") if isinstance(mark.get("parts"), int) else 0
+        try:
+            found = note_corrections.published(repo, start, night.runner, me=me)
+        except Exception as e:
+            reports.append(_release_report(projects[0], repo, error=f"{type(e).__name__}: {e}"[:300]))
+            continue
+        for news in note_corrections.pieces(repo, found, start, done):
+            shown: set = set()  # a note two projects may both see is asked about once
+            stopped = False
+            for project in projects:
+                rep = _release_report(project, repo, news.names)
+                reports.append(rep)
+                try:
+                    _check_news(night, project, news.text, rep, shown, 0.0 if since else spent)
+                except Exception as e:  # a fault here must not cost the night its lessons
+                    rep["error"] = f"{type(e).__name__}: {e}"[:300]
+                spent += rep["cost_usd"]
+                stopped = stopped or rep["waiting"] or bool(rep["error"])
+            if stopped:
+                break
+            if not night.dry_run and since is None:
+                marks[repo] = {"at": news.upto.isoformat(), "parts": news.parts}
+                _write_json(releases_path(), marks)
+    return reports
+
+
+def _check_news(night, project: str, news: str, rep: dict, shown: set, spent: float) -> None:
+    """One piece of a repository's news against the notes that may be about it.
+    `waiting` is set when the money ran out first."""
+    notes = [n for n in note_corrections.live_notes(
+        night.memory_root, may_change=lambda label: _may_change(night.kept, project, label),
+        hides=night.kept.hidden_from(project).hides) if n.rel not in shown]
+    by_rel = {n.rel: n for n in notes}
+    found: dict = {}
+    try:
+        for part in note_corrections.paragraphs(news):
+            for n in search_neighbours(part[:300], question=part, vault_root=night.vault_root,
+                                       memory_root=night.memory_root, runner=night.runner, project=project,
+                                       kept=night.kept):
+                if n.rel in by_rel:
+                    found.setdefault(n.rel, by_rel[n.rel])
+    except SearchFailed as e:
+        rep["error"] = f"{SEARCH_FAILED}: {e}"
+        return
+    named = note_corrections.naming(notes, note_corrections.names_in(news))
+    batches, rep["left_out"] = note_corrections.batches(named, list(found.values()))
+    for batch in batches:
+        used = spent + rep["cost_usd"]
+        if min(night.left(used), night.settings.project_cap_usd - used) < MIN_CALL_USD:
+            rep["waiting"] = True
+            return
+        out = note_corrections.correct(
+            night.memory_root, news, batch, parse=parse_json_reply, day=night.day,
+            ask=lambda prompt: night.claude(prompt, used), dry_run=night.dry_run,
+            plain_english=plain_english.section(REWRITE_WORDS))
+        night.spent += out["cost_usd"]
+        rep["cost_usd"] += out["cost_usd"]
+        rep["rewritten"] += out["rewritten"]
+        rep["refused"] += out["refused"]
+        if out["stopped"]:
+            rep["waiting"] = True
+            return
+        if out["error"]:
+            rep["error"] = out["error"][:300]
+            return
+        rep["shown"] += len(batch)
+        shown.update(n.rel for n in batch)
+
+
+def _book_releases(spend: dict, reports: list) -> float:
+    """Add what the checks cost to the day's spend; returns it."""
+    cost = round(sum(r["cost_usd"] for r in reports), 4)
+    if cost:
+        spend["projects"][RELEASES] = round(float(spend["projects"].get(RELEASES, 0.0)) + cost, 4)
+    return cost
+
+
+def _day_spend(day: str) -> dict:
+    spend = _read_json(spend_path(), {})
+    return spend if isinstance(spend, dict) and spend.get("day") == day else {"day": day, "projects": {}}
 
 
 def _note_unplain(rep: dict, night, card: str, action: str, title: str, text: str) -> None:
@@ -2252,8 +2464,7 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
     day = now.astimezone().date().isoformat()
     night = Night(settings, runner, Path(memory_root), Path(vault_root), day, dry_run,
                   budget=budget, ledger=ledger)
-    spend = _read_json(spend_path(), {})
-    spend = spend if isinstance(spend, dict) and spend.get("day") == day else {"day": day, "projects": {}}
+    spend = _day_spend(day)
     night.spent = sum(float(v) for v in spend["projects"].values())
     last = _read_json(state_dir() / "last-run.json", {})
     try:
@@ -2300,6 +2511,13 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         # for waiting through it.
         agy_chosen = True
         flash, agy_error = choose_agy_model(runner, settings.flash_model)
+    # Before anything compiles, so a lesson is decided against notes that are true.
+    try:
+        releases = check_releases(night, now=now, only_project=only_project,
+                                  spent=float(spend["projects"].get(RELEASES, 0.0)))
+    except Exception as e:  # the lessons do not depend on it
+        releases = [_release_report("", "", error=f"{type(e).__name__}: {e}"[:300])]
+    release_cost = _book_releases(spend, releases)
     for project in projects:
         fresh_by[project] = []
         for s in pending.get(project, []):
@@ -2461,8 +2679,9 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
         _write_lines(automemory_queue(), keep)
         _write_json(spend_path(), spend)
         _write_json(state_dir() / "last-run.json", {"at": now.isoformat(timespec="seconds")})
+        by_hand = _read_jsonl(releases_by_hand_path())
         _append_jsonl(state_dir() / "runs.jsonl", {"at": now.isoformat(timespec="seconds"),
-                                                   "projects": reports, "spent": round(night.spent, 4),
+                                                   "projects": reports, "releases": by_hand + releases, "spent": round(night.spent, 4),
                                                    "model": settings.model, "answered": night.answered,
                                                    "night_cap_usd": None if night.quota_mode else settings.night_cap_usd,
                                                    "ledger_cap_usd": night.ledger.cap if night.ledger else None,
@@ -2471,15 +2690,17 @@ def compile_night(*, memory_root: Path, runner=subprocess_runner, settings: "Set
                                                    "agy_cut": agy_cut,
                                                    "agy_error": agy_error, "pending": waiting,
                                                    "dropped": dropped})
+        if by_hand:
+            _write_lines(releases_by_hand_path(), [])
     if agy_dry:
         out = state_dir() / "agy-dry" / f"{day}.jsonl"
         for rec in agy_dry:
             _append_jsonl(out, rec)
     return {"pass": "compile", "day": day, "dry_run": dry_run, "projects": reports,
-            "agy_digests": agy_digests, "agy_enabled": settings.agy_enabled,
+            "releases": releases, "agy_digests": agy_digests, "agy_enabled": settings.agy_enabled,
             "agy_model": flash, "agy_cut": agy_cut, "agy_error": agy_error, "backlog": backlog,
             "pending": waiting, "dropped": dropped, "answered": night.answered,
-            "total_cost_usd": round(sum(r["cost_usd"] for r in reports), 4)}
+            "total_cost_usd": round(sum(r["cost_usd"] for r in reports) + release_cost, 4)}
 
 
 # What kept a deferred slice waiting, as the record of a dropped one says it.
@@ -2599,8 +2820,9 @@ def open_budget(runner=subprocess_runner) -> tuple:
 def main(argv: "list | None" = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("night", "collect", "compile", "note-automemory",
-                                        "backfill-automemory", "requeue-dropped"))
-    ap.add_argument("--since", help="requeue-dropped: slices dropped on or after this date (YYYY-MM-DD)")
+                                        "backfill-automemory", "requeue-dropped", "check-releases"))
+    ap.add_argument("--since", help="a date (YYYY-MM-DD). requeue-dropped: slices dropped on or after it; "
+                                    "check-releases: releases published since it, with the bookmarks left alone")
     ap.add_argument("--vault-path", help="memory root (else $MEMORY_ROOT)")
     ap.add_argument("--transcript", help="collect: stage this one transcript now")
     ap.add_argument("--project", help="compile only this project")
@@ -2635,6 +2857,26 @@ def main(argv: "list | None" = None) -> int:
                                  budget=budget, ledger=ledger))
         if not args.dry_run:
             out["recall_misses"] = sort_recall_misses(memory_root)
+    if args.command == "check-releases":
+        import session_binding
+        now = datetime.now(timezone.utc)
+        since = note_corrections.when(args.since) if args.since else None
+        if args.since and since is None:
+            print("[lesson-compile] --since must be a date, YYYY-MM-DD", file=sys.stderr)
+            return 2
+        budget, ledger = open_budget()
+        night = Night(Settings.from_config(load_config()), subprocess_runner, memory_root,
+                      session_binding._vault_root(memory_root) or memory_root,
+                      now.astimezone().date().isoformat(), args.dry_run, budget=budget, ledger=ledger)
+        spend = _day_spend(night.day)
+        night.spent = sum(float(v) for v in spend["projects"].values())
+        out["releases"] = check_releases(night, now=now, only_project=args.project, since=since,
+                                         spent=float(spend["projects"].get(RELEASES, 0.0)))
+        out["total_cost_usd"] = _book_releases(spend, out["releases"])
+        if not args.dry_run:
+            _write_json(spend_path(), spend)
+            for rep in out["releases"]:
+                _append_jsonl(releases_by_hand_path(), {**rep, "by_hand": now.isoformat(timespec="seconds")})
     if args.command == "requeue-dropped":
         if not args.since:
             print("[lesson-compile] requeue-dropped needs --since YYYY-MM-DD", file=sys.stderr)

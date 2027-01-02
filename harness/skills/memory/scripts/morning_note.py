@@ -1238,8 +1238,9 @@ def lessons_line(night: Night) -> list:
     project, the night's spend against its cap, how many of the night's
     writes the plain-English check flagged, the slices still waiting, a
     warning naming any slice the night dropped unread, one giving the reason
-    when the night's Antigravity digests failed, and one naming any card
-    an addition corrected, whose title and main text still say the old thing."""
+    when the night's Antigravity digests failed, one naming any card an
+    addition corrected whose title and main text still say the old thing, and
+    the notes a correction or a release made the night rewrite."""
     r = night.lessons
     if r is None:
         if night.lessons_last is None:
@@ -1281,7 +1282,35 @@ def lessons_line(night: Night) -> list:
     if corrected:
         line += " — ⚠ corrected, so rewrite the card: " + _first(
             corrected, lambda rel: f"[[{Path(str(rel)).stem}]]")
-    return [line]
+    return [line] + rewritten_lines(r)
+
+
+def rewritten_lines(r: dict) -> list:
+    """The notes whose own sentences the night changed, and why, since a pass
+    that edits what a note says must say so the next morning. Then the notes a
+    release may have made untrue that it could not change, which are yours to
+    look at, and the checks that did not finish."""
+    releases = [c for c in r.get("releases") or [] if isinstance(c, dict)]
+    rows = [(n, "") for p in r.get("projects") or [] for n in p.get("rewritten") or []]
+    rows += [(n, str(c.get("repo") or "").rsplit("/", 1)[-1]) for c in releases for n in c.get("rewritten") or []]
+    out = []
+    if rows:
+        out.append(f"- **Notes brought up to date:** {len(rows)}")
+        out += [f"  - [[{Path(str(n.get('note'))).stem}]]" + (f" ({repo} release)" if repo else "")
+                + f": {' '.join(str(n.get('why') or '').split())}" for n, repo in rows]
+    refused = [(n, c) for c in releases for n in c.get("refused") or []]
+    if refused:
+        out.append("- ⚠ A release may have made these notes untrue, and the night could not change them: " + _first(
+            refused, lambda r: f"[[{Path(str(r[0].get('note'))).stem}]]"
+                               f" ({' '.join(str(r[0].get('why') or r[0].get('refused') or '').split())})"))
+    waiting = sorted({str(c.get("repo")) for c in releases if c.get("waiting")})
+    if waiting:
+        out.append("- Release notes left for the next night, since today's money for them is used: " + ", ".join(waiting))
+    failed = [c for c in releases if c.get("error")]
+    if failed:
+        out.append("- ⚠ Notes not checked against the latest releases: " + _first(
+            failed, lambda c: f"{c.get('repo') or 'every project'} ({str(c['error'])[:120]})"))
+    return out
 
 
 def _tier_added(runs: list) -> dict:

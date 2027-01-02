@@ -7,7 +7,7 @@
 
 AgentM's event watcher looks at GitHub every 30 minutes and starts a session when something needs one. It can't start sessions in Antigravity from outside the app. AgentM Watch is a small helper that runs inside the app and does that part.
 
-An install or an update puts AgentM Watch in the app, switched off. Only you can switch it on, and you do it once.
+An install or an update puts AgentM Watch in the app, switched off. If you update from 10.41.0 or older, run `agentm-update` twice: the first run is still done by the old version, which doesn't know AgentM Watch. Otherwise it arrives with your next update. Only you can switch it on, and you do it once.
 
 ## Steps
 

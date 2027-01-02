@@ -7,10 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-An empty field in a note now reads as empty, and a tracker saved with Windows line endings reads as a tracker.
+## [10.43.0] - 2027-01-01
+
+Notes stay true. When a session or a release shows that a note is wrong, the night now changes the note itself. Until now it could only add a correction below the old text, and nobody checked notes against releases at all.
+
+### Added
+
+- **Each release is checked against your notes.** Before the nightly lesson compile, AgentM reads what your own GitHub repositories released since the last check, and finds the notes that describe what changed. It replaces the sentences that are no longer true, in facts, how-tos and pinned lessons. It must quote the line of the release that proves a note wrong, or nothing changes. Your preferences are left alone. It needs the `gh` command, signed in, and the first check looks back seven days. All the checks of a day share what one project may spend, and the next night goes on where they stopped.
+- **`lesson_compile.py check-releases --since <date> --dry-run`** shows what such a check would change, without changing anything.
+
+### Changed
+
+- **A correction rewrites the note.** The title, summary and main text now change with it, so a note no longer says one thing at the top and the opposite below. A correction that comes only from a web page is still just added.
+- **The night page lists every note it brought up to date**, with the reason. It also names a note it found wrong and couldn't change, and the releases still to check.
+- **The needs-review page lists only what is undecided.** Pairs of rules the judge has called different are left out, and so is a note already merged into a lesson.
 
 ### Fixed
 
+- **Test sessions no longer leave notes.** A session named "throwaway" is skipped as a trial is, and so is one that was only asked to say "ready". A session you open and write in is still saved.
 - **An empty field no longer takes the next line as its value.** Leaving a status, title, reason, project, tag list or similar blank could make a script read whatever came below it. For example, a design with no status was listed as open. Tags and aliases written as a list on the lines below are still read, now every item and not only the first.
 - **A tracker with Windows line endings is read wherever its text comes from.** The tracker module used to answer "no frontmatter block" when handed that text directly. Undoing the projects layout migration also puts such a tracker back exactly as it was, line endings included.
 
@@ -21,7 +35,7 @@ The event watcher could only open sessions in Claude. Now it can use Antigravity
 ### Added
 
 - **The event watcher starts and wakes sessions in Antigravity.** A list can name `antigravity` as the app for its events, and the same prompts open there. When someone with access comments on your pull request, its session is woken, in whichever app that is. In Antigravity, that works only for sessions that the watcher started itself: nothing the app saves proves which of your own sessions made a pull request. If both apps have one, the one you used last is woken. Sessions that may only read still open in Claude, because Antigravity can't hold a session to reading. So do jobs in a repository that isn't yours. A job opens in a worktree of your own folder if Claude Code trusts it, and else of a copy that the watcher makes.
-- **AgentM Watch, a helper inside the Antigravity app.** Only a program the app runs itself can wake its sessions. An install or update on a Mac puts AgentM Watch on the app's Automations page, switched off. To use it, click Enable there, once. Until then jobs for Antigravity wait, with one notification. Nothing changes for Claude until you switch it on. [How to switch on AgentM Watch](https://github.com/alexherrero/agentm/wiki/Switch-On-AgentM-Watch) has the steps.
+- **AgentM Watch, a helper inside the Antigravity app.** Only a program the app runs itself can wake its sessions. An install or update on a Mac puts AgentM Watch on the app's Automations page, switched off. If you update from 10.41.0 or older, run `agentm-update` twice, or it arrives with your next update. To use it, click Enable there, once. Until then jobs for Antigravity wait, with one notification. Nothing changes for Claude until you switch it on. [How to switch on AgentM Watch](https://github.com/alexherrero/agentm/wiki/Switch-On-AgentM-Watch) has the steps.
 
 ### Fixed
 

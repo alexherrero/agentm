@@ -1167,6 +1167,18 @@ class TheLessonLine(_Night):
         text, *_ = self.build()
         self.assertNotIn("Antigravity digests failed", text)
 
+    def test_a_note_the_night_rewrote_is_named_with_the_reason(self):
+        run = self.night_run(releases=[
+            {"project": "agentm", "repo": "me/agentm", "error": "",
+             "rewritten": [{"note": "memory/semantic/stack-agentm.md", "why": "The hooks are\none program now."}]},
+            {"project": "blog", "repo": "me/blog", "error": "HTTP 503", "rewritten": []}])
+        run["projects"][0]["rewritten"] = [{"note": "memory/procedural/unmorph.md", "why": "Up no longer does it."}]
+        self.lessons(run)
+        text, *_ = self.build()
+        self.assertIn("- **Notes brought up to date:** 2\n  - [[unmorph]]: Up no longer does it.\n"
+                      "  - [[stack-agentm]] (agentm release): The hooks are one program now.\n", text)
+        self.assertIn("- ⚠ Notes not checked against the latest releases: me/blog (HTTP 503)\n", text)
+
     def test_a_corrected_card_is_named_for_a_rewrite(self):
         run = self.night_run()
         run["projects"][0]["corrected"] = ["memory/semantic/morph-ball-unmorph-is-reserved-for-up.md"]

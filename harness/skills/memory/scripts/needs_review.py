@@ -60,6 +60,9 @@ MOC_SLUG = "needs-review"
 REASON_ORDER = ("near-duplicate", "update-candidate", "unfiled", "low-confidence")
 _REVIEW_FLAGS = ("near-duplicate", "update-candidate")
 _SETTLED_LIFECYCLES = ("superseded", "archived")
+# A lesson took a merged note in and keeps its `lifecycle` as it was, so only the
+# status says it is settled.
+_SETTLED_STATUSES = ("merged", "superseded", "archived")
 
 # Where the dream cycle leaves its twins, shared keys and facets. The name is
 # dream.REVIEW_PROPOSALS_NAME; a test holds the two equal.
@@ -135,7 +138,7 @@ def _reasons(fm: dict) -> list:
 def collect(vault: "Path | str") -> list:
     """Every note waiting for a judgment, newest first. Flat notes one level
     under each class only — a lane, an index, or the MOC itself never counts —
-    and a note that is already settled (superseded, archived) is not waiting."""
+    and a note that is already settled (merged, superseded, archived) is not waiting."""
     vault = Path(vault)
     out = []
     for cls in CLASS_DIRS:
@@ -149,7 +152,7 @@ def collect(vault: "Path | str") -> list:
                 fm, _body = _frontmatter(p.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError):
                 continue
-            if fm.get("lifecycle") in _SETTLED_LIFECYCLES:
+            if fm.get("lifecycle") in _SETTLED_LIFECYCLES or fm.get("status") in _SETTLED_STATUSES:
                 continue
             reasons = _reasons(fm)
             if not reasons:
@@ -187,13 +190,17 @@ def read_proposals(state_dir: "Path | str | None" = None) -> dict:
 def read_restated(base: Path) -> list:
     """The restated-rules pass's pairs that did not merge (`agentmd restated`,
     task 178 step 8): each shortlisted convention, preference or workflow pair
-    with the judge's verdict and reason. Missing or unreadable reads as none."""
+    with the judge's verdict and reason. Missing or unreadable reads as none. A
+    pair the judge called `different` is decided, and is left out: on 2027-01-01
+    all 92 on the page were, and a page of decided pairs hides the next one that
+    is not."""
     try:
         data = json.loads((base / "dreaming" / RESTATED_REVIEW_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     pairs = data.get("pairs") if isinstance(data, dict) else None
-    return [p for p in pairs if isinstance(p, dict)] if isinstance(pairs, list) else []
+    return ([p for p in pairs if isinstance(p, dict) and p.get("verdict") != "different"]
+            if isinstance(pairs, list) else [])
 
 
 def summary(vault: "Path | str", *, proposals: "dict | None" = None) -> dict:

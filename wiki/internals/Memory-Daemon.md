@@ -1426,7 +1426,7 @@ judges each shortlisted pair.
 | Shortlist | every pair of active rule cards whose best chunk vectors reach 0.74 (`index.VectorsFor`) |
 | Judge | the tier table's `fuzzy-merge` job — strong until an audit qualifies a cheap tier; a verdict is kept against both bodies in `<engine state dir>/dreaming/restated-verdicts.json`, so a pair is judged once until one of them changes |
 | Merge | through the dreaming journal (`dreaming.ApplyManifest`): the older note keeps its path, links and slug, takes the newer summary and body, keeps its importance and names the newer in `supersedes`; the newer takes `lifecycle: superseded`, `lifecycle_since` and `superseded_by`. Each names the other as a quoted wikilink by vault path (see [How the writers write them](#how-the-writers-write-them)). A note is in one merge a run. |
-| Review | every shortlisted pair that did not merge, with the judge's reason, in `<engine state dir>/dreaming/restated-review.json`; the needs-review map lists them under *Restated rules?* |
+| Review | every shortlisted pair that did not merge, with the judge's reason, in `<engine state dir>/dreaming/restated-review.json`; the needs-review map lists the ones not decided yet under *Restated rules?*, and leaves out those the judge called different |
 | Record | `<engine state dir>/restated-runs.jsonl`, beside the crystallize record; the morning note names each merge and gives the judge's spend its own line |
 
 The first judged run (2026-09-29, 25 calls, $6.33) called the known pair the same
