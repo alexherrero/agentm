@@ -31,6 +31,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/cardshape"
 	"github.com/alexherrero/agentm/daemon/internal/fmlist"
@@ -210,6 +211,27 @@ func (p Pair) Key() string {
 	return p.A.Rel + "|" + p.B.Rel + "|" + p.A.Fingerprint() + "|" + p.B.Fingerprint()
 }
 
+// Similarity is the best dot product over two notes' chunk vectors, and -1 when
+// there are none to compare.
+func Similarity(a, b [][]float32) float64 {
+	best := -1.0
+	for _, u := range a {
+		for _, v := range b {
+			if len(u) != len(v) {
+				continue
+			}
+			var dot float64
+			for k := range u {
+				dot += float64(u[k]) * float64(v[k])
+			}
+			if dot > best {
+				best = dot
+			}
+		}
+	}
+	return best
+}
+
 // Shortlist is every pair at or above line, the most alike first. A pair's
 // similarity is the best dot product over the two notes' chunk vectors, the way
 // dense search scores a note by its best chunk; the vectors are unit length. Two
@@ -230,22 +252,7 @@ func Shortlist(notes []Note, vecs map[string][][]float32, line float64, apart pr
 				apart.Named(notes[i].Project) != apart.Named(notes[j].Project) {
 				continue
 			}
-			a, b := vecs[notes[i].Rel], vecs[notes[j].Rel]
-			best := -1.0
-			for _, u := range a {
-				for _, v := range b {
-					if len(u) != len(v) {
-						continue
-					}
-					var dot float64
-					for k := range u {
-						dot += float64(u[k]) * float64(v[k])
-					}
-					if dot > best {
-						best = dot
-					}
-				}
-			}
+			best := Similarity(vecs[notes[i].Rel], vecs[notes[j].Rel])
 			if best >= line {
 				out = append(out, Pair{A: notes[i], B: notes[j], Similarity: best})
 			}
@@ -308,34 +315,66 @@ func ParseVerdict(out string) (Verdict, error) {
 	return v, nil
 }
 
-// Order is the pair as a merge takes it: the older note survives. Older is the
-// earlier `created`, then the earlier path.
-func Order(p Pair) (older, newer Note) {
+// Order is the pair as a merge takes it: the older note survives and takes the
+// newer's wording. Two notes that both carry a time compare by instant, and two
+// of different days compare by day. Anything else, such as one day where either
+// has only the date, says nothing about which is newer, and known is false.
+func Order(p Pair) (older, newer Note, known bool) {
 	a, b := p.A, p.B
-	ca, cb := a.Created, b.Created
-	if len(ca) > 10 {
-		ca = ca[:10]
+	ta, aTimed := createdTime(a.Created)
+	tb, bTimed := createdTime(b.Created)
+	var aFirst, bFirst bool
+	if aTimed && bTimed {
+		aFirst, bFirst = ta.Before(tb), tb.Before(ta)
+	} else if da, db := createdDay(a.Created), createdDay(b.Created); da != "" && db != "" {
+		aFirst, bFirst = da < db, db < da
 	}
-	if len(cb) > 10 {
-		cb = cb[:10]
+	if bFirst {
+		return b, a, true
 	}
-	if cb < ca || (cb == ca && b.Rel < a.Rel) {
-		return b, a
+	return a, b, aFirst
+}
+
+// createdTime is a `created` that names an instant. A time with no zone is UTC,
+// as every writer here writes it.
+func createdTime(v string) (time.Time, bool) {
+	if len(v) > 10 && v[10] == ' ' {
+		v = v[:10] + "T" + v[11:]
 	}
-	return a, b
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04Z07:00", "2006-01-02T15:04"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// createdDay is the day `created` starts with, or "" when it starts with none.
+func createdDay(v string) string {
+	if len(v) < 10 {
+		return ""
+	}
+	if _, err := time.Parse(time.DateOnly, v[:10]); err != nil {
+		return ""
+	}
+	return v[:10]
 }
 
 // Merge is the two notes' text after the merge: the survivor with the newer
 // note's summary and body, its own importance (or the newer's when it has
-// none), and the newer named in `supersedes`; the newer superseded by it.
+// none), and the newer added to what `supersedes` names; the newer superseded by
+// it. A newer note with no summary leaves the survivor with none, since the old
+// one described the words that were replaced.
 func Merge(older, newer Note, today string) (survivor, superseded string, err error) {
 	ob, _, ok := splitNote(older.Raw)
 	nb, newerBody, ok2 := splitNote(newer.Raw)
 	if !ok || !ok2 {
 		return "", "", fmt.Errorf("a note without a frontmatter block")
 	}
-	if s := line(nb, "summary"); s != nil {
+	if s := line(nb, "summary"); len(s) > 1 || value(nb, "summary") != "" {
 		ob = setLines(ob, "summary", s)
+	} else {
+		ob = slices.DeleteFunc(ob, func(b block) bool { return b.key == "summary" })
 	}
 	if line(ob, "importance") == nil {
 		if imp := line(nb, "importance"); imp != nil {
@@ -349,7 +388,7 @@ func Merge(older, newer Note, today string) (survivor, superseded string, err er
 	}
 	// Each names the other as a quoted wikilink by its vault path (task 193
 	// LD-5), so Obsidian draws the link and every reader resolves it.
-	ob = set(ob, "supersedes", fmlist.LinkValue(fmlist.PathLink(newer.Rel)))
+	ob = set(ob, "supersedes", fmlist.LinkValue(superseding(older, newer)...))
 	ob = set(ob, "updated", today)
 	survivor = cardshape.Reorder(join(ob, newerBody))
 
@@ -360,4 +399,39 @@ func Merge(older, newer Note, today string) (survivor, superseded string, err er
 	// `status: superseded` with it, in the same write (task 204).
 	superseded = cardshape.SyncStatus(cardshape.Reorder(join(nb, olderBodyOfNewer)))
 	return survivor, superseded, nil
+}
+
+// superseding is the survivor's `supersedes` after it absorbs newer: what it
+// named already, as written, and newer once, by its path. An entry that names
+// newer another way, such as by its bare name, is rewritten so: the journal's
+// reader knows a merged pair by the paths.
+func superseding(older, newer Note) []string {
+	had := fmlist.Items(older.Raw, "supersedes")
+	// An unquoted `[[x]]` looks like a flow list; it is one link.
+	blocks, _, _ := splitNote(older.Raw)
+	if v := value(blocks, "supersedes"); strings.HasPrefix(v, "[[") && !strings.HasPrefix(v, "[[[") &&
+		strings.Count(v, "[[") == 1 {
+		had = []string{v}
+	}
+	prefix := strings.TrimSuffix(newer.Rel, newer.MemoryRel)
+	stem := strings.TrimSuffix(path.Base(newer.Rel), ".md")
+	link := fmlist.PathLink(newer.Rel)
+	var out []string
+	named := false
+	for _, item := range had {
+		if slices.ContainsFunc(fmlist.Links(item), func(l fmlist.Link) bool {
+			return l.MemoryRel(prefix) == newer.MemoryRel || !strings.Contains(l.Target, "/") && l.Stem() == stem
+		}) {
+			if !named {
+				out = append(out, link)
+				named = true
+			}
+			continue
+		}
+		out = append(out, item)
+	}
+	if !named {
+		out = append(out, link)
+	}
+	return out
 }

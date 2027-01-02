@@ -55,6 +55,24 @@ from volume_gate import VolumeCapRefused  # noqa: E402
 
 _KNOWN_KINDS = ("capture", "idea")
 
+# The characters some reader of a card takes as the end of a line: YAML's, and
+# the further ones `str.splitlines` knows. The Go door holds the same list.
+_LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+_TO_SPACES = str.maketrans(dict.fromkeys(_LINE_BREAKS, " "))
+
+
+def _one_line(value: "str | None") -> "str | None":
+    """`value` with every line break a space, so it cannot start a field of its
+    own in a card's frontmatter."""
+    return value.translate(_TO_SPACES) if value else value
+
+
+def _kept_words(value: "str | None") -> "str | None":
+    """`project` or `instructions`, in the caller's words. The card's writer
+    escapes a line break inside them; one at the very end is cut, since the
+    writer's pattern for an unquoted value lets it by."""
+    return value.rstrip(_LINE_BREAKS) if value else value
+
 
 @dataclass(frozen=True)
 class CaptureResult:
@@ -227,6 +245,11 @@ def capture(
         if not vault.is_dir():
             return CaptureResult(success=False, error=f"vault path does not exist: {vault}")
 
+        tags = [_one_line(t) for t in tags] if tags else tags
+        why, source, surface, transport = map(_one_line, (why, source, surface, transport))
+        source_url, source_id = _one_line(source_url), _one_line(source_id)
+        project, instructions = _kept_words(project), _kept_words(instructions)
+
         now = now or datetime.now(timezone.utc)
         resolved_slug = _kebab(slug or _slugify(content, now=now))
         import dedup_guard  # same skill dir
@@ -255,8 +278,8 @@ def capture(
             return _idea_into_inbox(vault, content, title=title, slug=resolved_slug, transport=how,
                                     tags=tags, source_url=source_url, extra=extra, lock_timeout=lock_timeout)
         updated = update_same_source(vault, content, title=title, source_id=source_id,
-                                     source_url=source_url, why=why, tags=tags, now=now,
-                                     lock_timeout=lock_timeout)
+                                     source_url=source_url, why=why, tags=tags, project=project,
+                                     instructions=instructions, now=now, lock_timeout=lock_timeout)
         if updated is not None:
             return CaptureResult(success=True, path=updated, slug=updated.stem, updated=True)
         extra = {"captured": _iso(now), "via": source, "surface": surface,
@@ -354,7 +377,9 @@ def _card_title(entries, rest: str) -> str:
 
 def _same_source_card(vault: Path, field: str, value: str, title: str) -> "Path | None":
     import card_shape  # same skill dir
-    want = _kebab(card_shape.kebab(title))
+    # Not `_kebab`, which names every empty slug "capture": an empty one says
+    # nothing about which card this is, and matches none.
+    want = card_shape.kebab(title)
     if not want:
         return None
     found = []
@@ -370,7 +395,7 @@ def _same_source_card(vault: Path, field: str, value: str, title: str) -> "Path 
             value_of = lambda k: (card_shape.scalar(card_shape.raw_value(entries, k)) or "").strip()  # noqa: E731
             if not value_of("type") or value_of("kind"):
                 continue
-            if value_of(field) != value or _kebab(card_shape.kebab(_card_title(entries, rest))) != want:
+            if value_of(field) != value or card_shape.kebab(_card_title(entries, rest)) != want:
                 continue
             if value_of("lifecycle").lower() in ("superseded", "archived") or value_of("superseded_by") \
                     or value_of("status").lower() == "superseded":
@@ -380,19 +405,24 @@ def _same_source_card(vault: Path, field: str, value: str, title: str) -> "Path 
 
 
 def update_same_source(vault: Path, content: str, *, title: str, source_id=None, source_url=None,
-                       why=None, tags=None, now: "datetime | None" = None,
+                       why=None, tags=None, project=None, instructions=None,
+                       now: "datetime | None" = None,
                        lock_timeout: float = 10.0) -> "Path | None":
     """Update the card this capture is again, in place, and return its path;
     None when there is none. The body is replaced and its fingerprint follows;
-    `updated`, the source fields, and a `why` or tags the capture carries are
-    set; every other field — the operator's `importance`, `created`, the
+    `updated`, the source fields, and a `why`, tags, `project` or
+    `instructions` the capture carries are set; every other field — the operator's `importance`, `created`, the
     enrichment stamps — stays as it was. The card is a candidate again, since
     nothing has judged the new body: `status: unfiled`, `filing_confidence: low`."""
+    source_id, source_url, why = _one_line(source_id), _one_line(source_url), _one_line(why)
+    tags = [_one_line(t) for t in tags] if tags else tags
+    project, instructions = _kept_words(project), _kept_words(instructions)
     field, value = source_key(source_id, source_url)
     if field is None:
         return None
     import card_shape  # same skill dir
     from fingerprint import compute_fingerprint  # same skill dir
+    import save  # same skill dir
     from vault_lock import atomic_write, vault_mutex
     now = now or datetime.now(timezone.utc)
     with vault_mutex(vault, timeout=lock_timeout):
@@ -414,6 +444,11 @@ def update_same_source(vault: Path, content: str, *, title: str, source_id=None,
             sets["why"] = card_shape.quote(why.strip())
         if tags:
             sets["tags"] = "[" + ", ".join(card_shape.quote(t) for t in tags) + "]"
+        for key, said in (("project", project), ("instructions", instructions)):
+            if said:
+                # Quoted as save.py quotes them on a new card.
+                bare = save._BARE_SCALAR.match(said) and said.lower() not in save._YAML_SPECIAL
+                sets[key] = said if bare else json.dumps(said)
         for key, rendered in sets.items():
             if card_shape.raw_value(entries, key) is not None or key != "fingerprint":
                 entries = card_shape.set_value(entries, key, rendered)

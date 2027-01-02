@@ -112,7 +112,8 @@ type Request struct {
 	Space         string `json:"space,omitempty"`
 	// Cwd is the folder the capturing session runs in. It is used only to find
 	// the session's project when the caller names none: the project whose
-	// project.yaml lists that folder under code_paths (projectbind). The CLI
+	// project.yaml lists that folder under code_paths, else the one the folder's
+	// .harness/project.json names (projectbind). The CLI
 	// passes its own; an MCP caller passes it when it knows it.
 	Cwd string `json:"cwd,omitempty"`
 
@@ -422,7 +423,7 @@ func (c *Capturer) Do(req Request) (Result, error) {
 	project := strings.TrimSpace(req.Project)
 	namedGlobal := strings.TrimSpace(req.Type) != "" && projectbind.GlobalTypes[noteType]
 	if project == "" && !namedGlobal {
-		project = projectbind.Resolve(c.cfg.VaultPath, req.Cwd)
+		project = projectbind.SessionProject(c.cfg.VaultPath, req.Cwd)
 	}
 
 	spaceDir, err := c.cfg.SpaceDir(req.Space)
@@ -533,7 +534,20 @@ func (c *Capturer) Do(req Request) (Result, error) {
 				}
 			}
 		}
-		sameRel, sameRaw = c.sameSource(dirs, field, value, title)
+		// A card with no title of its own is compared as Python compares it:
+		// by first lines, unless this caller named a title.
+		untitled := strings.TrimSpace(req.Title)
+		if untitled == "" {
+			untitled = firstLine(text)
+		}
+		sameRel, sameRaw = c.sameSource(dirs, field, value, title, untitled)
+	}
+	// A card being updated keeps its own project unless the caller names one;
+	// the folder's only fills in a card that has none.
+	if sameRaw != "" && strings.TrimSpace(req.Project) == "" {
+		if _, old, _, _ := frontBlocks(sameRaw); frontValue(old, "project") != "" {
+			project = ""
+		}
 	}
 	var rel, slug string
 	if sameRel != "" {
@@ -577,8 +591,8 @@ func (c *Capturer) Do(req Request) (Result, error) {
 		Tags:             req.Tags,
 		Aliases:          aliases,
 		Source:           strings.TrimSpace(req.Source),
-		SourceID:         strings.TrimSpace(req.SourceID),
-		SourceURL:        strings.TrimSpace(req.SourceURL),
+		SourceID:         strings.TrimSpace(oneLine(req.SourceID)),
+		SourceURL:        strings.TrimSpace(oneLine(req.SourceURL)),
 		SourceHash:       strings.TrimSpace(req.SourceHash),
 		SourceVersion:    strings.TrimSpace(req.SourceVersion),
 		Probe:            req.Probe,
@@ -868,7 +882,7 @@ func cleanList(in []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, s := range in {
-		s = strings.TrimSpace(s)
+		s = strings.TrimSpace(oneLine(s))
 		if s == "" || seen[s] {
 			continue
 		}
@@ -886,7 +900,8 @@ func cleanList(in []string) []string {
 func wikilinks(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, s := range in {
-		s = strings.TrimSpace(s)
+		// Before the brackets go on, so none holds a space a break left.
+		s = strings.TrimSpace(oneLine(s))
 		if s == "" {
 			continue
 		}
@@ -906,8 +921,24 @@ func quoteList(in []string) []string {
 	return out
 }
 
+// lineBreaks are the characters some reader of a note takes as the end of a
+// line: YAML's, and the further ones Python's splitlines knows.
+const lineBreaks = "\n\r\v\f\x1c\x1d\x1e\u0085\u2028\u2029"
+
+// oneLine is s with every line break a space. No value a caller fills in may
+// hold one, which would start a field of its own.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(lineBreaks, r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// yamlScalar is s as one frontmatter line's value.
 func yamlScalar(s string) string {
-	s = strings.ReplaceAll(s, "\n", " ")
+	s = oneLine(s)
 	if strings.ContainsAny(s, `:#[]{}&*!|>'"%@`+"`") || strings.TrimSpace(s) != s {
 		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
 	}

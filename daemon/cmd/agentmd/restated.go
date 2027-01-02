@@ -2,17 +2,21 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/config"
 	"github.com/alexherrero/agentm/daemon/internal/dreaming"
 	"github.com/alexherrero/agentm/daemon/internal/enrich"
+	"github.com/alexherrero/agentm/daemon/internal/fmlist"
 	"github.com/alexherrero/agentm/daemon/internal/index"
 	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 	"github.com/alexherrero/agentm/daemon/internal/restated"
@@ -31,6 +35,10 @@ import (
 // Off (`daemon.restated_merge_enabled`), the pass judges and reports without
 // merging; `-dry-run` shortlists without spending anything. A verdict is kept
 // against both bodies, so a pair is judged once until one of them changes.
+//
+// A merge you undid stays undone: a pair the journal says merged, whose notes
+// are both active again, is listed however alike they now are, and never judged
+// or merged.
 
 // RestatedVerdictsFile and RestatedReviewFile live in the engine state's
 // `dreaming/` beside the Python cycle's review proposals. The needs-review map
@@ -53,7 +61,7 @@ type restatedRow struct {
 	B          string  `json:"b"`
 	ATitle     string  `json:"a_title,omitempty"`
 	BTitle     string  `json:"b_title,omitempty"`
-	Similarity float64 `json:"similarity"`
+	Similarity float64 `json:"similarity,omitempty"`
 	Verdict    string  `json:"verdict"`
 	Reason     string  `json:"reason,omitempty"`
 	Cached     bool    `json:"cached,omitempty"`
@@ -172,6 +180,16 @@ func cmdRestated(args []string) error {
 			"(pass -yes to merge this once)")
 	}
 
+	// A merging night finishes what a stopped one left journaled before it reads
+	// a note, so its own plan is made from the settled text. When that fails,
+	// the night still judges, but it doesn't merge.
+	var unsettled error
+	if merging && !*dryRun {
+		if unsettled = dreaming.SettleUnfinished(cfg, restatedNow()); unsettled != nil {
+			merging = false
+		}
+	}
+
 	apart, err := projectbind.ReadKeptApart(cfg.VaultPath)
 	if err != nil {
 		return fmt.Errorf("restated: no rules were compared: %w", err)
@@ -198,6 +216,13 @@ func cmdRestated(args []string) error {
 		return err
 	}
 	pairs := restated.Shortlist(notes, vecs, *line, apart)
+
+	// Read before anything is judged: a pair merged before and active again now
+	// was undone by hand.
+	before, err := mergedPairs(cfg)
+	if err != nil {
+		return fmt.Errorf("restated: reading the dreaming journal: %w", err)
+	}
 
 	name := strongModel(cfg)
 	if *model != "" {
@@ -228,14 +253,19 @@ func cmdRestated(args []string) error {
 	if err := readJSON(verdictsPath, &verdicts); err != nil {
 		return fmt.Errorf("reading %s: %w", verdictsPath, err)
 	}
-	now := time.Now().UTC()
+	now := restatedNow()
 	run := restatedRun{At: now, Job: string(tiers.FuzzyMerge), Model: route.Model, Tier: string(route.Tier),
 		Line: *line, Notes: len(notes), Shortlisted: len(pairs), DryRun: *dryRun}
+	if unsettled != nil {
+		run.Errors = append(run.Errors, "finishing a stopped run: "+unsettled.Error())
+	}
 	judged := 0
 	for _, p := range pairs {
 		row := restatedRow{A: p.A.MemoryRel, B: p.B.MemoryRel, ATitle: p.A.Title, BTitle: p.B.Title,
 			Similarity: p.Similarity, Verdict: "unjudged"}
-		if v, ok := verdicts[p.Key()]; ok {
+		if before[pairOf(p.A.MemoryRel, p.B.MemoryRel)] {
+			row.Verdict, row.Reason = "undone", undoneReason
+		} else if v, ok := verdicts[p.Key()]; ok {
 			row.Verdict, row.Reason, row.Cached = v.Verdict, v.Reason, true
 		} else if !*dryRun && judged < *cap && run.StoppedBy == "" {
 			judged++
@@ -263,6 +293,26 @@ func cmdRestated(args []string) error {
 		run.Pairs = append(run.Pairs, row)
 	}
 	run.Judged = judged
+	// An undone pair the night did not shortlist is listed too: reworded, its
+	// notes may have fallen below the line.
+	listed := map[[2]string]bool{}
+	for _, r := range run.Pairs {
+		listed[pairOf(r.A, r.B)] = true
+	}
+	for i, a := range notes {
+		for _, b := range notes[i+1:] {
+			key := pairOf(a.MemoryRel, b.MemoryRel)
+			if before[key] && !listed[key] {
+				similarity := restated.Similarity(vecs[a.Rel], vecs[b.Rel])
+				if similarity == -1 {
+					similarity = 0 // nothing to compare: the row carries none
+				}
+				run.Pairs = append(run.Pairs, restatedRow{A: a.MemoryRel, B: b.MemoryRel, ATitle: a.Title,
+					BTitle: b.Title, Similarity: similarity,
+					Verdict: "undone", Reason: undoneReason})
+			}
+		}
+	}
 
 	if !*dryRun {
 		if err := writeJSON(verdictsPath, verdicts); err != nil {
@@ -330,6 +380,68 @@ func cmdRestated(args []string) error {
 	return nil
 }
 
+const undoneReason = "you undid this merge: both notes are active again, so they stay apart"
+
+// pairOf names two notes whichever comes first.
+func pairOf(a, b string) [2]string {
+	if b < a {
+		a, b = b, a
+	}
+	return [2]string{a, b}
+}
+
+// mergedPairs are the pairs the `restated` job has merged, by the dreaming
+// journal: the survivor's write, whose bytes name the other note in
+// `supersedes`, and the folded note's, whose bytes name the survivor in
+// `superseded_by`, both recorded applied, in one run or across several. A pair
+// with only one of the two written never merged.
+func mergedPairs(cfg *config.Config) (map[[2]string]bool, error) {
+	entries, err := (&dreaming.Journal{Path: dreaming.JournalPath(cfg.EngineStateDir)}).Read()
+	if err != nil {
+		return nil, err
+	}
+	intents := map[string]dreaming.Entry{}
+	// Both sets are keyed (survivor, folded).
+	survived, folded := map[[2]string]bool{}, map[[2]string]bool{}
+	for _, e := range entries {
+		if e.Job != "restated" {
+			continue
+		}
+		if e.Kind == dreaming.KindIntent {
+			intents[e.ID] = e
+			continue
+		}
+		in, ok := intents[e.ID]
+		if e.Kind != dreaming.KindApplied || !ok {
+			continue
+		}
+		after, err := base64.StdEncoding.DecodeString(in.After)
+		if err != nil {
+			continue
+		}
+		for _, l := range fmlist.LinksOf(string(after), "supersedes") {
+			survived[[2]string{in.Rel, l.MemoryRel(cfg.MemoryRoot)}] = true
+		}
+		for _, l := range fmlist.LinksOf(string(after), "superseded_by") {
+			folded[[2]string{l.MemoryRel(cfg.MemoryRoot), in.Rel}] = true
+		}
+	}
+	merged := map[[2]string]bool{}
+	for k := range survived {
+		if folded[k] {
+			merged[pairOf(k[0], k[1])] = true
+		}
+	}
+	return merged, nil
+}
+
+// applyManifest is dreaming.ApplyManifest; a test stands in for it to change a
+// note while a merge is being written.
+var applyManifest = dreaming.ApplyManifest
+
+// restatedNow is the night's clock; a test stands in for it.
+var restatedNow = func() time.Time { return time.Now().UTC() }
+
 // mergeRestated merges the pairs judged the same, the most alike first, each
 // note in at most one merge a run: through the dreaming journal, as one
 // manifest, refused whole when any of its notes changed since it was read.
@@ -347,7 +459,12 @@ func mergeRestated(cfg *config.Config, pairs []restated.Pair, run *restatedRun, 
 		if run.Pairs[i].Verdict != "same" || used[p.A.Rel] || used[p.B.Rel] {
 			continue
 		}
-		older, newer := restated.Order(p)
+		older, newer, known := restated.Order(p)
+		if !known {
+			run.Pairs[i].Reason = strings.TrimSpace(run.Pairs[i].Reason +
+				" (not merged: `created` does not say which is newer)")
+			continue
+		}
 		survivor, superseded, err := restated.Merge(older, newer, now.Format("2006-01-02"))
 		if err != nil {
 			return err
@@ -358,7 +475,10 @@ func mergeRestated(cfg *config.Config, pairs []restated.Pair, run *restatedRun, 
 			dreaming.ManifestAct{Rel: older.MemoryRel, Before: dreaming.Hash([]byte(older.Raw)), After: survivor,
 				Summary: "takes the newer wording of " + newer.MemoryRel},
 			dreaming.ManifestAct{Rel: newer.MemoryRel, Before: dreaming.Hash([]byte(newer.Raw)), After: superseded,
-				Summary: why, From: "active", To: "superseded"})
+				Summary: why, From: "active", To: "superseded",
+				// Without the survivor's write the newer wording would be in no
+				// active note.
+				Needs: older.MemoryRel})
 		used[p.A.Rel], used[p.B.Rel] = true, true
 		merged = append(merged, i)
 		order[i] = [2]string{older.MemoryRel, newer.MemoryRel}
@@ -367,7 +487,7 @@ func mergeRestated(cfg *config.Config, pairs []restated.Pair, run *restatedRun, 
 		return nil
 	}
 	sort.Ints(merged)
-	res, err := dreaming.ApplyManifest(cfg, dreaming.Manifest{Job: "restated",
+	res, err := applyManifest(cfg, dreaming.Manifest{Job: "restated",
 		Reason: "restated rules merge on their own (agentm-vault § Dreaming, amended 2026-09-28)",
 		Acts:   acts}, dreaming.ApplyManifestOptions{Apply: true, Now: now})
 	run.RunID = res.RunID
@@ -375,10 +495,14 @@ func mergeRestated(cfg *config.Config, pairs []restated.Pair, run *restatedRun, 
 		return err
 	}
 	for _, i := range merged {
+		// A note skipped at its write leaves its pair unmerged.
+		if slices.Contains(res.SkippedNotes, order[i][0]) || slices.Contains(res.SkippedNotes, order[i][1]) {
+			continue
+		}
 		run.Pairs[i].Merged = true
 		run.Pairs[i].Survivor, run.Pairs[i].Folded = order[i][0], order[i][1]
+		run.Merged++
 	}
-	run.Merged = len(merged)
 	return nil
 }
 

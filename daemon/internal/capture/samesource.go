@@ -15,7 +15,8 @@ package capture
 // can yield several distinct memories — the facts an article's ingest draws
 // out share its `source_url`, and the memories mined from one message share its
 // `source_id` — and each of those is its own note. Keying on the source alone
-// would overwrite one fact with the next.
+// would overwrite one fact with the next. A card with no `title` field, as the
+// Python writers leave one, is titled by its body's first line.
 
 import (
 	"os"
@@ -31,13 +32,15 @@ import (
 var registryIdentity = regexp.MustCompile(`^[a-z][a-z0-9_.-]*:\S+$`)
 
 // sourceKey is the field and value a capture's outside source is found by:
-// its registry identity when it names one, else the address of its page.
+// its registry identity when it names one, else the address of its page. Both are
+// read as they are written, on one line and then trimmed, so a second save finds
+// the card the first one wrote.
 func sourceKey(id, url string) (field, value string) {
-	id = strings.TrimSpace(id)
+	id = strings.TrimSpace(oneLine(id))
 	if registryIdentity.MatchString(id) && !strings.HasPrefix(strings.ToLower(id), "session:") {
 		return "source_id", id
 	}
-	if u := strings.TrimSpace(url); u != "" {
+	if u := strings.TrimSpace(oneLine(url)); u != "" {
 		return "source_url", u
 	}
 	return "", ""
@@ -89,10 +92,11 @@ func frontValue(blocks map[string][]string, key string) string {
 }
 
 // sameSource finds the active card in `dirs` that this capture is again: the
-// same source, the same title. It returns the vault-relative path and the note
+// same source, the same title. A card with no `title` is matched by its first
+// line against `untitled`. It returns the vault-relative path and the note
 // as it is on disk, or "" when there is none. When the vault holds more than
 // one — a pair this rule would have prevented — the first by path is updated.
-func (c *Capturer) sameSource(dirs []string, field, value, title string) (string, string) {
+func (c *Capturer) sameSource(dirs []string, field, value, title, untitled string) (string, string) {
 	if field == "" || value == "" || slugify(title) == "" {
 		return "", ""
 	}
@@ -113,11 +117,16 @@ func (c *Capturer) sameSource(dirs []string, field, value, title string) (string
 				continue
 			}
 			raw := string(rawBytes)
-			_, blocks, _, ok := frontBlocks(raw)
+			_, blocks, body, ok := frontBlocks(raw)
 			if !ok || frontValue(blocks, "type") == "" || frontValue(blocks, "kind") != "" {
 				continue // a record is never the note a capture updates
 			}
-			if frontValue(blocks, field) != value || slugify(frontValue(blocks, "title")) != slugify(title) {
+			had, want := frontValue(blocks, "title"), title
+			if had == "" {
+				had, want = firstLine(body), untitled
+			}
+			// An empty slug says nothing about which card this is.
+			if frontValue(blocks, field) != value || slugify(had) == "" || slugify(had) != slugify(want) {
 				continue
 			}
 			switch strings.ToLower(frontValue(blocks, "lifecycle")) {
@@ -136,6 +145,20 @@ func (c *Capturer) sameSource(dirs []string, field, value, title string) (string
 	}
 	sort.Strings(matches)
 	return matches[0], raws[matches[0]]
+}
+
+// firstLine is a body's first non-empty line, cut at 120 characters: the title
+// `capture.py` gives a card that has no `title` field.
+func firstLine(body string) string {
+	for _, line := range strings.Split(body, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			if r := []rune(line); len(r) > 120 {
+				return string(r[:120])
+			}
+			return line
+		}
+	}
+	return ""
 }
 
 // mergeInPlace is the note an update in place writes: the fresh render's
