@@ -61,7 +61,7 @@ type restatedRow struct {
 	B          string  `json:"b"`
 	ATitle     string  `json:"a_title,omitempty"`
 	BTitle     string  `json:"b_title,omitempty"`
-	Similarity float64 `json:"similarity"`
+	Similarity float64 `json:"similarity,omitempty"`
 	Verdict    string  `json:"verdict"`
 	Reason     string  `json:"reason,omitempty"`
 	Cached     bool    `json:"cached,omitempty"`
@@ -180,6 +180,16 @@ func cmdRestated(args []string) error {
 			"(pass -yes to merge this once)")
 	}
 
+	// A merging night finishes what a stopped one left journaled before it reads
+	// a note, so its own plan is made from the settled text. When that fails,
+	// the night judges and merges nothing.
+	var unsettled error
+	if merging && !*dryRun {
+		if unsettled = dreaming.SettleUnfinished(cfg, restatedNow()); unsettled != nil {
+			merging = false
+		}
+	}
+
 	apart, err := projectbind.ReadKeptApart(cfg.VaultPath)
 	if err != nil {
 		return fmt.Errorf("restated: no rules were compared: %w", err)
@@ -243,9 +253,12 @@ func cmdRestated(args []string) error {
 	if err := readJSON(verdictsPath, &verdicts); err != nil {
 		return fmt.Errorf("reading %s: %w", verdictsPath, err)
 	}
-	now := time.Now().UTC()
+	now := restatedNow()
 	run := restatedRun{At: now, Job: string(tiers.FuzzyMerge), Model: route.Model, Tier: string(route.Tier),
 		Line: *line, Notes: len(notes), Shortlisted: len(pairs), DryRun: *dryRun}
+	if unsettled != nil {
+		run.Errors = append(run.Errors, "finishing a stopped run: "+unsettled.Error())
+	}
 	judged := 0
 	for _, p := range pairs {
 		row := restatedRow{A: p.A.MemoryRel, B: p.B.MemoryRel, ATitle: p.A.Title, BTitle: p.B.Title,
@@ -290,8 +303,12 @@ func cmdRestated(args []string) error {
 		for _, b := range notes[i+1:] {
 			key := pairOf(a.MemoryRel, b.MemoryRel)
 			if before[key] && !listed[key] {
+				similarity := restated.Similarity(vecs[a.Rel], vecs[b.Rel])
+				if similarity == -1 {
+					similarity = 0 // nothing to compare: the row carries none
+				}
 				run.Pairs = append(run.Pairs, restatedRow{A: a.MemoryRel, B: b.MemoryRel, ATitle: a.Title,
-					BTitle: b.Title, Similarity: restated.Similarity(vecs[a.Rel], vecs[b.Rel]),
+					BTitle: b.Title, Similarity: similarity,
 					Verdict: "undone", Reason: undoneReason})
 			}
 		}
@@ -421,6 +438,9 @@ func mergedPairs(cfg *config.Config) (map[[2]string]bool, error) {
 // applyManifest is dreaming.ApplyManifest; a test stands in for it to change a
 // note while a merge is being written.
 var applyManifest = dreaming.ApplyManifest
+
+// restatedNow is the night's clock; a test stands in for it.
+var restatedNow = func() time.Time { return time.Now().UTC() }
 
 // mergeRestated merges the pairs judged the same, the most alike first, each
 // note in at most one merge a run: through the dreaming journal, as one

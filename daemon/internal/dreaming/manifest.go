@@ -221,6 +221,49 @@ func hasDotPart(path string) bool {
 	})
 }
 
+// settle finishes the intents a stopped run left journaled and closes that run.
+func settle(journal *Journal, root, runID string, pending []Entry, now time.Time) (int, error) {
+	settled := 0
+	for _, e := range pending {
+		if _, err := journal.Resolve(root, e, now); err != nil {
+			return settled, err
+		}
+		settled++
+	}
+	return settled, journal.Append(Entry{Kind: KindRunDone, RunID: runID, TS: now,
+		Outcome: fmt.Sprintf("resumed: %d intent(s) settled", len(pending))})
+}
+
+// SettleUnfinished finishes what a stopped run left journaled, under the pass's
+// own lock. A pass that plans from the notes calls it before it reads them:
+// settled only inside ApplyManifest, the old writes change notes the new plan
+// was already made from, and the whole list is refused.
+func SettleUnfinished(cfg *config.Config, now time.Time) error {
+	lock, err := Acquire(SingletonLockDir(cfg.EngineStateDir), 30*time.Second, 2*time.Second)
+	if err != nil {
+		var held *ErrHeld
+		if errors.As(err, &held) {
+			return ErrRefused
+		}
+		return err
+	}
+	defer lock.Release()
+	journal, err := OpenJournal(cfg.EngineStateDir)
+	if err != nil {
+		return err
+	}
+	entries, err := journal.Read()
+	if err != nil {
+		return err
+	}
+	runID, pending := Unfinished(entries)
+	if runID == "" {
+		return nil
+	}
+	_, err = settle(journal, filepath.Join(cfg.VaultPath, filepath.FromSlash(cfg.MemoryRoot)), runID, pending, now)
+	return err
+}
+
 // ApplyManifest checks a manifest and, with Apply, makes it through the
 // journal under the pass's own lock, after settling anything a crashed pass
 // left half-done. Without Apply it writes nothing at all.
@@ -258,14 +301,7 @@ func ApplyManifest(cfg *config.Config, m Manifest, opt ApplyManifestOptions) (Ma
 	if !opt.Apply {
 		res.Pending = len(pending)
 	} else if runID != "" {
-		for _, e := range pending {
-			if _, err := journal.Resolve(root, e, now); err != nil {
-				return res, err
-			}
-			res.Resumed++
-		}
-		if err := journal.Append(Entry{Kind: KindRunDone, RunID: runID, TS: now,
-			Outcome: fmt.Sprintf("resumed: %d intent(s) settled", len(pending))}); err != nil {
+		if res.Resumed, err = settle(journal, root, runID, pending, now); err != nil {
 			return res, err
 		}
 	}

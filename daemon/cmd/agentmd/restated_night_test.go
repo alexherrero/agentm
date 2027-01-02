@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/config"
 	"github.com/alexherrero/agentm/daemon/internal/dreaming"
@@ -51,8 +52,18 @@ func newRuleNight(t *testing.T) ruleNight {
 	return n
 }
 
-// night runs one merging night and returns its run record.
+// night runs one merging night that sees one pair, and returns its run record.
 func (n ruleNight) night() restatedRun {
+	n.t.Helper()
+	run := n.record()
+	if len(run.Pairs) != 1 {
+		n.t.Fatalf("the night saw %d pairs: %+v", len(run.Pairs), run)
+	}
+	return run
+}
+
+// record runs one merging night and returns its run record.
+func (n ruleNight) record() restatedRun {
 	n.t.Helper()
 	captureStdout(n.t, func() error {
 		return cmdRestated([]string{"-config", n.kernel, "-vault", n.vault, "-index", n.idx, "-apply", "-yes"})
@@ -66,10 +77,35 @@ func (n ruleNight) night() restatedRun {
 	if err := json.Unmarshal(lines[len(lines)-1], &run); err != nil {
 		n.t.Fatal(err)
 	}
-	if len(run.Pairs) != 1 {
-		n.t.Fatalf("the night saw %d pairs: %+v", len(run.Pairs), run)
-	}
 	return run
+}
+
+// on sets the day the nights after it run on.
+func (n ruleNight) on(day int) {
+	was := restatedNow
+	n.t.Cleanup(func() { restatedNow = was })
+	restatedNow = func() time.Time { return time.Date(2026, 10, day, 3, 0, 0, 0, time.UTC) }
+}
+
+// vector gives a note's indexed text the stored vector vec.
+func (n ruleNight) vector(name string, vec []float32) {
+	n.t.Helper()
+	x, err := index.Open(n.idx, n.vault, "agent", false)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	defer x.Close()
+	docs, err := x.PendingEmbeds("other", []string{"agent"}, 0)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	for _, d := range docs {
+		if strings.HasSuffix(d.Path, name) {
+			if _, err := x.PutVectors("m", []index.VectorRow{{DocID: d.ID, MtimeNS: d.MtimeNS, Vec: vec}}); err != nil {
+				n.t.Fatal(err)
+			}
+		}
+	}
 }
 
 func (n ruleNight) read(rel string) string {
@@ -151,13 +187,15 @@ func TestAHalfWrittenMergeIsNoUndo(t *testing.T) {
 	n.merged()
 }
 
-// A night stopped between its two writes is finished by the next one.
+// A night stopped between its two writes is finished by the next one, days
+// later, which still makes its own merges.
 func TestAnInterruptedMergeIsNoUndo(t *testing.T) {
 	n := newRuleNight(t)
 	block := filepath.Join(n.vault, "agent", filepath.FromSlash(foldedRel)) + ".dreaming.tmp"
 	if err := os.Mkdir(block, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	n.on(1)
 	if run := n.night(); run.Merged != 0 || len(run.Errors) == 0 {
 		t.Fatalf("the stopped night: %+v", run)
 	}
@@ -168,12 +206,34 @@ func TestAnInterruptedMergeIsNoUndo(t *testing.T) {
 	if !strings.Contains(survivor, "supersedes: ") || n.read(foldedRel) != foldedCard {
 		t.Fatalf("want only the survivor written:\n%s\n%s", survivor, n.read(foldedRel))
 	}
-	if run := n.night(); run.Merged != 1 || run.Pairs[0].Verdict != "same" {
-		t.Errorf("the next night: %+v %v", run.Pairs[0], run.Errors)
+	// Another restated pair, new since the stopped night.
+	for name, day := range map[string]string{"squash-merge": "2026-06-01", "one-commit": "2026-07-01"} {
+		n.put("agent/memory/semantic/"+name+".md", "---\ntitle: "+name+"\ntype: convention\nstatus: active\n"+
+			"lifecycle: active\ncreated: "+day+"\n---\n\nSquash every branch.\n")
+		n.vector(name+".md", []float32{0, 1})
+	}
+	n.on(2)
+	run := n.record()
+	if len(run.Errors) != 0 || run.Merged != 1 {
+		t.Errorf("the next night: merged %d, errors %v, %+v", run.Merged, run.Errors, run.Pairs)
 	}
 	n.merged()
 	if got := n.read(keptRel); got != survivor {
 		t.Errorf("the survivor was changed a second time:\n%s", got)
+	}
+	if !strings.Contains(n.read("memory/semantic/one-commit.md"), "superseded_by: ") {
+		t.Errorf("the night's other pair was held back:\n%s", n.read("memory/semantic/one-commit.md"))
+	}
+	folded := n.read(foldedRel)
+	n.on(3)
+	run = n.record()
+	for _, r := range run.Pairs {
+		if r.Verdict == "undone" {
+			t.Errorf("a finished merge was taken for an undo: %+v", r)
+		}
+	}
+	if len(run.Errors) != 0 || n.read(keptRel) != survivor || n.read(foldedRel) != folded {
+		t.Errorf("the night after: %+v", run)
 	}
 }
 
@@ -288,5 +348,31 @@ func TestAnUndonePairBelowTheLineIsStillListed(t *testing.T) {
 	raw, _ := os.ReadFile(filepath.Join(n.state, "dreaming", RestatedReviewFile))
 	if !strings.Contains(string(raw), `"undone"`) {
 		t.Errorf("the review list does not show the pair:\n%s", raw)
+	}
+}
+
+// An undone pair with nothing to compare is listed with no similarity at all.
+func TestAnUndonePairWithNoVectorsListsNoSimilarity(t *testing.T) {
+	n := newRuleNight(t)
+	if run := n.night(); run.Merged != 1 {
+		t.Fatalf("the first night: %+v", run)
+	}
+	n.write(keptRel, keptCard)
+	n.write(foldedRel, foldedCard)
+	// A vector of another width compares with nothing.
+	n.vector("fix-the-code.md", []float32{1, 0, 0})
+	if row := n.night().Pairs[0]; row.Verdict != "undone" {
+		t.Fatalf("row %+v", row)
+	}
+	raw, err := os.ReadFile(filepath.Join(n.state, "dreaming", RestatedReviewFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var review struct{ Pairs []map[string]any }
+	if err := json.Unmarshal(raw, &review); err != nil || len(review.Pairs) != 1 {
+		t.Fatalf("%v:\n%s", err, raw)
+	}
+	if got, ok := review.Pairs[0]["similarity"]; ok {
+		t.Errorf("similarity %v, want no field", got)
 	}
 }
