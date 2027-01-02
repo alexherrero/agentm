@@ -19,7 +19,8 @@ import (
 
 // helper is AgentM Watch, the watcher's half inside the Antigravity app. The app runs
 // it with the person's full access, so this is all it does: it takes an order once,
-// and runs agentapi for it. It asks nobody else anything and keeps nothing else.
+// and runs agentapi for it. It asks nobody else anything, and keeps only which session
+// got a job.
 type helper struct {
 	home string
 	api  func(ctx context.Context, project string, args ...string) (out string, err error)
@@ -124,11 +125,11 @@ func (h helper) take(ctx context.Context, path string) {
 	// From here on it isn't cut short: it either goes out or it doesn't.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
 	defer cancel()
-	how, why := h.do(ctx, o)
+	how, why := h.do(ctx, job, o)
 	_ = f.Mark(job, how, why)
 }
 
-func (h helper) do(ctx context.Context, o order) (how, why string) {
+func (h helper) do(ctx context.Context, job string, o order) (how, why string) {
 	session, tries := o.Session, 1
 	if session == "" {
 		said, how, why := h.ask(ctx, o.Project, "new-conversation", "--model=pro", "--title="+o.Title, "--", o.Opening)
@@ -148,10 +149,23 @@ func (h helper) do(ctx context.Context, o order) (how, why string) {
 		}
 		time.Sleep(h.tick)
 	}
+	if how != handoff.Refused {
+		h.keep(job, given{session, o.Repository, o.Number})
+	}
 	if how == handoff.Refused && o.Session == "" {
 		return how, noJob
 	}
 	return how, why
+}
+
+// keep writes down which session got a job, to know it by later. Without it, the next
+// job about the same pull request opens another.
+func (h helper) keep(job string, g given) {
+	at := own(h.home, "sessions", job+".json")
+	raw, err := json.Marshal(g)
+	if err == nil && os.MkdirAll(filepath.Dir(at), 0o700) == nil {
+		_ = hookrt.ReplacePrivateFile(at, string(raw)+"\n")
+	}
 }
 
 // noJob leaves an empty session in the app, so a start isn't tried again at once.

@@ -80,7 +80,7 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 		dirs = append(dirs, p.dir())
 	}
 	for dir := handoff.Own(dirs, repository, a.home); dir != ""; dir = handoff.Own(dirs, repository, a.home) {
-		if a.isPlain(ctx, dir) {
+		if a.isPlain(ctx, dir, repository) {
 			return dir, nil
 		}
 		dirs = slices.DeleteFunc(dirs, func(d string) bool { return d == dir })
@@ -92,7 +92,7 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 	// An owner's name has no _, so no two repositories share a folder.
 	copied := own(a.home, "copies", strings.ToLower(strings.Replace(repository, "/", "_", 1)))
 	if hookrt.Exists(copied) {
-		if !a.isPlain(ctx, copied) { // an earlier session can have changed them
+		if !a.isPlain(ctx, copied, repository) { // an earlier session can have changed them
 			return "", errors.New("the copy made for its repository has git settings that could run a program")
 		}
 		return filepath.EvalSymlinks(copied) // a project keeps the folder's real name
@@ -116,29 +116,45 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 var plainly = regexp.MustCompile(`^(?:` + strings.Join([]string{
 	`core\.(?:abbrev|autocrlf|bare|eol|filemode|hookspath|ignorecase|logallrefupdates|longpaths|precomposeunicode|quotepath|repositoryformatversion|safecrlf|symlinks|untrackedcache)`,
 	`(?:branch|extensions|init|pull|push|user)\..+`,
-	`remote\..+\.(?:fetch|gh-resolved|mirror|partialclonefilter|promisor|prune|push|pushurl|tagopt|url)`,
+	`remote\..+\.(?:fetch|gh-resolved|mirror|prune|push|pushurl|tagopt|url)`,
+	`remote\.origin\.(?:partialclonefilter|promisor)`, // git asks such a place for what is missing
 	`submodule\..+\.(?:active|url)`, `lfs\.(?:locksverify|repositoryformatversion|sshtransfer|url)`, `lfs\..+\.(?:access|locksverify)`,
 }, "|") + `)$`)
 
 // isPlain says whether git can be run in a folder: its own settings name no program.
 // Nobody has told Claude Code to trust this one, and a folder that was downloaded
-// brings its settings with it. The repository's hooks are never run.
-func (a *App) isPlain(ctx context.Context, dir string) bool {
-	out, err := a.run(ctx, "git", "-C", dir, "config", "--list", "--show-scope", "--name-only")
+// brings its settings with it. The repository's hooks are never run. And git itself
+// says that it fetches from the repository, and from nowhere else.
+func (a *App) isPlain(ctx context.Context, dir, repository string) bool {
+	out, err := a.run(ctx, "git", "-C", dir, "config", "--list", "--show-scope", "--null")
 	if err != nil {
 		return false
 	}
-	from := 0
-	for line := range strings.Lines(out) {
-		scope, key, _ := strings.Cut(strings.TrimSpace(line), "\t")
+	var from []string
+	parts := strings.Split(out, "\x00") // a scope and then a setting, each time
+	for i := 0; i+1 < len(parts); i += 2 {
+		key, value, _ := strings.Cut(parts[i+1], "\n")
 		if key == "remote.origin.url" {
-			from++
+			from = append(from, onGitHub(value))
 		}
-		if (scope == "local" || scope == "worktree") && !plainly.MatchString(strings.ToLower(key)) {
+		if parts[i] != "local" && parts[i] != "worktree" {
+			continue // the person's own
+		}
+		if !plainly.MatchString(key) || key == "extensions.partialclone" && value != "origin" {
 			return false
 		}
 	}
-	return from == 1 // git fetches from the first, whichever one is on GitHub
+	return len(from) == 1 && strings.EqualFold(from[0], repository)
+}
+
+// The addresses that lead git to GitHub and nowhere else.
+var address = regexp.MustCompile(`^(?:https://(?:[\w.-]+(?::[\w.-]*)?@)?(?i:github\.com)/|ssh://git@(?i:github\.com)/|git@(?i:github\.com):)([A-Za-z0-9-]+/[\w.-]+?)(?:\.git)?/?$`)
+
+func onGitHub(url string) string {
+	if m := address.FindStringSubmatch(url); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // project is the id of Antigravity's project for a folder: one with only that folder,
@@ -203,7 +219,9 @@ func (a *App) tree(ctx context.Context, dir, job string) (string, error) {
 	}
 	const head = "refs/remotes/origin/HEAD" // whole, since a branch can be called origin/HEAD
 	fetching, cancel := context.WithTimeout(ctx, time.Minute)
-	_ = a.git(fetching, dir, "fetch", "--quiet", "origin") // offline, what is here will do
+	// A submodule has settings of its own, which isPlain doesn't see. Of the commands
+	// here, only a fetch would go on into one. Offline, what is here will do.
+	_ = a.git(fetching, dir, "fetch", "--quiet", "--no-recurse-submodules", "origin")
 	if a.git(ctx, dir, "rev-parse", "--verify", "--quiet", head) != nil {
 		_ = a.git(fetching, dir, "remote", "set-head", "origin", "--auto")
 	}

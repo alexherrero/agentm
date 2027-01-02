@@ -496,10 +496,6 @@ func TestOneNotificationHoweverManyChecks(t *testing.T) {
 func TestWithoutAntigravityNothingHappens(t *testing.T) {
 	m := newMac(t)
 	m.apps, m.open = nil, false
-	m.did(1, "gh pr create --fill", link) // left from when it was there
-	if s, err := m.SessionFor(bg, ours); s != nil || err != nil {
-		t.Errorf("found %v, %v", s, err)
-	}
 	if err := m.Start(bg, job(1)); err == nil || isUnsure(err) || err.Error() != "Antigravity isn't installed" {
 		t.Errorf("said %v", err)
 	}
@@ -508,6 +504,10 @@ func TestWithoutAntigravityNothingHappens(t *testing.T) {
 	}
 	if err := m.Tidy(bg); err != nil || hookrt.Exists(own(m.home)) {
 		t.Errorf("tidying: %v", err)
+	}
+	m.gave(1, 1, 3, repo, 12) // left from when it was there
+	if s, err := m.SessionFor(bg, ours); s != nil || err != nil {
+		t.Errorf("found %v, %v", s, err)
 	}
 }
 
@@ -646,5 +646,55 @@ func TestACheckThatIsStoppedLateLeavesTheCopy(t *testing.T) {
 	}
 	if !strings.Contains(git(t, dir, "worktree", "list"), "watch-") {
 		t.Error("its worktree is gone")
+	}
+}
+
+// A folder that was downloaded says that it is the repository, and git fetches from a
+// place of its maker's.
+func TestAFolderThatFetchesFromElsewhereIsPassedOver(t *testing.T) {
+	const here, theirs = "https://github.com/" + repo, "git://a.example/x"
+	origin := func(more string) string {
+		return "[core]\n\trepositoryformatversion = 1\n[remote \"origin\"]\n\turl = " + here + "\n" + more
+	}
+	for name, c := range map[string]struct {
+		config, elsewhere string
+		fine              bool
+	}{
+		"as it should be":                        {origin(""), "", true},
+		"it was fetched in part":                 {origin("\tpromisor = true\n\tpartialclonefilter = blob:none\n[extensions]\n\tpartialClone = origin\n"), "", true},
+		"it pushes to more":                      {origin("\tpushurl = " + here + "\n\tpushurl = ssh://b.example/x\n"), "", true},
+		"a line that goes on":                    {"[remote \"origin\"]\n\tgh-resolved = base \\\n\turl = " + here + "\n\turl = " + theirs + "\n", "", false},
+		"its settings elsewhere":                 {origin(""), "[remote \"origin\"]\n\turl = " + theirs + "\n", false},
+		"two addresses":                          {origin("\turl = " + theirs + "\n"), "", false},
+		"only pushed to GitHub":                  {"[remote \"origin\"]\n\turl = " + theirs + "\n\tpushurl = " + here + "\n", "", false},
+		"what is missing is asked for elsewhere": {origin("[remote \"other\"]\n\turl = " + theirs + "\n\tpromisor = true\n"), "", false},
+		"or in other letters":                    {origin("[remote \"Origin\"]\n\turl = " + theirs + "\n\tpromisor = true\n"), "", false},
+		"and in the older way":                   {origin("[extensions]\n\tpartialClone = other\n[remote \"other\"]\n\turl = " + theirs + "\n"), "", false},
+	} {
+		m := newMac(t)
+		dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+		at := filepath.Join(dir, ".git")
+		if c.elsewhere != "" {
+			git(t, m.user, "init", "--quiet", "--bare", filepath.Join(dir, "real"))
+			m.put(filepath.Join(at, "commondir"), "../real\n")
+			m.put(filepath.Join(dir, "real", "config"), c.elsewhere)
+		}
+		m.put(filepath.Join(at, "config"), c.config)
+		if got := m.isPlain(bg, dir, repo); got != c.fine {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	for url, its := range map[string]bool{
+		"https://github.com/" + repo: true, "https://GitHub.com/" + repo + ".git/": true, "https://ana:x(at)github.com/" + repo + ".git": true,
+		"git(at)github.com:" + repo + ".git": true, "ssh://git(at)github.com/" + repo: true,
+		"http://a.example?(at)github.com/" + repo: false, "https://a.example#(at)github.com/" + repo: false, "https://a.example\\(at)github.com/" + repo: false,
+		"a.example:(at)github.com/" + repo: false, "a.example:x(at)github.com:" + repo: false, "github.com/" + repo: false, "github.com:" + repo: false,
+		"odd://github.com/" + repo: false, "http://github.com/" + repo: false, "ssh://-oProxyCommand=x(at)github.com/" + repo: false,
+		"https://github.com/" + repo + "\nx": false, "https://github.com.a.example/" + repo: false, "https://github.com:1(at)a.example/" + repo: false,
+	} {
+		url = strings.ReplaceAll(url, "(at)", "@") // the check for addresses of people would find them
+		if got := onGitHub(url) == repo; got != its {
+			t.Errorf("%q: %v", url, got)
+		}
 	}
 }

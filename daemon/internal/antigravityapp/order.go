@@ -20,6 +20,9 @@ type order struct {
 	Title   string `json:"title,omitempty"`
 	Opening string `json:"opening,omitempty"` // a new session's first message
 	Prompt  string `json:"prompt"`
+	// What the job is about. The helper keeps it with the session (given).
+	Repository string `json:"repository,omitempty"`
+	Number     int64  `json:"pull_request,omitempty"`
 }
 
 func (o order) isWhole() bool {
@@ -30,6 +33,15 @@ func (o order) isWhole() bool {
 		return uuid.MatchString(o.Session) && o.Project == ""
 	}
 	return uuid.MatchString(o.Project) && o.Title != "" && o.Opening != ""
+}
+
+// about is an order for a job, with nothing yet of what to do.
+func about(job eventwatch.Job) order {
+	o := order{Prompt: job.Prompt, Repository: job.Repository}
+	if job.PR != nil {
+		o.Number = job.PR.Number
+	}
+	return o
 }
 
 // unclear is a mark beside a job's fate: the helper can't tell whether it went out.

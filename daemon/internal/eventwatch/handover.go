@@ -30,7 +30,8 @@ type PullRequest struct {
 	Repository string `json:"repository"`
 	Number     int64  `json:"number"`
 	Link       string `json:"link"`
-	Branch     string `json:"branch"` // to match a push by, and never for a prompt; empty if its name is odd
+	Branch     string `json:"branch"`           // to match a push by, and never for a prompt; empty if its name is odd
+	Inside     bool   `json:"inside,omitempty"` // that branch is in the repository itself, and not in a fork
 }
 
 // Session is one an app has saved.
@@ -58,7 +59,8 @@ type App interface {
 	// reading for as long as the session exists; an app that can't do that refuses.
 	Start(ctx context.Context, job Job) error
 	// SessionFor is the session that opened a pull request or pushed to its branch,
-	// the one used last, or nil. One that only mentions it is not one.
+	// the one used last, or nil. One that only mentions it is not one. An app whose
+	// saved sessions can't prove that finds only those that the watcher started.
 	SessionFor(ctx context.Context, pr PullRequest) (*Session, error)
 	// Wake sends the job's prompt to a session, and changes nothing about what the
 	// session may do: a read-only one stays read-only.

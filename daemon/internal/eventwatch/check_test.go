@@ -1073,6 +1073,42 @@ func redPullsNumbered(n ...int) m {
 	return pulls(all...)
 }
 
+// An app knows by it that nobody else's fork holds a branch of the watcher's.
+func TestAPullRequestSaysWhetherItsBranchIsInside(t *testing.T) {
+	for from, want := range map[any]bool{"its own": true, "bo-example/engine": false, "gone": false} {
+		for find, its := range map[string]string{saidOnMine: "Some-Team/engine", redPulls: "Ana-Example/gadget"} {
+			w := newWatcher(t, oneEvent("one", find))
+			w.o.Ask = asksWhere{t, w.github}
+			w.check()
+			head := any(m{"nameWithOwner": from})
+			if from == "gone" {
+				head = nil
+			} else if want {
+				head = m{"nameWithOwner": its}
+			}
+			w.answers[mineSearch] = results(with(elsewhere(1, human(me), comment("a", human("bo-example"), ago(-time.Minute))), m{"headRepository": head}))
+			w.answers["pulls "+gadget] = pulls(with(pull(1, human("bo-example"), checkRun("t", "FAILURE")), m{"headRepository": head}))
+			w.later(soon)
+			if len(w.started) != 1 || w.started[0].PR.Inside != want {
+				t.Errorf("%v: started %+v", from, w.started)
+			}
+		}
+	}
+}
+
+// asksWhere sees that GitHub is asked for it at all.
+type asksWhere struct {
+	t *testing.T
+	Asker
+}
+
+func (a asksWhere) Query(ctx context.Context, query string, vars map[string]any) (json.RawMessage, error) {
+	if strings.Contains(query, "headRefName") && !strings.Contains(query, "headRepository{nameWithOwner}") {
+		a.t.Errorf("asked %s", query)
+	}
+	return a.Asker.Query(ctx, query, vars)
+}
+
 func TestABranchWithAnOddNameIsLeftOut(t *testing.T) {
 	for name, want := range map[string]string{
 		"claude/fix-tests_2.1": "claude/fix-tests_2.1", "main": "main", "x;touch$IFS/tmp/a": "", "$(id)": "", "`id`": "", "--upload-pack=x": "", "a b": "", "a\nb": "", "": "",
