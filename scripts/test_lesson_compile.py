@@ -17,6 +17,7 @@ Run: python3 scripts/test_lesson_compile.py
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import re
@@ -82,6 +83,9 @@ class FakeRunner:
         self.draft_error = draft_error
         self.digest = digest
         self.git_log = ""
+        self.notes = None      # the answer when asked which notes are untrue
+        self.releases = None   # what GitHub says a repository published
+        self.renamed = {}      # a repository's old name -> the one it has now
 
     def prompts(self, kind: str) -> list:
         return [inp for argv, inp in self.calls if argv[0] == "claude" and kind in (inp or "")]
@@ -94,6 +98,8 @@ class FakeRunner:
                 if self.draft_error:
                     return 1, "", "Not logged in"
                 result = self.draft_text if self.draft_text is not None else json.dumps({"candidates": self.candidates})
+            elif "You keep the notes" in (input_text or ""):
+                result = json.dumps({"notes": self.notes or []})
             else:
                 result = json.dumps({"actions": self.actions})
             return 0, json.dumps({"type": "result", "result": result, "total_cost_usd": self.cost,
@@ -115,6 +121,10 @@ class FakeRunner:
             if "log" in argv:
                 return 0, self.git_log, ""
             return 0, "https://github.com/example/alpha.git\n", ""
+        if head == "gh" and argv[1] == "api":
+            if "--jq" in argv:
+                return 0, "example\n" if argv[2] == "user" else self.renamed.get(argv[2][6:], argv[2][6:]) + "\n", ""
+            return 0, json.dumps(self.releases or []), ""
         if head == "gh":
             return 0, json.dumps([{"number": 7, "title": "Teach the widget to wait"}]), ""
         raise AssertionError(f"unexpected program: {argv}")
@@ -703,6 +713,46 @@ class TestCompile(_Base):
         project = out["projects"][0]
         self.assertEqual(len(project["augmented"]), 2)
         self.assertEqual(project["corrected"], ["memory/semantic/reserve-unmorph-for-up.md"])
+
+    CARD = "memory/semantic/reserve-unmorph-for-up.md"
+
+    def corrected_night(self, notes, *, web=""):
+        """A night that corrects one card, and what the rewrite call answers."""
+        (self.vault / self.CARD).write_text("---\ntitle: Reserve unmorph for Up\ntype: convention\n---\n\n"
+                                            "Pushing Up unmorphs the ball. Keep it on one key.\n", encoding="utf-8")
+        self.stage()
+        runner = FakeRunner(
+            candidates=[{**_cand(title="Unmorph rule", query="unmorph", mtype="convention",
+                                 lesson="Two Down taps unmorph the ball; pushing Up never does."), "web": web}],
+            search={"unmorph": [{"path": self.CARD, "title": "u", "type": "convention", "lifecycle": "active"}]},
+            actions=[{"candidate": 1, "action": "augment", "target": "N1.1", "kind": "correct",
+                      "added": "Up never unmorphs now; two Down taps do."}])
+        runner.notes = notes
+        return runner, self.compile(runner)["projects"][0], (self.vault / self.CARD).read_text(encoding="utf-8")
+
+    REWRITE = {"note": 1, "evidence": "Up never unmorphs now; two Down taps do.", "why": "Up no longer does it.",
+               "edits": [{"old": "Pushing Up unmorphs the ball.", "new": "Two Down taps unmorph the ball."}],
+               "title": "Unmorph with two Down taps"}
+
+    def test_a_correction_rewrites_the_card_above_it(self) -> None:
+        _, project, card = self.corrected_night([self.REWRITE])
+        self.assertIn('title: "Unmorph with two Down taps"', card)
+        self.assertIn("\nTwo Down taps unmorph the ball. Keep it on one key.\n", card)
+        self.assertIn("· lesson compile · correct**\n\nUp never unmorphs now", card)
+        self.assertEqual([r["note"] for r in project["rewritten"]], [self.CARD])
+        self.assertEqual(project["corrected"], [], "a card that reads right needs nobody")
+
+    def test_a_rewrite_that_may_not_land_leaves_the_card_to_a_person(self) -> None:
+        _, project, card = self.corrected_night([{**self.REWRITE, "evidence": "The ball was removed altogether."}])
+        self.assertIn("Pushing Up unmorphs the ball.", card)
+        self.assertEqual(project["corrected"], [self.CARD])
+        self.assertEqual(len(project["rewrite_refused"]), 1)
+
+    def test_a_correction_from_the_web_stays_an_addition(self) -> None:
+        runner, project, card = self.corrected_night([self.REWRITE], web="that two Down taps do it")
+        self.assertEqual(runner.prompts("You keep the notes"), [])
+        self.assertIn("Pushing Up unmorphs the ball.", card)
+        self.assertEqual(project["corrected"], [self.CARD])
 
     def test_a_second_augment_joins_the_same_section(self) -> None:
         card = ("---\ntitle: T\ntype: fix\n---\n\nBody.\n\n## Added by dreaming\n\n**2026-10-01 · x**\n\nEarlier.\n"
@@ -2478,6 +2528,154 @@ class TestTheDigestHasNoTools(_Base):
         self.assertEqual(json.loads(seen["said"])["decision"], "deny")
         self.assertEqual(seen["files"], [".agents", "deny.json", "hooks.json"], "and nothing to read there")
         self.assertFalse(Path(seen["cwd"]).exists())
+
+
+class AReleaseIsHeldAgainstTheNotes(_Base):
+    CARD = "memory/semantic/widget-updater.md"
+    NOTE = ("---\ntitle: The widget updater\ntype: reference\n---\n\n"
+            "The updater is `widget_update.py`. Test it before a release.\n")
+    FIX = {"note": 1, "evidence": "`widget_update.py` is gone.", "why": "The script is gone.",
+           "edits": [{"old": "The updater is `widget_update.py`.", "new": "The `widget` program updates itself."}]}
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.vault / self.CARD).write_text(self.NOTE, encoding="utf-8")
+        self.repos("alpha", "example/alpha")
+
+    def repos(self, slug, repo) -> None:
+        y = self.vault / "projects" / slug / "project.yaml"
+        y.write_text(y.read_text(encoding="utf-8") + f"repositories:\n  - {repo}\n", encoding="utf-8")
+
+    def runner(self, *, notes=None, day="06"):
+        r = FakeRunner()
+        r.notes = [self.FIX] if notes is None else notes
+        r.releases = [{"tag_name": "v2", "published_at": f"2026-11-{day}T00:00:00Z",
+                       "body": "### Removed\n\n- `widget_update.py` is gone. The `widget` program updates itself."}]
+        return r
+
+    def card(self) -> str:
+        return (self.vault / self.CARD).read_text(encoding="utf-8")
+
+    def test_a_note_a_release_made_untrue_is_changed_once(self) -> None:
+        out = self.compile(self.runner())
+        (rep,) = out["releases"]
+        self.assertEqual((rep["repo"], rep["releases"], rep["error"]), ("example/alpha", ["v2"], ""))
+        self.assertIn("\nThe `widget` program updates itself. Test it before a release.\n", self.card())
+        self.assertGreaterEqual(out["total_cost_usd"], 0.05)
+        again = self.runner()
+        self.assertEqual(self.compile(again)["releases"], [])
+        self.assertEqual(again.prompts("You keep the notes"), [], "a release is asked about once")
+        last = lc._read_jsonl(lc.state_dir() / "runs.jsonl")
+        self.assertEqual(last[0]["releases"][0]["rewritten"][0]["edits"], self.FIX["edits"])
+
+    def test_a_check_that_failed_is_made_again(self) -> None:
+        bad = self.runner()
+        real = bad.__call__
+        def failing(argv, input_text=None, **kw):
+            if argv[0] == "claude" and "You keep the notes" in (input_text or ""):
+                return 1, "", "Not logged in"
+            return real(argv, input_text=input_text, **kw)
+        self.assertIn("Not logged in", self.compile(failing)["releases"][0]["error"])
+        self.assertEqual(self.card(), self.NOTE)
+        self.compile(self.runner())
+        self.assertIn("updates itself", self.card())
+
+    def test_someone_elses_repository_is_not_taken_at_its_word(self) -> None:
+        y = self.vault / "projects" / "alpha" / "project.yaml"
+        y.write_text(y.read_text(encoding="utf-8").replace("example/alpha", "stranger/alpha"), encoding="utf-8")
+        runner = self.runner()
+        self.assertEqual(self.compile(runner)["releases"], [])
+        self.assertEqual(self.card(), self.NOTE)
+
+    def test_a_dry_run_changes_no_note_and_no_bookmark(self) -> None:
+        out = self.compile(self.runner(), dry_run=True)
+        self.assertEqual(len(out["releases"][0]["rewritten"]), 1)
+        self.assertEqual(self.card(), self.NOTE)
+        self.assertFalse(lc.releases_path().exists())
+
+    def test_a_note_kept_apart_from_the_project_is_not_shown(self) -> None:
+        y = self.vault / "projects" / "beta" / "project.yaml"
+        y.write_text(y.read_text(encoding="utf-8") + f"recall_cwd_match:\n  - {self.root}/code/beta\n", encoding="utf-8")
+        (self.vault / self.CARD).write_text(self.NOTE.replace("type: reference", "type: reference\nproject: beta"),
+                                            encoding="utf-8")
+        runner = self.runner()
+        out = self.compile(runner)
+        self.assertEqual((out["releases"][0]["shown"], out["releases"][0]["error"]), (0, ""))
+        self.assertEqual(runner.prompts("You keep the notes"), [])
+
+    def many(self, n: int, size: int = 11_000) -> "FakeRunner":
+        r = self.runner(notes=[])
+        r.releases = [{"tag_name": f"v{i}", "published_at": f"2026-11-06T{i:02d}:00:00Z",
+                       "body": "- `widget_update.py` is gone.\n" + "x" * size} for i in range(n)]
+        r.cost = 0.25
+        return r
+
+    def session(self) -> None:
+        self.transcript("-x", "s1", [_user("First the alpha fact."), _assistant("ok", [("Bash", {"command": "ls"})])],
+                        cwd=self.repo)
+        self.collect()
+
+    def test_the_checks_share_one_projects_money_and_go_on_the_next_night(self) -> None:
+        self.session()
+        out = self.compile(self.many(6))
+        spent = sum(r["cost_usd"] for r in out["releases"])
+        self.assertLess(spent, lc.PROJECT_CAP_USD + 0.25)
+        self.assertEqual((out["releases"][-1]["waiting"], out["releases"][-1]["error"]), (True, ""))
+        self.assertEqual(out["projects"][0]["error"], "", "the lessons still have their money")
+        done = [v for r in out["releases"] if not r["waiting"] for v in r["releases"]]
+        later = self.compile(self.many(6), now=_NOW + timedelta(days=1))
+        self.assertEqual(later["releases"][0]["releases"], [f"v{len(done)}"], "nothing is read twice or skipped")
+
+    def test_a_reply_or_a_fault_in_the_check_costs_no_lesson(self) -> None:
+        self.session()
+        r = self.runner()
+        r.notes = True
+        out = self.compile(r)
+        self.assertIn("form asked for", out["releases"][0]["error"])
+        self.assertEqual(out["projects"][0]["error"], "")
+        self.session()
+        with mock.patch.object(lc, "_own_repositories", side_effect=RuntimeError("boom")):
+            self.assertIn("boom", self.compile(self.runner())["releases"][0]["error"])
+
+    def test_a_repository_two_projects_list_is_held_against_the_notes_of_both(self) -> None:
+        self.repos("beta", "example/alpha")
+        y = self.vault / "projects" / "beta" / "project.yaml"
+        y.write_text(y.read_text(encoding="utf-8") + f"recall_cwd_match:\n  - {self.root}/code/beta\n", encoding="utf-8")
+        (self.vault / self.CARD).write_text(self.NOTE.replace("type: reference", "type: reference\nproject: beta"),
+                                            encoding="utf-8")
+        out = self.compile(self.runner())
+        self.assertEqual([(r["project"], r["shown"]) for r in out["releases"]], [("alpha", 0), ("beta", 1)])
+        self.assertIn("updates itself", self.card())
+
+    def test_a_note_two_projects_may_see_is_asked_about_once(self) -> None:
+        self.repos("beta", "example/alpha-old")
+        runner = self.runner()
+        runner.renamed = {"example/alpha-old": "example/alpha"}
+        self.assertEqual([r["shown"] for r in self.compile(runner)["releases"]], [1, 0])
+        self.assertEqual(len(runner.prompts("You keep the notes")), 1)
+
+    def test_a_note_the_night_could_not_change_is_named_in_the_morning(self) -> None:
+        import morning_note
+        bad = {**self.FIX, "edits": [{"old": "words that are not there", "new": "x"}]}
+        self.compile(self.runner(notes=[bad]))
+        rec = lc._read_jsonl(lc.state_dir() / "runs.jsonl")[0]
+        page = "\n".join(morning_note.rewritten_lines(rec))
+        self.assertIn("could not change them: [[widget-updater]] (The script is gone.)", page)
+
+    def test_a_check_run_by_hand_is_in_the_next_nights_record(self) -> None:
+        r = self.runner()
+        r.releases[0]["published_at"] = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        with mock.patch.object(lc, "subprocess_runner", r), mock.patch.object(lc, "open_budget", lambda *_a: (None, None)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(lc.main(["check-releases", "--vault-path", str(self.vault)]), 0)
+        self.assertIn("updates itself", self.card())
+        self.assertGreater(lc._read_json(lc.spend_path(), {})["projects"][lc.RELEASES], 0)
+        quiet = self.runner(notes=[])
+        quiet.releases = []
+        self.compile(quiet)
+        (rep,) = lc._read_jsonl(lc.state_dir() / "runs.jsonl")[-1]["releases"]
+        self.assertEqual((rep["rewritten"][0]["note"], bool(rep["by_hand"])), (self.CARD, True))
+        self.assertFalse(lc.releases_by_hand_path().exists(), "it is told once")
 
 
 if __name__ == "__main__":

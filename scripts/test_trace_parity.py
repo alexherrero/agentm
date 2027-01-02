@@ -114,6 +114,7 @@ class Maker:
         self.day = datetime(2026, 6, 1, 9, tzinfo=timezone.utc) + timedelta(days=rng.randrange(20), minutes=rng.randrange(900))
         self.session = "".join(rng.choice("0123456789abcdef") for _ in range(8)) + "-0000-4000-8000-000000000214"
         self.captures = 0
+        self.idle = rng.random() < 0.15  # started ahead of its work, and told to say so
 
     def words(self, n: int = 0) -> str:
         r = self.rng
@@ -139,6 +140,10 @@ class Maker:
     def user(self) -> dict:
         r = self.rng
         text = self.words()
+        if self.idle and r.random() < 0.9:
+            text = r.choice(["Answer only: ready.", "Say READY", "Reply with exactly the word ready",
+                             "Read the brief at projects/widget/plan.md and then answer with the single word ready",
+                             "already done", "I prefer tabs. Say ready"])
         if r.random() < 0.25:
             e = r.choice(ENVELOPES)
             text = r.choice([e, e + "\n" + text, text + " " + e, e + r.choice(ENVELOPES)])
@@ -153,6 +158,11 @@ class Maker:
     def assistant(self) -> list:
         r = self.rng
         blocks = [{"type": "text", "text": self.words()}] if r.random() < 0.8 else []
+        if self.idle and r.random() < 0.95:
+            blocks = [{"type": "text", "text": r.choice(["Ready.", "**ready**", "READY!", "`ready`", " ready\n", "", "Ready…"])}]
+            if r.random() < 0.3:
+                blocks.append({"type": "tool_use", "id": "toolu_0", "name": r.choice(["Read", "Read", "Read", "Bash"]), "input": {}})
+            return [{"type": "assistant", "message": {"role": "assistant", "content": blocks}}]
         out = [{"type": "assistant", "message": {"role": "assistant", "content": blocks}}]
         if r.random() < 0.5:
             tool = r.choice(["Bash", "mcp__agentmemory__memory_search", "mcp__agentmemory__memory_capture", "memory_search"])
@@ -181,7 +191,8 @@ class Maker:
         rows = [json.dumps(m, ensure_ascii=r.random() < 0.5) for m in out]
         if r.random() < 0.15:
             title = r.choice(["Align the widget", "Résumé ✨ of the day", "  ", "slug: x", self.words(1),
-                              "trial-123-gap-0", "watch-TRIAL-1", "Trial: a copy", "Trial️ run", "trialé", "Snooze trial: x"])
+                              "trial-123-gap-0", "watch-TRIAL-1", "Trial: a copy", "Trial️ run", "trialé", "Snooze trial: x",
+                              "Throwaway night C", "watch-throwaway-1", "remove-throwaway-x", "throwaways", "Throwaway️ run"])
             rows.append(json.dumps({"type": "custom-title", "customTitle": title}))
         if r.random() < 0.1:
             rows.insert(r.randrange(len(rows) + 1), r.choice(['{"type":"user","message', "", "not json", '{"type":"attachment","cwd":"/x"}']))

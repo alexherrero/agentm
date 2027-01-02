@@ -57,6 +57,11 @@ func TestATrialLeavesNoTrace(t *testing.T) {
 		{"watch-trial-wake-1", "cli", true},
 		{"Trial: a copy to change", "cli", true},
 		{"Trial: type /snooze", "claude-desktop", false},
+		{"throwaway let-go test", "cli", true},
+		{"watch-throwaway-2", "cli", true},
+		{"remove-throwaway-branches", "cli", false},
+		{"throwaways of the week", "cli", false},
+		{"Where to put throwaway notes", "cli", false},
 		{"trial-123-gap-0", "", false},
 		{"Snooze trial: overnight checks and GitHub", "cli", false},
 		{"trials of the new model", "cli", false},
@@ -67,6 +72,68 @@ func TestATrialLeavesNoTrace(t *testing.T) {
 			{"type": "assistant"}, {"type": "user", "entrypoint": c.entrypoint}, {"type": "user", "entrypoint": "cli"}}}}
 		if got := r.trial(); got != c.want {
 			t.Errorf("trial() for %q from %q = %v, want %v", c.name, c.entrypoint, got, c.want)
+		}
+	}
+}
+
+// A throwaway another session opened in the app holds relays and commands. One
+// you typed words in is yours.
+func TestAThrowawayInTheAppIsKeptOnceYouSpeak(t *testing.T) {
+	said := func(text string, more message) message {
+		m := message{"type": "user", "entrypoint": "claude-desktop", "message": message{"content": text}}
+		for k, v := range more {
+			m[k] = v
+		}
+		return m
+	}
+	relay := said("Another Claude session sent a message: wake up", message{"turnOrigin": "peer"})
+	command := said("<command-name>/snoozes-night</command-name>", nil)
+	words := said("How many were snoozed?", nil)
+	work := said("<command-name>/work</command-name><command-args>fix the export</command-args>", nil)
+	for _, c := range []struct {
+		name     string
+		messages []message
+		want     bool
+	}{
+		{"Throwaway night C", []message{relay, command}, true},
+		{"Throwaway night C", []message{relay, command, words}, false},
+		{"Throwaway mail for sign-ups", []message{work}, false},
+		{"Trial night C", []message{relay, command}, false},
+	} {
+		r := &reading{transcript: &transcript{name: c.name, messages: c.messages}, ceiling: 4000}
+		if got := r.trial(); got != c.want {
+			t.Errorf("trial() for %q with %d messages = %v, want %v", c.name, len(c.messages), got, c.want)
+		}
+	}
+}
+
+// A session that only said "ready" has done nothing yet. The first other word,
+// or a tool that does more than read, makes it one to keep.
+func TestASessionThatOnlySaidReadyLeavesNoTrace(t *testing.T) {
+	reply := func(bs ...any) message { return message{"type": "assistant", "message": message{"content": bs}} }
+	text := func(s string) any { return message{"type": "text", "text": s} }
+	tool := func(s string) any { return message{"type": "tool_use", "name": s} }
+	say := func(s string) message { return message{"type": "user", "message": message{"content": s}} }
+	ask := say("Answer only: ready.")
+	for _, c := range []struct {
+		name string
+		said []message
+		want bool
+	}{
+		{"one word", []message{ask, reply(text("ready"))}, true},
+		{"marked up", []message{ask, reply(text("**Ready.**"))}, true},
+		{"read its brief first", []message{ask, reply(tool("Read")), reply(text("ready"))}, true},
+		{"did something", []message{ask, reply(tool("Bash")), reply(text("ready"))}, false},
+		{"went on", []message{ask, reply(text("ready")), ask, reply(text("The count is 4."))}, false},
+		{"no answer yet", []message{ask}, false},
+		{"more than the word", []message{ask, reply(text("ready when you are"))}, false},
+		{"told something first", []message{say("We decided: never deploy on Fridays, always use the blue pool. Note it and say ready."), reply(text("Ready."))}, false},
+		{"work it never answered", []message{ask, reply(text("Ready.")), say("Move the export.")}, false},
+		{"a command it never answered", []message{ask, reply(text("Ready.")), say("<command-name>/work</command-name>")}, false},
+	} {
+		r := &reading{transcript: &transcript{messages: c.said}, ceiling: 4000}
+		if got := r.onlyReady(); got != c.want {
+			t.Errorf("%s: onlyReady() = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

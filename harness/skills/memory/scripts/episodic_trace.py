@@ -130,7 +130,7 @@ class Trace:
     surface: str = ""
     # Whether the operator took a turn (`has_operator_turn`). A session nobody
     # was at writes no trace, whatever it touched, and nor does a trial
-    # (`is_trial`).
+    # (`is_trial`), and nor does one that only said it was ready (`only_ready`).
     attended: bool = True
     # A sub-agent's transcript (under `<session>/subagents/`), never written.
     helper: bool = False
@@ -395,17 +395,56 @@ def has_operator_turn(messages: list) -> bool:
 # A name another session gives one it starts to try something out:
 # `trial-123-gap-0`, `watch-trial-wake-1`, `Trial: a copy to change`. A name that
 # only mentions a trial ("Snooze trial: overnight checks") is not one.
+# `_THROWAWAY_NAME` is the other word for it: `Throwaway night C`. Further into a
+# name it is what the work is about (`remove-throwaway-branches`), unless the name
+# ends there (`watch-throwaway-2`).
 _TRIAL_NAME = re.compile(r"^(?:[A-Za-z0-9]+-)*[Tt][Rr][Ii][Aa][Ll]\b", re.ASCII)
+_THROWAWAY = "[Tt][Hh][Rr][Oo][Ww][Aa][Ww][Aa][Yy]"
+_THROWAWAY_NAME = re.compile(rf"^(?:{_THROWAWAY}\b|(?:[A-Za-z0-9]+-)+{_THROWAWAY}(?:-[0-9]+)?\Z)", re.ASCII)
+# The longest request that only asks for the word, counted in words.
+READY_ASK = 12
 
 
 def is_trial(host_title: str, messages: list) -> bool:
     """Whether the session was started from the command line under a trial's
     name. Its messages read as typed, but a script sent them. One the operator
-    opens in the app is kept, whatever it is called."""
-    if not _TRIAL_NAME.match(host_title):
+    opens in the app is kept, whatever it is called, unless it is called a
+    throwaway and they typed no words in it, not even after a command: another
+    session started that one, and its messages are relays."""
+    import reflect
+    throwaway = bool(_THROWAWAY_NAME.match(host_title))
+    if not throwaway and not _TRIAL_NAME.match(host_title):
         return False
     first = next((m for m in messages if m.get("type") == "user"), {})
-    return first.get("entrypoint") == "cli"
+    return first.get("entrypoint") == "cli" or (
+        throwaway and not any(reflect.typed_words(m) or (reflect.is_operator_turn(m) and any(
+            a.strip() for a in reflect._COMMAND_ARGS.findall(reflect._extract_text(m)))) for m in messages))
+
+
+def only_ready(messages: list) -> bool:
+    """Whether the session was started ahead of its work: told to read a brief,
+    or nothing, and to answer "ready", with nothing after. The turn that gives
+    it work writes the trace, and so does one that says anything besides."""
+    import reflect
+    said = False
+    for m in messages:
+        if reflect.is_operator_turn(m):
+            words = reflect.typed_words(m)
+            if len(words.split()) > READY_ASK or not re.search(r"\bready\b", words, re.I | re.ASCII):
+                return False
+        if m.get("type") != "assistant":
+            continue
+        content = (m.get("message") or {}).get("content")
+        blocks = ([{"type": "text", "text": content}] if isinstance(content, str)
+                  else [b for b in content if isinstance(b, dict)] if isinstance(content, list) else [])
+        if any(b.get("type") == "tool_use" and b.get("name") != "Read" for b in blocks):
+            return False
+        prose = "\n".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text").strip()
+        if prose:
+            if prose.strip(".!*`\"'").lower() != "ready":
+                return False
+            said = True
+    return said
 
 
 def _first_request(messages: list) -> str:
@@ -709,7 +748,8 @@ def from_transcript(transcript_path: Path, *, session_id: str, when: date = None
                  candidates=list(candidates or [])[:MAX_CANDIDATES],
                  ideas=list(ideas or [])[:MAX_IDEAS],
                  project=project, task=task, surface=surface,
-                 attended=has_operator_turn(messages) and not is_trial(host, messages),
+                 attended=(has_operator_turn(messages) and not is_trial(host, messages)
+                           and not only_ready(messages)),
                  helper="subagents" in Path(transcript_path).parts,
                  title_from_host=bool(host))
 

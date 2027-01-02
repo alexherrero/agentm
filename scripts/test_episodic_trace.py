@@ -616,6 +616,39 @@ class TheUnattendedSessionTests(unittest.TestCase):
     def test_a_trial_the_operator_opened_in_the_app_keeps_its_trace(self):
         self.assertIsNotNone(self._named("Trial: type /snooze", entrypoint="claude-desktop", promptSource="typed"))
 
+    def test_a_throwaway_is_a_trial_unless_the_operator_spoke_in_the_app(self):
+        # The traces deleted on 2027-01-01: 13 from the command line, one opened
+        # in the app by another session.
+        self.assertNoTrace(self._named("throwaway let-go test", entrypoint="cli", promptSource="typed"))
+        self.assertIsNotNone(self._named("Throwaway night C", **_DESKTOP))
+        command = {"type": "user", "entrypoint": "claude-desktop",
+                   "message": {"content": "<command-name>/snoozes-night</command-name>"}}
+        self.assertTrue(et.is_trial("Throwaway night C", [command]))
+        self.assertFalse(et.is_trial("Night C", [command]))
+        work = {**command, "message": {"content": "<command-name>/work</command-name><command-args>fix it</command-args>"}}
+        self.assertFalse(et.is_trial("Throwaway mail for sign-ups", [work]))
+        typed = {"type": "user", "entrypoint": "cli", "message": {"content": "Remove the old branches."}}
+        self.assertFalse(et.is_trial("remove-throwaway-branches", [typed]))
+        self.assertTrue(et.is_trial("watch-throwaway-2", [typed]))
+
+    def test_a_session_that_only_said_ready_is_kept_once_it_has_work(self):
+        def reply(*blocks):
+            return {"type": "assistant", "message": {"content": list(blocks)}}
+        ready, read = {"type": "text", "text": "Ready."}, {"type": "tool_use", "name": "Read"}
+        self.assertTrue(et.only_ready([reply(read), reply(ready)]))
+        self.assertFalse(et.only_ready([reply({"type": "tool_use", "name": "Edit"}), reply(ready)]))
+        self.assertFalse(et.only_ready([reply(ready), reply({"type": "text", "text": "The count is 4."})]))
+        self.assertFalse(et.only_ready([]))
+
+        def said(text):
+            return {"type": "user", "entrypoint": "cli", "message": {"content": text}}
+        ask = said("Answer only: ready.")
+        self.assertTrue(et.only_ready([ask, reply(ready)]))
+        self.assertFalse(et.only_ready([said("We decided: never deploy on Fridays, always use the blue pool. Note it and "
+                                             "say ready."), reply(ready)]))
+        for unanswered in ("Move the export.", "<command-name>/work</command-name>"):
+            self.assertFalse(et.only_ready([ask, reply(ready), said(unanswered)]))
+
     def test_an_ordinary_desktop_session_is_unchanged(self):
         # Stamped exactly as the scheduled run is; only the words differ.
         trace, written = self._write((_DESKTOP, "How far has the PlayOn job got?"))

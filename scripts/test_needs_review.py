@@ -153,6 +153,14 @@ class TheReading(_Vault):
         _flip(p, "lifecycle: active", "lifecycle: superseded")
         self.assertEqual(needs_review.summary(self.root)["total"], 0)
 
+    def test_a_note_a_lesson_took_in_is_no_longer_waiting(self):
+        # It keeps `lifecycle: active`, so one sat on the page for weeks after.
+        p = save.save_entry(self.root, "workflow", "purge-with-care", "Name what you own.",
+                            filing_confidence="low", status="unfiled")
+        self.assertEqual(needs_review.summary(self.root)["total"], 1)
+        _flip(p, "status: unfiled", "status: merged\nreview_flags: [update-candidate]")
+        self.assertEqual(needs_review.summary(self.root)["total"], 0)
+
     def test_regeneration_is_deterministic_and_keeps_created(self):
         save.save_entry(self.root, "preference", "short-subjects", "Prefer short commit subjects.",
                         filing_confidence="low", status="unfiled")
@@ -279,9 +287,9 @@ class TheDreamSections(_Vault):
                 {"a": "memory/semantic/x.md", "b": "memory/semantic/y.md", "similarity": 0.75,
                  "verdict": "unjudged"}]}), encoding="utf-8")
         text = needs_review.write(self.root, today="2026-09-29").read_text(encoding="utf-8")
-        self.assertIn("## Restated rules? (2)", text)
-        self.assertIn("- [[plan-md-shape]] and [[status-report-shape]] — 89% alike · the judge: different: "
-                      "one shapes a plan, the other a report", text)
+        # A pair judged different is decided; listing it hides the ones that are not.
+        self.assertIn("## Restated rules? (1)", text)
+        self.assertNotIn("plan-md-shape", text)
         self.assertIn("- [[x]] and [[y]] — 75% alike · the judge: unjudged · merge by hand", text)
 
     def test_the_summary_counts_the_findings_apart_from_the_notes(self):
