@@ -26,7 +26,7 @@ const (
 
 var (
 	bg   = context.Background()
-	ours = eventwatch.PullRequest{Repository: repo, Number: 12, Link: link, Branch: "fix/one"}
+	ours = eventwatch.PullRequest{Repository: repo, Number: 12, Link: link, Branch: "fix/one", Inside: true}
 )
 
 // id is a made-up id in the form Antigravity's have.

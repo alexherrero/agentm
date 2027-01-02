@@ -32,6 +32,7 @@ import (
 //
 //	alive             the helper writes it every few seconds while it runs, and leaves it
 //	orders/<job>.json what the helper is to do
+//	sessions/<job>.json the session that got a job, which the helper writes
 //	copies/<owner>_<name>/ a copy of a repository that has none on this Mac
 //	refused           a new session was opened, and Antigravity wouldn't give it its job
 //	told              a notification was shown since the helper last ran
@@ -93,7 +94,8 @@ func run(ctx context.Context, program string, args ...string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	// Nobody is there to answer a question, and git looks for its helpers on PATH too.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "PATH="+strings.TrimPrefix(os.Getenv("PATH")+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", ":"))
+	// What git-lfs keeps elsewhere stays there: a repository can name any server for it.
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1", "PATH="+strings.TrimPrefix(os.Getenv("PATH")+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", ":"))
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	return out.String(), err
@@ -273,8 +275,10 @@ func (a *App) Start(ctx context.Context, job eventwatch.Job) error {
 	if err != nil {
 		return err
 	}
-	err = a.give(ctx, job.ID, order{Project: project, Title: job.Name, Prompt: job.Prompt,
-		Opening: "Your own copy of " + job.Repository + " is the folder " + tree + ", a git worktree on a branch of its own. Work only in there. Answer only: ready."})
+	o := about(job)
+	o.Project, o.Title = project, job.Name
+	o.Opening = "Your own copy of " + job.Repository + " is the folder " + tree + ", a git worktree on a branch of its own. Work only in there. Answer only: ready."
+	err = a.give(ctx, job.ID, o)
 	if err == nil {
 		_ = os.Remove(refused)
 	} else if err.Error() == noJob {
@@ -302,7 +306,9 @@ func (a *App) Wake(ctx context.Context, s eventwatch.Session, job eventwatch.Job
 	if err := a.ready(ctx, job); err != nil {
 		return err
 	}
-	return a.give(ctx, job.ID, order{Session: s.ID, Prompt: job.Prompt})
+	o := about(job)
+	o.Session = s.ID
+	return a.give(ctx, job.ID, o)
 }
 
 // Took answers no only after it has claimed the job as dropped.
@@ -316,6 +322,7 @@ func (a *App) Tidy(context.Context) error {
 	if a.beats() {
 		_ = os.Remove(own(a.home, "told"))
 	}
+	handoff.Forget(own(a.home, "sessions"))
 	left, _ := filepath.Glob(own(a.home, "orders", "*.json"))
 	for _, path := range left {
 		if _, err := fates(a.home).Claim(strings.TrimSuffix(filepath.Base(path), ".json"), handoff.Dropped); err != nil {

@@ -229,14 +229,21 @@ Only a program that the Antigravity app runs itself can start or wake the app's 
 
 **How a session starts.**
 
-1. The watcher picks the repository's folder: the one that Antigravity has a project for, or else one that Claude Code trusts. It passes over a folder whose own git settings can run a program, unless Claude Code trusts it. With neither, it makes one copy in `antigravity/copies/` and keeps it for later jobs.
+1. The watcher picks the repository's folder: the one that Antigravity has a project for, or else one that Claude Code trusts. It passes over a folder whose own git settings can run a program or fetch from another server, unless Claude Code trusts it. With neither, it makes one copy in `antigravity/copies/` and keeps it for later jobs. It never runs git inside a submodule, which has settings of its own. It doesn't download big files that git-lfs keeps elsewhere, because the repository says which server to ask. A session that needs them runs `git lfs pull`. The watcher can't make a folder's `.git` safe if somebody else prepared it, as in a downloaded archive: a session that commits there runs the folder's own git hooks. So give Antigravity only folders you cloned yourself.
 2. It uses Antigravity's project for that folder. Where there is none, it writes one in `~/.gemini/config/projects/`, in the form that `agy --new-project` writes.
 3. It makes the job a git worktree in the folder, at `.claude/worktrees/watch-<job>`, from the newest commit on the default branch. If `.claude` or `.claude/worktrees` is a link, it makes none and the job waits.
 4. AgentM Watch starts the session with a first message that names the worktree and asks for nothing. Then it sends the real prompt, unchanged.
 
 If the app refused to start the session, the worktree is removed and the job waits.
 
-**How a session is found.** It's one whose own command created the pull request or pushed to its branch in that repository. If several did, it's the one used last. What a sub-agent did counts for the session that started it. One that only mentions the pull request is never picked. Somebody else's text can look like git's own output, so a command counts only when nothing else in it can print such text. A push in one command with a script, `git pull`, `git checkout` or `git log` proves nothing, and neither does a quiet push, or a push over SSH in one command with a commit. Then a new session starts. The saved sessions are in `~/.gemini/antigravity/brain/`.
+**How a session is found.** In Antigravity, the watcher wakes only sessions that it started itself. AgentM Watch writes down which session got each job, in `antigravity/sessions/`. A session has a pull request in two cases:
+
+- The job it got was about that pull request.
+- The pull request's branch is the one that the watcher made for the session, `watch-<job>`, in the same repository. A branch of that name in a fork doesn't count, because anyone can make one.
+
+If several sessions have it, the one used last is woken. A note is kept for 90 days, and each wake writes a new one. A session you deleted isn't woken.
+
+A session that you started in Antigravity yourself is never woken, also when it made the pull request. A new session starts instead. All that Antigravity saves of a command is what it printed, and git, its helpers and servers also print what other people wrote. So nothing in there proves who pushed.
 
 **What a session may do.** It runs with your own Antigravity permissions. Antigravity's guide says that it refuses a command you haven't allowed when nobody is there to approve it.
 
@@ -249,7 +256,7 @@ If the app refused to start the session, the worktree is removed and the job wai
 | It took the order and didn't say how it went | The job counts as sent, and the log names it |
 | Two checks, or two helpers, at once | The first to create the job's file in `fate/` sends it. The other does nothing |
 | Antigravity isn't installed | Jobs for it wait, and the log says why. Everything for Claude works as before |
-| Its saved sessions can't be read, or have a form this version doesn't know | A new session starts where one would have been woken. The log and the morning note say so |
+| The notes of which sessions it started can't be read | A new session starts where one would have been woken. The log and the morning note say so |
 
 The worktrees and their branches stay until you remove them, because a session may still need its own. `git worktree remove` takes one away.
 
@@ -280,7 +287,7 @@ After your message, the session can do what you ask, such as merge the pull requ
 | `outbox/`, `fate/` | Messages for open sessions, and what became of each job |
 | `sessions/` | Sessions to show in the app once they finish |
 | `now/` | Sessions to move to Now, and which of those were dealt with |
-| `antigravity/` | The orders for AgentM Watch, when it last ran (`alive`), and copies of repositories |
+| `antigravity/` | The orders for AgentM Watch, which session got each job (`sessions/`), when it last ran (`alive`), and copies of repositories |
 
 Don't delete `held/`: a session it lists would no longer be held.
 

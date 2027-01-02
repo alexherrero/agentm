@@ -39,7 +39,7 @@ Which app a job opens in is set by the plugin that the list came with. To stop j
 
 ## What it does
 
-- It looks for a job in the watcher's folder every few seconds. For each one it starts a new session or wakes the one that made the pull request, and writes down how it went.
+- It looks for a job in the watcher's folder every few seconds. For each one it starts a new session, or wakes one that it started before for the same pull request, and writes down how it went. It never wakes a session you started in Antigravity yourself.
 - It never asks GitHub anything, and calls no model itself. The sessions it starts use your Antigravity plan.
 - A new session works in a separate copy of the files, so your own copy of the repository stays as it is.
 - Sessions that may only read always open in Claude, because Antigravity can't hold a session to reading. So do jobs in a repository that isn't yours.

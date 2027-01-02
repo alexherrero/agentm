@@ -213,6 +213,7 @@ type pullRequest struct {
 	InQueue    bool             `json:"isInMergeQueue"`
 	AutoMerge  *json.RawMessage `json:"autoMergeRequest"`
 	Branch     string           `json:"headRefName"`
+	From       repository       `json:"headRepository"` // none if that fork is gone
 	Author     *user
 	Commits    struct{ Nodes []struct{ Commit commit } }
 	repository string
@@ -255,7 +256,7 @@ func (r *reader) pullRequests(ctx context.Context, repo string) ([]pullRequest, 
 	}
 	const query = `query($owner:String!,$name:String!,$after:String,$checks:String){repository(owner:$owner,name:$name){` +
 		`pullRequests(states:OPEN,first:25,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{` +
-		`id number url createdAt isInMergeQueue autoMergeRequest{enabledAt} headRefName author{__typename login} ` +
+		`id number url createdAt isInMergeQueue autoMergeRequest{enabledAt} headRefName headRepository{nameWithOwner} author{__typename login} ` +
 		`commits(last:1){nodes{commit{committedDate statusCheckRollup{` + contextFields + `}}}}}}}}`
 	owner, name, _ := strings.Cut(repo, "/")
 	var all []pullRequest
@@ -399,7 +400,7 @@ func (r *reader) judge(e *Event, pr pullRequest, from time.Time, a *answers) {
 		return
 	}
 	f := found{event: e, key: pr.ID, at: pr.CreatedAt, repo: pr.repository, number: pr.Number, link: at,
-		pr: &PullRequest{Repository: pr.repository, Number: pr.Number, Link: at, Branch: safeBranch(pr.Branch)}}
+		pr: &PullRequest{Repository: pr.repository, Number: pr.Number, Link: at, Branch: safeBranch(pr.Branch), Inside: strings.EqualFold(pr.From.Name, pr.repository)}}
 	if e.Find == newPullRequests {
 		if !pr.CreatedAt.Before(from) && pr.Author != nil && loginForm.MatchString(pr.Author.Login) {
 			f.person, f.said = pr.Author.Login, saidOpened
@@ -584,6 +585,7 @@ type talkedAbout struct {
 	Number     int64
 	URL        string
 	Branch     string     `json:"headRefName"`
+	From       repository `json:"headRepository"`
 	Repository repository `json:"repository"`
 	Timeline   struct {
 		Nodes []struct {
@@ -596,7 +598,7 @@ type talkedAbout struct {
 	Reviews posts
 }
 
-const pullRequestFields = `id number url createdAt headRefName author{__typename login} repository{nameWithOwner} `
+const pullRequestFields = `id number url createdAt headRefName headRepository{nameWithOwner} author{__typename login} repository{nameWithOwner} `
 
 // search reads every pull request a GitHub search finds.
 func (r *reader) search(ctx context.Context, what, fields string, each func(*talkedAbout)) error {
@@ -628,7 +630,7 @@ func (r *reader) about(e *Event, pr *talkedAbout, id string, at time.Time, who *
 		return found{}, false
 	}
 	return found{event: e, key: id, at: at, repo: pr.Repository.Name, number: pr.Number, link: page, person: who.Login, said: said,
-		pr: &PullRequest{Repository: pr.Repository.Name, Number: pr.Number, Link: page, Branch: safeBranch(pr.Branch)}}, true
+		pr: &PullRequest{Repository: pr.Repository.Name, Number: pr.Number, Link: page, Branch: safeBranch(pr.Branch), Inside: strings.EqualFold(pr.From.Name, pr.Repository.Name)}}, true
 }
 
 // requests finds who asked for the account's review, or tagged it, on an open
