@@ -222,7 +222,7 @@ func checkReplay(root, rel string) error {
 		if err == nil {
 			break
 		}
-		// ENOTDIR: a file now sits where a folder was.
+		// ENOTDIR: something that is no folder sits where one should be.
 		if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
 			return err
 		}
@@ -234,6 +234,16 @@ func checkReplay(root, rel string) error {
 	}
 	if _, ok := relWithin(realVault, resolved); !ok {
 		return errors.New("outside the vault")
+	}
+	// What is above a path not made yet is a folder, or a file nothing can be
+	// written through, which the replay skips. A Windows junction is neither
+	// here, and EvalSymlinks leaves it unresolved, so where it leads is unknown.
+	// A note that exists is not asked: a cloud drive can report it irregular.
+	if there != abs {
+		info, err := os.Lstat(resolved)
+		if err != nil || !info.IsDir() && !info.Mode().IsRegular() {
+			return errors.New("what is above it is neither a folder nor a file")
+		}
 	}
 	return nil
 }
