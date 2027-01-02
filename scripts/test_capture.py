@@ -304,6 +304,16 @@ class SameSourceUpdatesItsNoteTests(unittest.TestCase):
         self.assertIn("project: old-project\n", text)
         self.assertIn('instructions: "file it under reading"\n', text)
 
+    def test_a_first_line_with_no_slug_matches_no_card(self) -> None:
+        for n, (had, said) in enumerate((("```", "***"), ("日本語のメモ", "別のメモ"))):
+            url = f"{self.URL}/{n}"
+            first = cap.capture(self.vault, f"{had}\nThe first card.", source_url=url, now=_NOW)
+            before = first.path.read_text(encoding="utf-8")
+            again = cap.capture(self.vault, f"{said}\nSomething else entirely.", source_url=url, now=_NOW)
+            self.assertTrue(again.success, again.error)
+            self.assertFalse(again.updated, said)
+            self.assertEqual(first.path.read_text(encoding="utf-8"), before)
+
 
 if __name__ == "__main__":
     unittest.main()

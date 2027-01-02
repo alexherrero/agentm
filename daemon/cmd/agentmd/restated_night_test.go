@@ -204,3 +204,89 @@ func withBeforeWrite(apply manifestApplier, edit func(rel string)) manifestAppli
 		return apply(cfg, m, opt)
 	}
 }
+
+// The survivor changes between the check and its write: the other rule is not
+// written either, or the newer wording would drop out of use.
+func TestASkippedSurvivorLeavesTheOtherRuleAlone(t *testing.T) {
+	n := newRuleNight(t)
+	edited := keptCard + "\nAn edit made while the night ran.\n"
+	apply := applyManifest
+	t.Cleanup(func() { applyManifest = apply })
+	applyManifest = withBeforeWrite(apply, func(rel string) {
+		if rel == keptRel {
+			n.write(rel, edited)
+		}
+	})
+	run := n.night()
+	if run.Merged != 0 || run.Pairs[0].Merged {
+		t.Errorf("recorded as merged: %+v", run.Pairs[0])
+	}
+	if n.read(keptRel) != edited || n.read(foldedRel) != foldedCard {
+		t.Fatalf("want neither note written:\n%s\n%s", n.read(keptRel), n.read(foldedRel))
+	}
+	applyManifest = apply
+	if run := n.night(); run.Merged != 1 || run.Pairs[0].Verdict != "same" {
+		t.Errorf("the next night: %+v", run.Pairs[0])
+	}
+	n.merged()
+}
+
+func TestAnUndoneMergeWithBareSupersedesLinkStaysUndone(t *testing.T) {
+	n := newRuleNight(t)
+	withBare := strings.Replace(keptCard, "created: 2026-05-19\n",
+		"created: 2026-05-19\nsupersedes: \"[[fix-the-code]]\"\n", 1)
+	n.write(keptRel, withBare)
+	if run := n.night(); run.Merged != 1 {
+		t.Fatalf("the first night: %+v", run)
+	}
+	n.merged()
+	n.write(keptRel, keptCard)
+	n.write(foldedRel, foldedCard)
+	run := n.night()
+	row := run.Pairs[0]
+	if run.Merged != 0 || row.Merged || row.Verdict != "undone" {
+		t.Errorf("night 2 re-merged an undone pair: merged=%d row=%+v", run.Merged, row)
+	}
+}
+
+// An undone pair reworded far below the similarity line is still listed, with
+// its own similarity, and never judged.
+func TestAnUndonePairBelowTheLineIsStillListed(t *testing.T) {
+	n := newRuleNight(t)
+	if run := n.night(); run.Merged != 1 {
+		t.Fatalf("the first night: %+v", run)
+	}
+	n.write(keptRel, keptCard)
+	n.write(foldedRel, strings.Replace(foldedCard, "Fix the code, not the test.", "Water the tomatoes.", 1))
+	x, err := index.Open(n.idx, n.vault, "agent", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The two notes' vectors, turned until their similarity is 0.6.
+	docs, err := x.PendingEmbeds("other", []string{"agent"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range docs {
+		vec := []float32{1, 0}
+		if strings.HasSuffix(d.Path, "fix-the-code.md") {
+			vec = []float32{0.6, 0.8}
+		}
+		if _, err := x.PutVectors("m", []index.VectorRow{{DocID: d.ID, MtimeNS: d.MtimeNS, Vec: vec}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x.Close()
+	run := n.night()
+	row := run.Pairs[0]
+	if row.Verdict != "undone" || row.Similarity < 0.599 || row.Similarity > 0.601 {
+		t.Errorf("row %+v", row)
+	}
+	if run.Shortlisted != 0 || run.Judged != 0 || run.ModelCalls != 0 || run.Merged != 0 {
+		t.Errorf("run %+v", run)
+	}
+	raw, _ := os.ReadFile(filepath.Join(n.state, "dreaming", RestatedReviewFile))
+	if !strings.Contains(string(raw), `"undone"`) {
+		t.Errorf("the review list does not show the pair:\n%s", raw)
+	}
+}

@@ -37,7 +37,8 @@ import (
 // against both bodies, so a pair is judged once until one of them changes.
 //
 // A merge you undid stays undone: a pair the journal says merged, whose notes
-// are both active again, is listed and never judged or merged.
+// are both active again, is listed however alike they now are, and never judged
+// or merged.
 
 // RestatedVerdictsFile and RestatedReviewFile live in the engine state's
 // `dreaming/` beside the Python cycle's review proposals. The needs-review map
@@ -250,7 +251,7 @@ func cmdRestated(args []string) error {
 		row := restatedRow{A: p.A.MemoryRel, B: p.B.MemoryRel, ATitle: p.A.Title, BTitle: p.B.Title,
 			Similarity: p.Similarity, Verdict: "unjudged"}
 		if before[pairOf(p.A.MemoryRel, p.B.MemoryRel)] {
-			row.Verdict, row.Reason = "undone", "you undid this merge: both notes are active again, so they stay apart"
+			row.Verdict, row.Reason = "undone", undoneReason
 		} else if v, ok := verdicts[p.Key()]; ok {
 			row.Verdict, row.Reason, row.Cached = v.Verdict, v.Reason, true
 		} else if !*dryRun && judged < *cap && run.StoppedBy == "" {
@@ -279,6 +280,22 @@ func cmdRestated(args []string) error {
 		run.Pairs = append(run.Pairs, row)
 	}
 	run.Judged = judged
+	// An undone pair the night did not shortlist is listed too: reworded, its
+	// notes may have fallen below the line.
+	listed := map[[2]string]bool{}
+	for _, r := range run.Pairs {
+		listed[pairOf(r.A, r.B)] = true
+	}
+	for i, a := range notes {
+		for _, b := range notes[i+1:] {
+			key := pairOf(a.MemoryRel, b.MemoryRel)
+			if before[key] && !listed[key] {
+				run.Pairs = append(run.Pairs, restatedRow{A: a.MemoryRel, B: b.MemoryRel, ATitle: a.Title,
+					BTitle: b.Title, Similarity: restated.Similarity(vecs[a.Rel], vecs[b.Rel]),
+					Verdict: "undone", Reason: undoneReason})
+			}
+		}
+	}
 
 	if !*dryRun {
 		if err := writeJSON(verdictsPath, verdicts); err != nil {
@@ -345,6 +362,8 @@ func cmdRestated(args []string) error {
 	fmt.Println(string(blob))
 	return nil
 }
+
+const undoneReason = "you undid this merge: both notes are active again, so they stay apart"
 
 // pairOf names two notes whichever comes first.
 func pairOf(a, b string) [2]string {
@@ -436,7 +455,10 @@ func mergeRestated(cfg *config.Config, pairs []restated.Pair, run *restatedRun, 
 			dreaming.ManifestAct{Rel: older.MemoryRel, Before: dreaming.Hash([]byte(older.Raw)), After: survivor,
 				Summary: "takes the newer wording of " + newer.MemoryRel},
 			dreaming.ManifestAct{Rel: newer.MemoryRel, Before: dreaming.Hash([]byte(newer.Raw)), After: superseded,
-				Summary: why, From: "active", To: "superseded"})
+				Summary: why, From: "active", To: "superseded",
+				// Without the survivor's write the newer wording would be in no
+				// active note.
+				Needs: older.MemoryRel})
 		used[p.A.Rel], used[p.B.Rel] = true, true
 		merged = append(merged, i)
 		order[i] = [2]string{older.MemoryRel, newer.MemoryRel}

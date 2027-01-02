@@ -211,6 +211,27 @@ func (p Pair) Key() string {
 	return p.A.Rel + "|" + p.B.Rel + "|" + p.A.Fingerprint() + "|" + p.B.Fingerprint()
 }
 
+// Similarity is the best dot product over two notes' chunk vectors, and -1 when
+// there are none to compare.
+func Similarity(a, b [][]float32) float64 {
+	best := -1.0
+	for _, u := range a {
+		for _, v := range b {
+			if len(u) != len(v) {
+				continue
+			}
+			var dot float64
+			for k := range u {
+				dot += float64(u[k]) * float64(v[k])
+			}
+			if dot > best {
+				best = dot
+			}
+		}
+	}
+	return best
+}
+
 // Shortlist is every pair at or above line, the most alike first. A pair's
 // similarity is the best dot product over the two notes' chunk vectors, the way
 // dense search scores a note by its best chunk; the vectors are unit length. Two
@@ -231,22 +252,7 @@ func Shortlist(notes []Note, vecs map[string][][]float32, line float64, apart pr
 				apart.Named(notes[i].Project) != apart.Named(notes[j].Project) {
 				continue
 			}
-			a, b := vecs[notes[i].Rel], vecs[notes[j].Rel]
-			best := -1.0
-			for _, u := range a {
-				for _, v := range b {
-					if len(u) != len(v) {
-						continue
-					}
-					var dot float64
-					for k := range u {
-						dot += float64(u[k]) * float64(v[k])
-					}
-					if dot > best {
-						best = dot
-					}
-				}
-			}
+			best := Similarity(vecs[notes[i].Rel], vecs[notes[j].Rel])
 			if best >= line {
 				out = append(out, Pair{A: notes[i], B: notes[j], Similarity: best})
 			}
@@ -396,7 +402,9 @@ func Merge(older, newer Note, today string) (survivor, superseded string, err er
 }
 
 // superseding is the survivor's `supersedes` after it absorbs newer: what it
-// named already, as written, and newer once.
+// named already, as written, and newer once, by its path. An entry that names
+// newer another way, such as by its bare name, is rewritten so: the journal's
+// reader knows a merged pair by the paths.
 func superseding(older, newer Note) []string {
 	had := fmlist.Items(older.Raw, "supersedes")
 	// An unquoted `[[x]]` looks like a flow list; it is one link.
@@ -407,12 +415,23 @@ func superseding(older, newer Note) []string {
 	}
 	prefix := strings.TrimSuffix(newer.Rel, newer.MemoryRel)
 	stem := strings.TrimSuffix(path.Base(newer.Rel), ".md")
+	link := fmlist.PathLink(newer.Rel)
+	var out []string
+	named := false
 	for _, item := range had {
-		for _, l := range fmlist.Links(item) {
-			if l.MemoryRel(prefix) == newer.MemoryRel || !strings.Contains(l.Target, "/") && l.Stem() == stem {
-				return had
+		if slices.ContainsFunc(fmlist.Links(item), func(l fmlist.Link) bool {
+			return l.MemoryRel(prefix) == newer.MemoryRel || !strings.Contains(l.Target, "/") && l.Stem() == stem
+		}) {
+			if !named {
+				out = append(out, link)
+				named = true
 			}
+			continue
 		}
+		out = append(out, item)
 	}
-	return append(had, fmlist.PathLink(newer.Rel))
+	if !named {
+		out = append(out, link)
+	}
+	return out
 }

@@ -374,3 +374,68 @@ func TestAManifestNamesTheNotesItSkipped(t *testing.T) {
 		t.Errorf("the edit was overwritten:\n%s", got)
 	}
 }
+
+// A path that is itself a link would be replaced by a plain file, leaving the
+// note it names unchanged.
+func TestAManifestRefusesAPathThatIsALink(t *testing.T) {
+	root := manifestVault(t)
+	writeAt(t, root, "memory/episodic/real.md", traceBody)
+	linkOrSkip(t, "real.md", filepath.Join(root, "memory", "episodic", "alias.md"))
+	refuses(t, root, "memory/episodic/alias.md")
+	if info, err := os.Lstat(filepath.Join(root, "memory", "episodic", "alias.md")); err != nil ||
+		info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link is gone: %v", err)
+	}
+}
+
+func TestAManifestAppliesThroughALinkedFolderInTheVault(t *testing.T) {
+	root := manifestVault(t)
+	writeAt(t, root, "memory/episodic/b.md", traceBody)
+	linkOrSkip(t, "episodic", filepath.Join(root, "memory", "also"))
+	m := Manifest{Job: "manifest-x", Acts: []ManifestAct{supersedeAct(t, root, "memory/also/b.md", "x")}}
+	res, err := ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true})
+	if err != nil || res.Applied != 1 {
+		t.Fatalf("err %v result %+v", err, res)
+	}
+	if got := noteText(t, filepath.Join(root, "memory/episodic/b.md")); got != m.Acts[0].After {
+		t.Errorf("not written:\n%s", got)
+	}
+}
+
+// A write goes through `<note>.dreaming.tmp`, and would follow a link left
+// there. A plain file a crash left there is in nobody's way.
+func TestAManifestRefusesALinkAtItsTemporaryName(t *testing.T) {
+	root := manifestVault(t)
+	writeAt(t, root, "memory/episodic/good.md", traceBody)
+	writeAt(t, root, "memory/episodic/b.md", traceBody)
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(root, "memory", "episodic", "b.md.dreaming.tmp")
+	linkOrSkip(t, outside, tmp)
+	m := Manifest{Job: "manifest-x", Acts: []ManifestAct{
+		supersedeAct(t, root, "memory/episodic/good.md", "x"),
+		supersedeAct(t, root, "memory/episodic/b.md", "x"),
+	}}
+	res, err := ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true})
+	if !errors.Is(err, ErrManifestNotReady) || len(res.Refused) != 1 {
+		t.Errorf("err %v result %+v", err, res)
+	}
+	if got := noteText(t, outside); got != "untouched" {
+		t.Errorf("written outside the vault:\n%s", got)
+	}
+	if got := noteText(t, filepath.Join(root, "memory/episodic/good.md")); got != traceBody {
+		t.Errorf("a refused list wrote a note:\n%s", got)
+	}
+	if err := os.Remove(tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmp, []byte("left by a crash"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true})
+	if err != nil || res.Applied != 2 {
+		t.Errorf("with a plain file there: err %v result %+v", err, res)
+	}
+}

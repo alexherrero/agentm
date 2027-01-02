@@ -542,6 +542,13 @@ func (c *Capturer) Do(req Request) (Result, error) {
 		}
 		sameRel, sameRaw = c.sameSource(dirs, field, value, title, untitled)
 	}
+	// A card being updated keeps its own project unless the caller names one;
+	// the folder's only fills in a card that has none.
+	if sameRaw != "" && strings.TrimSpace(req.Project) == "" {
+		if _, old, _, _ := frontBlocks(sameRaw); frontValue(old, "project") != "" {
+			project = ""
+		}
+	}
 	var rel, slug string
 	if sameRel != "" {
 		rel, slug = sameRel, strings.TrimSuffix(path.Base(sameRel), ".md")
@@ -913,8 +920,19 @@ func quoteList(in []string) []string {
 	return out
 }
 
+// lineBreaks are the characters some reader of a note takes as the end of a
+// line: YAML's, and the further ones Python's splitlines knows.
+const lineBreaks = "\n\r\v\f\x1c\x1d\x1e\u0085\u2028\u2029"
+
+// yamlScalar is s as one frontmatter line's value. A value cannot hold a line
+// break, which would start a field of its own.
 func yamlScalar(s string) string {
-	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(lineBreaks, r) {
+			return ' '
+		}
+		return r
+	}, s)
 	if strings.ContainsAny(s, `:#[]{}&*!|>'"%@`+"`") || strings.TrimSpace(s) != s {
 		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
 	}

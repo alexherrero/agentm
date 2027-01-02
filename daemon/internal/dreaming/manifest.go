@@ -56,6 +56,9 @@ type ManifestAct struct {
 	// journal's line, the same as the night's own transitions.
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
+	// Needs is the Rel of an earlier act this one depends on: when that note is
+	// skipped at its write, this one is skipped with it.
+	Needs string `json:"needs,omitempty"`
 }
 
 // ManifestResult is what a check or an application found.
@@ -75,7 +78,7 @@ type ManifestResult struct {
 	// Done counts the notes that already held their planned bytes.
 	Done int `json:"done"`
 	// SkippedNotes are the notes that changed between the check and their
-	// write, as the manifest names them.
+	// write, and the ones that needed them, as the manifest names them.
 	SkippedNotes []string `json:"skipped_notes,omitempty"`
 }
 
@@ -121,7 +124,6 @@ func checkManifest(root string, m Manifest, res *ManifestResult) map[int][]byte 
 	if !manifestJob.MatchString(m.Job) {
 		res.Refused = append(res.Refused, fmt.Sprintf("job %q is not a lower-case name", m.Job))
 	}
-	seen := map[string]bool{}
 	for i, a := range m.Acts {
 		abs := filepath.Clean(filepath.Join(root, filepath.FromSlash(a.Rel)))
 		inVault, within := relWithin(vault, abs)
@@ -133,14 +135,21 @@ func checkManifest(root string, m Manifest, res *ManifestResult) map[int][]byte 
 		case hasDotPart(a.Rel) || hasDotPart(inVault) || !strings.HasSuffix(abs, ".md"):
 			res.Refused = append(res.Refused, a.Rel+": not a note")
 			continue
-		case seen[abs]:
-			res.Refused = append(res.Refused, a.Rel+": named twice")
-			continue
 		case a.After == "":
 			res.Refused = append(res.Refused, a.Rel+": no bytes to write")
 			continue
 		}
-		seen[abs] = true
+		// A write renames a file over the path, which would replace a link with a
+		// plain note and leave the one it names as it was.
+		if isLink(abs) {
+			res.Refused = append(res.Refused, a.Rel+": not a note")
+			continue
+		}
+		// And it writes through a temporary name, following any link there.
+		if isLink(abs + tmpSuffix) {
+			res.Refused = append(res.Refused, a.Rel+": a link at its temporary file's name")
+			continue
+		}
 		resolved, err := filepath.EvalSymlinks(abs)
 		if os.IsNotExist(err) {
 			res.Missing = append(res.Missing, a.Rel)
@@ -193,6 +202,15 @@ func relWithin(dir, path string) (string, bool) {
 		return "", false
 	}
 	return rel, true
+}
+
+// tmpSuffix is what writeAtomic adds to a note's name for the file it writes
+// before renaming it into place.
+const tmpSuffix = ".dreaming.tmp"
+
+func isLink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
 }
 
 // hasDotPart reports a folder or file name that starts with a dot: git's,
@@ -283,6 +301,11 @@ func ApplyManifest(cfg *config.Config, m Manifest, opt ApplyManifestOptions) (Ma
 				reason = m.Reason
 			}
 			in.Meta = map[string]string{"from": a.From, "to": a.To, "reason": reason}
+		}
+		if a.Needs != "" && slices.Contains(res.SkippedNotes, a.Needs) {
+			rep.Skipped++
+			res.SkippedNotes = append(res.SkippedNotes, a.Rel)
+			continue
 		}
 		if opt.BeforeWrite != nil {
 			opt.BeforeWrite(a.Rel)

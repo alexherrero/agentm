@@ -354,7 +354,9 @@ def _card_title(entries, rest: str) -> str:
 
 def _same_source_card(vault: Path, field: str, value: str, title: str) -> "Path | None":
     import card_shape  # same skill dir
-    want = _kebab(card_shape.kebab(title))
+    # Not `_kebab`, which names every empty slug "capture": an empty one says
+    # nothing about which card this is, and matches none.
+    want = card_shape.kebab(title)
     if not want:
         return None
     found = []
@@ -370,7 +372,7 @@ def _same_source_card(vault: Path, field: str, value: str, title: str) -> "Path 
             value_of = lambda k: (card_shape.scalar(card_shape.raw_value(entries, k)) or "").strip()  # noqa: E731
             if not value_of("type") or value_of("kind"):
                 continue
-            if value_of(field) != value or _kebab(card_shape.kebab(_card_title(entries, rest))) != want:
+            if value_of(field) != value or card_shape.kebab(_card_title(entries, rest)) != want:
                 continue
             if value_of("lifecycle").lower() in ("superseded", "archived") or value_of("superseded_by") \
                     or value_of("status").lower() == "superseded":

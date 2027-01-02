@@ -172,3 +172,29 @@ func TestACardWithNoTitleIsKnownByItsFirstLine(t *testing.T) {
 		}
 	}
 }
+
+// A first line with no letter or digit a slug keeps says nothing about which
+// card this is, so it matches none.
+func TestAnEmptySlugNeverMatches(t *testing.T) {
+	const url = "https://example.com/p"
+	for _, lines := range [][2]string{{"```", "***"}, {"日本語のメモ", "別のメモ"}} {
+		cp := newHarness(t)
+		rel := "memory/semantic/a-card.md"
+		abs := filepath.Join(cp.cfg.VaultPath, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		card := "---\ntype: reference\nlifecycle: active\nsource_url: \"" + url + "\"\n---\n\n" + lines[0] +
+			"\nThe first card.\n"
+		if err := os.WriteFile(abs, []byte(card), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := cp.Do(Request{Text: lines[1] + "\nsomething else entirely", Type: "reference", SourceURL: url})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Updated || readNote(t, cp, rel) != card {
+			t.Errorf("%q replaced the card titled %q: %+v", lines[1], lines[0], res)
+		}
+	}
+}

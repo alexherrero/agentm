@@ -123,7 +123,8 @@ func (c *Capturer) sameSource(dirs []string, field, value, title, untitled strin
 			if had == "" {
 				had, want = firstLine(body), untitled
 			}
-			if frontValue(blocks, field) != value || slugify(had) != slugify(want) {
+			// An empty slug says nothing about which card this is.
+			if frontValue(blocks, field) != value || slugify(had) == "" || slugify(had) != slugify(want) {
 				continue
 			}
 			switch strings.ToLower(frontValue(blocks, "lifecycle")) {
