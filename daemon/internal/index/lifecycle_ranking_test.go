@@ -90,6 +90,46 @@ func TestAnArchivedNoteIsWalledFromEverydaySearchAndBackOnTheExplicitQuery(t *te
 	}
 }
 
+// A search that asks for archived notes has to be able to show one. An archived
+// note that matches the query far better than a live one comes first, and its
+// folder and the lesson written from it cost it nothing more: at 0.30, and again
+// for each, none of the vault's nineteen archived notes came first for its own
+// full title (2027-01-01).
+func TestAnArchivedNoteThatMatchesBestComesFirstWhenAskedFor(t *testing.T) {
+	rows := func() []Result {
+		return []Result{
+			{Path: "agent/archive/memory/semantic/cold.md", Score: 10,
+				Penalty: strings.Join([]string{note.ClassArchiveClass, note.ClassConsolidated, note.ClassArchived}, ",")},
+			{Path: "agent/memory/semantic/live.md", Score: 9},
+			{Path: "agent/memory/crystallized/the-lesson.md", Score: 8},
+		}
+	}
+	lessons := func(rel string) []string {
+		if strings.HasSuffix(rel, "cold.md") {
+			return []string{"the-lesson"}
+		}
+		return nil
+	}
+	got := penalizeRankAndDecay(rows(), 5, nil, time.Time{}, false, "", lessons)
+	if !strings.HasSuffix(got[0].Path, "cold.md") {
+		t.Fatalf("the best match is archived and was asked for, yet it is not first: %v", resultPaths(got))
+	}
+	if want := 10 * note.Weights[note.ClassArchived]; got[0].Score != want {
+		t.Errorf("an archived row answers for being archived once: score %v, want %v", got[0].Score, want)
+	}
+	if !strings.Contains(got[0].Penalty, note.ClassArchived) {
+		t.Errorf("the class stays visible on the row: %q", got[0].Penalty)
+	}
+
+	// A replaced note is not given the same: its successor is the answer.
+	replaced := rows()
+	replaced[0].Penalty = strings.Join([]string{note.ClassArchiveClass, note.ClassSuperseded}, ",")
+	got = penalizeRankAndDecay(replaced, 5, nil, time.Time{}, false, "", lessons)
+	if strings.HasSuffix(got[0].Path, "cold.md") {
+		t.Errorf("a superseded note came back first: %v", resultPaths(got))
+	}
+}
+
 // A note that is the only answer and happens to be archived is still absent
 // from everyday search — that is the contract's own choice, and the outcome
 // says so rather than returning nothing silently.
@@ -164,6 +204,28 @@ func TestTheWallReachesTheDenseArm(t *testing.T) {
 	if !found || explicit.ArchivedHidden != 0 {
 		t.Errorf("the explicit archive query should surface the archived note through the dense arm: %v (archived_hidden=%d)",
 			resultPaths(explicit.Results), explicit.ArchivedHidden)
+	}
+}
+
+// An archived note everyday search will drop takes no live note's place among the
+// rows the dense arm reads.
+func TestAnArchivedNoteTakesNoPlaceInTheEverydayDenseWindow(t *testing.T) {
+	rows := []Result{
+		{Path: "live-1"}, {Path: "cold-1", Penalty: note.ClassArchived},
+		{Path: "live-2"}, {Path: "cold-2", Penalty: note.ClassArchived}, {Path: "live-3"},
+	}
+	for _, c := range []struct {
+		k        int
+		archived bool
+		want     string
+	}{
+		{2, false, "live-1,cold-1,live-2,cold-2"},
+		{2, true, "live-1,cold-1"},
+		{9, false, "live-1,cold-1,live-2,cold-2,live-3"},
+	} {
+		if got := strings.Join(resultPaths(denseWindow(rows, c.k, c.archived)), ","); got != c.want {
+			t.Errorf("k=%d asked=%v: got %s, want %s", c.k, c.archived, got, c.want)
+		}
 	}
 }
 

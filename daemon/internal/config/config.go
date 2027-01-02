@@ -555,7 +555,11 @@ func defaultEmbedScope(memoryRoot string) []string {
 	// on both arms. Leaving it out of the scope would give the lexical arm a
 	// card the dense arm cannot see, which reads as a ranking decision and is
 	// really an absent vector.
-	names := []string{"memory", "desk", "external", "diagnostics", "inbox"}
+	// `archive` is the same case. Everyday search leaves an archived note out, on
+	// both arms, and a search that asks for archived notes gets it back. Without a
+	// vector only the lexical arm could find it, and a hybrid search ranked it
+	// below live notes that both arms had found.
+	names := []string{"memory", "desk", "external", "diagnostics", "inbox", "archive"}
 	out := make([]string, 0, len(names))
 	for _, n := range names {
 		if root == "" {

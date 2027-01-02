@@ -102,6 +102,17 @@ class TheInProcessArm(_Vault):
         self.assertEqual(rows[1].get("lifecycle"), "archived")
         self.assertTrue((self.vault / "memory/semantic/a-archived.md").exists(), "on disk, in place")
 
+    def test_an_archived_note_answers_for_being_archived_once(self):
+        # Its folder and the lesson written from it say nothing more about it: at
+        # 0.30, and again for each, a search for archived notes buried them.
+        p = _note(self.vault, "archive/memory/semantic/a-cold.md", "archived")
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "lifecycle: archived\n", 'lifecycle: archived\nconsolidated_into: "[[the-lesson]]"\n'),
+            encoding="utf-8")
+        _note(self.vault, "memory/crystallized/the-lesson.md", "pinned")
+        row = next(r for r in self._rows(include_archive=True) if r["path"].endswith("a-cold.md"))
+        self.assertAlmostEqual(row["decay_score"], recall._ARCHIVE_DEMOTION, places=6)
+
     def test_an_archived_note_that_is_the_only_answer_is_still_absent(self):
         _note(self.vault, "memory/semantic/only.md", "archived")
         self.assertEqual(self._paths(), [])

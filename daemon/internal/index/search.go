@@ -2,6 +2,7 @@ package index
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -496,6 +497,13 @@ func penalizeRankAndDecay(rows []Result, k int, log *note.AccessLog, now time.Ti
 		if wantArtifact {
 			flags = withoutFlag(flags, note.ClassArtifact)
 		}
+		// An archived row is here only because the caller asked for archived notes
+		// (wallUnserved drops it otherwise). Its folder is the same fact as its
+		// state, and the lesson it taught is in everyday search already, so it
+		// answers for being archived once and for neither of those.
+		if hasFlag(flags, note.ClassArchived) {
+			flags = withoutFlag(withoutFlag(flags, note.ClassArchiveClass), note.ClassConsolidated)
+		}
 		mult := note.Multiplier(flags) * note.ProjectActivityOf(rows[i].Path)
 		// The session's project: a note it does not match is dampened, mildly, which
 		// is the session's own cards' lift (note.ProjectMismatch). Below 1.0, so the
@@ -728,10 +736,11 @@ func (x *Index) searchHybrid(text string, k int, after, before string, q Query) 
 		return out, nil
 	}
 
-	dense, err := x.VectorSearch(q.Vector, q.EmbedModel, rrfDepth, after, before)
+	dense, err := x.VectorSearch(q.Vector, q.EmbedModel, math.MaxInt, after, before)
 	if err != nil {
 		return lexical, err
 	}
+	dense = denseWindow(dense, rrfDepth, q.IncludeArchived)
 	// The rank penalty is applied inside each arm rather than after fusion. RRF
 	// reads positions, so a demotion that lands after the ranks are taken would
 	// have no effect at all — the penalized note would already have contributed
@@ -784,6 +793,26 @@ func (x *Index) searchHybrid(text string, k int, after, before string, q Query) 
 		out.Note = "0 results. Neither the lexical nor the dense arm matched anything."
 	}
 	return out, nil
+}
+
+// denseWindow is the best k rows of the dense arm. An archived note takes no
+// place in it unless the caller asked for archived notes: wallUnserved drops the
+// row next, and a place spent on it is a live note everyday search never
+// considers. Embedding the archive's first nineteen notes moved the everyday
+// answer to 3 of 79 questions that way (2027-01-01). The archived rows stay in
+// the list, so the wall still counts what it hid.
+func denseWindow(rows []Result, k int, includeArchived bool) []Result {
+	places := 0
+	for i, r := range rows {
+		if !includeArchived && hasFlag(splitFlags(r.Penalty), note.ClassArchived) {
+			continue
+		}
+		if places == k {
+			return rows[:i]
+		}
+		places++
+	}
+	return rows
 }
 
 // fuseRRF combines ranked lists by reciprocal rank fusion.

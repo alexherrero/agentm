@@ -179,8 +179,13 @@ var Weights = map[string]float64{
 	// `superseded` gets the same treatment status `superseded` already has —
 	// the successor answers, the predecessor is still findable.
 	ClassDormant:    0.30,
-	ClassArchived:   0.30,
 	ClassSuperseded: 0.30,
+	// An archived note is reached only by a caller who asked for archived notes,
+	// since everyday search leaves it out (index.wallUnserved), so it takes the
+	// one light demotion finished work takes and not the 0.30. At 0.30 an archived
+	// note searched for by its own full title made the first five once in nineteen
+	// (2027-01-01). The ranker charges it this alone: see penalizeRankAndDecay.
+	ClassArchived: 0.95,
 	// Finished work, by its path — the memory archive, a project's `completed/`,
 	// the operator's own `_Archive`. 0.95, not the 0.30 the other demoted classes
 	// share, and that is the one place this class differs: it is the one class
