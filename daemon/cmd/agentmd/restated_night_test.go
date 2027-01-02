@@ -376,3 +376,65 @@ func TestAnUndonePairWithNoVectorsListsNoSimilarity(t *testing.T) {
 		t.Errorf("similarity %v, want no field", got)
 	}
 }
+
+// A night that cannot finish what a stopped one left still judges, and merges
+// nothing: its plan would be made from notes the journal still owes a write.
+func TestANightThatCannotSettleAStoppedRunMergesNothing(t *testing.T) {
+	n := newRuleNight(t)
+	block := filepath.Join(n.vault, "agent", filepath.FromSlash(foldedRel)) + ".dreaming.tmp"
+	if err := os.Mkdir(block, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n.on(1)
+	n.night()
+	if err := os.Remove(block); err != nil {
+		t.Fatal(err)
+	}
+	for name, day := range map[string]string{"squash-merge": "2026-06-01", "one-commit": "2026-07-01"} {
+		n.put("agent/memory/semantic/"+name+".md", "---\ntitle: "+name+"\ntype: convention\nstatus: active\n"+
+			"lifecycle: active\ncreated: "+day+"\n---\n\nSquash every branch.\n")
+		n.vector(name+".md", []float32{0, 1})
+	}
+	notes := []string{keptRel, foldedRel, "memory/semantic/squash-merge.md", "memory/semantic/one-commit.md"}
+	before := map[string]string{}
+	for _, rel := range notes {
+		before[rel] = n.read(rel)
+	}
+
+	// Another pass holds the lock while this night tries to settle, and is done
+	// before the night would merge: the clock is read once for each.
+	lock, err := dreaming.Acquire(dreaming.SingletonLockDir(n.state), time.Minute, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lock.Release() })
+	n.on(2)
+	day, reads := restatedNow, 0
+	restatedNow = func() time.Time {
+		if reads++; reads == 2 {
+			lock.Release()
+		}
+		return day()
+	}
+	run := n.record()
+	if len(run.Errors) != 1 || !strings.Contains(run.Errors[0], "finishing a stopped run") {
+		t.Errorf("errors %v", run.Errors)
+	}
+	if run.Merged != 0 || run.Same != 2 {
+		t.Errorf("merged %d of %d judged the same", run.Merged, run.Same)
+	}
+	for _, rel := range notes {
+		if got := n.read(rel); got != before[rel] {
+			t.Errorf("%s was written:\n%s", rel, got)
+		}
+	}
+
+	n.on(3)
+	if run := n.record(); len(run.Errors) != 0 || run.Merged != 1 {
+		t.Errorf("the next night: merged %d, errors %v", run.Merged, run.Errors)
+	}
+	n.merged()
+	if !strings.Contains(n.read("memory/semantic/one-commit.md"), "superseded_by: ") {
+		t.Errorf("the other pair is not merged:\n%s", n.read("memory/semantic/one-commit.md"))
+	}
+}

@@ -182,7 +182,7 @@ func cmdRestated(args []string) error {
 
 	// A merging night finishes what a stopped one left journaled before it reads
 	// a note, so its own plan is made from the settled text. When that fails,
-	// the night judges and merges nothing.
+	// the night still judges, but it doesn't merge.
 	var unsettled error
 	if merging && !*dryRun {
 		if unsettled = dreaming.SettleUnfinished(cfg, restatedNow()); unsettled != nil {
