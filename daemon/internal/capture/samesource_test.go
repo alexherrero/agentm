@@ -132,3 +132,43 @@ func TestASupersededNoteIsNeverUpdated(t *testing.T) {
 		t.Errorf("a superseded note was updated: %+v", b)
 	}
 }
+
+// A card Python wrote has no `title` field, so it is known by its body's first
+// line, cut at 120 characters, as Python knows it.
+func TestACardWithNoTitleIsKnownByItsFirstLine(t *testing.T) {
+	const url = "https://example.com/always-on-agent"
+	long := strings.Repeat("a long line ", 15)
+	for name, c := range map[string]struct {
+		line string
+		req  Request
+	}{
+		"a titled capture":   {"The page", Request{Text: "Read again.", Title: "The page"}},
+		"an untitled one":    {"The page", Request{Text: "The page\nRead again after the last reply."}},
+		"a line cut at 120":  {long, Request{Text: "Read again.", Title: strings.TrimSpace(long[:120])}},
+		"blank lines before": {"\n\nThe page", Request{Text: "Read again.", Title: "The page"}},
+	} {
+		cp := newHarness(t)
+		rel := "memory/semantic/a-card.md"
+		abs := filepath.Join(cp.cfg.VaultPath, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		card := "---\ntype: reference\nstatus: unfiled\nlifecycle: active\nsource_url: \"" + url +
+			"\"\n---\n\n" + c.line + "\nThe first reading.\n"
+		if err := os.WriteFile(abs, []byte(card), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c.req.Type, c.req.SourceURL = "reference", url
+		res, err := cp.Do(c.req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Updated || res.Path != rel {
+			t.Errorf("%s: %+v, want an update of %s", name, res, rel)
+			continue
+		}
+		if got := readNote(t, cp, rel); strings.Contains(got, "The first reading.") || !strings.Contains(got, "Read again") {
+			t.Errorf("%s: the body was not replaced:\n%s", name, got)
+		}
+	}
+}

@@ -14,7 +14,12 @@ package dreaming
 //
 // It is all or nothing before the first write. A manifest one of whose notes
 // changed since it was planned, or has gone, is refused whole: its acts were
-// reviewed together, and half of a fold is not what anyone read.
+// reviewed together, and half of a fold is not what anyone read. A note that
+// already holds its planned bytes has not changed in that sense: a run that was
+// interrupted is finished by running the same list again.
+//
+// It writes only `.md` notes inside the vault and outside every dot-folder,
+// judged both by the path as written and by where its links lead.
 
 import (
 	"encoding/json"
@@ -23,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,6 +72,11 @@ type ManifestResult struct {
 	Applied int      `json:"applied"`
 	Skipped int      `json:"skipped"`
 	Resumed int      `json:"resumed"`
+	// Done counts the notes that already held their planned bytes.
+	Done int `json:"done"`
+	// SkippedNotes are the notes that changed between the check and their
+	// write, as the manifest names them.
+	SkippedNotes []string `json:"skipped_notes,omitempty"`
 }
 
 // ApplyManifestOptions carries the run's switches.
@@ -74,6 +85,9 @@ type ApplyManifestOptions struct {
 	Now      time.Time
 	LockWait time.Duration
 	RunID    string
+	// BeforeWrite, when set, is a test's stand-in for a hand edit between the
+	// check and a note's write.
+	BeforeWrite func(rel string)
 }
 
 // ErrManifestNotReady is a manifest refused before its first write: a note
@@ -99,20 +113,24 @@ func LoadManifest(path string) (Manifest, error) {
 func checkManifest(root string, m Manifest, res *ManifestResult) map[int][]byte {
 	current := map[int][]byte{}
 	vault := filepath.Clean(vaultRootOf(root))
+	realVault, err := filepath.EvalSymlinks(vault)
+	if err != nil {
+		realVault = vault
+	}
+	var named []os.FileInfo
 	if !manifestJob.MatchString(m.Job) {
 		res.Refused = append(res.Refused, fmt.Sprintf("job %q is not a lower-case name", m.Job))
 	}
 	seen := map[string]bool{}
 	for i, a := range m.Acts {
 		abs := filepath.Clean(filepath.Join(root, filepath.FromSlash(a.Rel)))
-		inVault, err := filepath.Rel(vault, abs)
+		inVault, within := relWithin(vault, abs)
 		switch {
 		case a.Rel == "" || filepath.IsAbs(filepath.FromSlash(a.Rel)) || strings.HasPrefix(a.Rel, "/") ||
-			strings.HasPrefix(a.Rel, `\`) || filepath.VolumeName(filepath.FromSlash(a.Rel)) != "" ||
-			err != nil || inVault == ".." || strings.HasPrefix(inVault, ".."+string(filepath.Separator)):
+			strings.HasPrefix(a.Rel, `\`) || filepath.VolumeName(filepath.FromSlash(a.Rel)) != "" || !within:
 			res.Refused = append(res.Refused, a.Rel+": outside the vault")
 			continue
-		case strings.HasPrefix(filepath.ToSlash(inVault), ".git/") || strings.HasPrefix(filepath.ToSlash(inVault), ".obsidian/"):
+		case hasDotPart(a.Rel) || hasDotPart(inVault) || !strings.HasSuffix(abs, ".md"):
 			res.Refused = append(res.Refused, a.Rel+": not a note")
 			continue
 		case seen[abs]:
@@ -123,20 +141,66 @@ func checkManifest(root string, m Manifest, res *ManifestResult) map[int][]byte 
 			continue
 		}
 		seen[abs] = true
+		resolved, err := filepath.EvalSymlinks(abs)
+		if os.IsNotExist(err) {
+			res.Missing = append(res.Missing, a.Rel)
+			continue
+		}
+		if err != nil {
+			res.Refused = append(res.Refused, a.Rel+": "+err.Error())
+			continue
+		}
+		if inReal, ok := relWithin(realVault, resolved); !ok {
+			res.Refused = append(res.Refused, a.Rel+": outside the vault")
+			continue
+		} else if hasDotPart(inReal) || !strings.HasSuffix(resolved, ".md") {
+			res.Refused = append(res.Refused, a.Rel+": not a note")
+			continue
+		}
+		// One file under two spellings: a disk that ignores case, or a link.
+		info, err := os.Stat(resolved)
+		if err != nil {
+			res.Refused = append(res.Refused, a.Rel+": "+err.Error())
+			continue
+		}
+		if slices.ContainsFunc(named, func(other os.FileInfo) bool { return os.SameFile(info, other) }) {
+			res.Refused = append(res.Refused, a.Rel+": named twice")
+			continue
+		}
+		named = append(named, info)
 		cur, err := os.ReadFile(abs)
 		switch {
 		case os.IsNotExist(err):
 			res.Missing = append(res.Missing, a.Rel)
 		case err != nil:
 			res.Refused = append(res.Refused, a.Rel+": "+err.Error())
-		case Hash(cur) != a.Before:
-			res.Changed = append(res.Changed, a.Rel)
-		default:
+		case Hash(cur) == a.Before:
 			current[i] = cur
 			res.Ready++
+		case Hash(cur) == Hash([]byte(a.After)):
+			res.Done++
+		default:
+			res.Changed = append(res.Changed, a.Rel)
 		}
 	}
 	return current
+}
+
+// relWithin is path relative to dir, and false when it lands outside.
+func relWithin(dir, path string) (string, bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
+// hasDotPart reports a folder or file name that starts with a dot: git's,
+// Obsidian's, or any other hidden one.
+func hasDotPart(path string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(path), "/"), func(part string) bool {
+		return part != "." && part != ".." && strings.HasPrefix(part, ".")
+	})
 }
 
 // ApplyManifest checks a manifest and, with Apply, makes it through the
@@ -207,8 +271,12 @@ func ApplyManifest(cfg *config.Config, m Manifest, opt ApplyManifestOptions) (Ma
 	}
 	var rep Report
 	for i, a := range m.Acts {
+		before, ready := current[i]
+		if !ready {
+			continue // it already holds its planned bytes
+		}
 		in := Intent{Job: m.Job, Rel: filepath.ToSlash(filepath.Clean(filepath.FromSlash(a.Rel))),
-			Before: current[i], After: []byte(a.After), Summary: a.Summary}
+			Before: before, After: []byte(a.After), Summary: a.Summary}
 		if a.From != "" || a.To != "" {
 			reason := a.Summary
 			if reason == "" {
@@ -216,12 +284,20 @@ func ApplyManifest(cfg *config.Config, m Manifest, opt ApplyManifestOptions) (Ma
 			}
 			in.Meta = map[string]string{"from": a.From, "to": a.To, "reason": reason}
 		}
-		if _, err := commitOne(journal, root, newRun, in, now, &rep); err != nil {
+		if opt.BeforeWrite != nil {
+			opt.BeforeWrite(a.Rel)
+		}
+		written, err := commitOne(journal, root, newRun, in, now, &rep)
+		if err != nil {
 			return res, err
+		}
+		if !written {
+			res.SkippedNotes = append(res.SkippedNotes, a.Rel)
 		}
 	}
 	res.Applied, res.Skipped = rep.Applied, rep.Skipped
 	err = journal.Append(Entry{Kind: KindRunDone, RunID: newRun, TS: now,
-		Outcome: fmt.Sprintf("%s: %d act(s), %d applied, %d skipped", m.Job, len(m.Acts), rep.Applied, rep.Skipped)})
+		Outcome: fmt.Sprintf("%s: %d act(s), %d applied, %d skipped, %d done before", m.Job, len(m.Acts),
+			rep.Applied, rep.Skipped, res.Done)})
 	return res, err
 }

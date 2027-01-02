@@ -275,6 +275,35 @@ class SameSourceUpdatesItsNoteTests(unittest.TestCase):
         self.assertFalse(b.updated)
         self.assertNotEqual(a.path, b.path)
 
+    def test_an_update_carries_the_callers_project_and_instructions(self) -> None:
+        import card_shape
+        first = cap.capture(self.vault, "The page\nv1", source_url=self.URL, project="old-project",
+                            instructions="file it under reading", now=_NOW)
+        said = 'add to my ideas: "the ledger", now'
+        again = cap.capture(self.vault, "The page\nv2", source_url=self.URL, project="new-project",
+                            instructions=said, now=_NOW)
+        self.assertTrue(again.updated, again.error)
+        self.assertEqual(again.path, first.path)
+        entries, _ = card_shape.split_note(again.path.read_text(encoding="utf-8"))
+        self.assertEqual(card_shape.scalar(card_shape.raw_value(entries, "project")), "new-project")
+        self.assertEqual(card_shape.scalar(card_shape.raw_value(entries, "instructions")), said)
+        # Quoted as the writer quotes them on a new card.
+        fresh = cap.capture(self.vault, "Another page\nv1", source_url=self.URL + "/2", project="new-project",
+                            instructions=said, now=_NOW)
+        new_entries, _ = card_shape.split_note(fresh.path.read_text(encoding="utf-8"))
+        for key in ("project", "instructions"):
+            self.assertEqual(card_shape.raw_value(entries, key), card_shape.raw_value(new_entries, key))
+
+    def test_an_update_that_gives_neither_keeps_the_cards_own(self) -> None:
+        first = cap.capture(self.vault, "The page\nv1", source_url=self.URL, project="old-project",
+                            instructions="file it under reading", now=_NOW)
+        again = cap.capture(self.vault, "The page\nv2", source_url=self.URL, now=_NOW)
+        self.assertTrue(again.updated, again.error)
+        text = first.path.read_text(encoding="utf-8")
+        self.assertIn("v2", text)
+        self.assertIn("project: old-project\n", text)
+        self.assertIn('instructions: "file it under reading"\n', text)
+
 
 if __name__ == "__main__":
     unittest.main()

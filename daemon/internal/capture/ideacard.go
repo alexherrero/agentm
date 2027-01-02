@@ -138,19 +138,20 @@ func (c *Capturer) matchIdeaCard(slug, title, text string) string {
 // appendToCard adds text to the card under `## Added by capture`, dated and
 // sourced, keeping everything above the section and any section the night
 // added after it. It reports false, writing nothing, when the card already
-// holds those words.
+// holds those words. A card with Windows line endings is written with plain
+// ones, as Python writes it.
 func (c *Capturer) appendToCard(rel, text, source string, day time.Time) (bool, error) {
 	abs := filepath.Join(c.cfg.VaultPath, filepath.FromSlash(rel))
 	raw, err := os.ReadFile(abs)
 	if err != nil {
 		return false, err
 	}
-	current := string(raw)
+	current := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	words := strings.Join(strings.Fields(text), " ")
 	if words == "" || strings.Contains(strings.Join(strings.Fields(current), " "), words) {
 		return false, nil
 	}
-	entry := "**" + day.Format("2006-01-02") + " · " + source + "**\n\n" + strings.TrimSpace(text) + "\n"
+	entry := "**" + day.Format("2006-01-02") + " · " + source + "**\n\n" + strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")) + "\n"
 	var updated string
 	at := strings.Index(current, "\n"+addedByCapture+"\n")
 	if at < 0 {

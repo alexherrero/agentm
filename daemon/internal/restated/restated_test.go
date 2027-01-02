@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alexherrero/agentm/daemon/internal/fmlist"
 	"github.com/alexherrero/agentm/daemon/internal/projectbind"
 )
 
@@ -96,7 +97,7 @@ func TestAMergeKeepsTheOlderNoteWithTheNewerWording(t *testing.T) {
 	writeNote(t, sem, "tests-are-sacred.md", sacred)
 	writeNote(t, sem, "never-edit-or-delete-a-failing-test.md", neverEdit)
 	notes, _ := Gather(vault, "agent")
-	older, newer := Order(Pair{A: notes[0], B: notes[1]})
+	older, newer, _ := Order(Pair{A: notes[0], B: notes[1]})
 	if older.Title != "Tests are sacred" {
 		t.Fatalf("older is %q", older.Title)
 	}
@@ -167,5 +168,73 @@ func TestGatherReadsTheProjectLabel(t *testing.T) {
 	notes, err := Gather(vault, "agent")
 	if err != nil || len(notes) != 1 || notes[0].Project != "sealed" || notes[0].Trust != "untrusted" {
 		t.Errorf("gathered %+v (%v)", notes, err)
+	}
+}
+
+// The newer of two rules is known by their times, or by their days; two of one
+// day where either has only the date are not ordered.
+func TestOrderKnowsWhichIsNewer(t *testing.T) {
+	for name, c := range map[string]struct {
+		a, b  string
+		older string
+		known bool
+	}{
+		"different days":      {"2026-08-21", "2026-05-19", "b", true},
+		"a day and a time":    {"2026-08-21", "2026-05-19T09:00:00Z", "b", true},
+		"one day, two times":  {"2026-08-21T17:00:00Z", "2026-08-21T09:00:00Z", "b", true},
+		"times in two zones":  {"2026-08-21T10:00:00+02:00", "2026-08-21T09:00:00+00:00", "a", true},
+		"instants over a day": {"2026-08-22T01:00:00+03:00", "2026-08-21T23:00:00Z", "a", true},
+		"one day, one time":   {"2026-08-21T17:00:00Z", "2026-08-21", "", false},
+		"one day, no times":   {"2026-08-21", "2026-08-21", "", false},
+		"the same instant":    {"2026-08-21T09:00:00Z", "2026-08-21T09:00:00Z", "", false},
+		"one has no created":  {"", "2026-08-21", "", false},
+		"one is not a date":   {"last week", "2026-08-21", "", false},
+	} {
+		older, _, known := Order(Pair{A: Note{Rel: "a", Created: c.a}, B: Note{Rel: "b", Created: c.b}})
+		if known != c.known || (c.known && older.Rel != c.older) {
+			t.Errorf("%s: older %q, known %v; want %q, %v", name, older.Rel, known, c.older, c.known)
+		}
+	}
+}
+
+// A note that absorbs a second one names both.
+func TestAMergeKeepsWhatTheSurvivorAlreadySupersedes(t *testing.T) {
+	first := "[[agent/memory/semantic/first|first]]"
+	for name, had := range map[string]string{
+		"a quoted link":    "supersedes: \"" + first + "\"\n",
+		"an unquoted link": "supersedes: " + first + "\n",
+		"a block list":     "supersedes:\n  - \"" + first + "\"\n",
+		"a bare path":      "supersedes: memory/semantic/first.md\n",
+		"both already":     "supersedes: [\"" + first + "\", memory/semantic/second.md]\n",
+	} {
+		older := Note{Rel: "agent/memory/semantic/kept.md", MemoryRel: "memory/semantic/kept.md",
+			Raw: "---\ntype: convention\n" + had + "---\nOld.\n"}
+		newer := Note{Rel: "agent/memory/semantic/second.md", MemoryRel: "memory/semantic/second.md",
+			Raw: "---\ntype: convention\n---\nNew.\n"}
+		survivor, _, err := Merge(older, newer, "2026-09-29")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, l := range fmlist.LinksOf(survivor, "supersedes") {
+			got = append(got, l.MemoryRel("agent"))
+		}
+		if want := "memory/semantic/first.md memory/semantic/second.md"; strings.Join(got, " ") != want {
+			t.Errorf("%s: supersedes names %v, want %s:\n%s", name, got, want, survivor)
+		}
+	}
+}
+
+func TestAMergeDropsTheOldSummaryWhenTheNewerNoteHasNone(t *testing.T) {
+	older := Note{Rel: "a.md", MemoryRel: "a.md", Raw: "---\ntype: convention\nsummary: \"The old summary.\"\n---\nOld.\n"}
+	for name, front := range map[string]string{"no field": "", "an empty field": "summary: \"\"\n"} {
+		newer := Note{Rel: "b.md", MemoryRel: "b.md", Raw: "---\ntype: convention\n" + front + "---\nNew.\n"}
+		survivor, _, err := Merge(older, newer, "2026-09-29")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(survivor, "summary:") {
+			t.Errorf("%s: the survivor has a summary:\n%s", name, survivor)
+		}
 	}
 }

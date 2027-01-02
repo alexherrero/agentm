@@ -59,3 +59,28 @@ func TestACaptureIsLabelledWithItsSessionsProject(t *testing.T) {
 		}
 	}
 }
+
+// With no project.yaml claiming the folder, the folder's own
+// .harness/project.json names the project, as it does for the Python writers.
+// A rule still gets no label.
+func TestACaptureFallsBackToTheFoldersProjectFile(t *testing.T) {
+	cp := newHarness(t)
+	code := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(code, ".harness"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(code, ".harness", "project.json"),
+		[]byte(`{"vault_project": "elsewhere"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for noteType, want := range map[string]bool{"fix": true, "convention": false, "preference": false} {
+		res, err := cp.Do(Request{Text: "Worth keeping, as a " + noteType + ".", Type: noteType, Cwd: code})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := readNote(t, cp, res.Path)
+		if strings.Contains(got, "\nproject: elsewhere\n") != want {
+			t.Errorf("%s: labelled %v, want %v:\n%s", noteType, !want, want, got)
+		}
+	}
+}

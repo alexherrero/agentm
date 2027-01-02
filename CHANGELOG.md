@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The console page is one you can scan.** `/console --html` now opens with how many sections need a look and five main numbers. Each section folds, and its tables sort and filter. Vault lint findings are listed, not only counted. Spend now says which figure is which: **Total spend** covers all recorded sessions, and **Spend in named plans** is the part that was called the total. "Latest brief" shows the morning note; before, it looked in a folder that no longer gets briefs. The terminal report changes in its "Latest brief" and "Spend" lines only.
 
+### Fixed
+
+- **A rule merge you undo stays undone.** If you make both notes active again, no later night merges them, even after you reword them. The needs-review map says you undid it. A merged note also keeps every note it had replaced before, and drops an old summary when the newer note has none. Two rules from the same day, where one has no time, are no longer merged.
+- **A planned set of changes writes only notes in the vault.** It is refused whole if any path leads outside, even through a link, goes through a hidden folder, or is not a `.md` file. One note named twice with different capitals is refused too. After an interruption, running the same list again finishes it.
+- **Saving something again works the same from both sides.** A saved card with no title is now found by its first line, and a capture takes its project from `.harness/project.json`. Adding to an idea card with Windows line endings no longer starts a second heading. An update now records the project and instructions you gave.
+
 ## [10.43.0] - 2027-01-01
 
 Notes stay true. When a session or a release shows that a note is wrong, the night now changes the note itself. Until now it could only add a correction below the old text, and nobody checked notes against releases at all.

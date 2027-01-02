@@ -133,3 +133,31 @@ func TestANonIdeaNeverReachesTheCards(t *testing.T) {
 		t.Error("a reference was added to an idea card")
 	}
 }
+
+// A card with Windows line endings keeps one `## Added by capture` heading and
+// is written with plain line endings, as Python writes it.
+func TestAddingToACardWithWindowsLineEndings(t *testing.T) {
+	cp, card := ideaHarness(t)
+	old := streamingCard + "\n## Added by capture\n\n**2026-08-01 · conversation**\n\nAn earlier note.\n" +
+		"\n## Added by dreaming\n\nSomething the night added.\n"
+	if err := os.WriteFile(card, []byte(strings.ReplaceAll(old, "\n", "\r\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := cp.Do(Request{Type: "idea", Source: "conversation", Text: "Stream the everyday catalogue, keep " +
+		"buying 4K discs for the films worth the bitrate,\r\nand revisit once streaming bitrates catch up. The " +
+		"Apple TV handles Dolby Vision now."})
+	if err != nil || !res.Appended {
+		t.Fatalf("result %+v, err %v", res, err)
+	}
+	raw, _ := os.ReadFile(card)
+	text := string(raw)
+	if n := strings.Count(text, "## Added by capture"); n != 1 {
+		t.Errorf("%d `Added by capture` headings, want 1:\n%q", n, text)
+	}
+	if strings.Contains(text, "\r") {
+		t.Errorf("Windows line endings remain:\n%q", text)
+	}
+	if a, b := strings.Index(text, "Dolby Vision"), strings.Index(text, "## Added by dreaming"); a < 0 || b < a {
+		t.Errorf("the addition is not under its heading:\n%s", text)
+	}
+}

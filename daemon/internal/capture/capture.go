@@ -112,7 +112,8 @@ type Request struct {
 	Space         string `json:"space,omitempty"`
 	// Cwd is the folder the capturing session runs in. It is used only to find
 	// the session's project when the caller names none: the project whose
-	// project.yaml lists that folder under code_paths (projectbind). The CLI
+	// project.yaml lists that folder under code_paths, else the one the folder's
+	// .harness/project.json names (projectbind). The CLI
 	// passes its own; an MCP caller passes it when it knows it.
 	Cwd string `json:"cwd,omitempty"`
 
@@ -422,7 +423,7 @@ func (c *Capturer) Do(req Request) (Result, error) {
 	project := strings.TrimSpace(req.Project)
 	namedGlobal := strings.TrimSpace(req.Type) != "" && projectbind.GlobalTypes[noteType]
 	if project == "" && !namedGlobal {
-		project = projectbind.Resolve(c.cfg.VaultPath, req.Cwd)
+		project = projectbind.SessionProject(c.cfg.VaultPath, req.Cwd)
 	}
 
 	spaceDir, err := c.cfg.SpaceDir(req.Space)
@@ -533,7 +534,13 @@ func (c *Capturer) Do(req Request) (Result, error) {
 				}
 			}
 		}
-		sameRel, sameRaw = c.sameSource(dirs, field, value, title)
+		// A card with no title of its own is compared as Python compares it:
+		// by first lines, unless this caller named a title.
+		untitled := strings.TrimSpace(req.Title)
+		if untitled == "" {
+			untitled = firstLine(text)
+		}
+		sameRel, sameRaw = c.sameSource(dirs, field, value, title, untitled)
 	}
 	var rel, slug string
 	if sameRel != "" {

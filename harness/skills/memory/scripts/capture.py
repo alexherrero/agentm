@@ -255,8 +255,8 @@ def capture(
             return _idea_into_inbox(vault, content, title=title, slug=resolved_slug, transport=how,
                                     tags=tags, source_url=source_url, extra=extra, lock_timeout=lock_timeout)
         updated = update_same_source(vault, content, title=title, source_id=source_id,
-                                     source_url=source_url, why=why, tags=tags, now=now,
-                                     lock_timeout=lock_timeout)
+                                     source_url=source_url, why=why, tags=tags, project=project,
+                                     instructions=instructions, now=now, lock_timeout=lock_timeout)
         if updated is not None:
             return CaptureResult(success=True, path=updated, slug=updated.stem, updated=True)
         extra = {"captured": _iso(now), "via": source, "surface": surface,
@@ -380,12 +380,13 @@ def _same_source_card(vault: Path, field: str, value: str, title: str) -> "Path 
 
 
 def update_same_source(vault: Path, content: str, *, title: str, source_id=None, source_url=None,
-                       why=None, tags=None, now: "datetime | None" = None,
+                       why=None, tags=None, project=None, instructions=None,
+                       now: "datetime | None" = None,
                        lock_timeout: float = 10.0) -> "Path | None":
     """Update the card this capture is again, in place, and return its path;
     None when there is none. The body is replaced and its fingerprint follows;
-    `updated`, the source fields, and a `why` or tags the capture carries are
-    set; every other field — the operator's `importance`, `created`, the
+    `updated`, the source fields, and a `why`, tags, `project` or
+    `instructions` the capture carries are set; every other field — the operator's `importance`, `created`, the
     enrichment stamps — stays as it was. The card is a candidate again, since
     nothing has judged the new body: `status: unfiled`, `filing_confidence: low`."""
     field, value = source_key(source_id, source_url)
@@ -393,6 +394,7 @@ def update_same_source(vault: Path, content: str, *, title: str, source_id=None,
         return None
     import card_shape  # same skill dir
     from fingerprint import compute_fingerprint  # same skill dir
+    import save  # same skill dir
     from vault_lock import atomic_write, vault_mutex
     now = now or datetime.now(timezone.utc)
     with vault_mutex(vault, timeout=lock_timeout):
@@ -414,6 +416,11 @@ def update_same_source(vault: Path, content: str, *, title: str, source_id=None,
             sets["why"] = card_shape.quote(why.strip())
         if tags:
             sets["tags"] = "[" + ", ".join(card_shape.quote(t) for t in tags) + "]"
+        for key, said in (("project", project), ("instructions", instructions)):
+            if said:
+                # Quoted as save.py quotes them on a new card.
+                bare = save._BARE_SCALAR.match(said) and said.lower() not in save._YAML_SPECIAL
+                sets[key] = said if bare else json.dumps(said)
         for key, rendered in sets.items():
             if card_shape.raw_value(entries, key) is not None or key != "fingerprint":
                 entries = card_shape.set_value(entries, key, rendered)

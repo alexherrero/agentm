@@ -15,7 +15,7 @@ func TestAMergesLinksReadBackAsTheCards(t *testing.T) {
 	writeNote(t, sem, "tests-are-sacred.md", sacred)
 	writeNote(t, sem, "never-edit-or-delete-a-failing-test.md", neverEdit)
 	notes, _ := Gather(vault, "agent")
-	older, newer := Order(Pair{A: notes[0], B: notes[1]})
+	older, newer, _ := Order(Pair{A: notes[0], B: notes[1]})
 	survivor, superseded, err := Merge(older, newer, "2026-09-29")
 	if err != nil {
 		t.Fatal(err)

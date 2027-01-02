@@ -2,6 +2,7 @@ package dreaming
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -166,5 +167,210 @@ func TestAManifestCannotReachPastTheVault(t *testing.T) {
 	m := Manifest{Job: "Bad Job", Acts: nil}
 	if res, _ := ApplyManifest(cfg, m, ApplyManifestOptions{Now: taskNow}); len(res.Refused) != 1 {
 		t.Errorf("a job name that is not a lower-case name was accepted: %+v", res)
+	}
+}
+
+// linkOrSkip makes a symlink, or skips the test where the system won't.
+func linkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+}
+
+func noteText(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// refuses applies a list of one good act and one act at rel, and requires that
+// the list is refused for it and that neither file is written.
+func refuses(t *testing.T, root, rel string) {
+	t.Helper()
+	writeAt(t, root, "memory/episodic/good.md", traceBody)
+	m := Manifest{Job: "manifest-x", Acts: []ManifestAct{
+		supersedeAct(t, root, "memory/episodic/good.md", "x"),
+		supersedeAct(t, root, rel, "x"),
+	}}
+	res, err := ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true})
+	if !errors.Is(err, ErrManifestNotReady) || len(res.Refused) != 1 {
+		t.Errorf("%q: err %v refused %v applied %d", rel, err, res.Refused, res.Applied)
+	}
+	for _, r := range []string{"memory/episodic/good.md", rel} {
+		if got := noteText(t, filepath.Join(root, filepath.FromSlash(r))); got != traceBody {
+			t.Errorf("%q: %s was written:\n%s", rel, r, got)
+		}
+	}
+}
+
+func TestAManifestWritesOnlyNotes(t *testing.T) {
+	for _, rel := range []string{"memory/episodic/note.txt", "memory/episodic/.hidden.md",
+		"../.GIT/x.md", "../projects/p/.git/x.md", "memory/.cache/x.md"} {
+		root := manifestVault(t)
+		writeAt(t, root, rel, traceBody)
+		refuses(t, root, rel)
+	}
+}
+
+func TestAManifestFollowsLinksBeforeItWrites(t *testing.T) {
+	for name, c := range map[string]struct{ file, link, target, rel string }{
+		"a folder outside the vault": {"../../outside/x.md", "memory/out", "../../../outside", "memory/out/x.md"},
+		"a hidden folder":            {"../.git/x.md", "memory/plain", "../../.git", "memory/plain/x.md"},
+		"a file that is no note":     {"memory/episodic/x.txt", "memory/episodic/x.md", "x.txt", "memory/episodic/x.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := manifestVault(t)
+			writeAt(t, root, c.file, traceBody)
+			linkOrSkip(t, filepath.FromSlash(c.target), filepath.Join(root, filepath.FromSlash(c.link)))
+			refuses(t, root, c.rel)
+		})
+	}
+}
+
+func TestAManifestAppliesToAVaultReachedThroughALink(t *testing.T) {
+	real := manifestVault(t)
+	writeAt(t, real, "memory/episodic/b.md", traceBody)
+	link := filepath.Join(t.TempDir(), "linked")
+	linkOrSkip(t, filepath.Dir(real), link)
+	root := filepath.Join(link, "agent")
+	m := Manifest{Job: "manifest-x", Acts: []ManifestAct{supersedeAct(t, root, "memory/episodic/b.md", "x")}}
+	res, err := ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true})
+	if err != nil || res.Applied != 1 {
+		t.Fatalf("err %v result %+v", err, res)
+	}
+	if got := noteText(t, filepath.Join(real, "memory/episodic/b.md")); !strings.Contains(got, "superseded_by: x") {
+		t.Errorf("not written:\n%s", got)
+	}
+}
+
+func TestANoteNamedTwiceByItsCapitalsIsRefused(t *testing.T) {
+	root := manifestVault(t)
+	writeAt(t, root, "memory/episodic/b.md", traceBody)
+	if _, err := os.Stat(filepath.Join(root, "memory", "episodic", "B.md")); err != nil {
+		t.Skip("this disk tells capitals apart")
+	}
+	a := supersedeAct(t, root, "memory/episodic/b.md", "x")
+	again := a
+	again.Rel = "memory/episodic/B.md"
+	res, err := ApplyManifest(moverConfig(t, root), Manifest{Job: "manifest-x", Acts: []ManifestAct{a, again}},
+		ApplyManifestOptions{Now: taskNow, Apply: true})
+	if !errors.Is(err, ErrManifestNotReady) || len(res.Refused) != 1 || !strings.Contains(res.Refused[0], "named twice") {
+		t.Errorf("err %v refused %v", err, res.Refused)
+	}
+	if got := noteText(t, filepath.Join(root, "memory/episodic/b.md")); got != traceBody {
+		t.Errorf("written:\n%s", got)
+	}
+}
+
+// A run stopped at any point is finished by running the same list again, and no
+// change is made twice.
+func TestAnInterruptedManifestIsFinishedByRunningItAgain(t *testing.T) {
+	// How far the stopped run got with the first of its two acts.
+	for _, stopped := range []string{"after the intent", "after the write", "after the act"} {
+		t.Run(stopped, func(t *testing.T) {
+			root := manifestVault(t)
+			writeAt(t, root, "memory/episodic/a.md", traceBody)
+			writeAt(t, root, "memory/episodic/b.md", traceBody)
+			cfg := moverConfig(t, root)
+			m := Manifest{Job: "manifest-x", Acts: []ManifestAct{
+				supersedeAct(t, root, "memory/episodic/a.md", "x"),
+				supersedeAct(t, root, "memory/episodic/b.md", "x"),
+			}}
+			journal, err := OpenJournal(cfg.EngineStateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := m.Acts[0]
+			intent := Entry{Kind: KindIntent, RunID: "run-stopped", TS: taskNow, ID: "run-stopped-0001",
+				Job: m.Job, Rel: first.Rel, BeforeHash: first.Before, AfterHash: Hash([]byte(first.After)),
+				After: base64.StdEncoding.EncodeToString([]byte(first.After))}
+			for _, e := range []Entry{{Kind: KindRunStart, RunID: "run-stopped", TS: taskNow}, intent} {
+				if err := journal.Append(e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stopped != "after the intent" {
+				writeAt(t, root, first.Rel, first.After)
+			}
+			if stopped == "after the act" {
+				if err := journal.Append(Entry{Kind: KindApplied, RunID: "run-stopped", TS: taskNow,
+					ID: intent.ID, Job: m.Job, Rel: first.Rel}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := ApplyManifest(cfg, m, ApplyManifestOptions{Now: taskNow, Apply: true, RunID: "run-again"})
+			if err != nil {
+				t.Fatalf("err %v result %+v", err, res)
+			}
+			if res.Done != 1 || res.Ready != 1 || res.Applied != 1 || res.Skipped != 0 {
+				t.Errorf("result %+v", res)
+			}
+			for i, a := range m.Acts {
+				if got := noteText(t, filepath.Join(root, filepath.FromSlash(a.Rel))); got != a.After {
+					t.Errorf("act %d was not made:\n%s", i, got)
+				}
+			}
+			entries, _ := journal.Read()
+			intents := map[string]int{}
+			for _, e := range entries {
+				if e.Kind == KindIntent {
+					intents[e.Rel]++
+				}
+			}
+			if intents[m.Acts[0].Rel] != 1 || intents[m.Acts[1].Rel] != 1 {
+				t.Errorf("intents per note %v, want one each", intents)
+			}
+		})
+	}
+}
+
+func TestAManifestPartlyAppliedIsStillRefusedWhenANoteMatchesNeitherText(t *testing.T) {
+	root := manifestVault(t)
+	writeAt(t, root, "memory/episodic/a.md", traceBody)
+	writeAt(t, root, "memory/episodic/b.md", traceBody)
+	writeAt(t, root, "memory/episodic/c.md", traceBody)
+	var m Manifest
+	m.Job = "manifest-x"
+	for _, rel := range []string{"memory/episodic/a.md", "memory/episodic/b.md", "memory/episodic/c.md"} {
+		m.Acts = append(m.Acts, supersedeAct(t, root, rel, "x"))
+	}
+	writeAt(t, root, m.Acts[0].Rel, m.Acts[0].After)
+	writeAt(t, root, m.Acts[1].Rel, traceBody+"\nedited by hand\n")
+	res, err := ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true})
+	if !errors.Is(err, ErrManifestNotReady) || res.Done != 1 || len(res.Changed) != 1 || res.Applied != 0 {
+		t.Errorf("err %v result %+v", err, res)
+	}
+	if got := noteText(t, filepath.Join(root, "memory/episodic/c.md")); got != traceBody {
+		t.Errorf("a refused list wrote a note:\n%s", got)
+	}
+}
+
+// A note that changes between the check and its write is skipped, and named.
+func TestAManifestNamesTheNotesItSkipped(t *testing.T) {
+	root := manifestVault(t)
+	writeAt(t, root, "memory/episodic/a.md", traceBody)
+	writeAt(t, root, "memory/episodic/b.md", traceBody)
+	m := Manifest{Job: "manifest-x", Acts: []ManifestAct{
+		supersedeAct(t, root, "memory/episodic/a.md", "x"),
+		supersedeAct(t, root, "memory/episodic/b.md", "x"),
+	}}
+	res, err := ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true,
+		BeforeWrite: func(rel string) {
+			if rel == "memory/episodic/b.md" {
+				writeAt(t, root, rel, traceBody+"\nedited by hand\n")
+			}
+		}})
+	if err != nil || res.Applied != 1 || res.Skipped != 1 {
+		t.Fatalf("err %v result %+v", err, res)
+	}
+	if len(res.SkippedNotes) != 1 || res.SkippedNotes[0] != "memory/episodic/b.md" {
+		t.Errorf("skipped notes %v", res.SkippedNotes)
+	}
+	if got := noteText(t, filepath.Join(root, "memory/episodic/b.md")); got != traceBody+"\nedited by hand\n" {
+		t.Errorf("the edit was overwritten:\n%s", got)
 	}
 }

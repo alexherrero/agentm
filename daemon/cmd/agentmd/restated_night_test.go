@@ -1,0 +1,206 @@
+package main
+
+// Whole nights of `agentmd restated`, against a stub judge that calls every pair
+// it is shown the same rule.
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/alexherrero/agentm/daemon/internal/config"
+	"github.com/alexherrero/agentm/daemon/internal/dreaming"
+	"github.com/alexherrero/agentm/daemon/internal/index"
+)
+
+const (
+	keptRel   = "memory/semantic/tests-are-sacred.md"
+	foldedRel = "memory/semantic/fix-the-code.md"
+	keptCard  = "---\ntitle: Tests are sacred\ntype: convention\nstatus: active\nlifecycle: active\n" +
+		"created: 2026-05-19\n---\n\nNever weaken a test.\n"
+	foldedCard = "---\ntitle: Fix the code\ntype: convention\nstatus: active\nlifecycle: active\n" +
+		"created: 2026-08-21\n---\n\nFix the code, not the test.\n"
+)
+
+type ruleNight struct{ *stubNight }
+
+func newRuleNight(t *testing.T) ruleNight {
+	t.Helper()
+	n := ruleNight{newStubNight(t)}
+	ledgerStub(t)
+	n.put("agent/"+keptRel, keptCard)
+	n.put("agent/"+foldedRel, foldedCard)
+	x, err := index.Open(n.idx, n.vault, "agent", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer x.Close()
+	docs, err := x.PendingEmbeds("m", []string{"agent"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range docs {
+		if _, err := x.PutVectors("m", []index.VectorRow{{DocID: d.ID, MtimeNS: d.MtimeNS, Vec: []float32{1, 0}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("AGENTMD_STUB_ANSWER", `{"verdict": "same", "reason": "one rule"}`)
+	return n
+}
+
+// night runs one merging night and returns its run record.
+func (n ruleNight) night() restatedRun {
+	n.t.Helper()
+	captureStdout(n.t, func() error {
+		return cmdRestated([]string{"-config", n.kernel, "-vault", n.vault, "-index", n.idx, "-apply", "-yes"})
+	})
+	raw, err := os.ReadFile(filepath.Join(n.state, RestatedRunsFile))
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+	var run restatedRun
+	if err := json.Unmarshal(lines[len(lines)-1], &run); err != nil {
+		n.t.Fatal(err)
+	}
+	if len(run.Pairs) != 1 {
+		n.t.Fatalf("the night saw %d pairs: %+v", len(run.Pairs), run)
+	}
+	return run
+}
+
+func (n ruleNight) read(rel string) string {
+	n.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(n.vault, "agent", filepath.FromSlash(rel)))
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func (n ruleNight) write(rel, text string) {
+	n.t.Helper()
+	if err := os.WriteFile(filepath.Join(n.vault, "agent", filepath.FromSlash(rel)), []byte(text), 0o644); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+func (n ruleNight) merged() {
+	n.t.Helper()
+	if !strings.Contains(n.read(keptRel), "supersedes: ") || !strings.Contains(n.read(foldedRel), "superseded_by: ") {
+		n.t.Errorf("not merged:\n%s\n%s", n.read(keptRel), n.read(foldedRel))
+	}
+}
+
+func TestAnUndoneMergeStaysUndone(t *testing.T) {
+	n := newRuleNight(t)
+	if run := n.night(); run.Merged != 1 {
+		t.Fatalf("the first night: %+v", run)
+	}
+	n.merged()
+	// Undone by hand, and both rules reworded since.
+	kept := strings.Replace(keptCard, "Never weaken", "Never ever weaken", 1)
+	folded := strings.Replace(foldedCard, "not the test", "and never the test", 1)
+	n.write(keptRel, kept)
+	n.write(foldedRel, folded)
+	for night := 2; night <= 3; night++ {
+		run := n.night()
+		row := run.Pairs[0]
+		if run.Merged != 0 || row.Merged || row.Verdict != "undone" || !strings.Contains(row.Reason, "you undid") {
+			t.Errorf("night %d: %+v", night, row)
+		}
+		if run.ModelCalls != 0 || run.Judged != 0 {
+			t.Errorf("night %d: an undone pair was judged", night)
+		}
+		if n.read(keptRel) != kept || n.read(foldedRel) != folded {
+			t.Errorf("night %d wrote a note the operator had restored", night)
+		}
+		raw, err := os.ReadFile(filepath.Join(n.state, "dreaming", RestatedReviewFile))
+		if err != nil || !strings.Contains(string(raw), `"undone"`) {
+			t.Errorf("night %d: the review list does not show the pair: %v\n%s", night, err, raw)
+		}
+	}
+}
+
+// Only the survivor is written: the other rule changes between the check and
+// its write. The run says the pair did not merge, and the next night merges it.
+func TestAHalfWrittenMergeIsNoUndo(t *testing.T) {
+	n := newRuleNight(t)
+	edited := foldedCard + "\nAn edit made while the night ran.\n"
+	apply := applyManifest
+	t.Cleanup(func() { applyManifest = apply })
+	applyManifest = withBeforeWrite(apply, func(rel string) {
+		if rel == foldedRel {
+			n.write(rel, edited)
+		}
+	})
+	run := n.night()
+	if run.Merged != 0 || run.Pairs[0].Merged || run.Pairs[0].Survivor != "" {
+		t.Errorf("a half-written pair is recorded as merged: %+v", run.Pairs[0])
+	}
+	if !strings.Contains(n.read(keptRel), "supersedes: ") || n.read(foldedRel) != edited {
+		t.Fatalf("want only the survivor written:\n%s\n%s", n.read(keptRel), n.read(foldedRel))
+	}
+	applyManifest = apply
+	if run := n.night(); run.Merged != 1 || run.Pairs[0].Verdict != "same" {
+		t.Errorf("the next night: %+v", run.Pairs[0])
+	}
+	n.merged()
+}
+
+// A night stopped between its two writes is finished by the next one.
+func TestAnInterruptedMergeIsNoUndo(t *testing.T) {
+	n := newRuleNight(t)
+	block := filepath.Join(n.vault, "agent", filepath.FromSlash(foldedRel)) + ".dreaming.tmp"
+	if err := os.Mkdir(block, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if run := n.night(); run.Merged != 0 || len(run.Errors) == 0 {
+		t.Fatalf("the stopped night: %+v", run)
+	}
+	if err := os.Remove(block); err != nil {
+		t.Fatal(err)
+	}
+	survivor := n.read(keptRel)
+	if !strings.Contains(survivor, "supersedes: ") || n.read(foldedRel) != foldedCard {
+		t.Fatalf("want only the survivor written:\n%s\n%s", survivor, n.read(foldedRel))
+	}
+	if run := n.night(); run.Merged != 1 || run.Pairs[0].Verdict != "same" {
+		t.Errorf("the next night: %+v %v", run.Pairs[0], run.Errors)
+	}
+	n.merged()
+	if got := n.read(keptRel); got != survivor {
+		t.Errorf("the survivor was changed a second time:\n%s", got)
+	}
+}
+
+func TestTwoRulesOfOneDayWithNoTimeAreNotMerged(t *testing.T) {
+	n := newRuleNight(t)
+	folded := strings.Replace(foldedCard, "2026-08-21", "2026-05-19T09:00:00Z", 1)
+	n.write(foldedRel, folded)
+	run := n.night()
+	row := run.Pairs[0]
+	if run.Merged != 0 || row.Verdict != "same" || !strings.Contains(row.Reason, "not merged") {
+		t.Errorf("row %+v", row)
+	}
+	if n.read(keptRel) != keptCard || n.read(foldedRel) != folded {
+		t.Errorf("a note was written:\n%s\n%s", n.read(keptRel), n.read(foldedRel))
+	}
+	raw, _ := os.ReadFile(filepath.Join(n.state, "dreaming", RestatedReviewFile))
+	if !strings.Contains(string(raw), "not merged") {
+		t.Errorf("the review list does not say why:\n%s", raw)
+	}
+}
+
+type manifestApplier = func(*config.Config, dreaming.Manifest, dreaming.ApplyManifestOptions) (dreaming.ManifestResult, error)
+
+// withBeforeWrite is apply with a hand edit made between its check and a write.
+func withBeforeWrite(apply manifestApplier, edit func(rel string)) manifestApplier {
+	return func(cfg *config.Config, m dreaming.Manifest, opt dreaming.ApplyManifestOptions) (dreaming.ManifestResult, error) {
+		opt.BeforeWrite = edit
+		return apply(cfg, m, opt)
+	}
+}
