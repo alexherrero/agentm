@@ -185,6 +185,16 @@ func (m *mac) made(n int, more string, dirs ...string) string {
 	return id(n)
 }
 
+// trusts is what Claude Code was told.
+func (m *mac) trusts(dirs ...string) {
+	all := map[string]any{}
+	for _, d := range dirs {
+		all[d] = map[string]bool{"hasTrustDialogAccepted": true}
+	}
+	raw, _ := json.Marshal(map[string]any{"projects": all})
+	m.put(m.trusted, string(raw))
+}
+
 func (m *mac) projectFiles() []string {
 	all, _ := filepath.Glob(filepath.Join(m.gemini, "config", "projects", "*.json"))
 	return all

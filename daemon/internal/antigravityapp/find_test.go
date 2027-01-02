@@ -86,7 +86,7 @@ func TestASessionIsFoundByTheJobItGot(t *testing.T) {
 		"its branch, with its job about no one": {nil, from(ours, branch, true), true},
 	} {
 		m := newMac(t)
-		m.made(1, "", m.clones(filepath.Join(m.user, "gadget"), repo))
+		m.trusts(m.clones(filepath.Join(m.user, "gadget"), repo))
 		m.helps()
 		first.PR = c.about
 		if err := m.Start(bg, first); err != nil {
@@ -119,7 +119,7 @@ func TestAWokenSessionIsKnownByThatJobToo(t *testing.T) {
 func TestOnlyASessionThatMayHaveItsJobIsKept(t *testing.T) {
 	for how, want := range map[string]bool{"PermissionDenied": false, "DeadlineExceeded": true} {
 		m := newMac(t)
-		m.made(1, "", m.clones(filepath.Join(m.user, "gadget"), repo))
+		m.trusts(m.clones(filepath.Join(m.user, "gadget"), repo))
 		m.says["send-message"] = func() (string, error) { return `{"error":"rpc error: code = ` + how + `"}`, nil }
 		m.helps()
 		j := job(1)
