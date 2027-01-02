@@ -30,6 +30,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alexherrero/agentm/daemon/internal/config"
@@ -115,11 +116,7 @@ func LoadManifest(path string) (Manifest, error) {
 // checkManifest reads every act's note against the plan. It writes nothing.
 func checkManifest(root string, m Manifest, res *ManifestResult) map[int][]byte {
 	current := map[int][]byte{}
-	vault := filepath.Clean(vaultRootOf(root))
-	realVault, err := filepath.EvalSymlinks(vault)
-	if err != nil {
-		realVault = vault
-	}
+	vault, realVault := vaultDirs(root)
 	var named []os.FileInfo
 	if !manifestJob.MatchString(m.Job) {
 		res.Refused = append(res.Refused, fmt.Sprintf("job %q is not a lower-case name", m.Job))
@@ -195,6 +192,52 @@ func checkManifest(root string, m Manifest, res *ManifestResult) map[int][]byte 
 	return current
 }
 
+// vaultDirs is the vault that holds the memory root, as written and with its
+// links resolved.
+func vaultDirs(root string) (vault, realVault string) {
+	vault = filepath.Clean(vaultRootOf(root))
+	realVault, err := filepath.EvalSymlinks(vault)
+	if err != nil {
+		realVault = vault
+	}
+	return vault, realVault
+}
+
+// checkReplay refuses a journaled path whose write would leave the vault or go
+// through a link. It asks less than a new list is asked: other jobs journal
+// hidden files and files that are not notes.
+func checkReplay(root, rel string) error {
+	vault, realVault := vaultDirs(root)
+	abs := filepath.Join(root, filepath.FromSlash(rel))
+	if _, ok := relWithin(vault, abs); !ok {
+		return errors.New("outside the vault")
+	}
+	if isLink(abs) || isLink(abs+tmpSuffix) {
+		return errors.New("a link is at it or at its temporary file's name")
+	}
+	// A path not made yet lands where its nearest folder that exists does.
+	there := abs
+	for {
+		_, err := os.Lstat(there)
+		if err == nil {
+			break
+		}
+		// ENOTDIR: a file now sits where a folder was.
+		if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
+			return err
+		}
+		there = filepath.Dir(there)
+	}
+	resolved, err := filepath.EvalSymlinks(there)
+	if err != nil {
+		return err
+	}
+	if _, ok := relWithin(realVault, resolved); !ok {
+		return errors.New("outside the vault")
+	}
+	return nil
+}
+
 // relWithin is path relative to dir, and false when it lands outside.
 func relWithin(dir, path string) (string, bool) {
 	rel, err := filepath.Rel(dir, path)
@@ -222,7 +265,19 @@ func hasDotPart(path string) bool {
 }
 
 // settle finishes the intents a stopped run left journaled and closes that run.
+// It checks every path they write first, and replays none of them when one
+// fails, so the journal still owes them all.
 func settle(journal *Journal, root, runID string, pending []Entry, now time.Time) (int, error) {
+	for _, e := range pending {
+		for _, rel := range []string{e.Rel, e.To} {
+			if rel == "" {
+				continue
+			}
+			if err := checkReplay(root, rel); err != nil {
+				return 0, fmt.Errorf("%s: %w; the stopped run was left as it was", rel, err)
+			}
+		}
+	}
 	settled := 0
 	for _, e := range pending {
 		if _, err := journal.Resolve(root, e, now); err != nil {

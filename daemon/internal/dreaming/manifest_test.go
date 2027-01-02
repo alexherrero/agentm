@@ -5,10 +5,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alexherrero/agentm/daemon/internal/config"
 )
 
 // manifestVault is a nested vault: <tmp>/vault/.obsidian marks the vault root,
@@ -437,5 +440,153 @@ func TestAManifestRefusesALinkAtItsTemporaryName(t *testing.T) {
 	res, err = ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true})
 	if err != nil || res.Applied != 2 {
 		t.Errorf("with a plain file there: err %v result %+v", err, res)
+	}
+}
+
+// stoppedRun journals a run that wrote none of its intents: each makes the
+// note at Rel (or moved from Rel to To) read `new`.
+func stoppedRun(t *testing.T, cfg *config.Config, intents ...Entry) *Journal {
+	t.Helper()
+	journal, err := OpenJournal(cfg.EngineStateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []Entry{{Kind: KindRunStart, RunID: "run-stopped", TS: taskNow}}
+	for i, e := range intents {
+		e.Kind, e.RunID, e.TS, e.Job = KindIntent, "run-stopped", taskNow, "another-job"
+		e.ID = fmt.Sprintf("run-stopped-%04d", i+1)
+		e.AfterHash, e.After = Hash([]byte("new")), base64.StdEncoding.EncodeToString([]byte("new"))
+		if !e.Create {
+			e.BeforeHash = Hash([]byte("old"))
+		}
+		entries = append(entries, e)
+	}
+	for _, e := range entries {
+		if err := journal.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return journal
+}
+
+// A replayed write gets the checks a new one gets: nothing a stopped run left
+// is finished when any of it would write outside the vault or through a link.
+func TestAStoppedRunIsNotReplayedThroughALink(t *testing.T) {
+	const bad = "memory/semantic/b.md"
+	// Each plants its link and returns the entry it endangers; `out` is a
+	// folder outside the vault.
+	for name, plant := range map[string]func(t *testing.T, root, out string) Entry{
+		"a link at the temporary name": func(t *testing.T, root, out string) Entry {
+			writeAt(t, root, bad, "old")
+			linkOrSkip(t, filepath.Join(out, "b.md"), filepath.Join(root, bad+".dreaming.tmp"))
+			return Entry{Rel: bad}
+		},
+		"a link at the note": func(t *testing.T, root, out string) Entry {
+			writeAt(t, root, "memory/semantic/other.md", "old")
+			linkOrSkip(t, filepath.Join(out, "b.md"), filepath.Join(root, bad))
+			return Entry{Rel: bad}
+		},
+		"its folder is a link out": func(t *testing.T, root, out string) Entry {
+			writeAt(t, root, "memory/x.md", "x")
+			linkOrSkip(t, out, filepath.Join(root, "memory", "semantic"))
+			return Entry{Rel: bad}
+		},
+		"a note to be made under a link out": func(t *testing.T, root, out string) Entry {
+			writeAt(t, root, "memory/x.md", "x")
+			linkOrSkip(t, out, filepath.Join(root, "memory", "semantic"))
+			return Entry{Rel: "memory/semantic/new/c.md", Create: true}
+		},
+		"where a move lands": func(t *testing.T, root, out string) Entry {
+			writeAt(t, root, bad, "old")
+			linkOrSkip(t, out, filepath.Join(root, "memory", "moved"))
+			return Entry{Rel: bad, To: "memory/moved/b.md"}
+		},
+		"a path written outside": func(t *testing.T, root, out string) Entry {
+			rel, err := filepath.Rel(root, filepath.Join(out, "b.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return Entry{Rel: filepath.ToSlash(rel)}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := manifestVault(t)
+			out := t.TempDir()
+			writeAt(t, out, "b.md", "old")
+			writeAt(t, root, "memory/episodic/good.md", "old")
+			cfg := moverConfig(t, root)
+			entry := plant(t, root, out)
+			journal := stoppedRun(t, cfg, Entry{Rel: "memory/episodic/good.md"}, entry)
+			before := noteText(t, journal.Path)
+			untouched := func(how string, err error) {
+				t.Helper()
+				named := entry.Rel
+				if entry.To != "" {
+					named = entry.To
+				}
+				if err == nil || !strings.Contains(err.Error(), named) {
+					t.Errorf("%s: err %v, want one naming %s", how, err, named)
+				}
+				if got := noteText(t, journal.Path); got != before {
+					t.Errorf("%s: the journal changed:\n%s", how, got)
+				}
+				if got := noteText(t, filepath.Join(root, "memory/episodic/good.md")); got != "old" {
+					t.Errorf("%s: another entry was replayed", how)
+				}
+				files, _ := os.ReadDir(out)
+				if len(files) != 1 || noteText(t, filepath.Join(out, "b.md")) != "old" {
+					t.Errorf("%s: written outside the vault: %v", how, files)
+				}
+			}
+			untouched("settling", SettleUnfinished(cfg, taskNow))
+			_, err := ApplyManifest(cfg, Manifest{Job: "manifest-x"}, ApplyManifestOptions{Now: taskNow, Apply: true})
+			untouched("applying a list", err)
+		})
+	}
+}
+
+func TestAStoppedRunIsFinishedOnceTheLinkIsGone(t *testing.T) {
+	root := manifestVault(t)
+	writeAt(t, root, "memory/episodic/a.md", "old")
+	cfg := moverConfig(t, root)
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	tmp := filepath.Join(root, "memory", "episodic", "a.md.dreaming.tmp")
+	linkOrSkip(t, outside, tmp)
+	stoppedRun(t, cfg, Entry{Rel: "memory/episodic/a.md"})
+	if err := SettleUnfinished(cfg, taskNow); err == nil {
+		t.Fatal("settled through the link")
+	}
+	if err := os.Remove(tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := SettleUnfinished(cfg, taskNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := noteText(t, filepath.Join(root, "memory/episodic/a.md")); got != "new" {
+		t.Errorf("not finished: %q", got)
+	}
+}
+
+// Other jobs write hidden and non-Markdown files, and a vault or a folder in it
+// may be reached through a link: all of those are still replayed.
+func TestAStoppedRunReplaysWhatStaysInTheVault(t *testing.T) {
+	real := manifestVault(t)
+	writeAt(t, real, "memory/episodic/a.md", "old")
+	writeAt(t, real, "memory/.state.json", "old")
+	link := filepath.Join(t.TempDir(), "linked")
+	linkOrSkip(t, filepath.Dir(real), link)
+	linkOrSkip(t, "episodic", filepath.Join(real, "memory", "also"))
+	root := filepath.Join(link, "agent")
+	cfg := moverConfig(t, root)
+	stoppedRun(t, cfg, Entry{Rel: "memory/also/a.md"}, Entry{Rel: "memory/.state.json"},
+		Entry{Rel: "memory/new/deeper/c.md", Create: true}, Entry{Rel: "../personal/ideas/d.txt", Create: true})
+	if err := SettleUnfinished(cfg, taskNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"memory/episodic/a.md", "memory/.state.json", "memory/new/deeper/c.md",
+		"../personal/ideas/d.txt"} {
+		if got := noteText(t, filepath.Join(real, filepath.FromSlash(rel))); got != "new" {
+			t.Errorf("%s not replayed: %q", rel, got)
+		}
 	}
 }
