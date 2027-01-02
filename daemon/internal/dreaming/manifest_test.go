@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -509,39 +511,112 @@ func TestAStoppedRunIsNotReplayedThroughALink(t *testing.T) {
 			return Entry{Rel: filepath.ToSlash(rel)}
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			root := manifestVault(t)
-			out := t.TempDir()
-			writeAt(t, out, "b.md", "old")
-			writeAt(t, root, "memory/episodic/good.md", "old")
-			cfg := moverConfig(t, root)
-			entry := plant(t, root, out)
-			journal := stoppedRun(t, cfg, Entry{Rel: "memory/episodic/good.md"}, entry)
-			before := noteText(t, journal.Path)
-			untouched := func(how string, err error) {
-				t.Helper()
-				named := entry.Rel
-				if entry.To != "" {
-					named = entry.To
-				}
-				if err == nil || !strings.Contains(err.Error(), named) {
-					t.Errorf("%s: err %v, want one naming %s", how, err, named)
-				}
-				if got := noteText(t, journal.Path); got != before {
-					t.Errorf("%s: the journal changed:\n%s", how, got)
-				}
-				if got := noteText(t, filepath.Join(root, "memory/episodic/good.md")); got != "old" {
-					t.Errorf("%s: another entry was replayed", how)
-				}
-				files, _ := os.ReadDir(out)
-				if len(files) != 1 || noteText(t, filepath.Join(out, "b.md")) != "old" {
-					t.Errorf("%s: written outside the vault: %v", how, files)
-				}
-			}
-			untouched("settling", SettleUnfinished(cfg, taskNow))
-			_, err := ApplyManifest(cfg, Manifest{Job: "manifest-x"}, ApplyManifestOptions{Now: taskNow, Apply: true})
-			untouched("applying a list", err)
-		})
+		t.Run(name, func(t *testing.T) { notReplayed(t, plant) })
+	}
+}
+
+// notReplayed plants one link with an entry that would write through it, and
+// requires that a stopped run holding it and a good entry is left as it was.
+func notReplayed(t *testing.T, plant func(t *testing.T, root, out string) Entry) {
+	t.Helper()
+	root := manifestVault(t)
+	out := t.TempDir()
+	writeAt(t, out, "b.md", "old")
+	writeAt(t, root, "memory/episodic/good.md", "old")
+	cfg := moverConfig(t, root)
+	entry := plant(t, root, out)
+	journal := stoppedRun(t, cfg, Entry{Rel: "memory/episodic/good.md"}, entry)
+	before := noteText(t, journal.Path)
+	untouched := func(how string, err error) {
+		t.Helper()
+		named := entry.Rel
+		if entry.To != "" {
+			named = entry.To
+		}
+		if err == nil || !strings.Contains(err.Error(), named) {
+			t.Errorf("%s: err %v, want one naming %s", how, err, named)
+		}
+		if got := noteText(t, journal.Path); got != before {
+			t.Errorf("%s: the journal changed:\n%s", how, got)
+		}
+		if got := noteText(t, filepath.Join(root, "memory/episodic/good.md")); got != "old" {
+			t.Errorf("%s: another entry was replayed", how)
+		}
+		files, _ := os.ReadDir(out)
+		if len(files) != 1 || noteText(t, filepath.Join(out, "b.md")) != "old" {
+			t.Errorf("%s: written outside the vault: %v", how, files)
+		}
+	}
+	untouched("settling", SettleUnfinished(cfg, taskNow))
+	_, err := ApplyManifest(cfg, Manifest{Job: "manifest-x"}, ApplyManifestOptions{Now: taskNow, Apply: true})
+	untouched("applying a list", err)
+}
+
+// junction makes a Windows folder junction at link. It is not a symlink to Go,
+// and needs no privilege to make, so failing to make one fails the test.
+func junction(t *testing.T, target, link string) {
+	t.Helper()
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J %s %s: %v\n%s", link, target, err, out)
+	}
+}
+
+func windowsOnly(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions are Windows'")
+	}
+}
+
+func TestAStoppedRunIsNotReplayedThroughAJunction(t *testing.T) {
+	windowsOnly(t)
+	const bad = "memory/semantic/b.md"
+	folderOut := func(t *testing.T, root, out, rel string) {
+		t.Helper()
+		writeAt(t, root, "memory/x.md", "x")
+		junction(t, out, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	for name, plant := range map[string]func(t *testing.T, root, out string) Entry{
+		"a note whose folder is a junction out": func(t *testing.T, root, out string) Entry {
+			folderOut(t, root, out, "memory/semantic")
+			return Entry{Rel: bad}
+		},
+		"a note to be made under a junction out": func(t *testing.T, root, out string) Entry {
+			folderOut(t, root, out, "memory/semantic")
+			return Entry{Rel: "memory/semantic/new/c.md", Create: true}
+		},
+		"where a move lands": func(t *testing.T, root, out string) Entry {
+			writeAt(t, root, bad, "old")
+			folderOut(t, root, out, "memory/moved")
+			return Entry{Rel: bad, To: "memory/moved/landed.md"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { notReplayed(t, plant) })
+	}
+}
+
+func TestAManifestThroughAJunctionOutIsRefused(t *testing.T) {
+	windowsOnly(t)
+	root := manifestVault(t)
+	out := t.TempDir()
+	writeAt(t, out, "x.md", traceBody)
+	writeAt(t, root, "memory/episodic/good.md", traceBody)
+	junction(t, out, filepath.Join(root, "memory", "out"))
+	m := Manifest{Job: "manifest-x", Acts: []ManifestAct{
+		supersedeAct(t, root, "memory/episodic/good.md", "x"),
+		supersedeAct(t, root, "memory/out/x.md", "x"),
+	}}
+	res, err := ApplyManifest(moverConfig(t, root), m, ApplyManifestOptions{Now: taskNow, Apply: true})
+	if !errors.Is(err, ErrManifestNotReady) || res.Applied != 0 {
+		t.Errorf("err %v result %+v", err, res)
+	}
+	for _, path := range []string{filepath.Join(root, "memory", "episodic", "good.md"), filepath.Join(out, "x.md")} {
+		if got := noteText(t, path); got != traceBody {
+			t.Errorf("%s was written:\n%s", path, got)
+		}
+	}
+	if files, _ := os.ReadDir(out); len(files) != 1 {
+		t.Errorf("something was made outside the vault: %v", files)
 	}
 }
 
@@ -569,6 +644,35 @@ func TestAStoppedRunIsFinishedOnceTheLinkIsGone(t *testing.T) {
 
 // Other jobs write hidden and non-Markdown files, and a vault or a folder in it
 // may be reached through a link: all of those are still replayed.
+// Nothing can be written through an ordinary file, so an entry under one is
+// skipped by the replay itself and holds nothing else back.
+func TestAStoppedRunSkipsAnEntryUnderAFile(t *testing.T) {
+	root := manifestVault(t)
+	writeAt(t, root, "memory/semantic", "a file where a folder should be")
+	writeAt(t, root, "memory/episodic/good.md", "old")
+	cfg := moverConfig(t, root)
+	journal := stoppedRun(t, cfg, Entry{Rel: "memory/semantic/b.md"}, Entry{Rel: "memory/episodic/good.md"})
+	if err := SettleUnfinished(cfg, taskNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := noteText(t, filepath.Join(root, "memory/episodic/good.md")); got != "new" {
+		t.Errorf("the good entry was not replayed: %q", got)
+	}
+	if got := noteText(t, filepath.Join(root, "memory/semantic")); got != "a file where a folder should be" {
+		t.Errorf("the file was written over: %q", got)
+	}
+	entries, err := journal.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runID, pending := Unfinished(entries); runID != "" {
+		t.Errorf("%s is still unfinished: %+v", runID, pending)
+	}
+	if _, err := ApplyManifest(cfg, Manifest{Job: "manifest-x"}, ApplyManifestOptions{Now: taskNow, Apply: true}); err != nil {
+		t.Errorf("a later list is blocked: %v", err)
+	}
+}
+
 func TestAStoppedRunReplaysWhatStaysInTheVault(t *testing.T) {
 	real := manifestVault(t)
 	writeAt(t, real, "memory/episodic/a.md", "old")
