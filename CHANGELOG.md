@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The console page is one you can scan.** `/console --html` now opens with how many sections need a look and five main numbers. Each section folds, and its tables sort and filter. Vault lint findings are listed, not only counted. Spend now says which figure is which: **Total spend** covers all recorded sessions, and **Spend in named plans** is the part that was called the total. "Latest brief" shows the morning note; before, it looked in a folder that no longer gets briefs. The terminal report changes in its "Latest brief" and "Spend" lines only.
+
 ## [10.43.0] - 2027-01-01
 
 Notes stay true. When a session or a release shows that a note is wrong, the night now changes the note itself. Until now it could only add a correction below the old text, and nobody checked notes against releases at all.

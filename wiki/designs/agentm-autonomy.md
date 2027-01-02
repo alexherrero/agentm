@@ -58,7 +58,11 @@ A scheduled runner job folds the raw events into a small SQLite file with per-pl
 
 ### The console
 
-A local static HTML page over the rollup, built the way the health dashboard already is. It shows spend by plan, task, and model tier, how full the current window is, and cost per merged PR as a first productivity measure. A shared, published version (a locked-down site, Cloudflare or similar) goes on the roadmap as a backlog note; everything here being static derived data keeps that path simple when its time comes.
+A local static HTML page over the rollup, built the way the health dashboard already is. `observability_console.py` shows spend by plan, task, and model tier, how full the current window is, and cost per merged PR as a first productivity measure.
+
+`/console --html` is the page you read. It starts with how many sections need a look and five main numbers: health, total spend, active plans, late jobs and vault check errors. The ten sections of the terminal report follow, each folded, with sortable and filterable tables. Total spend is every recorded session. Spend in named plans is shown beside it under its own name. It is one file, made when you ask for it, and it loads nothing. It takes its colors and status marks from the proof page, so the two read as one product.
+
+A shared, published version (a locked-down site, Cloudflare or similar) goes on the roadmap as a backlog note; everything here being static derived data keeps that path simple when its time comes.
 
 ### Digests
 
@@ -140,6 +144,8 @@ In an interactive session the gate keeps its shipped behavior: it asks the opera
 - Built by: `PLAN-observability-ledger` → `PLAN-observability-console` → `PLAN-autonomy-control-plane` (its dispatch half since retired) → `PLAN-board-tracking-model` (gated on the control-plane plan's first real team run) — staged in the vault `_harness/queued-plans/`
 
 ## Amendment log
+
+**2027-01-01 — the console page is drawn to be scanned (crickets task 124).** The page was the terminal report's text in grey boxes, thousands of rows long. It called spend in named plans the total, and looked for the brief in a folder that gets none. It now has a verdict line, five numbers and folded sections with tables. `console.py` gathers plain data and `console_page.py` draws it. "Latest brief" reads the morning note. *Why not extend `observability_console.py`'s page:* that page has its own callers and checks, and the console needs all ten sections in one form. It keeps its page and gains the all-sessions total. *Why the colors are copied and not imported:* the skill has to work where only its own folder is installed, and a test holds the copy to the proof page's. *Why "no checks" is worked out on the page:* the health history keeps scores only. *Re-audit trigger:* the history records how many checks each family had, or a section is added to the terminal report and not to the page.
 
 **2026-12-22 — the session-start line is printed by `agentmd` (task 214).** The line needed Python, so a Mac with only Apple's `python3` stub opened every session without it. `agentmd hook harness-context` now composes it, with the same words, the same alarm and the same quiet hours, and the Python command that the hook ran is gone. The Python that composes the line stays, because the notification and the email are Python jobs. *Why two copies and not one:* the jobs are outside task 214, and a job that asked the hook for its line would also use up the session's own showing. `scripts/test_morning_line_differential.py` runs both over one table of cases and fails when they part. *Two small differences on purpose:* the hook prints one short line whatever a note's headline holds, and a setting that is not a number means the default, where the Python printed nothing. *Re-audit trigger:* the notification job moves to Go, which leaves one copy.
 

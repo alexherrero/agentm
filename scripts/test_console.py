@@ -750,27 +750,46 @@ class RenderTests(unittest.TestCase):
             self.assertIn(str(html_path), text)
 
     def test_render_html_contains_all_sections(self):
-        html = c.render_html_report(self._report(), repo_root=None)
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, _isolated(Path(td))):
+            html = c.render_html_report(c.gather_page(None, None, runner=_fake_runner()))
         self.assertIn("<title>AgentM Console</title>", html)
         for heading in (
-            "Health", "Plans", "Board drift", "Spend", "Memory activity",
+            "Latest brief", "Health", "Plans", "Board drift", "Spend", "Runner jobs", "Memory activity",
             "Machinery", "Vault doctor", "Vault lint",
         ):
             self.assertIn(f"<h2>{heading}</h2>", html)
-        self.assertIn("Health Index: 90.00", html)
 
-    def test_extract_body_strips_wrapper_and_duplicate_title(self):
-        full = (
-            "<!doctype html><html><head><title>t</title></head><body>"
-            "<h1>AgentM Observability Console</h1><p>hi</p></body></html>"
-        )
-        body = c._extract_body(full)
-        self.assertNotIn("<html>", body)
-        self.assertNotIn("AgentM Observability Console", body)
-        self.assertIn("<p>hi</p>", body)
+    def test_the_page_shows_the_figures_observability_console_computes(self):
+        # The page draws its own spend tables; the figures are still the ones
+        # observability_console reads out of the rollup.
+        data = {"by_plan": [{"plan": "made-plan", "cost_usd": 1.25, "event_count": 3}], "by_task": [],
+                "by_model": [{"model": "made-model", "cost_usd": 4.5, "event_count": 3}], "by_window": [],
+                "total_spend_usd": 1.25, "all_spend_usd": 4.5, "plan_count": 1, "cost_per_plan_usd": 1.25,
+                "current_window": None, "window_ceiling_usd": None, "window_utilization_pct": None}
+        with patch.object(c, "_spend_data", return_value=data):
+            html = c.console_page.render({"made": 0, "numbers": [], "scorecard": "",
+                                          "sections": [c.page_spend(_HERE.parent)]})
+        for shown in ("made-plan", "$1.25", "made-model", "$4.50"):
+            self.assertIn(shown, html)
+
+
+def _isolated(tmp: Path) -> dict:
+    """An environment in which a console run reads only `tmp`."""
+    (tmp / "vault").mkdir(parents=True, exist_ok=True)
+    return {"HOME": str(tmp), "USERPROFILE": str(tmp), "MEMORY_ROOT": str(tmp / "vault"),
+            "AGENTM_STATE_DIR": str(tmp / "state"), "AGENTM_INSTALL_PREFIX": str(tmp / "prefix"),
+            "AGENTM_RUNNER_HOME": str(tmp / "runner"), "CRICKETS_SCRIPTS_DIR": str(tmp / "crickets"),
+            "AGENTM_RECALL_HISTORY": str(tmp / "recall.jsonl"), "CLAUDE_CONFIG_DIR": ""}
 
 
 class CliTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, _isolated(Path(tmp.name)))
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_main_terminal_mode_runs_clean(self):
         # No repo_root override, no vault likely resolvable in a bare test
         # env -- must still exit 0 with a printed report (graceful "n/a"
