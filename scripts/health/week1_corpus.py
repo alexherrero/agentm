@@ -73,12 +73,13 @@ VECTOR_CHUNK_OVERLAP = 200
 # match on this vault is a strong signal — notes are named for their subject.
 _BM25_WEIGHTS = (0.0, 4.0, 1.0)
 
-# Bumped whenever the on-disk index schema changes, so a cached index built by an
-# older revision is rebuilt rather than queried through a schema it does not have.
-_SCHEMA_VERSION = "3"
+# Bumped whenever the on-disk index schema, or what is read from a note into it,
+# changes: a cached index built by an older revision is then rebuilt, because the
+# notes' own sizes and times would not show the difference.
+_SCHEMA_VERSION = "4"
 
 _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
-_TITLE_RE = re.compile(r"^title:\s*(.+?)\s*$", re.MULTILINE)
+_TITLE_RE = re.compile(r"^title:[ \t]*(.+?)\s*$", re.MULTILINE)
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 
 
@@ -218,10 +219,12 @@ AS_MEASURED_PENALTY_WEIGHTS = {
 # no-op, since re-sorting five rows cannot introduce a sixth.
 PENALTY_OVERFETCH = 200
 
-_STATUS_RE = re.compile(r"^status:\s*(\S+)", re.MULTILINE)
+_STATUS_RE = re.compile(r"^status:[ \t]*(\S+)", re.MULTILINE)
 _MINING_RE = re.compile(r"^mining_confidence:", re.MULTILINE)
-_ALIASES_RE = re.compile(r"^aliases:\s*(.*)$", re.MULTILINE)
-_TAGS_RE = re.compile(r"^tags:\s*(.*)$", re.MULTILINE)
+# The value on the field's own line, plus any `- item` lines directly below it.
+_LIST_VALUE = r"[ \t]*(.*(?:\n[ \t]*-(?:[ \t].*)?)*)$"
+_ALIASES_RE = re.compile(r"^aliases:" + _LIST_VALUE, re.MULTILINE)
+_TAGS_RE = re.compile(r"^tags:" + _LIST_VALUE, re.MULTILINE)
 _PROPOSAL_RE = re.compile(r"\A#\s*Proposal\s+\d+\s*:", re.MULTILINE)
 
 
@@ -313,7 +316,8 @@ def extract_meta_text(head):
     for rx in (_ALIASES_RE, _TAGS_RE):
         m = rx.search(head)
         if m:
-            parts.append(re.sub(r"[\[\],'\"]", " ", m.group(1)))
+            value = re.sub(r"\n[ \t]*-", " ", m.group(1))  # the list's dashes
+            parts.append(re.sub(r"[\[\],'\"]", " ", value))
     return " ".join(" ".join(parts).split())
 
 

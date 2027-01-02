@@ -278,7 +278,7 @@ def _int(value: str, key: str) -> Optional[int]:
 
 
 def parse(text: str) -> Tracker:
-    head, body = _split(text)
+    head, body = _split(text.replace("\r\n", "\n").replace("\r", "\n"))
     fm: dict = {}
     for n, line in enumerate(head.split("\n"), 1):
         if not line.strip():
@@ -549,7 +549,8 @@ def relink(path: Path) -> bool:
     Every byte from `## Objective` on, and the frontmatter, stays as it was:
     no field is stamped, so a final tracker may be relinked and a tracker
     already right is not written at all. Refuses a tracker that does not parse,
-    and one that changed while this ran."""
+    and one that changed while this ran. A rewritten file gets normal line
+    endings."""
     path = Path(path)
     text = path.read_text(encoding="utf-8")
     t = parse(text)

@@ -622,6 +622,14 @@ class CommandTests(Case):
         self.assertEqual(p.read_bytes(), before)
 
 
+class EmptyStatusTests(Case):
+    def test_an_empty_status_is_not_read_as_expired(self):
+        p = self.note("m/a.md", f"User stated: {MANGLED}", mining=True)
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "status: active", "status:\nexpired_after: never"), encoding="utf-8")
+        self.assertEqual(len(self.scan().findings), 1)
+
+
 # Every test in this module gets its own engine state dir. Without it a hand
 # run shares one directory across the file and reads what the last test left
 # (PLAN-source-and-hygiene, task 3); the battery's runner hid that from CI.

@@ -319,7 +319,7 @@ def scan(vault: Path, *, transcripts: Path, limit: int = 0) -> Report:
         # note that has left the live corpus is work nobody reads — it once
         # flagged 2,311 notes already carrying `status: expired` and a reason.
         m = FRONTMATTER.match(raw)
-        if m and re.search(r"^status:\s*expired", m.group(1), re.M):
+        if m and re.search(r"^status:[ \t]*expired", m.group(1), re.M):
             continue
 
         excerpts = [e for e in find_excerpts(raw)

@@ -65,9 +65,9 @@ _SUBJECT_TAG = re.compile(r"^\s*\[([a-z][a-z-]{0,30})\]\s*(.*)$", re.I)
 
 #: `project: <slug>` on its own line, anywhere in the body. Kebab only: this
 #: ends up as a frontmatter value and as a directory name in some readers.
-_PROJECT_LINE = re.compile(r"^\s*project\s*:\s*([a-z0-9][a-z0-9-]{0,63})\s*$", re.I | re.M)
+_PROJECT_LINE = re.compile(r"^\s*project[ \t]*:[ \t]*([a-z0-9][a-z0-9-]{0,63})\s*$", re.I | re.M)
 #: `why: <one line>` — the reason it was kept, which the card keeps.
-_WHY_LINE = re.compile(r"^\s*why\s*:\s*(\S.*)$", re.I | re.M)
+_WHY_LINE = re.compile(r"^\s*why[ \t]*:[ \t]*(\S.*)$", re.I | re.M)
 
 #: Every reason a card can be refused. Named rather than free-text so a count is
 #: groupable and a new reason cannot arrive unnoticed.

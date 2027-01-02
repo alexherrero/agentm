@@ -1298,6 +1298,20 @@ class TestLexicalVariants(unittest.TestCase):
         finally:
             conn_b.close()
 
+    def test_an_index_saved_by_an_older_version_is_rebuilt(self):
+        db = Path(self.tmp.name) / "older.db"
+        with mock.patch.object(wc, "_SCHEMA_VERSION", "3"):
+            old, _ = wc.build_lexical_index(self.vault, db)
+        old.execute("UPDATE docs SET title = 'as the old code read it'")
+        old.commit()
+        old.close()
+        conn, _ = wc.build_lexical_index(self.vault, db)
+        try:
+            titles = [r[0] for r in conn.execute("SELECT title FROM docs")]
+            self.assertNotIn("as the old code read it", titles)
+        finally:
+            conn.close()
+
     def test_an_unknown_variant_is_refused(self):
         with self.assertRaises(wc.CorpusError):
             wc.variant_spec("porter-plus-magic")
@@ -1640,6 +1654,28 @@ class TestMissingPrefixHint(unittest.TestCase):
     def test_no_missing_paths_produces_no_hint(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(w1.hint_for_missing_prefix([], Path(td), ""), "")
+
+
+class TestEmptyFields(unittest.TestCase):
+    """The line below an empty field is not its value."""
+
+    def test_an_empty_title_leaves_only_the_file_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a-note.md"
+            path.write_bytes(b"---\ntitle:\nkind: fix\n---\nBody.\n")
+            self.assertEqual(wc.read_document(path, Path(td))[1], "a note")
+
+    def test_an_empty_status_flags_nothing(self):
+        raw = "---\nstatus:\ninbox\n---\nBody.\n"
+        self.assertEqual(wc.classify_document("memory/x.md", raw), set())
+
+    def test_empty_aliases_and_tags_give_nothing(self):
+        self.assertEqual(wc.extract_meta_text("aliases:\nkind: fix\ntags:\nstatus: active"), "")
+
+    def test_a_list_on_the_lines_below_is_read(self):
+        head = "aliases:\n  - resolve at runtime\n  - never cache\ntags:\n- vault\n- paths\nkind: fix"
+        self.assertEqual(wc.extract_meta_text(head),
+                         "resolve at runtime never cache vault paths")
 
 
 if __name__ == "__main__":

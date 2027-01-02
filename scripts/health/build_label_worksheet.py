@@ -157,7 +157,7 @@ def split_notes(block: str) -> list:
 
 
 _HEADING = re.compile(r"^#\s+(.+)$", re.M)
-_STATUS = re.compile(r"\*\*Status:\*\*\s*\**\s*([^\n*(]{1,40})")
+_STATUS = re.compile(r"\*\*Status:\*\*[ \t]*\**[ \t]*([^\n*(]{1,40})")
 _USER_STATED = re.compile(r"^\s*User stated:", re.M)
 _RESEARCH_ID = re.compile(r"^#\s+R\d+\b", re.M)
 

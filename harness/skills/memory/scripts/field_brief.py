@@ -305,7 +305,7 @@ def read_open_designs(designs_dir: Path) -> "list[dict]":
         m = _FRONTMATTER.match(text)
         if not m:
             continue
-        fm = dict(re.findall(r"^([a-z_]+):\s*(.*?)\s*$", m.group(1), re.M))
+        fm = dict(re.findall(r"^([a-z_]+):[ \t]*(.*?)\s*$", m.group(1), re.M))
         status = fm.get("status", "").strip("'\"")
         if not status or status.split()[0] in _CLOSED_DESIGNS:
             continue

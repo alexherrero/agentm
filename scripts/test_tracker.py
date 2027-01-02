@@ -569,5 +569,59 @@ class LinksLine(unittest.TestCase):
         self.assertEqual(broken.read_text(encoding="utf-8"), "# not a tracker\n")
 
 
+class LineEndings(unittest.TestCase):
+    """A tracker's text may arrive with Windows or old Mac line endings; what
+    this module writes has normal ones."""
+
+    TASK = "188-keep-committing"
+
+    def setUp(self) -> None:
+        self.vault = Path(tempfile.mkdtemp(prefix="agentm-tracker-eol-"))
+        self.folder = self.vault / "projects" / "agentm" / "tasks" / self.TASK
+        self.folder.mkdir(parents=True)
+        self.path = self.folder / "tracker.md"
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.vault, ignore_errors=True)
+
+    def _windows(self, text: str) -> bytes:
+        data = text.replace("\n", "\r\n").encode("utf-8")
+        self.path.write_bytes(data)
+        return data
+
+    def test_parse_and_check_text_read_other_line_endings(self) -> None:
+        normal = tk.render(_tracker())
+        for name, ending in (("windows", "\r\n"), ("old mac", "\r")):
+            with self.subTest(name):
+                other = normal.replace("\n", ending)
+                self.assertEqual(tk.check_text(other), [])
+                self.assertEqual(tk.parse(other), tk.parse(normal))
+
+    def test_text_with_no_frontmatter_still_says_so(self) -> None:
+        for ending in ("\n", "\r\n", "\r"):
+            with self.subTest(ending=ending):
+                self.assertEqual(tk.check_text(f"# not a tracker{ending}"),
+                                 ["no frontmatter block"])
+
+    def test_a_transition_writes_normal_line_endings(self) -> None:
+        self._windows(tk.render(_tracker()))
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = tk.main(["transition", str(self.path), "--to", "parked", "--today", TODAY])
+        self.assertEqual(rc, 0)
+        self.assertNotIn(b"\r", self.path.read_bytes())
+
+    def test_relink_writes_normal_line_endings_when_the_links_change(self) -> None:
+        self._windows(tk.render(_tracker(task=self.TASK)))
+        (self.folder / "plan.md").write_bytes(b"x\n")
+        self.assertTrue(tk.relink(self.path))
+        self.assertNotIn(b"\r", self.path.read_bytes())
+        self.assertIn(b"|Plan]]", self.path.read_bytes())
+
+    def test_relink_leaves_the_file_alone_when_the_links_do_not(self) -> None:
+        data = self._windows(tk.render(_tracker(task=self.TASK)))
+        self.assertFalse(tk.relink(self.path))
+        self.assertEqual(self.path.read_bytes(), data)
+
+
 if __name__ == "__main__":
     unittest.main()

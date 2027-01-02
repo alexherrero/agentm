@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -851,6 +852,48 @@ class TheCommandLine(Fixture):
         lines = mig.manifest(plan)
         self.assertEqual(sum(1 for line in lines if "Reverse:" in line), len(lines))
         self.assertGreaterEqual(len(lines), plan["totals"]["moves"])
+
+
+class RevertingAWindowsTracker(Fixture):
+    def test_revert_puts_a_stamped_tracker_back_byte_for_byte(self) -> None:
+        self.open_trackers()
+        paths = (self.alpha / "_harness" / "tracker-build-the-widget.md",
+                 self.beta / "_harness" / "tracker.md")
+        for path in paths:
+            path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        _git(self.vault, "add", "-A")
+        _git(self.vault, "commit", "-q", "-m", "trackers")
+        before = {path: path.read_bytes() for path in paths}
+        self.apply(self.plan())
+        journal = json.loads((self.out / "journal-run-1.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(journal["stamped"]), len(paths))
+        mig.revert(self.vault, "run-1", self.out)
+        self.assertEqual({path: path.read_bytes() for path in paths}, before)
+
+
+class EmptyFields(unittest.TestCase):
+    """An empty field is empty; the line below it is not its value."""
+
+    def note(self, text: str) -> Path:
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        path = Path(td.name) / "plan.md"
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    def test_an_empty_status_takes_the_default(self) -> None:
+        for label in ("Status:", "**Status:**"):
+            with self.subTest(label):
+                path = self.note(f"# Plan: X\n\n{label}\ndone\n")
+                self.assertEqual(mig.status_of(path, default="queued"), ("queued", ""))
+
+    def test_an_empty_status_does_not_declare_no_plan(self) -> None:
+        self.assertFalse(mig.declares_no_plan(self.note("**Status:**\nnone of these\n")))
+
+    def test_an_empty_created_falls_back_to_the_file_time(self) -> None:
+        path = self.note("Created:\n2026-06-01\n")
+        os.utime(path, (1700000000, 1700000000))  # 2023-11-14 UTC
+        self.assertEqual(mig._creation_key(path, archived_date=None), "2023-11-14")
 
 
 if __name__ == "__main__":

@@ -279,5 +279,15 @@ class TheDoorsTransportIsGone(unittest.TestCase):
         self.assertIn("plugins.autonomy.email_smtp_url", src)
 
 
+class AnEmptyFieldLine(unittest.TestCase):
+    def test_the_line_below_why_is_not_the_reason(self):
+        card, _ = uc.parse_card_text("why:\nThe next line.", title="T")
+        self.assertIsNone(card["why"])
+
+    def test_the_line_below_project_is_not_the_project(self):
+        card, _ = uc.parse_card_text("project:\nwidgets", title="T")
+        self.assertIsNone(card["project"])
+
+
 if __name__ == "__main__":
     unittest.main()

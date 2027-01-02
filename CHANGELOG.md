@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+An empty field in a note now reads as empty, and a tracker saved with Windows line endings reads as a tracker.
+
+### Fixed
+
+- **An empty field no longer takes the next line as its value.** Leaving a status, title, reason, project, tag list or similar blank could make a script read whatever came below it. For example, a design with no status was listed as open. Tags and aliases written as a list on the lines below are still read, now every item and not only the first.
+- **A tracker with Windows line endings is read wherever its text comes from.** The tracker module used to answer "no frontmatter block" when handed that text directly. Undoing the projects layout migration also puts such a tracker back exactly as it was, line endings included.
+
 ## [10.42.0] - 2027-01-01
 
 The event watcher could only open sessions in Claude. Now it can use Antigravity too (crickets task 123). And a search that asks for archived notes now finds them; until now it put them so far down that they hardly ever showed.

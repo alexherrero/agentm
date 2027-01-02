@@ -414,5 +414,12 @@ class TheFixture(unittest.TestCase):
         self.assertIn("aaaa", payload)
 
 
+class TheEmptyStatus(unittest.TestCase):
+    def test_the_line_below_is_not_the_status(self):
+        for body in ("**Status:**\nThe next line.\n", "**Status:** **\nThe next line.\n"):
+            with self.subTest(body=body):
+                self.assertEqual(bw.note_status(body), "")
+
+
 if __name__ == "__main__":
     unittest.main()

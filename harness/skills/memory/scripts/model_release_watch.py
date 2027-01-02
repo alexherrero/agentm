@@ -866,7 +866,7 @@ def tracker_status(tasks_dir: Path, task_dir: str) -> Optional[str]:
             text = tracker.read_text(encoding="utf-8")
         except OSError:
             continue
-        m = re.search(r"^status:\s*(\S+)", text, re.MULTILINE)
+        m = re.search(r"^status:[ \t]*(\S+)", text, re.MULTILINE)
         return m.group(1) if m else ""
     return None
 

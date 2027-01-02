@@ -1007,6 +1007,14 @@ class TheCommandLine(Scratch):
         self.assertFalse(self.state.exists())
 
 
+class AnEmptyStatus(unittest.TestCase):
+    def test_the_line_below_is_not_the_status(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "218-a-task").mkdir()
+            (Path(td) / "218-a-task" / "tracker.md").write_bytes(b"---\nstatus:\nqueued: no\n---\n")
+            self.assertEqual(mrw.tracker_status(Path(td), "218-a-task"), "")
+
+
 isolate_module(globals())
 
 if __name__ == "__main__":
