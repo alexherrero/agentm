@@ -1823,7 +1823,12 @@ func cmdEnrich(args []string) error {
 		if err != nil {
 			return err
 		}
-		previous, _ := os.ReadFile(filepath.Join(cfg.VaultPath, filepath.FromSlash(rel)))
+		// A card that cannot be read now is not written: composed over nothing,
+		// the judgment would replace the card and miss the operator's mark.
+		previous, err := os.ReadFile(filepath.Join(cfg.VaultPath, filepath.FromSlash(rel)))
+		if err != nil {
+			return fmt.Errorf("enrich: reading %s before writing it: %w", rel, err)
+		}
 		stamp := enrichStamp(cfg, time.Now())
 		// The drop folder's posture, set from the path because the path is the
 		// fact. Nothing files an inbox card except the operator at the review
@@ -1835,6 +1840,9 @@ func cmdEnrich(args []string) error {
 		// operator filed it, so the night may think it through under its own
 		// heading and may never re-grade it (agentm-vault part 13, ruling 6).
 		stamp.OperatorFiled = enrich.IsIdeaCard(rel)
+		// A memory card the operator filed says so itself. Read from the bytes on
+		// disk now, and ignored in the drop folder, whose writers could add it.
+		stamp.MarkedFiled = !stamp.NeverFiles && enrich.FiledByOperator(string(previous))
 		stamp.HandLifecycle = handStates[enrichMemoryRel(cfg, rel)] != ""
 		// New frontmatter over the card's own text, byte for byte, and on a deep
 		// pass the dated section below it. Compose refuses a composition that
@@ -1869,7 +1877,8 @@ func cmdEnrich(args []string) error {
 		// Nor inside `personal/ideas/`: the space is the operator's, the card's
 		// name is the one they filed it under, and `Ideas.md` links it by that
 		// name.
-		if stamp.NeverFiles || stamp.OperatorFiled {
+		// Nor a card the operator marked as filed: its name is part of the filing.
+		if stamp.NeverFiles || stamp.OperatorFiled || stamp.MarkedFiled {
 			newSlug = ""
 		}
 		// An unchanged judgment writes nothing (task 181 step 5). When the

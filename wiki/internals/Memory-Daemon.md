@@ -791,8 +791,9 @@ way `standards/voice` is beside it — the rest of `personal/` stays out of
 the vector arm's scope, but leaving this one folder out would give the
 lexical arm an idea card the dense arm cannot see.
 
-What is different about an idea card is what the night may write to it, and
-that is the stamp's business, not the queue's. `Stamp.OperatorFiled`
+What is different about an idea card is what the night may write to it. A
+memory card you filed by hand gets most of the same standing (see
+[Memory cards you filed](#memory-cards-you-filed)). That is the stamp's business, not the queue's. `Stamp.OperatorFiled`
 (`daemon/internal/enrich/render.go:103`) is set from the path — `stamp.OperatorFiled
 = enrich.IsIdeaCard(rel)` (`main.go:1597`) — the same way `NeverFiles` is set
 for the drop folder. Under it:
@@ -835,6 +836,41 @@ not. A second night writer reaches the card as well: the idea judge adds a
 repeat you said in a session as a dated entry at the end of the same
 `## Added by dreaming` section, and leaves the rest of the card where it is
 (see [The idea judge](#the-idea-judge-the-nightly-verdicts)).
+
+### Memory cards you filed
+
+A memory card carrying `filed_by: operator` in its frontmatter keeps your
+filing. `write` (`daemon/cmd/agentmd/main.go`) sets `Stamp.MarkedFiled` from
+the bytes on disk, through `enrich.FiledByOperator`. Only the exact value
+`operator` counts.
+
+- **Your filing stays.** At both depths `Compose` keeps `status`,
+  `filing_confidence`, `title` and `type` through `KeptFiling`, as it does for
+  an idea card. A low score never makes the card dormant, and the card is never
+  renamed.
+- **The rest is judged as usual.** The summary, tags, related links,
+  `confidence` and the dreaming section all move.
+- **The card still ages.** Unlike an idea card, one with no `lifecycle` gets
+  `active`.
+- **The line survives every rewrite.** `filed_by` is in `carriedFields`. No
+  pass writes it: a response with that field is refused, and a newline in any
+  value is flattened.
+- **Check a line you don't recognise.** The nightly pass never adds it. AgentM
+  can't tell who typed it, so if you see it on a card you didn't file, take it
+  out.
+- **The inbox ignores it.** The apps that write cards there could add the line
+  themselves.
+
+**A second capture of the same source keeps the line and not your filing.** It
+replaces the card's text. The daemon puts the new capture's own filing on the
+card (`mergeInPlace`, `daemon/internal/capture/samesource.go`), and Python sets
+it to `unfiled` and `low` (`update_same_source`, `capture.py`). The night then
+keeps that filing as if it were yours. Check the card and file it again.
+
+The run record counts such a card by the status it kept, in `filed_active` or
+`below_floor`, not in `ideas`. Take the line out and the next judgment files the
+card like any other. [How to review flagged memories](Review-Flagged-Memories)
+says when to add it.
 
 ### The budget, and what stops a run
 
@@ -1169,7 +1205,9 @@ enrichment stamp and was already `unfiled` — sinks it to
 `lifecycle: dormant` with a `lifecycle_since` date, journaled and named in
 the morning note; a `pinned` card and the two rule types, `preference` and
 `convention`, never sink, and stay `unfiled` and listed instead. Neither
-does a card whose lifecycle the operator set. `cmdEnrich` reads once, per
+does a card marked `filed_by: operator` (see
+[Memory cards you filed](#memory-cards-you-filed)) or one whose lifecycle the
+operator set. `cmdEnrich` reads once, per
 batch, every note whose last lifecycle-journal line is the operator's
 (`enrichHandStates`, `daemon/cmd/agentmd/enrich_run.go:78`, over
 `dreaming.OperatorStates`) and sets `Stamp.HandLifecycle` on each of them
@@ -1198,7 +1236,7 @@ set — `source`, `source_id`, `source_url`, `source_fetched`, `lifecycle`,
 `review_flags`, `related`, `trust`, `why`, `project`, `task`, `importance`,
 `importance_proposed`, `slug`, `fingerprint`, `occurrences`, `area`,
 `dismissed`, and, since task 182, `source_hash`, `source_version`,
-`consolidated_into` and `instrument`
+`consolidated_into`, `instrument` and `filed_by`
 (`carriedFields`, `carry.go`) — from the note as it stood before
 enrichment. A census test (`TestEveryCardFieldIsWrittenCarriedOrLetGoOnPurpose`)
 holds every field of the card shape against the pass's own fields, this list

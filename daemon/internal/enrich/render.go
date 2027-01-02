@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/alexherrero/agentm/daemon/internal/cardshape"
 	"github.com/alexherrero/agentm/daemon/internal/fmlist"
 	"github.com/alexherrero/agentm/daemon/internal/people"
@@ -120,6 +122,26 @@ type Stamp struct {
 	//
 	// Like NeverFiles, a property of where the card is and not of what it says.
 	OperatorFiled bool
+	// MarkedFiled is a memory card whose own frontmatter carries the operator's
+	// filing line (FiledByOperator). It keeps the same filing an idea card keeps —
+	// `status`, `filing_confidence`, `title`, `type`, no sinking — and unlike
+	// one it still ages: a missing `lifecycle` is defaulted as usual.
+	//
+	// Never set for a card in the drop folder, where whatever wrote the card
+	// could have written the line too.
+	MarkedFiled bool
+}
+
+// FiledByOperator reports whether a card's frontmatter carries
+// `filed_by: operator`, the line for the operator to add when filing a memory
+// card by hand. It cannot tell who typed it. Only a top-level key whose YAML
+// value is exactly that is the mark, so it is read as YAML and not with
+// frontmatterValue, which also takes an indented line, any case of the key and
+// mismatched quotes.
+func FiledByOperator(raw string) bool {
+	var fields map[string]any
+	return yaml.Unmarshal([]byte(fmlist.Block(raw, "filed_by")), &fields) == nil &&
+		fields["filed_by"] == "operator"
 }
 
 // RenderNote turns an enriched response into the bytes that go on disk.
@@ -306,7 +328,8 @@ func verdictFor(previous string, r Response, floor float64, neverFiles bool) Fil
 	return v
 }
 
-// KeptFiling is the verdict for a card the operator filed (Stamp.OperatorFiled):
+// KeptFiling is the verdict for a card the operator filed (Stamp.OperatorFiled
+// or Stamp.MarkedFiled):
 // whatever `status` and `filing_confidence` the card carries, unchanged, and no
 // sinking.
 //

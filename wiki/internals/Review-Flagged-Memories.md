@@ -44,7 +44,17 @@
    - Edit the note directly.
    - Supersede it.
 
-   You make no changes to the needs-review page itself. Leaving one alone is not neutral forever: a note already judged below the floor once, then judged below it again after its body, the enrichment prompt, or the filing contract changes, sinks to `lifecycle: dormant` on that second pass. A pinned note and the two rule types, `preference` and `convention`, are exempt and stay listed here instead of sinking. See [Memory daemon reference § Enrichment](Memory-Daemon#enrichment).
+   **When you file a card by hand, add `filed_by: operator` to its frontmatter.** In the same edit, set `status: active`, `filing_confidence: high` and the `type:` you want. A card left at `filing_confidence: low` stays `low` and stays on this page. From then on the nightly pass can't undo your filing, whatever score the model gives the card:
+
+   - It keeps `status`, `filing_confidence`, `title`, `type`, the file name and the line itself. A card with no `status` reads as `active`, and one with no `filing_confidence` reads as `high`. A correction from a session or a release can still reword a title that is no longer true.
+   - It still updates the summary, tags, related links, its own `confidence` score and its section below your text.
+   - The card still ages like any other memory card.
+
+   To hand the card back to the nightly pass, take the line out. Any value other than `operator` does nothing. The line also does nothing in the inbox. It is only for your own filing, so no app or session should write it. The nightly pass never adds the line, and neither can its model's answer. AgentM can't tell who typed it, so if you see it on a card you didn't file, take it out.
+
+   **Capturing the same source again undoes your filing but keeps the line.** The capture replaces the card's text, and its own filing replaces yours. That can be `status: unfiled` and `filing_confidence: low`, or `active` and `high` for text you haven't read. The night then keeps that filing as if it were yours. Check the card and file it again.
+
+   You make no changes to the needs-review page itself. Leaving one alone is not neutral forever: a note already judged below the floor once, then judged below it again after its body, the enrichment prompt, or the filing contract changes, sinks to `lifecycle: dormant` on that second pass. A card carrying `filed_by: operator`, a pinned note and the two rule types, `preference` and `convention`, are exempt and stay listed here instead of sinking. See [Memory daemon reference § Enrichment](Memory-Daemon#enrichment).
 
 5. **Work the dream cycle's sections.** The nightly `dream.py` run found these pairs and labels. It merges, supersedes and registers nothing itself:
 

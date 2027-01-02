@@ -6,7 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/alexherrero/agentm/daemon/internal/cardshape"
+	"github.com/alexherrero/agentm/daemon/internal/fmlist"
 	"github.com/alexherrero/agentm/daemon/internal/people"
 )
 
@@ -204,12 +207,7 @@ func Compose(previous string, r Response, s Stamp, depth Depth, offered []Neighb
 		// importance does not move at all, and the body is left as it was.
 		section = oldSection
 		if r.Confidence < Floor(s.ConfidenceFloor) {
-			if t := frontmatterValue(previous, "title"); t != "" {
-				r.Title = t
-			}
-			if t := frontmatterValue(previous, "type"); t != "" {
-				r.Type = t
-			}
+			keepTitleAndType(&r, previous)
 		}
 		r.ImportanceProposed = 0
 		r.Body = ""
@@ -220,18 +218,13 @@ func Compose(previous string, r Response, s Stamp, depth Depth, offered []Neighb
 		// The operator set this card's lifecycle; a low score does not undo it.
 		verdict.Sank = false
 	}
-	if s.OperatorFiled {
+	if s.OperatorFiled || s.MarkedFiled {
 		// A card the operator filed keeps what they filed it as: its standing,
 		// its name and its kind. Taken from the card, over the response, at
 		// either depth — the light pass's own rule above only covers a response
 		// below the floor, and a confident one must not re-grade an idea either.
 		verdict = KeptFiling(previous)
-		if t := frontmatterValue(previous, "title"); t != "" {
-			r.Title = t
-		}
-		if t := frontmatterValue(previous, "type"); t != "" {
-			r.Type = t
-		}
+		keepTitleAndType(&r, previous)
 	}
 	body := joinBody(captured, section, after)
 	// The card leaves in the card's order (agentm-vault § The card). The render
@@ -249,6 +242,36 @@ func Compose(previous string, r Response, s Stamp, depth Depth, offered []Neighb
 			"note would change the text the session wrote")
 	}
 	return next, verdict, nil
+}
+
+// keepTitleAndType puts the card's own title and type over the response's,
+// where the card has them.
+func keepTitleAndType(r *Response, previous string) {
+	if t := cardTitle(previous); t != "" {
+		r.Title = t
+	}
+	if t := frontmatterValue(previous, "type"); t != "" {
+		r.Type = t
+	}
+}
+
+// cardTitle is the card's `title` as a YAML reader sees it. A value on one line
+// is only unquoted, so a plain title holding ` #` is not cut at a comment. One
+// with indented lines under it (`>-`, or wrapped) is parsed whole, where a `#`
+// is text, and joined line by line when it is not valid YAML.
+func cardTitle(raw string) string {
+	block := fmlist.Block(raw, "title")
+	if !strings.Contains(block, "\n ") && !strings.Contains(block, "\n\t") {
+		return fmlist.Unquote(rawFrontmatterValue(raw, "title"))
+	}
+	var fields map[string]any
+	if yaml.Unmarshal([]byte(block), &fields) == nil {
+		if t, ok := fields["title"].(string); ok {
+			return strings.TrimSpace(t)
+		}
+	}
+	_, value, _ := strings.Cut(block, ":")
+	return fmlist.Unquote(strings.Join(strings.Fields(value), " "))
 }
 
 // joinBody puts the captured text, the section and whatever followed the old

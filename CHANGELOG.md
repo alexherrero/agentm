@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A memory card you file by hand stays filed.** Add `filed_by: operator` to its frontmatter. The nightly pass then keeps its status, filing confidence, title, type and file name, whatever score the model gives it, and a low score no longer makes it dormant. The summary, tags, related links and the pass's own section still update, and the card still ages. Take the line out to hand the card back. The line does nothing in the inbox. Cards you filed before this don't have it yet. A filed card's title that holds quotation marks, on an idea card too, no longer loses one when the pass rewrites the card.
+
 ### Changed
 
 - **The console page is one you can scan.** `/console --html` now opens with how many sections need a look and five main numbers. Each section folds, and its tables sort and filter. Vault lint findings are listed, not only counted. Spend now says which figure is which: **Total spend** covers all recorded sessions, and **Spend in named plans** is the part that was called the total. "Latest brief" shows the morning note; before, it looked in a folder that no longer gets briefs. The terminal report changes in its "Latest brief" and "Spend" lines only.
