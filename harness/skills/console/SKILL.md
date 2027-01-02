@@ -24,20 +24,41 @@ AGENTM="${AGENTM_HOME:-$HOME/.local/share/agentm/current}"
 
 | Mode | What it does |
 |---|---|
-| `python3 "$AGENTM/harness/skills/console/scripts/console.py"` | Terminal report: five sections (Health, Plans, Board drift, Spend, Memory activity), each on its own heading. |
-| `python3 .../console.py --html [--output PATH]` | Renders the same five sections as a single self-contained static HTML page, extending `scripts/health/observability_console.py`'s already-built spend page (its exact rendered tables are reused, not re-implemented) with the other four sections wrapped around it. Default output path matches the existing console's own convention: `~/.cache/agentm/telemetry/console.html`. |
+| `python3 "$AGENTM/harness/skills/console/scripts/console.py"` | Terminal report: ten sections (Latest brief, Health, Plans, Board drift, Spend, Runner jobs, Memory activity, Machinery, Vault doctor, Vault lint), each under its own heading, then where the HTML pages are. |
+| `python3 .../console.py --html [--output PATH]` | Writes the same ten sections as one static HTML page. The default path is `~/.cache/agentm/telemetry/console.html`. |
+
+## The HTML page
+
+Run it when you want to see what needs a look. The page is one file and loads nothing. It follows your system's light or dark setting.
+
+- The top says how many sections need a look, how many have no data, and when the page was made. It names the sections that need a look, worst first. Each name opens its section and goes to it. The line is green only when nothing needs a look and no section lacks data.
+- Five numbers follow: health, total spend, active plans, late jobs and vault check errors.
+- Each section folds. Its closed row shows a status (Act, Look, OK, Info or No data), a count and its main figure. Sections marked Act or Look start open. A section with no data says why.
+- Every table sorts on every column. A table with more than 10 rows also has a filter box and a "Show all" button, and starts with 10 rows. Without scripts, every row shows.
+- Every table fits a phone. There the plans, checks and lint tables show each row as a block, with the column headings above as sort buttons. A table that is wider than its window says so and fades at the cut edge.
+- A job switched off in its manifest says "Switched off". It counts as neither late nor on time.
+- The vault lint section lists the findings of the latest lint report. It is marked Act when the report has an error. Warnings and info alone leave it OK. A finding takes three lines at most. Open it, by mouse or keyboard, to read the whole fix or the other paths. A line it can't read is shown as it is.
+- A health family that had no checks says "no checks", and the closed Health row says how many had none. When the history can't tell that apart from a score of 0, you see the 0.
+
+`console.py` reads each source once and `console_page.py` draws the page. Both ship in this skill's folder.
 
 Both modes are read-only: nothing here mutates the repo, the vault, or the GitHub project board. The board-drift section calls the read-only drift *detector* only (one `gh issue list` read) — never the comment-posting `/report-board-drift` cycle. The heat-policy section always runs in dry-run mode (never passes `--apply`).
 
 ## What each section composes (and where to look if a section says "n/a")
 
+- **Latest brief** — the morning note's date and headline, from `<vault>/diagnostics/morning/latest_morning_note.md`. With no morning note, the digest written last under `<vault>/diagnostics/digests/`.
 - **Health** — `scripts/status.py`, which reads `scripts/health/health_score.py`'s health-history ledger (the vault, when one resolves, else a device-local fallback — `resolve_history_path()`). Says "n/a" outside an agentm dev checkout, or if no scorecard has ever been recorded (run `bash scripts/health/run-fast-tier.sh | python3 $AGENTM/scripts/health/health_score.py --history` once).
 - **Plans** — `scripts/queue_status_lite.py`, the coordinator's read-only glance over every active plan: a project's open tasks, or a repo-local `.harness/` pair for a project with no vault.
 - **Board drift** — crickets' github-projects plugin's `scripts/check_project_sync.py`, from wherever a host installed it (the plugin's own `.harness/project.json` must resolve a `github.repo`). Says "n/a", naming the missing plugin, if it is not installed, or reports the detector's own graceful-skip line if this repo isn't board-synced.
-- **Spend** — `scripts/runner/aggregator.py` refreshes the SQLite rollup (best-effort; a missing tokens plugin means no refresh, not a failure) and `scripts/health/observability_console.py` reads it.
-- **Memory activity** — inbox count (`<vault>/personal/_inbox/*.md`), the five most-recently-modified curated entries under `<vault>/personal/` (excluding the inbox, the archive and other staging areas), and the heat-based always-load decay report (`recall.py heat-policy`, dry-run). Says "n/a" if no vault resolves (`$MEMORY_ROOT` or `plugins.obsidian-vault.vault_path`).
+- **Spend** — `scripts/runner/aggregator.py` refreshes the SQLite rollup (best-effort; a missing tokens plugin means no refresh, not a failure) and `scripts/health/observability_console.py` reads it. **Total spend** covers every recorded session and equals the sum of the model table. **Spend in named plans** is the part that carries a plan's name.
+- **Runner jobs** — each registered job's last real run, from the runner's own markers, flagged when it is overdue.
+- **Memory activity** — the count of memories waiting for review, the five most recently changed entries under `<vault>/memory/`, and the heat-based always-load report (a dry run, which changes nothing). Says "n/a" if no vault resolves (`$MEMORY_ROOT` or `plugins.obsidian-vault.vault_path`).
+- **Machinery** — `scripts/machinery_doctor.py`.
+- **Vault doctor** — crickets' obsidian-vault plugin's `scripts/doctor_vault.py`, run live.
+- **Vault lint** — the latest report under `<vault>/diagnostics/lint/`, which the weekly `vault-lint` job writes.
 
 ## Known scope limits (v1)
 
 - No recall-trace substrate — "why did entry Y get recalled into this session" is out of scope for v1 (it needs machinery this skill does not build; see `CONSOLIDATION-VERDICT.md` Ruling 7).
-- The Health/Plans/Spend/Board-drift sections are agentm-dev-checkout-aware: they read this repo's own `scripts/health/`, `scripts/runner/`, and a crickets sibling. On a bare downstream install (agentm consumed as a harness, not developed directly), those four sections report "n/a" and only Memory activity has real data — expected, not a bug, since those four surfaces are this repo's own dev-tooling and are not shipped to installs (see `install.sh` — nothing under `scripts/health/` or `scripts/runner/` is copied to a consumer project).
+- The Health, Plans, Spend, Runner jobs and Machinery sections need an agentm development copy, because they read its `scripts/`. Outside one they report "n/a".
+- Latest brief, Memory activity and Vault lint need only a vault. Board drift and Vault doctor need a crickets plugin: github-projects and obsidian-vault.

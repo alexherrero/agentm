@@ -102,6 +102,8 @@ def compute_console_data(db_path: "str | Path", *, budget_config: "str | Path | 
     by_window = sorted(rollup["by_window"], key=lambda r: r["window_start"])
 
     total_spend = sum(r["cost_usd"] for r in by_plan)
+    # Every recorded session, named plan or not: the sum of the model table.
+    all_spend = sum(r["cost_usd"] for r in by_model)
     plan_count = len(by_plan)
     cost_per_plan = (total_spend / plan_count) if plan_count else 0.0
 
@@ -117,6 +119,7 @@ def compute_console_data(db_path: "str | Path", *, budget_config: "str | Path | 
         "by_task": by_task,
         "by_window": by_window,
         "total_spend_usd": round(total_spend, 6),
+        "all_spend_usd": round(all_spend, 6),
         "plan_count": plan_count,
         "cost_per_plan_usd": round(cost_per_plan, 6),
         "current_window": current_window,
@@ -171,7 +174,11 @@ def render_html(data: dict) -> str:
 <h1>AgentM Observability Console</h1>
 
 <div class="headline">
-  Total spend, each session's lifetime (not a period): <strong>${data['total_spend_usd']:.4f}</strong> across {data['plan_count']} plan(s)
+  Total spend, all recorded sessions: <strong>${data['all_spend_usd']:.4f}</strong>
+</div>
+
+<div class="headline">
+  Spend in named plans, each session's lifetime (not a period): <strong>${data['total_spend_usd']:.4f}</strong> across {data['plan_count']} plan(s)
   — <strong>${data['cost_per_plan_usd']:.4f}</strong>/plan (this harness's one-plan-one-PR convention:
   the honest stand-in for cost-per-merged-PR — no direct spend↔merge join exists)
 </div>

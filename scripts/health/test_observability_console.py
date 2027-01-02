@@ -78,6 +78,16 @@ class ComputeConsoleDataTests(unittest.TestCase):
         self.assertAlmostEqual(data["cost_per_plan_usd"], 5.0, places=6)
         self.assertEqual(data["current_window"]["cost_usd"], 10.0)
 
+    def test_all_recorded_spend_is_the_model_table_and_plans_keep_their_own(self):
+        _make_rollup(self.db_path, plan_rows=[("p1", 3.0, 2)],
+                     model_rows=[("model-a", 10.0, 3), ("model-b", 2.5, 1)])
+        data = oc.compute_console_data(self.db_path)
+        self.assertAlmostEqual(data["all_spend_usd"], 12.5, places=6)
+        self.assertAlmostEqual(data["total_spend_usd"], 3.0, places=6)
+        page = oc.render_html(data)
+        self.assertIn("Total spend, all recorded sessions: <strong>$12.5000</strong>", page)
+        self.assertRegex(page, r"Spend in named plans[^<]*<strong>\$3\.0000</strong>")
+
     def test_current_window_is_the_latest_by_start(self):
         _make_rollup(
             self.db_path,
