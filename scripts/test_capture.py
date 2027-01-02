@@ -325,12 +325,19 @@ class NoFieldAddsALineTests(unittest.TestCase):
     URL = "https://example.com/p"
 
     def _cases(self):
+        # One value holds every line break, so one save per field covers them
+        # all, and a single character that gets through adds a line.
+        row = "".join(self.BREAKS)
         for field, value in self.FIELDS.items():
-            for brk in self.BREAKS:
-                # (where, what the caller says, the same without the line break)
-                yield field, "middle", value + brk + "planted: yes", value + " planted: yes"
-                yield field, "end", value + brk, value
-                yield field, "twice at the end", value + brk + brk, value
+            # (where, what the caller says, the same without the line breaks)
+            yield (field, "middle", value + "".join(brk + "planted: yes" for brk in self.BREAKS),
+                   value + " planted: yes" * len(self.BREAKS))
+            # Without a colon too: an update quotes a value that has one, which
+            # escapes most of these characters whether or not the code does.
+            yield (field, "middle, no colon", value + "".join(brk + "planted" for brk in self.BREAKS),
+                   value + " planted" * len(self.BREAKS))
+            yield field, "end", value + row, value
+            yield field, "twice at the end", value + row + row, value
 
     def _save(self, field, said, *, kind, update):
         """The card's frontmatter after the save, or None when it is refused."""

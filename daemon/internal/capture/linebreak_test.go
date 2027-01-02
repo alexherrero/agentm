@@ -1,7 +1,6 @@
 package capture
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -78,39 +77,45 @@ func savedFront(t *testing.T, field, value string, update bool) (string, bool) {
 	return headerOf(t, readNote(t, cp, res.Path)), true
 }
 
+// One value holds every line break, so one save per field covers them all, and a
+// single character that gets through adds a line.
 func TestNoFieldACallerFillsInCanAddALineToACard(t *testing.T) {
+	row := strings.Join(everyBreak, "")
 	for field, f := range callerFields {
-		for i, brk := range everyBreak {
-			t.Run(field+"/"+strconv.Itoa(i), func(t *testing.T) {
-				for where, c := range map[string]struct{ broken, clean string }{
-					"in the middle":    {f.value + brk + "planted: yes", f.value + " planted: yes"},
-					"at the end":       {f.value + brk, f.value},
-					"twice at the end": {f.value + brk + brk, f.value},
-				} {
-					for _, update := range []bool{false, true} {
-						got, ok := savedFront(t, field, c.broken, update)
-						if !ok {
-							continue // refused: nothing was written
-						}
-						// A list checked field refuses the planted words, so
-						// its plain value is the card to compare with.
-						want, plain := savedFront(t, field, c.clean, update)
-						if !plain {
-							want, _ = savedFront(t, field, f.value, update)
-						}
-						if g, w := len(splitEveryBreak(got)), len(splitEveryBreak(want)); g != w {
-							t.Errorf("%s, update %v: %d lines, want %d:\n%q", where, update, g, w, got)
-						}
-						for _, line := range append(strings.Split(got, "\n"), splitEveryBreak(got)...) {
-							if strings.HasPrefix(line, "planted") {
-								t.Errorf("%s, update %v: a planted field:\n%q", where, update, got)
-								break
-							}
+		t.Run(field, func(t *testing.T) {
+			middle, plainMiddle := f.value, f.value
+			for _, brk := range everyBreak {
+				middle += brk + "planted: yes"
+				plainMiddle += " planted: yes"
+			}
+			for where, c := range map[string]struct{ broken, clean string }{
+				"in the middle":    {middle, plainMiddle},
+				"at the end":       {f.value + row, f.value},
+				"twice at the end": {f.value + row + row, f.value},
+			} {
+				for _, update := range []bool{false, true} {
+					got, ok := savedFront(t, field, c.broken, update)
+					if !ok {
+						continue // refused: nothing was written
+					}
+					// A list checked field refuses the planted words, so its
+					// plain value is the card to compare with.
+					want, plain := savedFront(t, field, c.clean, update)
+					if !plain {
+						want, _ = savedFront(t, field, f.value, update)
+					}
+					if g, w := len(splitEveryBreak(got)), len(splitEveryBreak(want)); g != w {
+						t.Errorf("%s, update %v: %d lines, want %d:\n%q", where, update, g, w, got)
+					}
+					for _, line := range append(strings.Split(got, "\n"), splitEveryBreak(got)...) {
+						if strings.HasPrefix(line, "planted") {
+							t.Errorf("%s, update %v: a planted field:\n%q", where, update, got)
+							break
 						}
 					}
 				}
-			})
-		}
+			}
+		})
 	}
 }
 
