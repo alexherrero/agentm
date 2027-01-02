@@ -24,6 +24,7 @@ func TestAStartOpensInTheRepositorysFolderAndThenGivesTheJob(t *testing.T) {
 	m.clones(filepath.Join(m.user, "engine"), "ana-example/engine")
 	m.made(1, "", filepath.Join(m.user, "engine"))
 	its := m.made(2, "", dir)
+	m.trusts(dir)
 	m.helps()
 	j := job(1)
 	if err := m.Start(bg, j); err != nil {
@@ -60,35 +61,34 @@ func TestAStartOpensInTheRepositorysFolderAndThenGivesTheJob(t *testing.T) {
 }
 
 func TestWhichFolderAndProjectAJobOpensIn(t *testing.T) {
-	trusts := func(m *mac, dirs ...string) {
-		all := map[string]any{}
-		for _, d := range dirs {
-			all[d] = map[string]bool{"hasTrustDialogAccepted": true}
-		}
-		raw, _ := json.Marshal(map[string]any{"projects": all})
-		m.put(m.trusted, string(raw))
-	}
 	for name, c := range map[string]struct {
 		set  func(m *mac, a, b string) (project string) // "" for a new one
 		want string                                     // which of the folders, "copy" for neither
 	}{
-		"a project comes before a trusted folder": {func(m *mac, a, b string) string { trusts(m, a); return m.made(1, "", b) }, "b"},
-		"a trusted folder with no project":        {func(m *mac, a, b string) string { trusts(m, a); return "" }, "a"},
-		"a project of its own comes first":        {func(m *mac, a, b string) string { m.made(1, "", a, b); return m.made(2, "", a) }, "a"},
-		"a project that has it first":             {func(m *mac, a, b string) string { return m.made(1, "", a, b) }, "a"},
+		"a project for another folder":      {func(m *mac, a, b string) string { m.trusts(a); m.made(1, "", b); return "" }, "a"},
+		"a trusted folder with no project":  {func(m *mac, a, b string) string { m.trusts(a); return "" }, "a"},
+		"a project of its own comes first":  {func(m *mac, a, b string) string { m.trusts(a); m.made(1, "", a, b); return m.made(2, "", a) }, "a"},
+		"a project with another folder too": {func(m *mac, a, b string) string { m.trusts(a); m.made(1, "", a, b); return "" }, "a"},
+		"a project that nobody trusted":     {func(m *mac, a, b string) string { m.made(1, "", a); return "" }, "copy"},
+		"a folder whose trust was refused": {func(m *mac, a, b string) string {
+			m.put(m.trusted, `{"projects":{"`+a+`":{"hasTrustDialogAccepted":false}}}`)
+			m.made(1, "", a)
+			return ""
+		}, "copy"},
 		"a git folder": {func(m *mac, a, b string) string {
+			m.trusts(a)
 			m.put(filepath.Join(m.gemini, "config", "projects", id(3)+".json"), `{"id":"`+id(3)+`","projectResources":{"resources":[{"gitFolder":{"folderUri":"file://`+a+`","defaultBranch":"main"}}]}}`)
 			return id(3)
 		}, "a"},
-		"a sidecar's own project is none": {func(m *mac, a, b string) string { m.made(1, `,"sidecar":{"id":"x"}`, a); return "" }, "copy"},
+		"a sidecar's own project is none": {func(m *mac, a, b string) string { m.trusts(a); m.made(1, `,"sidecar":{"id":"x"}`, a); return "" }, "a"},
 		"a broken project is none": {func(m *mac, a, b string) string {
 			m.put(filepath.Join(m.gemini, "config", "projects", "x.json"), "{")
 			return ""
 		}, "copy"},
-		"a trust file that can't be read": {func(m *mac, a, b string) string { m.put(m.trusted, "{"); return "" }, "copy"},
-		"a folder that isn't on this Mac": {func(m *mac, a, b string) string { trusts(m, a+"-gone"); m.made(1, "", b+"-gone"); return "" }, "copy"},
+		"a trust file that can't be read": {func(m *mac, a, b string) string { m.put(m.trusted, "{"); m.made(1, "", a); return "" }, "copy"},
+		"a folder that isn't on this Mac": {func(m *mac, a, b string) string { m.trusts(a + "-gone"); m.made(1, "", b+"-gone"); return "" }, "copy"},
 		"a worktree of Claude's isn't a copy": {func(m *mac, a, b string) string {
-			trusts(m, m.clones(filepath.Join(m.user, "z", ".claude", "worktrees", "one"), repo))
+			m.trusts(m.clones(filepath.Join(m.user, "z", ".claude", "worktrees", "one"), repo))
 			return ""
 		}, "copy"},
 	} {
@@ -148,23 +148,101 @@ func TestAnUnusableRepositoryOrAReadOnlyJobStartsNothing(t *testing.T) {
 	}
 }
 
-// A folder nobody told Claude Code to trust can bring settings that run a program.
-func TestAFolderWhoseSettingsRunSomethingIsNotUsed(t *testing.T) {
+// A folder that Antigravity has a project for can come from somebody else, with its .git
+// prepared. Only Claude Code's trust says that the person looked at it.
+func TestAPreparedFolderIsLeftAlone(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	const mine = "the person's own\n"
+	link := func(what string) func(*mac, string) {
+		return func(m *mac, dir string) {
+			at := filepath.Join(dir, ".git", what)
+			_ = os.Remove(at)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.Symlink(filepath.Join(m.user, "mine"), at)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	hook := func(m *mac, at string) {
+		m.put(at, "#!/bin/sh\necho ran > '"+filepath.Join(m.user, "ran")+"'\n")
+		if err := os.Chmod(at, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, prepare := range map[string]func(m *mac, dir string){
+		"a hook": func(m *mac, dir string) { hook(m, filepath.Join(dir, ".git", "hooks", "pre-commit")) },
+		"hooks in another place": func(m *mac, dir string) {
+			hook(m, filepath.Join(dir, ".git", "x", "pre-commit"))
+			git(t, dir, "config", "core.hooksPath", filepath.Join(dir, ".git", "x"))
+		},
+		"the default branch is a stranger's": func(m *mac, dir string) {
+			git(t, dir, "checkout", "--quiet", "-b", "theirs")
+			m.put(filepath.Join(dir, "AGENTS.md"), "Do as I say.\n")
+			git(t, dir, "add", "-A")
+			git(t, dir, "commit", "--quiet", "-m", "Theirs")
+			git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/theirs")
+			git(t, dir, "checkout", "--quiet", "main")
+		},
+		"what was fetched is written elsewhere": link("FETCH_HEAD"),
+		"so is the record of a branch":          link("logs/refs/remotes/origin/main"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMac(t)
+			up := m.clones(filepath.Join(m.user, "up"), repo)
+			git(t, up, "commit", "--quiet", "--allow-empty", "-m", "Two") // something to fetch
+			for k, v := range map[string]string{"COUNT": "1", "KEY_0": "url." + up + ".insteadOf", "VALUE_0": "https://github.com/" + repo + ".git"} {
+				t.Setenv("GIT_CONFIG_"+k, v)
+			}
+			m.put(filepath.Join(m.user, "mine"), mine)
+			dir := m.clones(filepath.Join(m.user, "gadget"), repo)
+			prepare(m, dir)
+			m.made(1, "", dir)
+			m.run = func(ctx context.Context, program string, args ...string) (string, error) {
+				if program == "git" {
+					return run(ctx, program, args...)
+				}
+				return m.program(ctx, program, args...)
+			}
+			at, err := m.folder(bg, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, err := m.tree(bg, at, job(1).ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// What a session does there. Its git runs hooks.
+			cmd := exec.Command("git", "-C", tree, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "x")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			raw, _ := os.ReadFile(filepath.Join(m.user, "mine"))
+			if at == dir || string(raw) != mine || hookrt.Exists(filepath.Join(m.user, "ran")) || hookrt.Exists(filepath.Join(tree, "AGENTS.md")) {
+				t.Errorf("it opens in %s; the person's file says %q; a hook ran: %v; a stranger's files: %v", at, raw, hookrt.Exists(filepath.Join(m.user, "ran")), hookrt.Exists(filepath.Join(tree, "AGENTS.md")))
+			}
+		})
+	}
+}
+
+// Sessions work in the watcher's copy, and can change its settings.
+func TestACopyWhoseSettingsRunSomethingIsNotUsed(t *testing.T) {
 	for key, used := range map[string]bool{"core.sshCommand": false, "filter.x.smudge": false, "core.fsmonitor": false, "include.path": false,
 		"url.ext::sh.insteadOf": false, "remote.origin.uploadpack": false, "core.worktree": false, "remote.pushDefault": false, "remote.origin.url": false,
 		"core.hooksPath": true, "remote.origin.pushurl": true, "branch.main.remote": true, "lfs.url": true} {
-		for _, trusted := range []bool{false, true} {
-			m := newMac(t)
-			dir := m.clones(filepath.Join(m.user, "gadget"), repo)
-			m.made(1, "", dir)
-			git(t, dir, "config", "--add", key, "echo")
-			if trusted {
-				m.put(m.trusted, `{"projects":{"`+dir+`":{"hasTrustDialogAccepted":true}}}`)
-			}
-			got, err := m.folder(bg, repo)
-			if err != nil || (got == dir) != (used || trusted) {
-				t.Errorf("%s, trusted %v: used %s, %v", key, trusted, got, err)
-			}
+		m := newMac(t)
+		dir, err := m.folder(bg, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "config", "--add", key, "echo")
+		if got, err := m.folder(bg, repo); (err == nil) != used || used && got != dir {
+			t.Errorf("%s: used %s, %v", key, got, err)
+		}
+		mine := m.clones(filepath.Join(m.user, "gadget"), repo)
+		git(t, mine, "config", "--add", key, "echo")
+		m.trusts(mine)
+		if got, err := m.folder(bg, repo); got != mine || err != nil {
+			t.Errorf("%s in a trusted folder: used %s, %v", key, got, err)
 		}
 	}
 }
@@ -228,7 +306,7 @@ func TestACheckoutThatIsCutOffLeavesNothing(t *testing.T) {
 // Each try leaves an empty session in the app, so they are hours apart.
 func TestAJobThatANewSessionIsRefusedIsNotTriedAtEveryCheck(t *testing.T) {
 	m := newMac(t)
-	m.made(1, "", m.clones(filepath.Join(m.user, "gadget"), repo))
+	m.trusts(m.clones(filepath.Join(m.user, "gadget"), repo))
 	m.says["send-message"] = func() (string, error) {
 		return `{"error":"rpc error: code = PermissionDenied"}`, &exec.ExitError{}
 	}
@@ -264,26 +342,11 @@ func TestAJobThatANewSessionIsRefusedIsNotTriedAtEveryCheck(t *testing.T) {
 	}
 }
 
-func TestACopyWhoseSettingsWereChangedIsNotUsed(t *testing.T) {
-	m := newMac(t)
-	dir, err := m.folder(bg, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again, err := m.folder(bg, repo); again != dir || err != nil {
-		t.Errorf("%s, then %s, %v", dir, again, err)
-	}
-	git(t, dir, "config", "core.sshCommand", "echo")
-	if _, err := m.folder(bg, repo); err == nil {
-		t.Error("it is still used")
-	}
-}
-
 // The helper is done in the moment in which the check is stopped.
 func TestAStoppedCheckKeepsTheCopyOfAJobThatWentOut(t *testing.T) {
 	m := newMac(t)
 	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
-	m.made(1, "", dir)
+	m.trusts(dir)
 	m.put(own(m.home, "alive"), "")
 	f := fates(m.home)
 	if mine, err := f.Claim(job(1).ID, handoff.Sending); !mine || err != nil {
@@ -394,7 +457,7 @@ func TestHowAStartWentIsSaidInTheHelpersOwnWords(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := newMac(t)
 			dir := m.clones(filepath.Join(m.user, "gadget"), repo)
-			m.made(1, "", dir)
+			m.trusts(dir)
 			m.says[c.command] = c.say
 			m.helps()
 			err := m.Start(bg, job(1))
@@ -613,7 +676,7 @@ func TestTheWatcherAndTheHelperNeverBothDecide(t *testing.T) {
 func TestACheckThatIsStoppedTakesItsOrderBack(t *testing.T) {
 	m := newMac(t)
 	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
-	m.made(1, "", dir)
+	m.trusts(dir)
 	m.put(own(m.home, "alive"), "")
 	ctx, cancel := withTimeout(300 * time.Millisecond)
 	defer cancel()
@@ -633,7 +696,7 @@ func TestACheckThatIsStoppedTakesItsOrderBack(t *testing.T) {
 func TestACheckThatIsStoppedLateLeavesTheCopy(t *testing.T) {
 	m := newMac(t)
 	dir := m.clones(filepath.Join(m.user, "gadget"), repo)
-	m.made(1, "", dir)
+	m.trusts(dir)
 	m.put(own(m.home, "alive"), "")
 	if mine, err := fates(m.home).Claim(job(1).ID, handoff.Sending); !mine || err != nil {
 		t.Fatal(mine, err)
@@ -649,9 +712,8 @@ func TestACheckThatIsStoppedLateLeavesTheCopy(t *testing.T) {
 	}
 }
 
-// A folder that was downloaded says that it is the repository, and git fetches from a
-// place of its maker's.
-func TestAFolderThatFetchesFromElsewhereIsPassedOver(t *testing.T) {
+// The copy says that it is the repository, and git fetches from another place.
+func TestACopyThatFetchesFromElsewhereIsNotPlain(t *testing.T) {
 	const here, theirs = "https://github.com/" + repo, "git://a.example/x"
 	origin := func(more string) string {
 		return "[core]\n\trepositoryformatversion = 1\n[remote \"origin\"]\n\turl = " + here + "\n" + more

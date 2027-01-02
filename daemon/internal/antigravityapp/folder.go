@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -67,25 +66,12 @@ func (a *App) projects() (all []project, err error) {
 	return all, nil
 }
 
-// folder is the repository's own folder on this Mac: one that Antigravity has a
-// project for, or one that Claude Code was told to trust. With neither, it is a copy
-// made once for all of the repository's jobs.
+// folder is the repository's own folder on this Mac, if Claude Code was told to trust
+// it, and else a copy made once for all of the repository's jobs. A project that
+// Antigravity has for a folder isn't enough: somebody else can have prepared what is in
+// its .git, such as hooks that wait for a session, and no check finds all of that.
 func (a *App) folder(ctx context.Context, repository string) (string, error) {
-	all, err := a.projects()
-	if err != nil {
-		return "", err
-	}
-	var dirs []string
-	for _, p := range all {
-		dirs = append(dirs, p.dir())
-	}
-	for dir := handoff.Own(dirs, repository, a.home); dir != ""; dir = handoff.Own(dirs, repository, a.home) {
-		if a.isPlain(ctx, dir, repository) {
-			return dir, nil
-		}
-		dirs = slices.DeleteFunc(dirs, func(d string) bool { return d == dir })
-	}
-	dirs, _ = handoff.Trusted(a.trusted) // a file it can't read only costs a copy
+	dirs, _ := handoff.Trusted(a.trusted) // a file it can't read only costs a copy
 	if dir := handoff.Own(dirs, repository, a.home); dir != "" {
 		return dir, nil
 	}
@@ -101,7 +87,8 @@ func (a *App) folder(ctx context.Context, repository string) (string, error) {
 	if err := errors.Join(os.RemoveAll(half), os.MkdirAll(filepath.Dir(half), 0o700)); err != nil {
 		return "", err
 	}
-	if _, err = a.run(ctx, "gh", "repo", "clone", repository, half); err == nil {
+	_, err := a.run(ctx, "gh", "repo", "clone", repository, half)
+	if err == nil {
 		err = os.Rename(half, copied)
 	}
 	if err != nil {
@@ -121,10 +108,10 @@ var plainly = regexp.MustCompile(`^(?:` + strings.Join([]string{
 	`submodule\..+\.(?:active|url)`, `lfs\.(?:locksverify|repositoryformatversion|sshtransfer|url)`, `lfs\..+\.(?:access|locksverify)`,
 }, "|") + `)$`)
 
-// isPlain says whether git can be run in a folder: its own settings name no program.
-// Nobody has told Claude Code to trust this one, and a folder that was downloaded
-// brings its settings with it. The repository's hooks are never run. And git itself
-// says that it fetches from the repository, and from nowhere else.
+// isPlain says whether git can still be run in the watcher's copy of a repository,
+// which earlier sessions worked in. Its own settings name no program, and git itself
+// says that it fetches from the repository, and from nowhere else. None of its hooks are
+// run here.
 func (a *App) isPlain(ctx context.Context, dir, repository string) bool {
 	out, err := a.run(ctx, "git", "-C", dir, "config", "--list", "--show-scope", "--null")
 	if err != nil {
@@ -158,27 +145,17 @@ func onGitHub(url string) string {
 }
 
 // project is the id of Antigravity's project for a folder: one with only that folder,
-// then one that has it first. With neither, it makes one, as `agy --new-project` does:
-// by writing the file.
+// since a session could get another one's rules too. Without it, this makes one, as
+// `agy --new-project` does: by writing the file.
 func (a *App) project(dir, name string) (string, error) {
 	all, err := a.projects()
 	if err != nil {
 		return "", err
 	}
-	found := ""
 	for _, p := range all {
-		if p.dir() != filepath.Clean(dir) {
-			continue
-		}
-		if len(p.Resources.All) == 1 {
+		if p.dir() == filepath.Clean(dir) && len(p.Resources.All) == 1 {
 			return p.ID, nil
 		}
-		if found == "" {
-			found = p.ID
-		}
-	}
-	if found != "" {
-		return found, nil
 	}
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // it never fails

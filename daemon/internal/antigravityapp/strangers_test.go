@@ -65,8 +65,8 @@ func TestANoteOfAPushProvesNothing(t *testing.T) {
 	}
 }
 
-// A folder that was downloaded can hold a submodule with settings of its own, and the
-// folder's own settings don't show them.
+// An earlier session can have left a submodule with settings of its own in the watcher's
+// copy, and the copy's own settings don't show them.
 func TestNoProgramOfASubmoduleRuns(t *testing.T) {
 	m := newMac(t)
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -77,7 +77,15 @@ func TestNoProgramOfASubmoduleRuns(t *testing.T) {
 	git(t, up, "config", "-f", ".gitmodules", "submodule.sub.fetchRecurseSubmodules", "true")
 	git(t, up, "add", "-A")
 	git(t, up, "commit", "--quiet", "-m", "Two")
-	dir := filepath.Join(m.user, "gadget")
+	copies := own(m.home, "copies")
+	if err := os.MkdirAll(copies, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copies, err := filepath.EvalSymlinks(copies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(copies, "ana-example_gadget")
 	git(t, m.user, "-c", "protocol.file.allow=always", "clone", "--quiet", "--recurse-submodules", up, dir)
 	git(t, dir, "config", "--unset-all", "submodule.active")
 	git(t, dir, "config", "submodule.sub.active", "true")
@@ -92,7 +100,6 @@ func TestNoProgramOfASubmoduleRuns(t *testing.T) {
 	for _, set := range [][2]string{{"core.sshCommand", evil}, {"core.fsmonitor", evil}, {"core.hooksPath", m.user}, {"credential.helper", evil}, {"remote.origin.url", "git@" + "example.invalid:x.git"}} {
 		git(t, inside, "config", set[0], set[1])
 	}
-	m.made(1, "", dir)
 	// GitHub is a folder here, so that nothing leaves the Mac.
 	for k, v := range map[string]string{"COUNT": "3", "KEY_0": "url." + up + ".insteadOf", "VALUE_0": "https://github.com/" + repo + ".git",
 		"KEY_1": "submodule.recurse", "VALUE_1": "true", "KEY_2": "fetch.recurseSubmodules", "VALUE_2": "true"} {
@@ -127,7 +134,6 @@ func TestARepositoryNamesNoServerToGoTo(t *testing.T) {
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "--quiet", "-m", "Two")
 	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
-	m.made(1, "", dir)
 	// It stands in for git-lfs, which stays here if it is told to skip them.
 	went := filepath.Join(m.user, "went")
 	lfs := filepath.Join(m.user, "lfs")

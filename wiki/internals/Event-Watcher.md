@@ -229,8 +229,11 @@ Only a program that the Antigravity app runs itself can start or wake the app's 
 
 **How a session starts.**
 
-1. The watcher picks the repository's folder: the one that Antigravity has a project for, or else one that Claude Code trusts. It passes over a folder whose own git settings can run a program or fetch from another server, unless Claude Code trusts it. With neither, it makes one copy in `antigravity/copies/` and keeps it for later jobs. It never runs git inside a submodule, which has settings of its own. It doesn't download big files that git-lfs keeps elsewhere, because the repository says which server to ask. A session that needs them runs `git lfs pull`. The watcher can't make a folder's `.git` safe if somebody else prepared it, as in a downloaded archive: a session that commits there runs the folder's own git hooks. So give Antigravity only folders you cloned yourself.
-2. It uses Antigravity's project for that folder. Where there is none, it writes one in `~/.gemini/config/projects/`, in the form that `agy --new-project` writes.
+1. The watcher picks the repository's folder. It uses one of yours only if Claude Code trusts it. Otherwise it makes one copy in `antigravity/copies/` and keeps it for later jobs, also when Antigravity has a project for a folder of yours. That folder could be a download whose `.git` somebody else prepared, and no check finds everything that can be hidden in there. To have jobs open in your own folder, open it in Claude Code once and trust it.
+   - **The watcher's copy:** if a session changed its git settings so that they could run a program or fetch from another server, the job waits and the log says why.
+   - **Submodules:** the watcher never runs git inside one, because it has settings of its own.
+   - **Big files that git-lfs keeps elsewhere:** the watcher doesn't download them, because the repository says which server to ask. A session that needs them runs `git lfs pull`.
+2. It uses the Antigravity project that has only that folder. Where there is none, it writes one in `~/.gemini/config/projects/`, in the form that `agy --new-project` writes.
 3. It makes the job a git worktree in the folder, at `.claude/worktrees/watch-<job>`, from the newest commit on the default branch. If `.claude` or `.claude/worktrees` is a link, it makes none and the job waits.
 4. AgentM Watch starts the session with a first message that names the worktree and asks for nothing. Then it sends the real prompt, unchanged.
 
